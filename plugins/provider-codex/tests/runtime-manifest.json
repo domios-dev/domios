@@ -100,7 +100,8 @@
         "thread/revert",
         "model/list",
         "configRequirements/read",
-        "thread/sample"
+        "thread/sample",
+        "thread/approveGuardianDeniedAction"
       ],
       "backgroundProcesses": [
         "thread/backgroundTerminals/list",
@@ -137,7 +138,9 @@
       "item/fileChange/patchUpdated",
       "item/mcpToolCall/progress",
       "serverRequest/resolved",
-      "error"
+      "error",
+      "item/autoApprovalReview/completed",
+      "guardianWarning"
     ],
     "login": {
       "methods": [

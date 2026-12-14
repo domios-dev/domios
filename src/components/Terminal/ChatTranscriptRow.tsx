@@ -7,6 +7,7 @@ import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
+import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
@@ -174,6 +175,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const fork = useCallback(() => { if (canForkRow && forkCursor) forkFrom(forkCursor); }, [canForkRow, forkFrom, forkCursor]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
+  const denied = deniedAction(msg);
+  if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} /></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;

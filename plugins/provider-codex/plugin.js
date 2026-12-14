@@ -3434,8 +3434,8 @@ function lines(...parts) {
   return parts.filter(Boolean).join("\n");
 }
 function labelled(name, value) {
-  const shown2 = readable(value);
-  return shown2 ? `${name}: ${shown2}` : void 0;
+  const shown3 = readable(value);
+  return shown3 ? `${name}: ${shown3}` : void 0;
 }
 function specialPlace(value) {
   const below = text2(value.subpath) ? ` (${value.subpath})` : "";
@@ -3527,12 +3527,12 @@ function fileApproval(data, edited) {
   const { options, notes } = commandChoices(data, "these files");
   const root = oneLine(data.grantRoot, 1024);
   const files = (edited?.toolSummary ?? "").split("\n").filter((path) => path && path !== "File change");
-  const shown2 = list(edited?.fileDiffs).length > 0;
+  const shown3 = list(edited?.fileDiffs).length > 0;
   return { options, question: lines(
     "Change these files?",
-    ...shown2 ? [] : files.map((path) => `\u2022 ${path}`),
+    ...shown3 ? [] : files.map((path) => `\u2022 ${path}`),
     labelled("Reason", data.reason),
-    !shown2 && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
+    !shown3 && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
     root && `Note: Codex can then change anything in ${root} for the rest of this session.`,
     ...notes.map((note) => `Note: ${note}`)
   ) };
@@ -3807,6 +3807,107 @@ function runtimeAnswer(method, params, id, answer) {
   return approvalAnswer(method, params, value);
 }
 
+// plugins/provider-codex/src/runtimeAutoReviews.ts
+var AUTO_REVIEW = "item/autoApprovalReview/completed";
+var AUTO_WARNING = "guardianWarning";
+var COMMAND_LIMIT2 = 2e3;
+var APPROVAL_LIMIT = 32 * 1024;
+function snake(value) {
+  return value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+function shown2(action) {
+  const folder = oneLine(action.cwd, 1024) || void 0;
+  switch (action.type) {
+    case "command":
+      return { subject: readable(unwrapShellLauncher(text2(action.command) ?? "").command, COMMAND_LIMIT2), folder };
+    case "execve":
+      return { subject: readable(activityCommand({ toolInput: { command: list(action.argv).map(String) } }) || action.program, COMMAND_LIMIT2), folder };
+    case "writeStdin":
+      return { subject: `Send input to a running command: ${oneLine(action.stdin)}`, folder };
+    case "applyPatch":
+      return { subject: `Change these files:
+${list(action.files).slice(0, 20).map((file) => `\u2022 ${oneLine(file, 1024)}`).join("\n")}${list(action.files).length > 20 ? `
+\u2022 and ${list(action.files).length - 20} more` : ""}` };
+    case "networkAccess":
+      return { subject: `Connect to ${oneLine(action.host) || oneLine(action.target)}` };
+    case "mcpToolCall":
+      return { subject: `Use ${oneLine(action.toolTitle) || oneLine(action.toolName)} from ${oneLine(action.connectorName) || oneLine(action.server)}` };
+    case "requestPermissions":
+      return { subject: ["Get more access:", ...accessLines(action.permissions).map((line) => `\u2022 ${line}`)].join("\n") };
+    default:
+      return { subject: "Codex did not say what it tried to do." };
+  }
+}
+function coreAction(action) {
+  const fields = {
+    command: ["command", "cwd"],
+    execve: ["program", "argv", "cwd"],
+    applyPatch: ["cwd", "files"],
+    networkAccess: ["target", "host", "port"],
+    mcpToolCall: ["server", "toolName", "connectorId", "connectorName", "toolTitle"]
+  };
+  const type = text2(action.type);
+  const names = type ? fields[type] : void 0;
+  if (!type || !names) return void 0;
+  return {
+    type: snake(type),
+    ...Object.fromEntries(names.map((name) => [snake(name), action[name] ?? null])),
+    ...text2(action.source) ? { source: snake(text2(action.source)) } : {},
+    ...text2(action.protocol) ? { protocol: snake(text2(action.protocol)) } : {}
+  };
+}
+function approval2(params) {
+  const review = object2(params.review);
+  const action = coreAction(object2(params.action));
+  const threadId = text2(params.threadId), id = text2(params.reviewId);
+  if (!action || !threadId || !id) return void 0;
+  const value = { threadId, event: {
+    id,
+    target_item_id: text2(params.targetItemId) ?? null,
+    turn_id: text2(params.turnId) ?? "",
+    started_at_ms: Number(params.startedAtMs) || 0,
+    completed_at_ms: Number(params.completedAtMs) || 0,
+    status: "denied",
+    risk_level: text2(review.riskLevel) ?? null,
+    user_authorization: text2(review.userAuthorization) ?? null,
+    rationale: text2(review.rationale) ?? null,
+    decision_source: "agent",
+    action
+  } };
+  return JSON.stringify(value).length <= APPROVAL_LIMIT ? value : void 0;
+}
+function autoReviewRow(params, seq) {
+  const review = object2(params.review);
+  const id = text2(params.reviewId);
+  if (!id || review.status !== "denied" && review.status !== "timedOut") return void 0;
+  const denied = review.status === "denied";
+  const { subject, folder } = shown2(object2(params.action));
+  const title = denied ? "Auto mode blocked this" : "Auto mode could not check this in time, so it did not run";
+  const reason = denied ? readable(review.rationale, COMMAND_LIMIT2) || "Codex gave no reason." : void 0;
+  const approve = denied ? approval2(params) : void 0;
+  return {
+    id: `auto-review:${id}`,
+    seq,
+    type: "system",
+    systemSubtype: "action_denied",
+    content: [title, subject, folder && `Folder: ${folder}`, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+    toolInput: { title, subject, ...folder ? { folder } : {}, ...reason ? { reason } : {}, ...approve ? { approval: approve } : {} }
+  };
+}
+function autoWarningRow(params, turnId, seq) {
+  const message = readable(params.message, COMMAND_LIMIT2);
+  if (!message || /^Automatic approval review (?:approved|denied|timed out)\b/i.test(message)) return void 0;
+  return { id: `${turnId ?? "thread"}:error`, seq, type: "system", systemSubtype: "runtime_warning", content: message };
+}
+function approveDeniedParams(root, children, value) {
+  const approve = object2(object2(value).approval);
+  const threadId = text2(approve.threadId);
+  const event = object2(approve.event);
+  if (!threadId || threadId !== root && !children.some((child) => child.threadId === threadId)) return void 0;
+  if (event.status !== "denied" || !text2(event.id) || !text2(object2(event.action).type)) return void 0;
+  return { threadId, event };
+}
+
 // plugins/provider-codex/src/runtimeContext.ts
 function invalid2(message) {
   throw { code: "invalid_schema", message };
@@ -3999,9 +4100,9 @@ function codexReportedSettings(raw, requested) {
   const model = text2(settings.model) ?? text2(thread.model);
   const effort = text2(settings.reasoningEffort) ?? text2(settings.effort) ?? text2(thread.reasoningEffort) ?? text2(thread.effort);
   const sandbox = object2(settings.sandboxPolicy ?? settings.sandbox ?? thread.sandboxPolicy ?? thread.sandbox).type;
-  const approval2 = settings.approvalPolicy ?? thread.approvalPolicy;
+  const approval3 = settings.approvalPolicy ?? thread.approvalPolicy;
   const reviewer = settings.approvalsReviewer ?? thread.approvalsReviewer;
-  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval2 === "untrusted" ? "approval-required" : approval2 === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval2 === "never" && sandbox === "readOnly" ? "read-only" : approval2 === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval2 === "on-request" && reviewer === "auto_review" ? "auto" : approval2 === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
+  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval3 === "untrusted" ? "approval-required" : approval3 === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval3 === "never" && sandbox === "readOnly" ? "read-only" : approval3 === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval3 === "on-request" && reviewer === "auto_review" ? "auto" : approval3 === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
   const effectiveMode = requested?.mode === "read-only-with-writable-roots" && mode === "workspace-write" ? requested.mode : mode;
   return { ...serviceTier !== void 0 ? { serviceTier } : {}, ...model ? { model } : {}, ...effort ? { effort } : {}, ...effectiveMode ? { mode: effectiveMode } : {} };
 }
@@ -4599,6 +4700,11 @@ function runtimeReduce(ctx, raw, frames) {
       if (id && parent && (parent === ctx.threadId || Object.prototype.hasOwnProperty.call(state.parents, parent))) state.parents[id] = parent;
       continue;
     }
+    if (frame.kind === "notification" && frame.method === AUTO_REVIEW && ctx.threadId && (params.threadId === ctx.threadId || typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId))) {
+      const row3 = autoReviewRow(params, state.seq + 1);
+      if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, params.threadId === ctx.threadId ? params : { completedAtMs: params.completedAtMs, turnId: state.activeTurnId }) });
+      continue;
+    }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
         const edit = object2(params.item), editId = text2(edit.id);
@@ -4760,6 +4866,12 @@ function runtimeReduce(ctx, raw, frames) {
           state.compacted.push(itemId);
           events.push({ kind: "contextCompacted", threadId, itemId });
         }
+        break;
+      }
+      case AUTO_WARNING: {
+        const warned = turnId ?? state.activeTurnId;
+        const row3 = autoWarningRow(params, warned, state.seq + 1);
+        if (row3) events.push({ kind: "chatItem", threadId, item: stamp(state, row3, { ...params, turnId: warned }) });
         break;
       }
       case "error": {
@@ -5021,6 +5133,10 @@ function planOperation(ctx, op) {
       if (op.action === "goal") return goalPlan(thread, op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx, thread, op.value);
       if (op.action === "compact") return request("thread/compact/start", { threadId: thread });
+      if (op.action === "approveDenied") {
+        const params = approveDeniedParams(thread, ctx.threadParents, op.value);
+        return params ? request("thread/approveGuardianDeniedAction", params) : fail3("invalid_schema", "This blocked action is no longer available to approve");
+      }
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
       if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);

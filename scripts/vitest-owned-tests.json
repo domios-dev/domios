@@ -586,6 +586,7 @@
   "src/components/Extensions/StoreDetailSidePanel.test.tsx",
   "src/components/Terminal/tabWindowModel.test.ts",
   "src/components/Terminal/WorkspaceTabFloating.test.tsx",
+  "src/components/Terminal/DeniedActionNotice.test.tsx",
   "src/components/Terminal/EmptyMainPane.test.tsx",
   "src/components/Terminal/emptyMainPaneModel.test.ts",
   "src/lib/workspaceApps.peer.test.tsx",

@@ -12,6 +12,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { TOOL_REQUEST, toolRequest } from "./runtimeToolRequests";
+import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
@@ -190,6 +191,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (id && parent && (parent === ctx.threadId || Object.prototype.hasOwnProperty.call(state.parents,parent))) state.parents[id]=parent;
       continue;
     }
+    if (frame.kind === "notification" && frame.method === AUTO_REVIEW && ctx.threadId && (params.threadId === ctx.threadId
+      || typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId))) {
+      const row = autoReviewRow(params,state.seq+1);
+      if (row) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,row,params.threadId === ctx.threadId ? params : {completedAtMs:params.completedAtMs,turnId:state.activeTurnId})});
+      continue;
+    }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
         const edit = object(params.item), editId = text(edit.id);
@@ -339,6 +346,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.compacted.push(itemId);
           events.push({kind:"contextCompacted",threadId,itemId});
         }
+        break;
+      }
+      case AUTO_WARNING: {
+        const warned = turnId ?? state.activeTurnId;
+        const row = autoWarningRow(params,warned,state.seq+1);
+        if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,{...params,turnId:warned})});
         break;
       }
       case "error": {
