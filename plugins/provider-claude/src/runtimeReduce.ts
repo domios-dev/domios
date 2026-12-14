@@ -1085,6 +1085,11 @@ export function runtimeReduce(
         }
         break;
       }
+      case "turn/compacting": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        events.push({ kind: "turnState", threadId, turnId, state: "working", ...(params.compacting === true ? { detail: "compacting" } : {}) });
+        break;
+      }
       case "session/notice": {
         const message = asText(params.message);
         if (message) events.push({ kind: "notice", threadId, message: message.slice(0, 4096) });

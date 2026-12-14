@@ -16,7 +16,9 @@ import {
   handleSdkTaskMessage,
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
+  routeIdleSdkTaskMessage,
 } from "./backgroundTasks.mjs";
+import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
@@ -547,7 +549,8 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
-    if (cmds.length > 0) setCommands(cmds);
+    if (cmds.length > 0) setCommands(withKnownDetails(cmds, ctx.knownCommands?.()));
+    reportFailedServers(ctx, threadId, msg.mcp_servers);
     if (typeof msg.model === "string" && msg.model) {
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
@@ -611,7 +614,16 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     return;
   }
 
+  if (handleClaudeNotice(ctx, threadId, turnId, msg, normalizeCommandsList)) return;
   handleSdkTaskMessage(ctx, threadId, turnId, msg, ctx.handleGeneration || 0);
+}
+
+/** Between turns only notices and background work are followed. */
+export function handleIdleMessage(ctx, session, threadId, msg, generation) {
+  if (msg?.subtype === "local_command_output") return;
+  if (!handleClaudeNotice(ctx, threadId, null, msg, normalizeCommandsList)) {
+    routeIdleSdkTaskMessage(ctx, session, threadId, msg, generation);
+  }
 }
 
 export function createSessionRecord(launchScope, {

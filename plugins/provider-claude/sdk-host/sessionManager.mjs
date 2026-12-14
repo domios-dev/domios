@@ -54,7 +54,6 @@ import {
   executeLiveTaskOutput,
   hasLiveBackgroundTasks,
   invalidateSessionBackgroundTasks,
-  routeIdleSdkTaskMessage,
   settleStoppedTasks,
   syncBackgroundHandleGeneration,
 } from "./backgroundTasks.mjs";
@@ -62,6 +61,7 @@ import { createConversationReset, isResetCommand } from "./conversationReset.mjs
 import {
   createSessionRecord,
   createTurnStreamState,
+  handleIdleMessage,
   normalizeCommandsList,
   processTurnMessage,
   resolveTurnOutcome,
@@ -735,7 +735,7 @@ export class ClaudeSdkSessionManager {
         emit: this.emit, getSecrets: () => this.secrets,
         isCurrentSession: (ref) => this.session === ref, isClosed: () => this.closed,
         handleGeneration,
-        onIdleTaskMessage: (msg, idleThreadId, idleGen) => routeIdleSdkTaskMessage(this.#streamContext(null, idleGen), ownerSession, idleThreadId, msg, idleGen),
+        onIdleTaskMessage: (msg, idleThreadId, idleGen) => handleIdleMessage(this.#streamContext((obs) => reusable.noteObservedState(obs), idleGen), ownerSession, idleThreadId, msg, idleGen),
         onCliTurn: () => this.#startCliTurn(reusable),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onDead: () => {
@@ -818,7 +818,7 @@ export class ClaudeSdkSessionManager {
   #streamContext(onObservedRuntimeState = null, handleGeneration = 0) {
     return {
       emit: this.emit, session: this.session, secrets: this.secrets,
-      handleGeneration,
+      handleGeneration, knownCommands: () => this.cachedCommands,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
       onSessionUpdated: () => this.#emitSessionUpdated(),
       ...(onObservedRuntimeState ? { onObservedRuntimeState } : {}),
@@ -1097,6 +1097,7 @@ export class ClaudeSdkSessionManager {
       auth,
       "Compaction requires verified account authority",
     );
+    announceLostBackgroundWork(this.emit, this.session, this.reusableQuery);
     this.#cancelSuggestionTail();
 
     return runCompaction({

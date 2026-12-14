@@ -53,6 +53,6 @@ export function announceLostBackgroundWork(emit, session, reusable) {
   if (!reusable || reusable.isDead() || !hasLiveBackgroundTasks(session)) return;
   emit(makeRpcNotification("session/notice", {
     threadId: session.sessionId,
-    message: "Claude had to restart for this message, so its background work was stopped. Ask Claude to start it again if you still need it.",
+    message: "Claude had to restart, so its background work was stopped. Ask Claude to start it again if you still need it.",
   }));
 }

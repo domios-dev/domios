@@ -556,6 +556,7 @@
         "session/updated",
         "session/replaced",
         "session/notice",
+        "turn/compacting",
         "turn/started",
         "user/delivered",
         "user/withdrawn",
