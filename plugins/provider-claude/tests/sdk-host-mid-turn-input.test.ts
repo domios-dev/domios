@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { DIRECT_LOCAL_OWNER_ORIGIN } from "../sdk-host/environment.mjs";
+import { MAX_RECORD_BYTES } from "../sdk-host/transcriptWindow.mjs";
 import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
 
 const NOTIFICATION = { kind: "task-notification", producer: "session-task" };
@@ -8,15 +9,10 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 /** One running turn whose CLI frames the test writes by hand, in the order the real CLI sent them. */
 async function runningTurn({
   capabilities = ["msg_lifecycle_v1"] as string[],
-  recorded = () => false,
   options = {},
-}: { capabilities?: string[]; recorded?: () => boolean; options?: Record<string, unknown> } = {}) {
+}: { capabilities?: string[]; options?: Record<string, unknown> } = {}) {
   const t = await liveTurn(options);
   const { live, events, written, mgr } = t;
-  t.setHistory(() => [
-    { type: "user", uuid: "earlier" },
-    ...(recorded() ? written.map((m) => ({ type: "user", uuid: m.uuid })) : []),
-  ]);
   const interrupts: any[] = [];
   const result = (uuids: string[], extra: any = {}) => live.emit({
     type: "result", subtype: "success", is_error: false,
@@ -35,7 +31,7 @@ async function runningTurn({
   const turn = t.turn.then(({ value, error }: any) => { if (error) throw error; outcome = value; return value; });
   const named = (method: string) => events.filter((e) => e.method === method).map((e) => e.params);
   return {
-    mgr, events, written, interrupts, turn, live, named, result, stopResult,
+    mgr, events, written, interrupts, turn, live, named, result, stopResult, record: t.record,
     emit: live.emit, end: live.end,
     echo: (msg: any) => live.emit({
       type: "user", isReplay: true, uuid: msg.uuid, parent_tool_use_id: null, message: msg.message,
@@ -134,20 +130,33 @@ try {
 
   // 4. Stop withdraws unread messages before the turn ends. Only a cancelled message that the
   //    transcript never recorded is reported unread; a read one never is.
-  for (const recorded of [false, true]) {
-    const t = await runningTurn({ recorded: () => recorded });
+  //    An unfinished or unreadably large record after it leaves the question open.
+  const queued = (uuid: string) => `${JSON.stringify({
+    type: "attachment", uuid: "stored", attachment: { type: "queued_command", prompt: "opaque", source_uuid: uuid },
+  })}\n`;
+  const afterwards: Array<[boolean, (uuid: string) => string]> = [
+    [true, () => ""],
+    [true, () => queued("another")],
+    [false, queued],
+    [false, (uuid) => queued(uuid).trimEnd()],
+    [false, () => `${JSON.stringify({ type: "user", uuid: "big", message: { content: "x".repeat(MAX_RECORD_BYTES) } })}\n`],
+  ];
+  for (const [withdrawn, line] of afterwards) {
+    const t = await runningTurn();
     await t.steer("read");
     await t.steer("a");
     await flush();
     t.echo(t.written[1]);
+    t.record(line(t.written[2].uuid));
     await flush();
     await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+    t.record("\n");
     assert.equal((await t.turn).status, "interrupted");
     assert.deepEqual(t.interrupts, [{ cancelQueued: true }]);
     assert.deepEqual(t.delivered(), [["s1", "t1"], ["read", "t1"]]);
     const ends = t.events.filter((e) => ["user/withdrawn", "turn/completed"].includes(e.method));
     assert.deepEqual(ends.map((e) => [e.method, e.params.sendId]), [
-      ...(recorded ? [] : [["user/withdrawn", "a"]]),
+      ...(withdrawn ? [["user/withdrawn", "a"]] : []),
       ["turn/completed", undefined],
     ]);
     await t.mgr.close();

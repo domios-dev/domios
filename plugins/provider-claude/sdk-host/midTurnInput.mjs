@@ -77,7 +77,7 @@ export function createMidTurnInput({ capability = createMidTurnCapability() } = 
     /** Messages the CLI says it cancelled and that no echo ever confirmed. */
     cancelledUnread: (uuids) => uuids
       .filter((uuid) => inputs.has(uuid) && inputs.get(uuid).state !== "read")
-      .map((uuid) => ({ uuid, sendId: inputs.get(uuid).sendId })),
+      .map((uuid) => ({ uuid, sendId: inputs.get(uuid).sendId, mark: inputs.get(uuid).mark })),
     /** After close: true once none of the messages can still run, false when the CLI never said so. */
     accounted: () => {
       if (!hasUnread()) signalAccounted(true);
@@ -116,21 +116,22 @@ export function createMidTurnInput({ capability = createMidTurnCapability() } = 
 }
 
 /** Writes one message into the running turn, or declines before any byte was written. */
-export async function steerRunningTurn({ params, getTurn, session, buildMessage, describeAttachments, decline }) {
+export async function steerRunningTurn({ params, getTurn, session, buildMessage, describeAttachments, markTranscript, decline }) {
   const turn = getTurn();
   if (!turn || params.threadId !== session?.sessionId || params.turnId !== turn.turnId) {
     decline("The addressed Claude turn is not running");
   }
   const text = typeof params.prompt === "string" ? params.prompt : "";
   if (text.trimStart().startsWith("/")) decline("A command waits for the running turn to end");
-  if (!(await turn.midTurn.ready()) || getTurn() !== turn) {
+  const [ready, mark] = await Promise.all([turn.midTurn.ready(), markTranscript().catch(() => null)]);
+  if (!ready || getTurn() !== turn) {
     decline("The running Claude turn takes no more input");
   }
   const attachments = Array.isArray(params.attachments) ? params.attachments : [];
   const uuid = crypto.randomUUID();
   const message = { ...buildMessage(text, attachments, uuid), priority: "next" };
   const sendId = typeof params.sendId === "string" ? params.sendId : "";
-  const input = { sendId, userText: text, attachments: describeAttachments(attachments) };
+  const input = { sendId, userText: text, attachments: describeAttachments(attachments), mark };
   if (!turn.midTurn.write(uuid, input, () => turn.push(message))) {
     decline("The running Claude turn takes no more input");
   }

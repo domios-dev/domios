@@ -770,3 +770,9 @@ export function mapHistoryMessages(
   }
   return rows;
 }
+
+export function extractMsgSessionId(msg) {
+  return typeof msg?.session_id === "string" && msg.session_id.trim()
+    ? msg.session_id.trim()
+    : null;
+}

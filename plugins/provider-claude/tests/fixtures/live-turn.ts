@@ -13,7 +13,7 @@ export const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-turn-
 const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
 fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n");
 if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
-for (const sid of [SID, OTHER_SID]) storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: "earlier" }]);
+const transcripts = new Map([SID, OTHER_SID].map((sid) => [sid, storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: "earlier" }])]));
 
 export const cleanup = () => fs.rmSync(tmpDir, { recursive: true, force: true });
 
@@ -25,7 +25,6 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const waitingForUser: Array<(msg: any) => void> = [];
   const nextUser = () => new Promise<any>((resolve) => { waitingForUser.push(resolve); });
   const written: any[] = [];
-  let history = () => [{ type: "user", uuid: "earlier" }];
   let delivered = () => {};
   const onDelivered = new Promise<void>((resolve) => { delivered = resolve; });
 
@@ -69,7 +68,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
     emit: (msg: any) => { events.push(msg); if (msg.method === "user/delivered") delivered(); },
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
-      module: { query, getSessionMessages: async () => history() },
+      module: { query },
     }),
     ...managerOptions,
   } as any);
@@ -88,7 +87,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const live = queries[0];
   return {
     mgr, events, queries, live, turn, user, nextUser, written,
-    setHistory: (rows: typeof history) => { history = rows; },
+    record: (line: string) => fs.appendFileSync(transcripts.get(SID)!, line),
     setLiveAccount: (fn: () => Promise<any>) => { liveAccount = fn; },
     isSettled: async () => { await new Promise((resolve) => setImmediate(resolve)); return settled; },
     acceptUser: () => {

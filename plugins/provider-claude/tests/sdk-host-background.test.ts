@@ -10,7 +10,7 @@ import {
 } from "../sdk-host/backgroundTasks.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
-import { withTimeout } from "../sdk-host/stream.mjs";
+import { withTimeout } from "../sdk-host/reusableQuery.mjs";
 
 const FAIL_BOUND_MS = 2_000;
 

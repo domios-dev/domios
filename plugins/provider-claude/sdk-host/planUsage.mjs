@@ -1,5 +1,5 @@
 import { makeRpcNotification } from "./protocol.mjs";
-import { withTimeout } from "./stream.mjs";
+import { withTimeout } from "./reusableQuery.mjs";
 
 const USAGE_METHOD = "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET";
 const REFRESH_INTERVAL_MS = 60_000;
