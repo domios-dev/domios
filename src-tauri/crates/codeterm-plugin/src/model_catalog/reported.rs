@@ -11,14 +11,23 @@ fn stamps() -> &'static crate::provider_account::cache::ScopedCache<Stamps> {
     &CACHE
 }
 
-/// Publishes the reported list for the account in scope; false when it names no chat model.
-pub async fn publish_reported(provider: Arc<dyn AgentProvider>, models: Vec<ModelInfo>) -> bool {
-    crate::js_runtime::spawn_blocking(move || publish(provider.as_ref(), models))
+/// Publishes the reported list for the account in scope; false when it names no chat model
+/// or when `reporter`, the CLI file the agent was started from, is no longer the installed one.
+pub async fn publish_reported(
+    provider: Arc<dyn AgentProvider>,
+    reporter: Option<BinaryFingerprint>,
+    models: Vec<ModelInfo>,
+) -> bool {
+    crate::js_runtime::spawn_blocking(move || publish(provider.as_ref(), reporter, models))
         .await
         .unwrap_or(false)
 }
 
-fn publish(provider: &dyn AgentProvider, models: Vec<ModelInfo>) -> bool {
+fn publish(
+    provider: &dyn AgentProvider,
+    reporter: Option<BinaryFingerprint>,
+    models: Vec<ModelInfo>,
+) -> bool {
     let models = sanitize_live(models);
     if models.is_empty() {
         return false;
@@ -26,6 +35,9 @@ fn publish(provider: &dyn AgentProvider, models: Vec<ModelInfo>) -> bool {
     let stamp = discovery_stamp(provider);
     let default = resolve_live_default(&models, None);
     let binary = fingerprint_provider_bin(provider);
+    if binary != reporter {
+        return false;
+    }
     let credentials = credential_fingerprints(provider);
     let id = provider.id().to_string();
     let published = inputs::publish_current(provider, &stamp, || {

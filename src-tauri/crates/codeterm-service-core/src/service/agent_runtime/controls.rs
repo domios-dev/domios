@@ -641,7 +641,9 @@ pub(crate) async fn refresh_service_tiers(
     engine::validate_binding(svc, session)?;
     match result {
         RuntimeResult::Done => {}
-        RuntimeResult::Models { models } => publish_models(svc, session, &models).await,
+        RuntimeResult::Models { models } => {
+            publish_models(svc, session, process.binary_fingerprint.clone(), &models).await
+        }
         _ => {
             return Err(RuntimeFailure::Refused(
                 "Service tier catalogue unavailable".into(),
@@ -655,6 +657,7 @@ pub(crate) async fn refresh_service_tiers(
 async fn publish_models(
     svc: &ServiceContext,
     session: &engine::Session,
+    reporter: Option<codeterm_plugin::model_catalog::BinaryFingerprint>,
     models: &[codeterm_plugin::js_runtime::SerdeModelInfo],
 ) {
     let Some(adapter) = session.adapter.lock().clone() else {
@@ -668,7 +671,7 @@ async fn publish_models(
         store_overlay,
         codeterm_plugin::provider_account::scope(
             invocation,
-            crate::agent::model_catalog::publish_reported(adapter, models),
+            crate::agent::model_catalog::publish_reported(adapter, reporter, models),
         ),
     )
     .await;

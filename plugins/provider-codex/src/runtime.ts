@@ -24,7 +24,7 @@ import { approveDeniedParams } from "./runtimeAutoReviews";
 import { restoreContextItems } from "./runtimeContext";
 import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
-import { liveModels } from "./liveModels";
+import { liveModels, retiredModel } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
 import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
 import { isReviewTurn, REVIEW_COMMAND, reviewTarget, saidStart } from "./runtimeReview";
@@ -342,7 +342,9 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
           if (cursor) return continuation(request("model/list",{includeHidden:true,limit:100,cursor},{stage:"serviceTiers",models,cursors:[...cursors,cursor]}));
           return continuation(request("configRequirements/read",{}, {stage:"tierRequirements",models}));
         }
-        return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
+        const modelInfo = retiredModel(state.models,ctx.settings.model);
+        const settings = {serviceTierAvailability:modelServiceTiers(state.models,value),...(modelInfo ? {modelInfo} : {})};
+        return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings}]};
       }
       if (op.action === "review") {
         const threadId = op.threadId ?? ctx.threadId!, turnId = text(object(value.turn).id);

@@ -511,6 +511,17 @@ fn apply(
                 changed
             };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
+            let loaded = session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire);
+            if super::super::provider_commands::models_may_differ(
+                &previous,
+                &state,
+                authority_changed,
+                loaded,
+            ) {
+                super::super::provider_commands::refresh_models(svc, session);
+            }
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)
             {

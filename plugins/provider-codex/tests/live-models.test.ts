@@ -12,7 +12,8 @@ const ctx: RuntimeContext = {epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bin
   settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[]};
 const op: Operation = {kind:"control",threadId:"root",action:"serviceTiers",value:{}};
 
-function run(...replies: (JsonValue | Error)[]) {
+const run = (...replies: (JsonValue | Error)[]) => finish(ctx,...replies).result;
+function finish(ctx: RuntimeContext, ...replies: (JsonValue | Error)[]) {
   let state = hooks.runtimePlan(ctx,op).state;
   let step: RuntimeStep | undefined;
   for (const reply of replies) {
@@ -21,7 +22,7 @@ function run(...replies: (JsonValue | Error)[]) {
     if (step.kind === "continue") state = step.plan.state;
   }
   assert.ok(step?.kind === "complete");
-  return step.result;
+  return step;
 }
 const model = (id: string, extra: Record<string,JsonValue> = {}) => ({id,model:id,displayName:`Name ${id}`,description:"",hidden:false,isDefault:false,
   supportedReasoningEfforts:[{reasoningEffort:"low",description:"Quick"},{reasoningEffort:"xhigh",description:""},{reasoningEffort:"somethingNew",description:""}],defaultReasoningEffort:"low",serviceTiers:[],...extra});
@@ -35,4 +36,13 @@ assert.equal(offered.models[0].defaultReasoningEffort,"low");
 assert.equal(run({data:[model("b")],nextCursor:null},new Error("no requirements")).kind,"models");
 assert.deepEqual(run({data:[model("b")],nextCursor:"next"},new Error("cut off")),{kind:"done"});
 assert.deepEqual(run({data:[],nextCursor:null},{requirements:null}),{kind:"done"});
+
+// A chosen model that Codex retired keeps its words for that session; an offered one needs none.
+const words = (chosen: string) => {
+  const event = finish({...ctx,settings:{model:chosen}},{data:[model("old",{hidden:true}),model("b")],nextCursor:null},{requirements:null}).events?.[0];
+  assert.ok(event?.kind === "controlsConfirmed");
+  return (event.settings as {modelInfo?:{id:string;displayName:string;reasoningEfforts:unknown[]}}).modelInfo;
+};
+assert.deepEqual([words("old")?.id,words("old")?.displayName,words("old")?.reasoningEfforts.length],["old","Name old",3]);
+assert.deepEqual([words("b"),words("unknown")],[undefined,undefined]);
 console.log("live models: passed");

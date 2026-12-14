@@ -157,8 +157,15 @@ async fn a_running_agents_own_list_outranks_files_until_they_change() {
         default: None,
         discovery: Some(vec![model("from-file", "From file")]),
     });
-    assert!(!publish_reported(provider.clone(), Vec::new()).await);
-    assert!(publish_reported(provider.clone(), vec![model("running", "Running")]).await);
+    assert!(!publish_reported(provider.clone(), None, Vec::new()).await);
+    let replaced = BinaryFingerprint {
+        path: "replaced-cli".into(),
+        len: 1,
+        modified_unix: 1,
+    };
+    let running = || vec![model("running", "Running")];
+    assert!(!publish_reported(provider.clone(), Some(replaced), running()).await);
+    assert!(publish_reported(provider.clone(), None, running()).await);
     assert!(refresh_models(provider.clone(), true).await.is_some());
     let listed = || {
         resolve_live_models(id)

@@ -96,6 +96,10 @@ pub struct RuntimeSettings {
     #[ts(optional)]
     pub service_tier_availability:
         Option<std::collections::BTreeMap<String, Vec<RuntimeServiceTier>>>,
+    /// Name and efforts of a chosen model the provider no longer offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_info: Option<crate::js_runtime::SerdeModelInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,

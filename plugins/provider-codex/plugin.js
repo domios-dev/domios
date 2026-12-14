@@ -4532,31 +4532,40 @@ function capitalizeToken(token) {
 }
 
 // plugins/provider-codex/src/liveModels.ts
+function read(raw) {
+  const model = object2(raw);
+  const id = (text2(model.model) ?? text2(model.id))?.trim();
+  if (!id || isNonChatModel(id)) return [];
+  const efforts = list(model.supportedReasoningEfforts).map(object2).flatMap((option) => {
+    const effort = text2(option.reasoningEffort);
+    const description2 = text2(option.description);
+    return effort ? [{ id: effort, displayName: effortWords(effort), ...description2 ? { description: description2 } : {} }] : [];
+  });
+  const description = text2(model.description)?.trim();
+  const defaultEffort = text2(model.defaultReasoningEffort);
+  return [{
+    id,
+    displayName: text2(model.displayName)?.trim() || id,
+    ...description ? { description } : {},
+    ...efforts.length ? { reasoningEfforts: efforts } : {},
+    ...defaultEffort ? { defaultReasoningEffort: defaultEffort } : {},
+    ...model.isDefault === true ? { badge: "Recommended" } : {},
+    hidden: model.hidden === true
+  }];
+}
 function liveModels(models) {
   const seen = /* @__PURE__ */ new Set();
-  const offered = [];
-  for (const raw of list(models)) {
-    const model = object2(raw);
-    const id = (text2(model.model) ?? text2(model.id))?.trim();
-    if (!id || seen.has(id) || model.hidden === true || isNonChatModel(id)) continue;
-    seen.add(id);
-    const efforts = list(model.supportedReasoningEfforts).map(object2).flatMap((option) => {
-      const effort = text2(option.reasoningEffort);
-      const description2 = text2(option.description);
-      return effort ? [{ id: effort, displayName: effortWords(effort), ...description2 ? { description: description2 } : {} }] : [];
-    });
-    const description = text2(model.description)?.trim();
-    const defaultEffort = text2(model.defaultReasoningEffort);
-    offered.push({
-      id,
-      displayName: text2(model.displayName)?.trim() || id,
-      ...description ? { description } : {},
-      ...efforts.length ? { reasoningEfforts: efforts } : {},
-      ...defaultEffort ? { defaultReasoningEffort: defaultEffort } : {},
-      ...model.isDefault === true ? { badge: "Recommended" } : {}
-    });
-  }
-  return offered;
+  return list(models).flatMap(read).flatMap(({ hidden, ...model }) => {
+    if (hidden || seen.has(model.id)) return [];
+    seen.add(model.id);
+    return [model];
+  });
+}
+function retiredModel(models, chosen) {
+  const found = chosen ? list(models).flatMap(read).filter((model2) => model2.id === chosen) : [];
+  if (!found.length || found.some((model2) => !model2.hidden)) return void 0;
+  const { hidden: _, ...model } = found[0];
+  return model;
 }
 
 // plugins/provider-codex/src/redact.ts
@@ -5598,8 +5607,8 @@ function pendingStatus(state, threadId) {
 function fail3(code, message) {
   throw { code, message };
 }
-function modelsResult(read) {
-  const models = liveModels(read);
+function modelsResult(read2) {
+  const models = liveModels(read2);
   return models.length ? { kind: "models", models } : { kind: "done" };
 }
 function request(method, params, state = { stage: method }) {
@@ -5925,7 +5934,9 @@ function respondOperation(ctx, op, raw, reply) {
           if (cursor) return continuation(request("model/list", { includeHidden: true, limit: 100, cursor }, { stage: "serviceTiers", models, cursors: [...cursors, cursor] }));
           return continuation(request("configRequirements/read", {}, { stage: "tierRequirements", models }));
         }
-        return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
+        const modelInfo = retiredModel(state.models, ctx.settings.model);
+        const settings = { serviceTierAvailability: modelServiceTiers(state.models, value), ...modelInfo ? { modelInfo } : {} };
+        return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings }] };
       }
       if (op.action === "review") {
         const threadId = op.threadId ?? ctx.threadId, turnId = text2(object2(value.turn).id);

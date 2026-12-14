@@ -799,6 +799,7 @@ pub fn settings_from_config(
     codeterm_plugin::agent_runtime::RuntimeSettings {
         service_tier: serde_json::from_value(config["serviceTier"].clone()).ok(),
         service_tier_availability: None,
+        model_info: None,
         commands: None,
         config_options: None,
         modes: None,

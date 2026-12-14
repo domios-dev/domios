@@ -2,7 +2,7 @@
 
 use super::{engine, model::RuntimeFailure};
 use crate::service::ServiceContext;
-use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult};
+use codeterm_plugin::agent_runtime::{RuntimeAuthState, RuntimeOperation, RuntimeResult};
 use std::sync::Arc;
 
 const LIST_METHOD: &str = "skills/list";
@@ -35,6 +35,41 @@ pub(super) fn refresh(svc: &ServiceContext, session: &Arc<engine::Session>) {
     drop(crate::async_runtime::spawn(task));
 }
 
+/// Another account can have other models, so the running agent is asked again.
+pub(super) fn refresh_models(svc: &ServiceContext, session: &Arc<engine::Session>) {
+    let epoch = session.context.lock().epoch;
+    let owner = svc.clone();
+    let session = session.clone();
+    let task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+        Box::pin(async move {
+            let wait = super::controls::GATE_WAIT;
+            let Ok(Ok(_permit)) = tokio::time::timeout(wait, session.gate.acquire()).await else {
+                return;
+            };
+            if engine::validate_binding(&owner, &session).is_err()
+                || session.context.lock().epoch != epoch
+            {
+                return;
+            }
+            if let Err(reason) = super::controls::refresh_service_tiers(&owner, &session).await {
+                log::debug!("Model list after sign-in unavailable: {reason}");
+            }
+        });
+    drop(crate::async_runtime::spawn(task));
+}
+
+/// A new sign-in in a loaded session; the first load reads the list by itself.
+pub(super) fn models_may_differ(
+    previous: &RuntimeAuthState,
+    now: &RuntimeAuthState,
+    authority_changed: bool,
+    loaded: bool,
+) -> bool {
+    loaded
+        && matches!(now, RuntimeAuthState::SignedIn)
+        && (authority_changed || matches!(previous, RuntimeAuthState::SignedOut))
+}
+
 async fn read(
     svc: &ServiceContext,
     session: &Arc<engine::Session>,
@@ -59,5 +94,21 @@ async fn read(
         _ => Err(RuntimeFailure::HookFailed(
             "Command list returned an invalid result".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use RuntimeAuthState::{SignedIn, SignedOut, Unknown};
+
+    #[test]
+    fn only_a_new_sign_in_of_a_loaded_session_asks_for_the_models_again() {
+        assert!(models_may_differ(&SignedOut, &SignedIn, false, true));
+        assert!(models_may_differ(&SignedIn, &SignedIn, true, true));
+        assert!(!models_may_differ(&SignedIn, &SignedIn, false, true));
+        assert!(!models_may_differ(&SignedOut, &SignedIn, true, false));
+        assert!(!models_may_differ(&SignedIn, &SignedOut, true, true));
+        assert!(!models_may_differ(&SignedOut, &Unknown, true, true));
     }
 }
