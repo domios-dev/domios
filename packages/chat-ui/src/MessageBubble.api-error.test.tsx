@@ -121,3 +121,30 @@ it("gives a provider error its link and refuses one that is not https", async ()
     await act(async () => root.unmount());
   }
 });
+
+it("shows nested JSON provider errors in plain words and keeps raw JSON behind Copy details", async () => {
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const raw = JSON.stringify({ error: { message: "Opaque API failure", type: "invalid_request_error", code: "opaque_err" } });
+  const copied: string[] = [];
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (value: string) => { copied.push(value); } },
+  });
+  try {
+    await act(async () => root.render(<MessageBubble showTimestamp={false} message={{ id: "error:json", type: "system", systemSubtype: "api_error", content: raw }} />));
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("Opaque API failure");
+    expect(alert.textContent).not.toContain("{");
+    expect(alert.textContent).not.toContain("opaque_err");
+    const button = alert.querySelector<HTMLButtonElement>('button[aria-label="Copy details"]')!;
+    expect(button).not.toBeNull();
+    await act(async () => button.click());
+    expect(copied).toEqual([raw]);
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    await act(async () => root.unmount());
+  }
+});
