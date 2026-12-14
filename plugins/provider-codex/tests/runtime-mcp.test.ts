@@ -81,6 +81,22 @@ assert.equal(said("server --api-key abc --token 'x y' --port 80 exited with code
 assert.equal(said("basic authentication is off"),"basic authentication is off");
 for (const [path,shown] of [["C:\\Users\\Jo Doe\\srv\\a.js","~\\srv\\a.js"],["C:/Users/jo/srv","~/srv"],["/Users/jo/srv","~/srv"],["/home/jo","~"],["/mnt/c/Users/jo/srv","~/srv"],["/opt/app/home/x","/opt/app/home/x"]])
   assert.equal(said(`cannot open ${path} now`),`cannot open ${shown} now`);
+for (const [words,shown] of [
+  ["connect postgres://admin:hunter2@db.internal:5432/app failed","connect postgres://db.internal:5432 failed"],
+  ["redis://:pw@cache refused","redis://cache refused"],
+  ["wss://mcp.example/sse?api_key=live closed","wss://mcp.example closed"],
+  ["cannot read file:///Users/jo/creds.json today","cannot read file:// today"],
+  ["sent Authorization: Token abc def","sent Authorization: [hidden]"],
+  ["X-Api-Thing: abc","X-Api-Thing: [hidden]"],
+  ["used ApiKey abc1 here","used ApiKey [hidden] here"],
+  ["DB_PASS=hunter2 npx server","DB_PASS=[hidden] npx server"],
+  [`npm_${tail} glpat-${tail} hf_${tail} 550e8400-e29b-41d4-a716-446655440000`,"[hidden] [hidden] [hidden] [hidden]"],
+  ["spawn C:\\Users\\Jo Doe ENOENT","spawn ~ ENOENT"],["open 'C:\\Users\\Jo Doe'","open '~'"],["in C:\\Users\\Jo van Doe\\x","in ~\\x"],
+]) assert.equal(said(words),shown);
+// The sentence that says what went wrong stays whole.
+for (const plainWords of ["Token expired, sign in again","npx -y @modelcontextprotocol/server-filesystem@2.1.0 exited with code 1","Cannot find module './dist/index.js'",
+  "ERR_MODULE_NOT_FOUND in StreamableHttpClientTransport","listen EADDRINUSE 127.0.0.1:3000","spawn uvx ENOENT","/home/jo failed to read src/main.py".replace("/home/jo","It")])
+  assert.equal(said(plainWords),plainWords);
 assert.doesNotMatch(String(said(`${" ".repeat(3990)}ghp_${tail}`)),/ghp_/);
 assert.throws(() => hooks.runtimePlan(ctx,control({action:"toggle",serverName:"remote",enabled:false})));
 

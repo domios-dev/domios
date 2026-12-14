@@ -4565,17 +4565,25 @@ function liveModels(models) {
 // plugins/provider-codex/src/redact.ts
 var HIDDEN = "[hidden]";
 var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
-var KEY = "(?:token|secret|api[_-]?key|password|passwd|authorization|credential|cookie|session[_-]?key)";
+var SECRET = "(?:token|secret|api[_-]?key|password|passwd|credential|session[_-]?key)";
 var RULES = [
-  [/\b(https?:\/\/)(?:[^\s/@]*@)?([^\s/?#"')]+)[^\s"')]*/gi, "$1$2"],
-  [/\b(bearer|basic)\s+(?!auth)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
-  [new RegExp(`("?[\\w.-]*${KEY}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:token|secret|api-?key|password|passwd|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|AIza[\w-]{20,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g, HIDDEN],
-  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Z]:)?[\\/]+(?:Users|home)[\\/]+(?:[^\\/:*?"'<>|\r\n]*[^\\/:*?"'<>|\s](?=[\\/])|[^\s\\/:"',;)]+)/gi, "~"]
+  [/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#"'<>]*@)?([^\s/?#"'<>)]*)[^\s"'<>)]*/gi, "$1$2"],
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]+)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer|basic|digest)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [/\b(token|api-?key|pat)\s+(?=[^\s"'<>,;]*[\d=+/_])[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`\\b([A-Z][A-Z0-9_]+=)${VALUE}`, "g"), `$1${HIDDEN}`],
+  // A name may have spaces; at the end of a path only capitalised words after it can belong to it.
+  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+[^\s\\/:*?"'<>|,;)]+(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])/g, "~"],
+  [/(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+[^\s\\/:*?"'<>|,;)]+(?: [A-Z][a-z][\w-]*){0,2}/g, "~"],
+  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+[^\s\\/:*?"'<>|,;)]+/g, "~"]
 ];
+function random(word) {
+  return word.split(/[^A-Za-z0-9+=]+/).some((part2) => part2.length >= 12 && /\d/.test(part2));
+}
 function withoutSecrets(value) {
-  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), value);
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), value).replace(/[^\s"'<>,;:()[\]{}|]{12,}/g, (word) => random(word) ? HIDDEN : word);
 }
 
 // plugins/provider-codex/src/runtimeMcp.ts
