@@ -40,6 +40,10 @@ fn parity_claude_auth_probe_and_status() {
         json!({"loggedIn":true,"email":"alex@fixture.test"}),
         json!({"loggedIn":false,"email":"alex@fixture.test"}),
         json!({"loggedIn":true,"email":" alex@fixture.test"}),
+        json!({"loggedIn":true,"apiProvider":"bedrock"}),
+        json!({"loggedIn":true,"apiProvider":"gateway","email":"alex@fixture.test"}),
+        json!({"loggedIn":true,"apiProvider":"firstParty","authMethod":"api_key_helper"}),
+        json!({"loggedIn":true,"authMethod":"oauth_token"}),
     ] {
         assert_eq!(
             native.parse_auth_status(&record),

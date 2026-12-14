@@ -419,6 +419,67 @@ fn ready_drain_does_not_block_on_session_gate_while_active_turn_holds_send() {
 }
 
 #[test]
+fn a_limited_peers_message_waits_for_background_work_and_never_holds_up_the_owner() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_turn_scoped(TURN_SCOPED_SOURCE);
+    let svc = &fixture.service;
+    let session = ready_session(svc, &tab).unwrap();
+    let owner = svc.pending_delivery_payloads.user_sends.tab(&tab);
+    let set_work = |running: bool| {
+        let mut mux = svc.mux.write();
+        let background = &mut mux.get_tab_mut(&tab).unwrap().provider_signals.background;
+        background.running.clear();
+        if running {
+            background.running.insert("task".into(), "build".into());
+        }
+    };
+    set_work(true);
+
+    owner.running.store(true, Ordering::Release);
+    let frame = Messenger::from(MessageEnvelope {
+        from_limited_peer: true,
+        ..Default::default()
+    })
+    .framed_delivery("from a peer");
+    let crate::service::messenger::Delivery::Pending { delivery_id } =
+        super::super::envelope_delivery::send(svc, &tab, &frame, "limited-peer", None).unwrap()
+    else {
+        panic!("the message must wait");
+    };
+    let reason = || {
+        let status = svc.chat_send_ledger.status(&delivery_id).unwrap();
+        assert_ne!(status.state, ChatSendState::Written);
+        status.pending_reason
+    };
+    assert!(matches!(drain(svc, &tab).unwrap(), UserDrain::Idle));
+    assert_eq!(reason().as_deref(), Some(limited_peer::BACKGROUND_HOLD));
+    assert!(session.state.lock().notice.take().is_some());
+
+    let own = admit_plain(svc, &tab, "from the owner");
+    drain(svc, &tab).unwrap();
+    let request: Value = crate::async_runtime::block_on(async {
+        let mut line = String::new();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            BufReader::new(peer).read_line(&mut line),
+        )
+        .await
+        .expect("the owner's message goes first")
+        .unwrap();
+        serde_json::from_str(&line).unwrap()
+    });
+    assert_eq!(request["params"]["sendId"], own.send_id);
+    assert_eq!(reason().as_deref(), Some(limited_peer::BACKGROUND_HOLD));
+    assert!(session.state.lock().notice.is_none(), "told once");
+
+    set_work(false);
+    assert_ne!(
+        limited_peer::hold(svc, &tab, &session),
+        Some(limited_peer::BACKGROUND_HOLD)
+    );
+}
+
+#[test]
 fn stage_timeline_separates_initial_readiness_hold_write_ack_evidence_and_provider_response() {
     use codeterm_plugin::agent_runtime::AgentRuntimeEvent;
     use codeterm_types::agent::chat_types::ChatMsg;

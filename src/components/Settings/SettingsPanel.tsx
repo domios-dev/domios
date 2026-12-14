@@ -269,6 +269,7 @@ export function SettingsPanel({
     <div
       role="dialog"
       aria-modal="true"
+      data-shows-tab
       aria-labelledby={SETTINGS_TITLE_ID}
       // Clip, not hidden: a clipping box is no scroll container, so no scrollIntoView inside can shift the layer.
       className="absolute inset-0 flex flex-col overflow-clip bg-[var(--ct-bg)]"

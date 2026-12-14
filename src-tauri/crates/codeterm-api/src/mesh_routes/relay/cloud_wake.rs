@@ -48,6 +48,11 @@ fn known_peer_lacks_require_agent(state: &AppState, raw_target: &str) -> Option<
     None
 }
 
+/// Windows repeat this report by themselves, so it neither wakes a machine nor counts as using it.
+pub(super) fn is_window_presence(path: &str) -> bool {
+    path.split('?').next() == Some("/api/presence")
+}
+
 pub(super) async fn preflight_cloud_wake(
     state: &AppState,
     headers: &HeaderMap,
@@ -70,6 +75,20 @@ pub(super) async fn preflight_cloud_wake(
     };
     if !machine.state.needs_wake_for_use() && machine.state != CloudLifecycleState::OutOfCredits {
         return Ok(None);
+    }
+    if is_window_presence(&req.path) {
+        return Ok(Some(PeerRelayResponse {
+            response: relay_failure(
+                StatusCode::CONFLICT.as_u16(),
+                "machine_sleeping",
+                Some(false),
+                format!(
+                    "{} is asleep, so nothing on it can ask a question",
+                    peer.instance_name
+                ),
+            ),
+            peer,
+        }));
     }
 
     // Authenticate and sign the local caller before checking credits, holding, or waking so

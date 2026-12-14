@@ -60,6 +60,7 @@ pub enum RuntimeEvent {
         permission: Option<RuntimePermission>,
         file_diffs: Option<serde_json::Value>,
         elicitation: Option<serde_json::Value>,
+        outlives_turn: bool,
         resolved: bool,
     },
     EvidenceUpdated {
@@ -92,9 +93,8 @@ pub enum RuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
-    ThreadReplaced {
+    CommandsChanged {
         thread_id: String,
-        new_thread_id: String,
     },
     SessionTitleUpdated {
         thread_id: String,
@@ -172,7 +172,6 @@ pub struct RuntimeMaps {
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,
     children: HashMap<String, codeterm_plugin::agent_runtime::RuntimeChild>,
-    replacing: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -336,28 +335,6 @@ impl RuntimeMaps {
             epoch,
             ..Self::default()
         };
-    }
-
-    pub(super) fn hold_for_replacement(&mut self, replacing: bool) {
-        self.replacing = replacing;
-    }
-
-    pub(super) fn replacing_thread(&self) -> bool {
-        self.replacing
-    }
-
-    /// Forgets the old thread's turns, rows and claims; what belongs to the account stays.
-    pub(super) fn replace_thread(&mut self, context: &RuntimeContext) {
-        let previous = std::mem::take(self);
-        *self = Self {
-            epoch: context.epoch,
-            authentication: previous.authentication,
-            rate_limits: previous.rate_limits,
-            auth: previous.auth,
-            replacing: previous.replacing,
-            ..Self::default()
-        };
-        self.sync_active_turn(context);
     }
 
     pub fn remember_refused_claim(&mut self, epoch: u64, send: &str, turn: &str) {
@@ -527,6 +504,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: false,
         },
         AgentRuntimeEvent::RateLimits {
@@ -604,6 +582,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
         } => RuntimeEvent::RequestUpdated {
             thread_id: thread_id.clone(),
             request_id: Some(request_id.clone()),
@@ -614,6 +593,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: permission.clone(),
             file_diffs: file_diffs.clone(),
             elicitation: elicitation.clone(),
+            outlives_turn: outlives_turn.unwrap_or(false),
             resolved: false,
         },
         AgentRuntimeEvent::PromptResolved {
@@ -629,6 +609,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: true,
         },
         AgentRuntimeEvent::ControlsConfirmed {
@@ -648,12 +629,8 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ThreadReverted { thread_id } => RuntimeEvent::ThreadReverted {
             thread_id: thread_id.clone(),
         },
-        AgentRuntimeEvent::ThreadReplaced {
-            thread_id,
-            new_thread_id,
-        } => RuntimeEvent::ThreadReplaced {
+        AgentRuntimeEvent::CommandsChanged { thread_id } => RuntimeEvent::CommandsChanged {
             thread_id: thread_id.clone(),
-            new_thread_id: new_thread_id.clone(),
         },
         AgentRuntimeEvent::SessionTitle { thread_id, title } => RuntimeEvent::SessionTitleUpdated {
             thread_id: thread_id.clone(),
@@ -779,7 +756,7 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             upsert_item(maps, thread_id, item);
         }
         RuntimeEvent::ThreadReverted { .. }
-        | RuntimeEvent::ThreadReplaced { .. }
+        | RuntimeEvent::CommandsChanged { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
         | RuntimeEvent::PromptSuggestionOffered { .. }
         | RuntimeEvent::PromptCacheUpdated { .. } => {}

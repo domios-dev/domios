@@ -13,6 +13,8 @@ use peer_grant::PeerGrant;
 mod relay_agent;
 pub(crate) use relay_agent::{authenticated_agent, authenticated_agent_for_origin, remote_agent};
 mod credential_kind;
+mod prompt_answer;
+pub(crate) use prompt_answer::authorize_prompt_answer;
 mod refusal_log;
 pub(crate) mod remote;
 pub use actor::{ActorHeaders, AgentHeaders, RequestActor};
@@ -456,6 +458,17 @@ fn log_mesh_not_ready(
     }
 }
 
+/// A paired machine with full access is the owner's own; any other one is not.
+pub(crate) fn is_limited_caller(caller: &CallerIdentity) -> bool {
+    use codeterm_service_core::api_support::access_policy::allows_full_dispatch;
+    matches!(caller, CallerIdentity::Peer { access_level, .. } if !allows_full_dispatch(access_level))
+}
+
+/// Whether another machine without full access is asking.
+pub(crate) fn is_limited_peer(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    authenticated_request(state, headers).is_ok_and(|(caller, _)| is_limited_caller(&caller))
+}
+
 pub(crate) fn caller_peer_id(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
     let auth = headers
         .get("authorization")
@@ -642,7 +655,12 @@ pub async fn auth_middleware(
             }
             let method = req.method().clone();
             let uri = req.uri().to_string();
-            let response = super::peer_redaction::redact_peer_response(next.run(req).await).await;
+            let full_access =
+                codeterm_service_core::api_support::access_policy::allows_full_dispatch(
+                    grant.access(),
+                );
+            let response =
+                super::peer_redaction::redact_peer_response(next.run(req).await, full_access).await;
             grant.fence_response(response, response_state, method, uri)
         }
         Ok(AuthOutcome::Rejected(response)) => response,

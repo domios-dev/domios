@@ -173,6 +173,48 @@ function parseUsageRecord(raw, now) {
   };
 }
 
+// packages/plugin-sdk/src/promptAnswers.ts
+var DELIBERATE_ANSWER_SUFFIX = ":deliberate";
+
+// packages/plugin-sdk/src/ioPrograms.ts
+function* ioValue(request) {
+  return yield request;
+}
+function defineProviderIo(source, io) {
+  const exports = { ...source };
+  for (const key of Object.keys(source)) {
+    const value = source[key];
+    if (typeof value !== "function") continue;
+    exports[key] = function(...args) {
+      const result = value.apply(source, args);
+      return result && typeof result.next === "function" ? io().run(result) : result;
+    };
+  }
+  return exports;
+}
+function* ioEncoded(steps) {
+  return JSON.stringify(yield* steps);
+}
+function* ioJson(request, nullable = false) {
+  const value = yield* ioValue(request);
+  return nullable && value == null ? null : JSON.stringify(value);
+}
+function* ioFileTransaction(fs, paths, work) {
+  const locks = [];
+  try {
+    for (const path of [...new Set(paths)].sort()) {
+      const parent = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+      if (parent && !(yield* fs.makeDirs(parent))) return { ok: false, error: "integration directory is unavailable" };
+      const lock = yield* fs.lockFile(path);
+      if (!lock) return { ok: false, error: "integration files are busy" };
+      locks.push(lock);
+    }
+    return yield* work();
+  } finally {
+    for (const lock of locks.reverse()) yield* fs.unlockFile(lock);
+  }
+}
+
 // plugins/provider-claude/src/hookOwnership.ts
 var CODETERM_HOOK_MARKER = "codeterm-hook-v3";
 var CODETERM_HOOK_TIMEOUT_SECONDS = 5;
@@ -241,6 +283,30 @@ function entriesHaveBoundedTimeout(entries) {
 }
 
 // plugins/provider-claude/src/integrationSettings.ts
+var MAX_ATTEMPTS = 3;
+var CHANGED = "changed";
+function* replaceSettings(path, original, settings) {
+  const exists = yield* ioValue({ op: "fileExists", path });
+  if (exists !== (original !== null)) return CHANGED;
+  if (exists && (yield* host.io.fs.readFile(path)) !== original) return CHANGED;
+  return yield* host.io.fs.writeFileAtomic(path, JSON.stringify(settings, null, 2));
+}
+function* keepFirstBackup(path, original) {
+  const backup = path + ".codeterm-backup";
+  if (yield* ioValue({ op: "fileExists", path: backup })) return "kept";
+  return (yield* host.io.fs.writeFile(backup, original ?? "")) && (yield* host.io.fs.writeFile(backup + "-state", original === null ? "absent" : "present")) && "fresh";
+}
+function* dropBackup(path) {
+  const backup = path + ".codeterm-backup";
+  return (yield* host.io.fs.removeFile(backup)) && (yield* host.io.fs.removeFile(backup + "-state"));
+}
+function* untilUnchanged(path, work) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const result = yield* work();
+    if (result !== CHANGED) return result;
+  }
+  return { ok: false, error: path + " kept changing while Domios was updating it" };
+}
 function* readIntegrationSettings(path) {
   const original = yield* host.io.fs.readFile(path);
   if (typeof original !== "string") return { ok: false, error: "could not safely read settings JSON at " + path };
@@ -264,56 +330,17 @@ function* readIntegrationSettings(path) {
       }
     }
   }
-  return { ok: true, settings };
-}
-
-// packages/plugin-sdk/src/ioPrograms.ts
-function* ioValue(request) {
-  return yield request;
-}
-function defineProviderIo(source, io) {
-  const exports = { ...source };
-  for (const key of Object.keys(source)) {
-    const value = source[key];
-    if (typeof value !== "function") continue;
-    exports[key] = function(...args) {
-      const result = value.apply(source, args);
-      return result && typeof result.next === "function" ? io().run(result) : result;
-    };
-  }
-  return exports;
-}
-function* ioEncoded(steps) {
-  return JSON.stringify(yield* steps);
-}
-function* ioJson(request, nullable = false) {
-  const value = yield* ioValue(request);
-  return nullable && value == null ? null : JSON.stringify(value);
-}
-function* ioFileTransaction(fs, paths, work) {
-  const locks = [];
-  try {
-    for (const path of [...new Set(paths)].sort()) {
-      const parent = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
-      if (parent && !(yield* fs.makeDirs(parent))) return { ok: false, error: "integration directory is unavailable" };
-      const lock = yield* fs.lockFile(path);
-      if (!lock) return { ok: false, error: "integration files are busy" };
-      locks.push(lock);
-    }
-    return yield* work();
-  } finally {
-    for (const lock of locks.reverse()) yield* fs.unlockFile(lock);
-  }
+  return { ok: true, original, settings };
 }
 
 // plugins/provider-shared/runPromptStep.ts
 function bytes(text2) {
-  let count4 = 0;
+  let count5 = 0;
   for (const point of text2) {
     const code = point.codePointAt(0);
-    count4 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    count5 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
   }
-  return count4;
+  return count5;
 }
 function bounded(text2) {
   if (bytes(JSON.stringify(text2)) <= 60 * 1024) return text2;
@@ -367,7 +394,7 @@ ${fence}`;
 // plugins/provider-shared/sessionRecords.ts
 function* sessionRecords(input, accepts) {
   if (typeof input !== "string") {
-    for (const record3 of input) yield { row: record3.row, value: record3.value };
+    for (const record5 of input) yield { row: record5.row, value: record5.value };
     return;
   }
   const lines = String(input || "").split("\n");
@@ -440,8 +467,9 @@ function modelWithCapabilities(model) {
   };
 }
 function reasoningEffortLaunchArgsForModel(model, effort) {
-  const mapped = modelCapabilities(model)?.efforts[effort];
-  return mapped ? ["--effort", mapped] : model ? [] : effort ? ["--effort", effort] : [];
+  const profile = modelCapabilities(model);
+  const mapped = profile ? profile.efforts[effort] : effort;
+  return mapped ? ["--effort", mapped] : [];
 }
 function modelSettings(args) {
   const enabled = args.includes(MODEL_CAPABILITIES_FLAG);
@@ -460,10 +488,10 @@ var LIMIT = 1e7;
 function count2(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= LIMIT ? value : null;
 }
-function parseContextUsage(record3) {
-  if (!record3 || typeof record3 !== "object") return null;
-  if (record3.type === "system" && record3.subtype === "compact_boundary") {
-    const tokens = count2(record3.compactMetadata?.postTokens);
+function parseContextUsage(record5) {
+  if (!record5 || typeof record5 !== "object") return null;
+  if (record5.type === "system" && record5.subtype === "compact_boundary") {
+    const tokens = count2(record5.compactMetadata?.postTokens);
     return tokens === null ? null : {
       used_tokens: tokens,
       window_tokens: 0,
@@ -471,9 +499,9 @@ function parseContextUsage(record3) {
       source: "claude-jsonl-compaction"
     };
   }
-  const statusline = record3.context_window;
-  const hasStatusline = Object.prototype.hasOwnProperty.call(record3, "context_window");
-  const usage2 = hasStatusline ? statusline?.current_usage : record3.type === "assistant" ? record3.message?.usage : null;
+  const statusline = record5.context_window;
+  const hasStatusline = Object.prototype.hasOwnProperty.call(record5, "context_window");
+  const usage2 = hasStatusline ? statusline?.current_usage : record5.type === "assistant" ? record5.message?.usage : null;
   if (!usage2 || typeof usage2 !== "object") return null;
   const input = count2(usage2.input_tokens);
   const creation = usage2.cache_creation_input_tokens === void 0 ? 0 : count2(usage2.cache_creation_input_tokens);
@@ -481,7 +509,7 @@ function parseContextUsage(record3) {
   if (input === null || creation === null || read === null || input + creation + read > LIMIT) return null;
   const window = count2(statusline?.context_window_size !== void 0 ? statusline.context_window_size : usage2.context_window_size !== void 0 ? usage2.context_window_size : 0);
   if (window === null) return null;
-  const rawCost = record3.cost?.total_cost_usd;
+  const rawCost = record5.cost?.total_cost_usd;
   const cost = typeof rawCost === "number" && Number.isFinite(rawCost) && rawCost >= 0 && rawCost <= 1e6 ? rawCost : null;
   return {
     used_tokens: input + creation + read,
@@ -657,9 +685,9 @@ var COMMAND_TEXT = /^\s*<(?:local-command-|command-)/;
 function object2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
-function isCommandRecord(record3) {
-  if (record3.type === "system") return true;
-  const content = record3.type === "user" ? object2(record3.message)?.content : void 0;
+function isCommandRecord(record5) {
+  if (record5.type === "system") return true;
+  const content = record5.type === "user" ? object2(record5.message)?.content : void 0;
   if (typeof content === "string") return COMMAND_TEXT.test(content);
   return Array.isArray(content) && content.some((block) => {
     const text2 = object2(block)?.text;
@@ -669,15 +697,15 @@ function isCommandRecord(record3) {
 function unansweredTurnReplies() {
   const commands = /* @__PURE__ */ new Set();
   return (entry) => {
-    const record3 = object2(entry);
-    if (!record3) return false;
-    if (isCommandRecord(record3)) {
-      if (typeof record3.uuid === "string") commands.add(record3.uuid);
+    const record5 = object2(entry);
+    if (!record5) return false;
+    if (isCommandRecord(record5)) {
+      if (typeof record5.uuid === "string") commands.add(record5.uuid);
       return false;
     }
-    const message = object2(record3.message);
+    const message = object2(record5.message);
     const usage2 = object2(message?.usage);
-    return record3.type === "assistant" && message?.model === "<synthetic>" && record3.isApiErrorMessage === false && record3.error == null && usage2?.input_tokens === 0 && usage2.output_tokens === 0 && !(typeof record3.parentUuid === "string" && commands.has(record3.parentUuid));
+    return record5.type === "assistant" && message?.model === "<synthetic>" && record5.isApiErrorMessage === false && record5.error == null && usage2?.input_tokens === 0 && usage2.output_tokens === 0 && !(typeof record5.parentUuid === "string" && commands.has(record5.parentUuid));
   };
 }
 function withQueuedPrompt(entry) {
@@ -685,9 +713,9 @@ function withQueuedPrompt(entry) {
   if (attachment?.type !== "queued_command" || (attachment.commandMode ?? "prompt") !== "prompt") return entry;
   const { prompt } = attachment;
   if (!(typeof prompt === "string" ? prompt : Array.isArray(prompt) && prompt.length)) return entry;
-  const { attachment: _, ...record3 } = entry;
+  const { attachment: _, ...record5 } = entry;
   return {
-    ...record3,
+    ...record5,
     type: "user",
     ...attachment.commandMode ? { promptSource: "queued" } : {},
     uuid: typeof attachment.source_uuid === "string" && attachment.source_uuid ? attachment.source_uuid : entry.uuid,
@@ -1184,7 +1212,7 @@ function statusCode(value) {
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
   return null;
 }
-function classifyAccessError(error, record3) {
+function classifyAccessError(error, record5) {
   const detail = object3(error);
   const info = detail?.codexErrorInfo;
   const infoObject = object3(info);
@@ -1199,11 +1227,11 @@ function classifyAccessError(error, record3) {
     typeof info === "string" ? info : null,
     ...Object.keys(infoObject ?? {}),
     ...Object.values(infoObject ?? {}).map((value) => object3(value)?.httpStatusCode),
-    record3.status,
-    record3.statusCode,
-    record3.status_code,
-    record3.apiErrorStatus,
-    record3.apiErrorCode
+    record5.status,
+    record5.statusCode,
+    record5.status_code,
+    record5.apiErrorStatus,
+    record5.apiErrorCode
   ];
   const named = (codes) => fields.some((value) => typeof value === "string" && codes.includes(value));
   const prefixed = (prefix) => fields.some((value) => typeof value === "string" && value.startsWith(prefix));
@@ -1222,21 +1250,21 @@ function classifyAccessError(error, record3) {
 function readRetry(value) {
   if (!value) return null;
   for (const key of ["retryAfter", "retry_after", "retryAfterSeconds", "retry_after_secs", "retryAfterSecs"]) {
-    const field = value[key];
-    if (typeof field === "number" && Number.isInteger(field) && field >= 0) return field;
-    if (typeof field === "string" && /^\d+$/.test(field)) return Number(field);
+    const field2 = value[key];
+    if (typeof field2 === "number" && Number.isInteger(field2) && field2 >= 0) return field2;
+    if (typeof field2 === "string" && /^\d+$/.test(field2)) return Number(field2);
   }
   return null;
 }
-function retryAfterSecs(error, record3) {
-  return readRetry(object3(error)) ?? readRetry(record3);
+function retryAfterSecs(error, record5) {
+  return readRetry(object3(error)) ?? readRetry(record5);
 }
-function observationTurnId(record3) {
+function observationTurnId(record5) {
   for (const key of ["uuid", "turn_id", "turnId", "requestId"]) {
-    const value = record3[key];
+    const value = record5[key];
     if (typeof value === "string" && value) return value;
   }
-  const payload = object3(record3.payload);
+  const payload = object3(record5.payload);
   if (!payload) return null;
   for (const key of ["turn_id", "turnId", "uuid", "requestId"]) {
     const value = payload[key];
@@ -1244,72 +1272,72 @@ function observationTurnId(record3) {
   }
   return null;
 }
-function observationRetrying(error, record3) {
-  return record3.willRetry === true || object3(error)?.willRetry === true;
+function observationRetrying(error, record5) {
+  return record5.willRetry === true || object3(error)?.willRetry === true;
 }
-function observationExtras(error, record3) {
+function observationExtras(error, record5) {
   const extras = {};
-  const retry = retryAfterSecs(error, record3);
+  const retry = retryAfterSecs(error, record5);
   if (retry != null) extras.retry_after_secs = retry;
-  const turn = observationTurnId(record3);
+  const turn = observationTurnId(record5);
   if (turn) extras.turn_id = turn;
-  if (observationRetrying(error, record3)) extras.retrying = true;
+  if (observationRetrying(error, record5)) extras.retrying = true;
   return extras;
 }
 
 // plugins/provider-shared/outputLimit.ts
 function outputLimit(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record3 = value;
-  const details = record3.incomplete_details;
-  if (record3.stop_reason === "max_tokens") return true;
-  if (record3.finish_reason === "length") return true;
-  if (record3.status === "incomplete" && details?.reason === "max_output_tokens") return true;
-  const message = record3.message;
+  const record5 = value;
+  const details = record5.incomplete_details;
+  if (record5.stop_reason === "max_tokens") return true;
+  if (record5.finish_reason === "length") return true;
+  if (record5.status === "incomplete" && details?.reason === "max_output_tokens") return true;
+  const message = record5.message;
   return typeof message === "string" && message.length <= 16384 && /incomplete response[^\n]*\bmax_output_tokens\b/i.test(message);
 }
 
 // plugins/provider-claude/src/retry.ts
 var networkCodes = ["ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "EPIPE", "UND_ERR_CONNECT_TIMEOUT", "api_connection_error", "connection_error"];
-function retryError(record3) {
-  const result = retrySignal(record3);
-  const error = record3.error && typeof record3.error === "object" ? record3.error : {};
-  const explicitQuota = record3.apiErrorCode === "usage_limit" || error.code === "usage_limit" || error.type === "usage_limit";
-  if (result.retry_error && !result.retry_error.retryable && result.retry_error.retryableKind !== "output_limit" && explicitQuota && classifyAccessError(record3.error, record3) === "usage_limit") {
-    const reset = record3.apiErrorResetAtMs ?? error.retryAtMs;
+function retryError(record5) {
+  const result = retrySignal(record5);
+  const error = record5.error && typeof record5.error === "object" ? record5.error : {};
+  const explicitQuota = record5.apiErrorCode === "usage_limit" || error.code === "usage_limit" || error.type === "usage_limit";
+  if (result.retry_error && !result.retry_error.retryable && result.retry_error.retryableKind !== "output_limit" && explicitQuota && classifyAccessError(record5.error, record5) === "usage_limit") {
+    const reset = record5.apiErrorResetAtMs ?? error.retryAtMs;
     result.retry_error.accountLimit = { ...typeof reset === "number" && Number.isSafeInteger(reset) && reset >= 0 ? { resetsAtMs: reset } : {} };
   }
   return result;
 }
-function retrySignal(record3) {
-  if (record3.type !== "assistant" || record3.isSidechain === true) return {};
-  if (outputLimit(record3.message) || record3.isApiErrorMessage === true && outputLimit(record3.error)) return { retry_error: { retryable: false, retryableKind: "output_limit" } };
-  if (record3.isApiErrorMessage !== true) return {};
-  const kind = classifyAccessError(record3.error, record3);
-  const error = record3.error && typeof record3.error === "object" ? record3.error : {};
-  const message = record3.message;
+function retrySignal(record5) {
+  if (record5.type !== "assistant" || record5.isSidechain === true) return {};
+  if (outputLimit(record5.message) || record5.isApiErrorMessage === true && outputLimit(record5.error)) return { retry_error: { retryable: false, retryableKind: "output_limit" } };
+  if (record5.isApiErrorMessage !== true) return {};
+  const kind = classifyAccessError(record5.error, record5);
+  const error = record5.error && typeof record5.error === "object" ? record5.error : {};
+  const message = record5.message;
   const fields = [
-    record3.error,
-    record3.apiErrorCode,
+    record5.error,
+    record5.apiErrorCode,
     error.type,
     error.code,
     ...Array.isArray(message?.content) ? message.content.filter((p) => p != null && p.type === "text").map((p) => p.text) : []
   ];
-  const network = fields.some((field) => typeof field === "string" && field.length <= 16384 && field.split(/[^A-Za-z0-9_]+/).some((token) => networkCodes.includes(token)));
+  const network = fields.some((field2) => typeof field2 === "string" && field2.length <= 16384 && field2.split(/[^A-Za-z0-9_]+/).some((token) => networkCodes.includes(token)));
   let retryableKind;
   let retryAtMs;
   if (kind === "rate_limit") {
-    const reset = record3.apiErrorResetAtMs ?? error.retryAtMs;
-    const seconds = retryAfterSecs(record3.error, record3);
-    const timestamp2 = typeof record3.timestamp === "string" ? Date.parse(record3.timestamp) : NaN;
+    const reset = record5.apiErrorResetAtMs ?? error.retryAtMs;
+    const seconds = retryAfterSecs(record5.error, record5);
+    const timestamp2 = typeof record5.timestamp === "string" ? Date.parse(record5.timestamp) : NaN;
     const due = reset ?? (seconds != null ? timestamp2 + seconds * 1e3 : NaN);
-    if (typeof due !== "number" || !Number.isSafeInteger(due) || due < 0) return { retry_error: { retryable: observationRetrying(record3.error, record3) } };
+    if (typeof due !== "number" || !Number.isSafeInteger(due) || due < 0) return { retry_error: { retryable: observationRetrying(record5.error, record5) } };
     retryableKind = "rate_limited_until";
     retryAtMs = due;
   } else if (kind === "server_overloaded" || kind === "other" && network) {
     retryableKind = "transient";
-  } else return { retry_error: { retryable: observationRetrying(record3.error, record3) } };
-  return { retry_error: { retryable: observationRetrying(record3.error, record3), retryableKind, ...retryAtMs === void 0 ? {} : { retryAtMs } } };
+  } else return { retry_error: { retryable: observationRetrying(record5.error, record5) } };
+  return { retry_error: { retryable: observationRetrying(record5.error, record5), retryableKind, ...retryAtMs === void 0 ? {} : { retryAtMs } } };
 }
 
 // plugins/provider-claude/src/signals.ts
@@ -1319,41 +1347,58 @@ function authStatusProbe() {
 function object4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
-function accountIdentity(value) {
-  const record3 = object4(value);
-  const email = record3?.email;
-  if (record3?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
-  return { subject: email, label: email };
+var EXTERNAL_PROVIDERS = {
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+  gateway: "Gateway",
+  anthropicAws: "Anthropic on AWS",
+  anthropicGoogleCloud: "Anthropic on Google Cloud",
+  mantle: "Mantle"
+};
+function externalProvider(record5) {
+  return typeof record5?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record5.apiProvider] : void 0;
 }
+function accountIdentity(value) {
+  const record5 = object4(value);
+  if (record5?.loggedIn !== true) return null;
+  const email = record5.email;
+  if (typeof email === "string" && email.includes("@") && email.length <= 320 && /^[\u0021-\u007e]+$/u.test(email)) return { subject: email, label: email };
+  const external = externalProvider(record5);
+  return external ? { subject: String(record5.apiProvider), label: external } : null;
+}
+var AUTH_METHODS = { api_key_helper: "api_key", oauth_token: "oauth" };
 function parseAuthStatus(value) {
-  const record3 = object4(value);
-  if (!record3 || typeof record3.loggedIn !== "boolean") return null;
-  const result = { loggedIn: record3.loggedIn };
+  const record5 = object4(value);
+  if (!record5 || typeof record5.loggedIn !== "boolean") return null;
+  const result = { loggedIn: record5.loggedIn };
   for (const key of ["authMethod", "subscriptionType", "configDirectory"]) {
-    const field = record3[key];
-    if (field !== void 0 && field !== null && (typeof field !== "string" || field.length > 4096)) return null;
-    result[key] = field ?? null;
+    const field2 = record5[key];
+    if (field2 !== void 0 && field2 !== null && (typeof field2 !== "string" || field2.length > 4096)) return null;
+    result[key] = field2 ?? null;
   }
+  if (record5.loggedIn && externalProvider(record5)) result.authMethod = "api";
+  else if (typeof result.authMethod === "string") result.authMethod = AUTH_METHODS[result.authMethod] ?? result.authMethod;
   return result;
 }
-function billingRefusal(record3) {
-  const kind = classifyAccessError(record3.error, record3);
+function billingRefusal(record5) {
+  const kind = classifyAccessError(record5.error, record5);
   if (kind !== "billing" && kind !== "authentication") return null;
-  const content = object4(record3.message)?.content;
+  const content = object4(record5.message)?.content;
   const page = (Array.isArray(content) ? content : []).map((part) => object4(part)).map((part) => part?.type === "text" && typeof part.text === "string" ? /https:\/\/[A-Za-z0-9.-]+\/settings\/billing/.exec(part.text)?.[0] : void 0).find((url) => url !== void 0);
   return page ? { action_url: page } : kind === "billing" ? {} : null;
 }
 function parseSessionObservations(value) {
-  const record3 = object4(value);
-  if (!record3) return null;
+  const record5 = object4(value);
+  if (!record5) return null;
   const modes = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"];
-  const permission_mode = typeof record3.permissionMode === "string" && modes.includes(record3.permissionMode) ? record3.permissionMode : null;
-  const retry = retryError(record3);
-  const isError = record3.isApiErrorMessage === true || retry.retry_error?.retryableKind === "output_limit";
-  const billing = isError ? billingRefusal(record3) : null;
-  const api_error = billing ? "billing" : isError ? classifyAccessError(record3.error, record3) : null;
-  const clears_api_error = record3.type === "assistant" && !isError && !!object4(record3.message);
-  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...billing, ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
+  const permission_mode = typeof record5.permissionMode === "string" && modes.includes(record5.permissionMode) ? record5.permissionMode : null;
+  const retry = retryError(record5);
+  const isError = record5.isApiErrorMessage === true || retry.retry_error?.retryableKind === "output_limit";
+  const billing = isError ? billingRefusal(record5) : null;
+  const api_error = billing ? "billing" : isError ? classifyAccessError(record5.error, record5) : null;
+  const clears_api_error = record5.type === "assistant" && !isError && !!object4(record5.message);
+  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record5.error, record5), ...billing, ...retry, ...clears_api_error && record5.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record5.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
 }
 
 // plugins/provider-claude/src/runtimeAuth.ts
@@ -1397,14 +1442,22 @@ function extractAuthAuthority(value) {
     entitlement = "blocked_unverified";
   }
   const skipLogin = cliAuth === "authenticated";
-  const billingConfirmationRequired = src.billingConfirmationRequired === true || skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified";
-  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription"));
-  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude account access could not be verified; check the account and billing method, then recheck access." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
+  const billingConfirmationRequired = src.billingConfirmationRequired === true;
+  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" || billingMode === "unknown" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required");
+  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "This Claude account can't be used here. Open Account settings to choose another one." : cliAuth === "signed_out" ? "You're signed out of Claude. Sign in here or in your terminal." : "Couldn't check your Claude account. Domios tries again by itself." : null);
+  const shared = asObject(src.shared);
+  const environment = asText(shared.environment);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
+    organization: asText(src.organization),
+    credentialFingerprint: asText(src.credentialFingerprint),
+    billingSubject: asText(src.billingSubject),
+    declinableKey: asText(src.declinableKey),
+    signInBillingMode: asText(src.signInBillingMode),
     billingMode,
+    apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
     billingConfirmationRequired,
     cliAuth,
@@ -1412,6 +1465,7 @@ function extractAuthAuthority(value) {
     entitlement,
     skipLogin,
     allowedForInference,
+    ...environment ? { shared: { environment, commands: Array.isArray(shared.commands) ? shared.commands : [] } } : {},
     recoveryAction
   };
 }
@@ -1422,14 +1476,21 @@ function structuredAuthAuthorityDetail(authority) {
     targetInstallationId: authority.targetInstallationId,
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
+    organization: authority.organization,
+    credentialFingerprint: authority.credentialFingerprint,
+    billingSubject: authority.billingSubject,
+    declinableKey: authority.declinableKey,
+    signInBillingMode: authority.signInBillingMode,
     billingMode: authority.billingMode,
+    apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,
     billingConfirmationRequired: authority.billingConfirmationRequired,
     cliAuth: authority.cliAuth,
     sdkAuth: authority.sdkAuth,
     entitlement: authority.entitlement,
     skipLogin: authority.skipLogin,
-    allowedForInference: authority.allowedForInference
+    allowedForInference: authority.allowedForInference,
+    ...authority.shared ? { shared: authority.shared } : {}
   });
 }
 function accountAuthEvent(value) {
@@ -1460,6 +1521,196 @@ function accountAuthEvent(value) {
   };
 }
 
+// plugins/provider-shared/elicitationForm.ts
+var MAX_FIELDS = 32;
+var MAX_CHOICES = 64;
+var FORMATS = ["email", "uri", "date", "date-time", "password"];
+var record2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function shown(value, limit) {
+  if (typeof value !== "string") return void 0;
+  const clean = value.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim();
+  return clean ? clean.length > limit ? `${clean.slice(0, limit - 1)}\u2026` : clean : void 0;
+}
+var count3 = (value) => {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : void 0;
+};
+var finite = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
+function choices(spec) {
+  const titled = Array.isArray(spec.oneOf) ? spec.oneOf : Array.isArray(spec.anyOf) ? spec.anyOf : void 0;
+  if (titled) {
+    const options = titled.map(record2);
+    if (!options.length || options.length > MAX_CHOICES || options.some((option) => typeof option.const !== "string")) return null;
+    return { enum: options.map((option) => option.const), enumNames: options.map((option) => shown(option.title, 128) ?? option.const) };
+  }
+  if (spec.enum === void 0) return void 0;
+  if (!Array.isArray(spec.enum) || !spec.enum.length || spec.enum.length > MAX_CHOICES || !spec.enum.every((entry) => typeof entry === "string")) return null;
+  const values = spec.enum;
+  const names = Array.isArray(spec.enumNames) && spec.enumNames.length === values.length ? spec.enumNames : void 0;
+  return { enum: values, ...names ? { enumNames: names.map((name, index) => shown(name, 128) ?? values[index]) } : {} };
+}
+function defined(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== void 0));
+}
+function field(name, spec, required) {
+  const common = defined({ name, title: shown(spec.title, 128), description: shown(spec.description, 256), required: required || void 0 });
+  switch (spec.type) {
+    case "string": {
+      const options = choices(spec);
+      if (options === null) return void 0;
+      const fallback = typeof spec.default === "string" && (!options?.enum || options.enum.includes(spec.default)) ? spec.default : void 0;
+      return defined({
+        ...common,
+        type: "string",
+        ...options,
+        default: fallback,
+        format: FORMATS.includes(String(spec.format)) ? String(spec.format) : void 0,
+        minLength: count3(spec.minLength),
+        maxLength: count3(spec.maxLength)
+      });
+    }
+    case "number":
+    case "integer":
+      return defined({ ...common, type: spec.type, minimum: finite(spec.minimum), maximum: finite(spec.maximum), default: finite(spec.default) });
+    case "boolean":
+      return defined({ ...common, type: "boolean", default: typeof spec.default === "boolean" ? spec.default : void 0 });
+    case "array": {
+      const options = choices(record2(spec.items));
+      if (!options) return void 0;
+      const preset = Array.isArray(spec.default) ? spec.default.filter((entry) => options.enum.includes(entry)) : void 0;
+      return defined({ ...common, type: "array", ...options, minItems: count3(spec.minItems), maxItems: count3(spec.maxItems), default: preset });
+    }
+    default:
+      return void 0;
+  }
+}
+function elicitationFields(schema) {
+  const form = record2(schema);
+  const properties = record2(form.properties);
+  const names = Object.keys(properties);
+  const required = Array.isArray(form.required) ? form.required.map(String) : [];
+  if (names.length > MAX_FIELDS || names.some((name) => !name || name.length > 128) || required.some((name) => !names.includes(name))) return void 0;
+  const fields = names.map((name) => field(name, record2(properties[name]), required.includes(name)));
+  return fields.every((entry) => entry !== void 0) ? fields : void 0;
+}
+function problem(spec, value) {
+  const label = spec.title ?? spec.name;
+  const outside = (size, low, high) => low !== void 0 && size < low || high !== void 0 && size > high;
+  switch (spec.type) {
+    case "string":
+      if (typeof value !== "string" || spec.required && !value.trim()) return `${label} needs text.`;
+      if (spec.enum && !spec.enum.includes(value)) return `${label} must be one of the listed choices.`;
+      return outside(value.length, spec.minLength, spec.maxLength) ? `${label} has the wrong length.` : void 0;
+    case "number":
+    case "integer":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${label} needs a number.`;
+      if (spec.type === "integer" && !Number.isSafeInteger(value)) return `${label} needs a whole number.`;
+      return outside(value, spec.minimum, spec.maximum) ? `${label} is outside the allowed range.` : void 0;
+    case "boolean":
+      return typeof value === "boolean" ? void 0 : `${label} needs yes or no.`;
+    case "array":
+      if (!Array.isArray(value) || value.some((entry) => !spec.enum.includes(entry)) || new Set(value).size !== value.length) return `${label} must use the listed choices.`;
+      return outside(value.length, spec.minItems, spec.maxItems) ? `${label} has the wrong number of choices.` : void 0;
+  }
+}
+function elicitationContent(fields, raw) {
+  const given = record2(raw);
+  const content = {};
+  for (const spec of fields) {
+    const value = given[spec.name];
+    if (value === void 0 || value === null) {
+      if (spec.required) return { problem: `${spec.title ?? spec.name} is required.` };
+      continue;
+    }
+    const found = problem(spec, value);
+    if (found) return { problem: found };
+    content[spec.name] = value;
+  }
+  return { content };
+}
+function safeLink(raw) {
+  const url = typeof raw === "string" ? raw.trim() : "";
+  if (!url || url.length > 4096 || /[\x00-\x20\x7f\\]/.test(url)) return void 0;
+  const match = /^(https?):\/\/((\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?)(?:[/?#].*)?$/i.exec(url);
+  if (!match || match[4] && (Number(match[4]) < 1 || Number(match[4]) > 65535)) return void 0;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(match[3].toLowerCase());
+  return match[1].toLowerCase() === "https" || local ? { url, host: match[2] } : void 0;
+}
+
+// plugins/provider-claude/src/runtimeElicitation.ts
+var record3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function fail(message) {
+  throw { code: "provider_refused", message };
+}
+function shown2(value, limit = 2e3) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim();
+  return clean.length > limit ? `${clean.slice(0, limit)}\u2026 (${clean.length - limit} more characters)` : clean;
+}
+var CHOICES = {
+  decline: { label: "Decline", value: "decline" },
+  cancel: { label: "Cancel", value: "cancel" }
+};
+function serverRequest(params) {
+  const server2 = shown2(params.serverName, 80);
+  const said = [.../* @__PURE__ */ new Set([shown2(params.title), shown2(params.message), shown2(params.description)])].filter(Boolean).join("\n");
+  const message = server2 && !said.toLowerCase().includes(server2.toLowerCase()) ? `${server2}: ${said || "this MCP server needs your answer"}` : said || "An MCP server needs your answer";
+  const refusalOnly = (why) => ({
+    prompt: { question: `${message}
+Note: ${why} Decline to let Claude go on without it.`, options: [CHOICES.decline, CHOICES.cancel] }
+  });
+  if (params.mode === "url") {
+    const link = safeLink(params.url);
+    if (!link) return refusalOnly("This link is missing or not safe to open from here.");
+    return {
+      prompt: { question: `${message}
+${link.url}`, options: [{ label: "Open link", value: "accept" }, CHOICES.decline, CHOICES.cancel] },
+      elicitation: { mode: "url", message, ...link }
+    };
+  }
+  const fields = elicitationFields(params.requestedSchema);
+  if (!fields) return refusalOnly("Domios cannot show this form.");
+  if (!fields.length) {
+    return { prompt: { question: message, options: [{ label: "Accept", value: "accept" }, CHOICES.decline, CHOICES.cancel] } };
+  }
+  return {
+    prompt: { question: message, options: [] },
+    elicitation: {
+      mode: "form",
+      message,
+      fields,
+      required: fields.filter((field2) => field2.required).map((field2) => field2.name)
+    }
+  };
+}
+function buildElicitationPromptEvent(threadId, requestId, params, turnId) {
+  return [
+    { kind: "prompt", threadId, requestId, ...serverRequest(params) },
+    { kind: "turnState", threadId, ...turnId ? { turnId } : {}, state: "needs_input", detail: "awaitingInput" }
+  ];
+}
+function elicitationReply(params, answer2) {
+  if (answer2.kind === "cancel") return { action: "cancel" };
+  const { prompt } = serverRequest(params);
+  if (answer2.kind === "choice") {
+    const value = answer2.values[0];
+    if (answer2.values.length !== 1 || !prompt.options.some((option) => option.value === value)) fail("Choose one of the offered answers.");
+    if (value !== "accept") return { action: value };
+    return params.mode === "url" ? { action: "accept" } : { action: "accept", content: {} };
+  }
+  if (prompt.options.length) fail("Choose one of the offered answers.");
+  let given;
+  try {
+    given = record3(JSON.parse(answer2.text));
+  } catch {
+    return fail("The form could not be read. Fill it in again.");
+  }
+  if (given.action === "decline" || given.action === "cancel") return { action: given.action };
+  if (given.action !== "accept") fail("The form could not be read. Fill it in again.");
+  const checked = elicitationContent(elicitationFields(params.requestedSchema) ?? [], given.content);
+  return "problem" in checked ? fail(checked.problem) : { action: "accept", content: checked.content };
+}
+
 // plugins/provider-claude/src/runtimePrompts.ts
 function asObject2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1470,7 +1721,7 @@ function asText2(value) {
 function toJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
-function fail(code, message) {
+function fail2(code, message) {
   throw { code, message };
 }
 function normalizePermissionAction(value) {
@@ -1511,25 +1762,31 @@ function extractQuestionItems(raw) {
   }
   return out;
 }
+function permissionChoices(params) {
+  const deliberate = params.defaultToNo === true;
+  const reject = { label: "Reject", value: "reject_once", decision: "reject_once" };
+  const suffix = deliberate ? DELIBERATE_ANSWER_SUFFIX : "";
+  const allow = [
+    { label: "Allow once", value: `allow_once${suffix}`, decision: "allow_once" },
+    ...params.allowAlways === true ? [{ label: asText2(params.allowAlwaysLabel) ?? "Always allow", value: `allow_always${suffix}`, decision: "allow_always" }] : []
+  ];
+  return deliberate ? [reject, ...allow] : [...allow, reject];
+}
+function needsInput(threadId, detail, turnId) {
+  return { kind: "turnState", threadId, ...turnId ? { turnId } : {}, state: "needs_input", detail };
+}
+function besideTurn(events) {
+  return events.flatMap((event) => event.kind === "prompt" ? [{ ...event, outlivesTurn: true }] : []);
+}
 function buildPermissionPromptEvent(threadId, requestId, params, turnId) {
   const toolName = asText2(params.toolName) ?? "tool";
   const summary = asText2(params.summary) ?? `Allow ${toolName}?`;
-  const allowAlways = params.allowAlways === true;
   const action = normalizePermissionAction(params.action);
-  const options = [
-    { label: "Allow once", value: "allow_once" },
-    ...allowAlways ? [{ label: "Always allow", value: "allow_always" }] : [],
-    { label: "Reject", value: "reject_once" },
-    { label: "Always reject", value: "reject_always" }
-  ];
+  const choices2 = permissionChoices(params);
+  const options = choices2.map(({ label, value }) => ({ label, value }));
   const permission = {
     action,
-    options: [
-      { value: "allow_once", decision: "allow_once" },
-      ...allowAlways ? [{ value: "allow_always", decision: "allow_always" }] : [],
-      { value: "reject_once", decision: "reject_once" },
-      { value: "reject_always", decision: "reject_always" }
-    ]
+    options: choices2.map(({ value, decision }) => ({ value, decision }))
   };
   const fileDiffs = Array.isArray(params.fileDiffs) && params.fileDiffs.length > 0 ? toJson(params.fileDiffs) : void 0;
   const prompt = {
@@ -1545,13 +1802,7 @@ function buildPermissionPromptEvent(threadId, requestId, params, turnId) {
       permission,
       ...fileDiffs ? { fileDiffs } : {}
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...turnId ? { turnId } : {},
-      state: "needs_input",
-      detail: "awaitingApproval"
-    }
+    needsInput(threadId, "awaitingApproval", turnId)
   ];
 }
 function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
@@ -1562,10 +1813,14 @@ function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
     question: headline,
     options: []
   };
+  const document = asObject2(params.document);
+  const markdown = asText2(document.markdown);
   const elicitation = toJson({
     mode: "questions",
     message: headline,
-    questions
+    questions,
+    // Claude waits when a plan is not approved, so a plan offers "Keep planning" instead of Skip.
+    ...markdown ? { document: { title: asText2(document.title) ?? "Document", markdown } } : { canSkip: true }
   });
   return [
     {
@@ -1575,60 +1830,54 @@ function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
       prompt,
       elicitation
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...turnId ? { turnId } : {},
-      state: "needs_input",
-      detail: "awaitingInput"
-    }
+    needsInput(threadId, "awaitingInput", turnId)
   ];
 }
 function buildRuntimeAnswerReply(method, params, answer2) {
   const data = asObject2(params);
+  if (method === "elicitation/request") return elicitationReply(data, answer2);
   if (method === "permission/request") {
     if (answer2.kind === "cancel") {
       return { decision: "reject_once", message: "Permission cancelled by owner" };
     }
     if (answer2.kind !== "choice" || answer2.values.length !== 1) {
-      fail("invalid_schema", "Permission answer requires exactly one declared option");
+      fail2("invalid_schema", "Permission answer requires exactly one declared option");
     }
-    const chosen = answer2.values[0];
-    const allowed = data.allowAlways === true ? ["allow_once", "allow_always", "reject_once", "reject_always"] : ["allow_once", "reject_once", "reject_always"];
-    if (!allowed.includes(chosen)) {
-      fail("invalid_schema", `Permission option '${chosen}' is not valid for this request`);
+    const chosen = permissionChoices(data).find((choice) => choice.value === answer2.values[0]);
+    if (!chosen) {
+      fail2("invalid_schema", `Permission option '${answer2.values[0]}' is not valid for this request`);
     }
-    return { decision: chosen };
+    return { decision: chosen.decision };
   }
   if (method === "question/request") {
     if (answer2.kind === "cancel") {
       return { action: "cancel" };
     }
     if (answer2.kind !== "text") {
-      fail("invalid_schema", "Structured question requires a JSON answer payload");
+      fail2("invalid_schema", "Structured question requires a JSON answer payload");
     }
     let parsed;
     try {
       const raw = JSON.parse(answer2.text);
       parsed = asObject2(raw);
     } catch {
-      fail("invalid_schema", "Structured question answer must be valid JSON");
+      fail2("invalid_schema", "Structured question answer must be valid JSON");
     }
     if (parsed.action === "cancel") {
       return { action: "cancel" };
     }
     if (parsed.action !== "answer") {
-      fail("invalid_schema", "Structured question action must be 'answer' or 'cancel'");
+      fail2("invalid_schema", "Structured question action must be 'answer' or 'cancel'");
     }
     const answersObj = asObject2(parsed.answers);
     const questions = extractQuestionItems(data.questions ?? asObject2(data.input).questions);
     if (questions.length === 0) {
-      fail("invalid_schema", "Pending question request has no declared questions");
+      fail2("invalid_schema", "Pending question request has no declared questions");
     }
     const validIds = new Set(questions.map((q) => q.id));
     for (const key of Object.keys(answersObj)) {
       if (!validIds.has(key)) {
-        fail("invalid_schema", `Unknown question id '${key}'`);
+        fail2("invalid_schema", `Unknown question id '${key}'`);
       }
     }
     const normalized = {};
@@ -1637,32 +1886,32 @@ function buildRuntimeAnswerReply(method, params, answer2) {
       if (Array.isArray(rawValue)) {
         const items = rawValue.filter((item) => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
         if (items.length === 0) {
-          fail("invalid_schema", `Question '${q.header}' requires at least one answer`);
+          fail2("invalid_schema", `Question '${q.header}' requires at least one answer`);
         }
         if (!q.multiSelect && items.length > 1) {
-          fail("invalid_schema", `Question '${q.header}' accepts a single answer`);
+          fail2("invalid_schema", `Question '${q.header}' accepts a single answer`);
         }
         normalized[q.id] = q.multiSelect ? items : items[0];
       } else if (typeof rawValue === "string" && rawValue.trim().length > 0) {
         normalized[q.id] = rawValue.trim();
       } else {
-        fail("invalid_schema", `Question '${q.header}' requires an answer`);
+        fail2("invalid_schema", `Question '${q.header}' requires an answer`);
       }
     }
     return toJson({ action: "answer", answers: normalized });
   }
-  fail("unsupported", `Unsupported pending Claude runtime request: ${method}`);
+  fail2("unsupported", `Unsupported pending Claude runtime request: ${method}`);
 }
 
 // plugins/provider-claude/sdk-host/cliNotices.mjs
 var WHOLE_NOTIFICATION = /^\s*<task-notification>[\s\S]*<\/task-notification>\s*$/;
 var TURN_INTERRUPTED = /^\[Request interrupted by user(?:[ \t]+for[ \t]+([A-Za-z0-9](?:[A-Za-z0-9 _-]{0,46}[A-Za-z0-9_-])?))?\]$/;
-function namesNoSource(record3) {
-  return typeof record3?.origin?.kind !== "string" && typeof record3?.promptSource !== "string";
+function namesNoSource(record5) {
+  return typeof record5?.origin?.kind !== "string" && typeof record5?.promptSource !== "string";
 }
-function isTaskNotification(record3, content) {
-  if (record3?.origin?.kind === "task-notification") return true;
-  return namesNoSource(record3) && WHOLE_NOTIFICATION.test(content);
+function isTaskNotification(record5, content) {
+  if (record5?.origin?.kind === "task-notification") return true;
+  return namesNoSource(record5) && WHOLE_NOTIFICATION.test(content);
 }
 function isQueuedTaskNotification(attachment, prompt) {
   if (typeof attachment?.commandMode === "string") return attachment.commandMode === "task-notification";
@@ -1677,8 +1926,8 @@ function parseTurnInterruptedText(text2) {
   if (!match) return null;
   return match[1] ? { reason: match[1] } : {};
 }
-function interruptionIn(record3, content) {
-  if (!namesNoSource(record3)) return {};
+function interruptionIn(record5, content) {
+  if (!namesNoSource(record5)) return {};
   if (typeof content === "string") {
     const standalone = parseTurnInterruptedText(content);
     return standalone ? { standalone } : {};
@@ -1706,9 +1955,9 @@ function interruptedRow(id, event, timestamp2) {
     ...timestamp2
   };
 }
-function storedNotice(record3, content, id, at) {
+function storedNotice(record5, content, id, at) {
   const timestamp2 = at ? { timestamp: at } : {};
-  if (typeof content === "string" && isTaskNotification(record3, content)) {
+  if (typeof content === "string" && isTaskNotification(record5, content)) {
     return { row: {
       id,
       type: "status",
@@ -1717,13 +1966,13 @@ function storedNotice(record3, content, id, at) {
       ...timestamp2
     } };
   }
-  const { standalone, trailing, skipIndex } = interruptionIn(record3, content);
+  const { standalone, trailing, skipIndex } = interruptionIn(record5, content);
   if (standalone) return { row: interruptedRow(id, standalone, timestamp2) };
   return trailing ? { skipIndex, after: interruptedRow(`${id}:interrupted`, trailing, timestamp2) } : {};
 }
-function toolResultOutcome(record3, block, resultText) {
+function toolResultOutcome(record5, block, resultText) {
   const failed = block.is_error === true;
-  if (failed && (record3?.toolDenialKind === "interrupted" || record3?.toolCallEnded === "stopped_during_run")) {
+  if (failed && (record5?.toolDenialKind === "interrupted" || record5?.toolCallEnded === "stopped_during_run")) {
     return { toolStatus: "interrupted", toolInterrupted: true, toolError: false, toolPairing: "paired" };
   }
   return { toolStatus: failed ? "error" : "completed", toolResult: resultText, toolError: failed, toolPairing: "paired" };
@@ -1837,15 +2086,15 @@ function runtimeStoredHistory(sessionId, records) {
 }
 function runtimeStoredRecords(sessionId, records) {
   const normalized = [];
-  for (const record3 of records) {
-    const value = asObject3(record3.value);
-    if (record3.oversized && !value.message && !value.attachment) {
+  for (const record5 of records) {
+    const value = asObject3(record5.value);
+    if (record5.oversized && !value.message && !value.attachment) {
       normalized.push({
-        row: record3.row,
-        value: { uuid: `oversized-${record3.offset}`, ...value, type: "oversized_record" }
+        row: record5.row,
+        value: { uuid: `oversized-${record5.offset}`, ...value, type: "oversized_record" }
       });
     } else {
-      normalized.push({ row: record3.row, value: record3.value });
+      normalized.push({ row: record5.row, value: record5.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
@@ -2386,10 +2635,10 @@ var TURN_ERROR_CAP = 8;
 var TURN_ERROR_TEXT = 300;
 function turnErrorId(state, turnId, message) {
   if (state.turnErrors?.turnId !== turnId) state.turnErrors = { turnId, shown: [] };
-  const { shown } = state.turnErrors;
-  if (shown.some((text2) => message.includes(text2))) return void 0;
-  if (shown.length < TURN_ERROR_CAP) shown.push(message.slice(0, TURN_ERROR_TEXT));
-  return shown.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown.length}`;
+  const { shown: shown3 } = state.turnErrors;
+  if (shown3.some((text2) => message.includes(text2))) return void 0;
+  if (shown3.length < TURN_ERROR_CAP) shown3.push(message.slice(0, TURN_ERROR_TEXT));
+  return shown3.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown3.length}`;
 }
 var ANSWER_FRAMES = /* @__PURE__ */ new Set(["item/started", "item/completed", "item/delta", "error", "turn/started", "turn/completed"]);
 var RETRY_REASONS = {
@@ -2598,6 +2847,11 @@ function normalizeIncomingItem(raw, state) {
   };
   return row;
 }
+var PROMPT_EVENTS = {
+  "permission/request": buildPermissionPromptEvent,
+  "question/request": buildQuestionPromptEvent,
+  "elicitation/request": buildElicitationPromptEvent
+};
 function runtimeReduce(ctx, raw, frames) {
   const state = initState(ctx, raw);
   const events = [];
@@ -2614,26 +2868,23 @@ function runtimeReduce(ctx, raw, frames) {
     const threadId = ctx.threadId;
     const turnId = asText4(params.turnId);
     if (frame.kind === "request") {
-      if (frame.method === "permission/request") {
-        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "question/request") {
-        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
-      }
+      const build = PROMPT_EVENTS[frame.method];
+      const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
+      events.push(...params.outlivesTurn === true ? besideTurn(prompt) : prompt);
       continue;
     }
-    const newThreadId = frame.method === "session/replaced" ? asText4(params.newThreadId) : void 0;
-    const method = newThreadId ? "turn/completed" : frame.method;
-    if (state.retryRow && ANSWER_FRAMES.has(method)) {
+    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
       delete state.retryRow;
       const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
       events.push({ kind: "chatItem", threadId, item: row });
     }
-    switch (method) {
+    switch (frame.method) {
       case "session/updated": {
         const model = asText4(params.model);
         const effort = asText4(params.effort);
         const mode = asText4(params.mode);
+        const planReturnMode = asText4(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
         if (model || effort || mode || commands) {
           events.push({
@@ -2643,6 +2894,7 @@ function runtimeReduce(ctx, raw, frames) {
               ...model ? { model } : {},
               ...effort ? { effort } : {},
               ...mode ? { mode } : {},
+              ...planReturnMode ? { planReturnMode } : {},
               ...commands ? { commands } : {}
             }
           });
@@ -3072,6 +3324,22 @@ function runtimeReduce(ctx, raw, frames) {
         }
         break;
       }
+      case "action/denied": {
+        const itemId = asText4(params.itemId);
+        const title = asText4(params.title), subject = asText4(params.subject), reason = asText4(params.reason);
+        if (itemId && title && subject) {
+          const row = stampSettled(state, {
+            id: `${itemId}:denied`,
+            seq: state.seq + 1,
+            type: "system",
+            systemSubtype: "action_denied",
+            content: [title, subject, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+            toolInput: { title, subject, ...reason ? { reason } : {} }
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
       case "request/resolved": {
         const requestId = params.requestId;
         if (typeof requestId === "string" || typeof requestId === "number") {
@@ -3112,6 +3380,25 @@ function runtimeReduce(ctx, raw, frames) {
         }
         break;
       }
+      case "turn/compacting": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        events.push({ kind: "turnState", threadId, turnId, state: "working", ...params.compacting === true ? { detail: "compacting" } : {} });
+        break;
+      }
+      case "session/notice": {
+        const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
+        if (!message) break;
+        events.push({ kind: "notice", threadId, message });
+        const row = stampSettled(state, {
+          id: `notice:${asText4(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          seq: state.seq + 1,
+          type: "system",
+          systemSubtype: "runtime_warning",
+          content: message
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
       case "api/retry": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         state.retryRow ?? (state.retryRow = { id: `${turnId}:retry:${state.seq + 1}`, turnId });
@@ -3130,7 +3417,6 @@ function runtimeReduce(ctx, raw, frames) {
       default:
         break;
     }
-    if (newThreadId && newThreadId !== threadId) events.push({ kind: "threadReplaced", threadId, newThreadId });
   }
   boundItems(state);
   return {
@@ -3150,7 +3436,7 @@ function asText5(value) {
 function toJson4(value) {
   return JSON.parse(JSON.stringify(value));
 }
-function fail2(code, message) {
+function fail3(code, message) {
   throw { code, message };
 }
 function rpcRequest(method, params, state = { stage: method }, target) {
@@ -3302,49 +3588,49 @@ function sanitizeMcpServerList(raw) {
 function planMcpControl(ctx, op) {
   const threadId = op.threadId ?? ctx.threadId;
   if (!threadId) {
-    fail2("binding_mismatch", "MCP control requires a bound Claude SDK session");
+    fail3("binding_mismatch", "MCP control requires a bound Claude SDK session");
   }
   if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
-    fail2("invalid_schema", "MCP control requires an object payload");
+    fail3("invalid_schema", "MCP control requires an object payload");
   }
   const next = asObject5(op.value);
   for (const key of Object.keys(next)) {
     if (MCP_FORBIDDEN_KEYS.has(key)) {
-      fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+      fail3("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
     }
     if (!["action", "serverName", "enabled", "expectedGeneration"].includes(key)) {
-      fail2("invalid_schema", "Unexpected MCP control field");
+      fail3("invalid_schema", "Unexpected MCP control field");
     }
   }
   const action = asText5(next.action);
   const expectedGeneration = next.expectedGeneration;
   if (expectedGeneration !== void 0 && expectedGeneration !== null) {
     if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
-      fail2("invalid_schema", "MCP expectedGeneration must be a non-negative integer");
+      fail3("invalid_schema", "MCP expectedGeneration must be a non-negative integer");
     }
   }
   const genParam = typeof expectedGeneration === "number" ? { expectedGeneration } : {};
   if (action === "status") {
     if (next.serverName !== void 0 || next.enabled !== void 0) {
-      fail2("invalid_schema", "MCP status does not accept mutation fields");
+      fail3("invalid_schema", "MCP status does not accept mutation fields");
     }
     return rpcRequest("session/mcpStatus", { threadId, ...genParam }, { stage: "session/mcp", action, threadId });
   }
   if (action === "reconnect" || action === "toggle") {
     if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
-      fail2("invalid_schema", "MCP mutation requires a positive expectedGeneration");
+      fail3("invalid_schema", "MCP mutation requires a positive expectedGeneration");
     }
     const rawName = next.serverName;
     if (typeof rawName !== "string") {
-      fail2("invalid_schema", "MCP control requires a serverName string");
+      fail3("invalid_schema", "MCP control requires a serverName string");
     }
     const serverName = rawName.trim();
     if (!serverName || serverName !== rawName || serverName.length > 128 || MCP_CONTROL_CHARS_RE.test(serverName)) {
-      fail2("invalid_schema", "MCP serverName is malformed");
+      fail3("invalid_schema", "MCP serverName is malformed");
     }
     if (action === "reconnect") {
       if (next.enabled !== void 0) {
-        fail2("invalid_schema", "MCP reconnect does not accept enabled");
+        fail3("invalid_schema", "MCP reconnect does not accept enabled");
       }
       return rpcRequest(
         "session/mcpReconnect",
@@ -3353,7 +3639,7 @@ function planMcpControl(ctx, op) {
       );
     }
     if (typeof next.enabled !== "boolean") {
-      fail2("invalid_schema", "MCP toggle requires a boolean enabled flag");
+      fail3("invalid_schema", "MCP toggle requires a boolean enabled flag");
     }
     return rpcRequest(
       "session/mcpToggle",
@@ -3361,7 +3647,7 @@ function planMcpControl(ctx, op) {
       { stage: "session/mcp", action, threadId, serverName, enabled: next.enabled }
     );
   }
-  fail2("invalid_schema", "Unsupported MCP control action");
+  fail3("invalid_schema", "Unsupported MCP control action");
 }
 var TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 var RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
@@ -3369,28 +3655,28 @@ var VALID_STOP_TASK_STATUSES = /* @__PURE__ */ new Set(["pending", "stopped", "c
 function planBackgroundTaskControl(ctx, op, method) {
   const threadId = op.threadId ?? ctx.threadId;
   if (!threadId) {
-    fail2("binding_mismatch", "Background task control requires a bound Claude SDK session");
+    fail3("binding_mismatch", "Background task control requires a bound Claude SDK session");
   }
   if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
-    fail2("invalid_schema", "Background task control requires an object payload");
+    fail3("invalid_schema", "Background task control requires an object payload");
   }
   const next = asObject5(op.value);
   for (const key of Object.keys(next)) {
     if (!["taskId", "runToken", "expectedGeneration"].includes(key)) {
-      fail2("invalid_schema", "Unexpected background task control field");
+      fail3("invalid_schema", "Unexpected background task control field");
     }
   }
   const taskId = asText5(next.taskId);
   if (!taskId || !TASK_ID_RE.test(taskId)) {
-    fail2("invalid_schema", "Background task control requires a valid native taskId");
+    fail3("invalid_schema", "Background task control requires a valid native taskId");
   }
   const runToken = asText5(next.runToken);
   if (!runToken || !RUN_TOKEN_RE.test(runToken)) {
-    fail2("invalid_schema", "Background task control requires an exact runToken");
+    fail3("invalid_schema", "Background task control requires an exact runToken");
   }
   const expectedGeneration = next.expectedGeneration;
   if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
-    fail2("invalid_schema", "Background task control requires a positive expectedGeneration");
+    fail3("invalid_schema", "Background task control requires a positive expectedGeneration");
   }
   return rpcRequest(
     method,
@@ -3405,16 +3691,20 @@ function ownsOrDescends(ctx, threadId) {
 function validateBinding(ctx, op) {
   if (op.kind === "readHistory") {
     if (!ctx.threadId || !ownsOrDescends(ctx, op.threadId)) {
-      fail2("binding_mismatch", "History thread does not belong to this Claude SDK session");
+      fail3("binding_mismatch", "History thread does not belong to this Claude SDK session");
     }
     return;
   }
   if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId) {
-    fail2("binding_mismatch", "Thread differs from the bound Claude SDK session");
+    fail3("binding_mismatch", "Thread differs from the bound Claude SDK session");
   }
   if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) {
-    fail2("binding_mismatch", "Active turn differs from the bound Claude SDK turn");
+    fail3("binding_mismatch", "Active turn differs from the bound Claude SDK turn");
   }
+}
+function planReturn(settings) {
+  const mode = asText5(asObject5(settings).planReturnMode);
+  return mode ? { planReturnMode: mode } : {};
 }
 function runtimePlan(ctx, op) {
   validateBinding(ctx, op);
@@ -3426,6 +3716,7 @@ function runtimePlan(ctx, op) {
       });
     case "openThread":
       return rpcRequest("session/start", {
+        ...planReturn(op.settings),
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
@@ -3434,6 +3725,7 @@ function runtimePlan(ctx, op) {
       });
     case "resumeThread":
       return rpcRequest("session/resume", {
+        ...planReturn(op.settings),
         threadId: op.threadId,
         cwd: ctx.cwd,
         model: op.settings.model,
@@ -3443,12 +3735,12 @@ function runtimePlan(ctx, op) {
       });
     case "forkThread": {
       if (ctx.threadId || ctx.activeTurnId) {
-        fail2("binding_mismatch", "Fork requires an unbound child runtime");
+        fail3("binding_mismatch", "Fork requires an unbound child runtime");
       }
       const rawTurnId = asText5(op.turnId);
       const isWholeSession = !rawTurnId || rawTurnId === "latest";
       if (!isWholeSession && !isNativeClaudeAssistantUuid(rawTurnId)) {
-        fail2("invalid_schema", "Claude message branch requires a verified native assistant UUID cursor");
+        fail3("invalid_schema", "Claude message branch requires a verified native assistant UUID cursor");
       }
       return rpcRequest("session/fork", {
         sessionId: op.sourceThreadId,
@@ -3460,7 +3752,7 @@ function runtimePlan(ctx, op) {
     }
     case "readHistory":
       if (!ctx.threadId) {
-        fail2("binding_mismatch", "History requires a bound Claude SDK session");
+        fail3("binding_mismatch", "History requires a bound Claude SDK session");
       }
       return rpcRequest(
         "session/history",
@@ -3508,7 +3800,7 @@ function runtimePlan(ctx, op) {
       const isActive = turnId ? ctx.activeTurns.some((t) => t.threadId === op.threadId && t.turnId === turnId) : false;
       const beforeFirst = !turnId && !ctx.activeTurnId && ctx.claimedSends.some((c) => c.threadId === op.threadId);
       if (!isActive && !beforeFirst) {
-        fail2("provider_refused", "Interrupt requires an active Claude turn or pending first send");
+        fail3("provider_refused", "Interrupt requires an active Claude turn or pending first send");
       }
       return rpcRequest(
         "turn/interrupt",
@@ -3523,7 +3815,7 @@ function runtimePlan(ctx, op) {
     case "answer": {
       const pending = ctx.pendingRequest;
       if (!pending || pending.requestId !== op.requestId) {
-        fail2("binding_mismatch", "Answer has no exact pending request");
+        fail3("binding_mismatch", "Answer has no exact pending request");
       }
       const value = buildRuntimeAnswerReply(pending.method, pending.params, op.answer);
       return {
@@ -3536,10 +3828,10 @@ function runtimePlan(ctx, op) {
       };
     }
     case "answerQuestion":
-      fail2("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
+      fail3("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
@@ -3549,7 +3841,7 @@ function runtimePlan(ctx, op) {
       }
       if (op.action === "model") {
         if (typeof op.value !== "string" || !op.value.trim()) {
-          fail2("invalid_schema", "Model control requires a non-empty model id");
+          fail3("invalid_schema", "Model control requires a non-empty model id");
         }
         return rpcRequest(
           "session/setModel",
@@ -3573,25 +3865,25 @@ function runtimePlan(ctx, op) {
         const next = asObject5(op.value);
         for (const key of Object.keys(next)) {
           if (MCP_FORBIDDEN_KEYS.has(key)) {
-            fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+            fail3("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
           }
         }
         const payload = { threadId: op.threadId ?? ctx.threadId };
         if (next.model !== void 0) {
           if (typeof next.model !== "string" || !next.model.trim()) {
-            fail2("invalid_schema", "Settings model must be a non-empty string");
+            fail3("invalid_schema", "Settings model must be a non-empty string");
           }
           payload.model = next.model.trim();
         }
         if (next.effort !== void 0) {
           if (next.effort !== null && typeof next.effort !== "string") {
-            fail2("invalid_schema", "Settings effort must be a string or null");
+            fail3("invalid_schema", "Settings effort must be a string or null");
           }
           payload.effort = next.effort;
         }
         if (next.mode !== void 0) {
           if (typeof next.mode !== "string" || !next.mode.trim()) {
-            fail2("invalid_schema", "Settings mode must be a non-empty string");
+            fail3("invalid_schema", "Settings mode must be a non-empty string");
           }
           payload.mode = next.mode.trim();
         }
@@ -3600,10 +3892,10 @@ function runtimePlan(ctx, op) {
       if (op.action === "close") {
         return rpcRequest("session/close", {}, { stage: "close" });
       }
-      fail2("unsupported", `Unsupported Claude SDK control: ${op.action}`);
+      fail3("unsupported", `Unsupported Claude SDK control: ${op.action}`);
     }
     case "backgroundProcesses":
-      fail2("unsupported", "Background process control is not supported by Claude SDK host");
+      fail3("unsupported", "Background process control is not supported by Claude SDK host");
   }
 }
 function runtimeResponse(ctx, op, rawState, reply) {
@@ -3690,12 +3982,14 @@ function runtimeResponse(ctx, op, rawState, reply) {
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
       const commands = normalizeCommands2(value.commands);
+      const models = Array.isArray(value.models) ? value.models : void 0;
       const effectiveSettings = {
         ...op.settings,
         ...asText5(value.model) ? { model: asText5(value.model) } : {},
         ...asText5(value.effort) ? { effort: asText5(value.effort) } : {},
         ...asText5(value.mode) ? { mode: asText5(value.mode) } : {},
-        ...commands ? { commands } : {}
+        ...commands ? { commands } : {},
+        ...models ? { models } : {}
       };
       return {
         kind: "complete",
@@ -4135,18 +4429,18 @@ function registryStartRefusal(recorded, token, modifiedMs) {
   return modifiedMs <= Math.floor(micros / 1e3) ? "stale_record" : null;
 }
 function validateRegistrySession(raw, pid, startToken, modifiedMs) {
-  let record3;
+  let record5;
   try {
-    record3 = JSON.parse(raw);
+    record5 = JSON.parse(raw);
   } catch (_) {
     return { refusal: "invalid_json" };
   }
-  if (!record3 || typeof record3 !== "object" || record3.pid !== pid) return { refusal: "pid_mismatch" };
-  if (typeof record3.kind === "string" && record3.kind !== "interactive") return { refusal: "non_interactive" };
-  if (typeof record3.procStart !== "string") return { refusal: "missing_recorded_start" };
-  const refusal = registryStartRefusal(record3.procStart.trim(), startToken, modifiedMs);
+  if (!record5 || typeof record5 !== "object" || record5.pid !== pid) return { refusal: "pid_mismatch" };
+  if (typeof record5.kind === "string" && record5.kind !== "interactive") return { refusal: "non_interactive" };
+  if (typeof record5.procStart !== "string") return { refusal: "missing_recorded_start" };
+  const refusal = registryStartRefusal(record5.procStart.trim(), startToken, modifiedMs);
   if (refusal) return { refusal };
-  const sessionId = typeof record3.sessionId === "string" ? record3.sessionId.trim() : "";
+  const sessionId = typeof record5.sessionId === "string" ? record5.sessionId.trim() : "";
   return sessionId ? { sessionId } : { refusal: "missing_session_id" };
 }
 function* detectClaudeLaunchSession(evidence) {
@@ -4593,17 +4887,17 @@ function fileDiff(path, hunks) {
 }
 function claudeFileDiffs(result) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return [];
-  const record3 = result;
-  const path = typeof record3.filePath === "string" ? record3.filePath : "";
-  if (!path.trim() || !Array.isArray(record3.structuredPatch)) return [];
+  const record5 = result;
+  const path = typeof record5.filePath === "string" ? record5.filePath : "";
+  if (!path.trim() || !Array.isArray(record5.structuredPatch)) return [];
   const hunks = [];
-  for (const entry of record3.structuredPatch) {
+  for (const entry of record5.structuredPatch) {
     const hunk = patchHunk(entry);
     if (!hunk) return [];
     hunks.push(hunk);
   }
-  if (hunks.length > 0) return [{ ...fileDiff(path, hunks), kind: record3.type === "create" ? "add" : "modify" }];
-  return record3.type === "create" && typeof record3.content === "string" ? [{ ...fileDiff(path, createdHunks(record3.content)), kind: "add" }] : [];
+  if (hunks.length > 0) return [{ ...fileDiff(path, hunks), kind: record5.type === "create" ? "add" : "modify" }];
+  return record5.type === "create" && typeof record5.content === "string" ? [{ ...fileDiff(path, createdHunks(record5.content)), kind: "add" }] : [];
 }
 
 // plugins/provider-claude/src/turnInterrupted.ts
@@ -4763,13 +5057,13 @@ var NOTIFICATION_STATES = {
   cancelled: "interrupted",
   canceled: "interrupted"
 };
-function record2(value) {
+function record4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 function text(value) {
   return typeof value === "string" ? value.trim() : "";
 }
-function count3(value) {
+function count4(value) {
   if (value === null || !/^\d+$/.test(value)) return void 0;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : void 0;
@@ -4808,7 +5102,7 @@ function isAgentActivityBlock(block) {
 }
 function isSubAgentCall(name, input) {
   const tool = text(name);
-  return (tool === "Agent" || tool === "Task") && typeof record2(input)?.prompt === "string";
+  return (tool === "Agent" || tool === "Task") && typeof record4(input)?.prompt === "string";
 }
 function subAgentCallBlock(id, input) {
   const callId = text(id);
@@ -4817,12 +5111,12 @@ function subAgentCallBlock(id, input) {
   return agentBlock(callId, {
     agent_state: "started",
     agent_description: description,
-    agent_model: modelFamily(record2(input)?.model)
+    agent_model: modelFamily(record4(input)?.model)
   }, description);
 }
 function subAgentLaunchBlock(toolUseId, toolUseResult) {
   const callId = text(toolUseId);
-  const result = record2(toolUseResult);
+  const result = record4(toolUseResult);
   const agentId = text(result?.agentId);
   const state = LAUNCH_STATES[text(result?.status)];
   if (!callId || !result || !PLAIN_ID_RE.test(agentId) || !state) return null;
@@ -4850,9 +5144,9 @@ function subAgentNotification(content) {
     state: NOTIFICATION_STATES[xmlTagBody(block, "status") ?? ""] ?? "unknown",
     ...result ? { result } : {},
     ...usage2 !== null ? {
-      tokens: count3(xmlTagBody(usage2, "subagent_tokens")),
-      toolUses: count3(xmlTagBody(usage2, "tool_uses")),
-      durationMs: count3(xmlTagBody(usage2, "duration_ms"))
+      tokens: count4(xmlTagBody(usage2, "subagent_tokens")),
+      toolUses: count4(xmlTagBody(usage2, "tool_uses")),
+      durationMs: count4(xmlTagBody(usage2, "duration_ms"))
     } : {}
   };
 }
@@ -4998,10 +5292,10 @@ function claudeFolderTrustResponse(screen) {
   const header = findTrustHeader(rows);
   if (header && rows.slice(header.end + 1).some((row) => pointerLabel(row) !== null)) {
     if (hasUntitledLeadingPath(rows, header.start)) return [];
-    const choices = choiceRows(rows, header.end);
-    if (choices && !hasFolderTrustAffirmative(choices.options)) return null;
-    const hasPath = choices ? rows.slice(header.start, choices.footer + 1).some(isPathRow) : rows.slice(header.start).some(isPathRow);
-    return (choices ? answer(choices.options, hasPath) : null) || [];
+    const choices2 = choiceRows(rows, header.end);
+    if (choices2 && !hasFolderTrustAffirmative(choices2.options)) return null;
+    const hasPath = choices2 ? rows.slice(header.start, choices2.footer + 1).some(isPathRow) : rows.slice(header.start).some(isPathRow);
+    return (choices2 ? answer(choices2.options, hasPath) : null) || [];
   }
   const path = rows.findIndex(isPathRow);
   if (path >= 0) {
@@ -5014,8 +5308,8 @@ function claudeFolderTrustResponse(screen) {
     }
     if (trust < 0 || !rows.slice(trust + 1).some((row) => pointerLabel(row) !== null)) return null;
     if (rows.slice(0, path).some((row) => row.endsWith(":"))) {
-      const choices = choiceRows(rows, trust);
-      if (choices) return answer(choices.options, false) || [];
+      const choices2 = choiceRows(rows, trust);
+      if (choices2) return answer(choices2.options, false) || [];
     }
     return [];
   }
@@ -5060,12 +5354,12 @@ function mayHoldPathlessTrustPrompt(screen) {
 function pathlessPrompt(rows) {
   const header = findTrustHeader(rows);
   if (!header || hasUntitledLeadingPath(rows, header.start)) return null;
-  const choices = choiceRows(rows, header.end);
-  if (!choices) return null;
+  const choices2 = choiceRows(rows, header.end);
+  if (!choices2) return null;
   return {
     header,
-    choices,
-    hasPath: rows.slice(header.start, choices.footer + 1).some(isPathRow)
+    choices: choices2,
+    hasPath: rows.slice(header.start, choices2.footer + 1).some(isPathRow)
   };
 }
 function hasUntitledLeadingPath(rows, headerStart) {
@@ -5488,8 +5782,8 @@ function buildWizardSubmitResponse(screen) {
   const parsed = parseClaudeWizardPrompt(screen);
   const steps = [];
   const active = parsed?.sections?.findIndex((section) => section.active) ?? -1;
-  const count4 = parsed?.sections?.length ?? 0;
-  const moves = active >= 0 && count4 > active ? count4 - active : 1;
+  const count5 = parsed?.sections?.length ?? 0;
+  const moves = active >= 0 && count5 > active ? count5 - active : 1;
   for (let i = 0; i < moves; i++) steps.push("G1tD");
   steps.push("DQ==");
   return steps;
@@ -6373,7 +6667,7 @@ var plugin = {
     const m = manifest();
     const path = host.expandHome(m && m.integration && m.integration.settingsPath || "~/.claude/settings.json");
     if (!path) return { ok: false, error: "could not expand settingsPath" };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
       const existed = yield* ioValue({ op: "fileExists", path });
       const originalValue = existed ? yield* host.io.fs.readFile(path) : null;
       if (existed && typeof originalValue !== "string") {
@@ -6446,19 +6740,22 @@ var plugin = {
           json.hooks[k] = existing;
         }
       }
-      if (!(yield* host.io.fs.writeFile(path + ".codeterm-backup", original)) || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
-        return { ok: false, error: "could not write recoverable backup for " + path };
+      const backup = yield* keepFirstBackup(path, existed ? original : null);
+      if (!backup) return { ok: false, error: "could not write recoverable backup for " + path };
+      const written = yield* replaceSettings(path, existed ? original : null, json);
+      if (written === "changed") {
+        if (backup === "fresh" && !(yield* dropBackup(path))) return { ok: false, error: "could not renew the backup for " + path };
+        return written;
       }
-      const ok = yield* host.io.fs.writeJson(path, json);
-      if (ok) {
+      if (written) {
         if (options.repair === true && preservedUnclassified > 0) {
           host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);
         }
         host.log("info", "[claude-plugin] hooks installed at " + path);
         return { ok: true };
       }
-      return { ok: false, error: "writeJson failed for " + path };
-    });
+      return { ok: false, error: "could not write " + path };
+    }));
   },
   *uninstallIntegration() {
     const m = manifest();
@@ -6467,7 +6764,7 @@ var plugin = {
     const preflight = yield* readIntegrationSettings(path);
     if (!preflight.ok) return preflight;
     if (preflight.settings.hooks === void 0) return { ok: true };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
       const current = yield* readIntegrationSettings(path);
       if (!current.ok) return current;
       const json = current.settings;
@@ -6482,13 +6779,14 @@ var plugin = {
         }));
       }
       if (!changed) return { ok: true };
-      const ok = yield* host.io.fs.writeJson(path, json);
-      if (ok) {
+      const written = yield* replaceSettings(path, current.original, json);
+      if (written === "changed") return written;
+      if (written) {
         host.log("info", "[claude-plugin] hooks removed from " + path);
         return { ok: true };
       }
-      return { ok: false, error: "writeJson failed for " + path };
-    });
+      return { ok: false, error: "could not write " + path };
+    }));
   },
   *restoreIntegration() {
     const m = manifest();
@@ -6502,7 +6800,7 @@ var plugin = {
       const state = yield* host.io.fs.readFile(path + ".codeterm-backup-state");
       const wasAbsent = state === "absent" || typeof state !== "string" && original === "";
       if (wasAbsent) return !(yield* ioValue({ op: "fileExists", path })) || (yield* host.io.fs.removeFile(path)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
-      return (yield* host.io.fs.writeFile(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
+      return (yield* host.io.fs.writeFileAtomic(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
     });
   },
   // AS3/AS4 tab-state classification lives in ./classify; the facade delegates.

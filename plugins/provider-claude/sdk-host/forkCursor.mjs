@@ -273,12 +273,6 @@ function validateForkScope(launchScope, params, { isCursorFork }) {
   if (launchScope.configDirConflict) {
     return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: launchScope.configDirConflict };
   }
-  if (launchScope.endpointConflict) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: launchScope.endpointConflict };
-  }
-  if (launchScope.ambientSecretConflict) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Ambient secret conflict prevents scoped session fork" };
-  }
   if (launchScope.isolatedAccount && !asTrimmedText(launchScope.configDir)) {
     return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Isolated account fork requires a verified config directory" };
   }

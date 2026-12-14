@@ -88,6 +88,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<Vec<RuntimeMode>>,
+    /// The models the CLI offers this account; they go to the catalogue, not to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<codeterm_types::agent::capability_probe::ProbeModel>>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -96,6 +100,10 @@ pub struct RuntimeSettings {
     #[ts(optional)]
     pub service_tier_availability:
         Option<std::collections::BTreeMap<String, Vec<RuntimeServiceTier>>>,
+    /// Name and efforts of a chosen model the provider no longer offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_info: Option<crate::js_runtime::SerdeModelInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
@@ -105,6 +113,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<String>,
+    /// While planning: the mode an approved plan returns to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_return_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_directories: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +195,9 @@ pub struct RuntimeCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub argument_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -662,6 +677,10 @@ pub enum RuntimeResult {
     ResetCreditConsumed {
         outcome: ResetCreditOutcome,
     },
+    /// The models the running agent offers this account.
+    Models {
+        models: Vec<crate::js_runtime::SerdeModelInfo>,
+    },
     Done,
 }
 
@@ -895,6 +914,10 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         #[ts(type = "unknown")]
         elicitation: Option<Value>,
+        /// Asked by background work, so it stays open when the turn ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        outlives_turn: Option<bool>,
     },
     PromptResolved {
         thread_id: String,
@@ -911,10 +934,8 @@ pub enum AgentRuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
-    /// The agent left this thread by its own command and goes on in a new one. Last in its batch.
-    ThreadReplaced {
+    CommandsChanged {
         thread_id: String,
-        new_thread_id: String,
     },
     SessionTitle {
         thread_id: String,
@@ -1084,32 +1105,6 @@ pub struct RuntimeThreadParent {
     pub parent_thread_id: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resume_instructions_round_trip_as_required_thread_context() {
-        let operation = RuntimeOperation::ResumeThread {
-            thread_id: "own".into(),
-            instructions: "opaque instructions".into(),
-            settings: RuntimeSettings::default(),
-        };
-        let value = serde_json::to_value(&operation).unwrap();
-        assert_eq!(value["instructions"], "opaque instructions");
-        assert_eq!(
-            serde_json::from_value::<RuntimeOperation>(value).unwrap(),
-            operation
-        );
-        assert!(
-            serde_json::from_value::<RuntimeOperation>(serde_json::json!({
-                "kind":"resumeThread","threadId":"own","settings":{}
-            }))
-            .is_err()
-        );
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeLoginState {
@@ -1184,3 +1179,6 @@ pub enum ResetCreditOutcome {
     NoCredit,
     AlreadyRedeemed,
 }
+
+#[cfg(test)]
+mod tests;

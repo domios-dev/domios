@@ -12,6 +12,9 @@ pub struct ProbeModel {
     pub id: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
+    /// `None` when the CLI tells nothing about effort; empty when the model has none.
+    #[serde(default)]
+    pub effort_levels: Option<Vec<String>>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ProbeAccount {

@@ -54,6 +54,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
         await new Promise<void>((resolve) => { wake = resolve; });
       }
     })();
+    handle.query = gen;
     gen.initializationResult = async () => ({ commands: [] });
     gen.accountInfo = () => (probe ? Promise.resolve(API_ACCOUNT) : liveAccount());
     gen.supportedCommands = async () => [];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authoredCause, describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
@@ -44,10 +44,11 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: { status: 413, message: "opaque" }, title: "The attachment is too large", actions: ["choose-smaller-file"] },
   { input: { code: "provider_auth_lost", raw: "opaque" }, title: "Sign in to continue", actions: ["sign-in"] },
   { input: { code: "provider_access_lost", raw: "opaque" }, title: "Access was denied", actions: ["check-access", "retry"] },
-  { input: { kind: "runtime_deadline", raw: "opaque" }, title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "Deadline: opaque", title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "Runtime did not respond in time: opaque", title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "opaque: Interrupt completion deadline exceeded; runtime recovery required", title: "The agent runtime needs recovery", actions: ["retry"] },
+  { input: { kind: "runtime_deadline", raw: "opaque" }, title: "The agent is taking longer than usual", actions: [] },
+  { input: "Deadline: opaque", title: "The agent is taking longer than usual", actions: [] },
+  { input: "Runtime did not respond in time: opaque", title: "The agent is taking longer than usual", actions: [] },
+  { input: "opaque: Interrupt completion deadline exceeded; runtime recovery required", title: "The agent stopped responding", actions: ["retry"] },
+  { input: "Stale or mismatched first-run consent binding rejected; restart setup to confirm", title: "The setup changed while it was open", actions: ["retry"] },
   { input: "spawn shell: os error 5", title: "Access was denied", actions: ["check-access", "retry"] },
   { input: "spawn shell: EACCES", title: "Access was denied", actions: ["check-access", "retry"] },
   { input: "spawn shell: os error 2", title: "The program could not be found", actions: ["check-executable", "retry"] },
@@ -243,5 +244,38 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
     assert.notEqual(view.title, "Waiting for an answer in the terminal");
     assert.notEqual(view.title, "Sign-in needed in the terminal");
     assert.equal(view.actions.includes("open-terminal"), false);
+  }
+});
+
+test("a system Domios has no Node.js for is told to install it, not to check the connection", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js 18.14.0 or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent needs/);
+    assert.match(shown, /18\.14\.0/);
+    assert.doesNotMatch(shown, /connection|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
+test("a Node.js copy that did not start is tried again, not blamed on the connection or the system", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again. (opaque EBUSY)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /connection|EBUSY|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
+test("a start without Node.js names the agent and the next step, never the download's raw error", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again. (opaque spawn ENOENT)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /^(?:Node\.js|Opaque Agent)/);
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /ENOENT|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+    assert.equal(view.raw, raw);
   }
 });

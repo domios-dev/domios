@@ -21,6 +21,7 @@ fn policy_label(value: Option<&Value>) -> &'static str {
             "approval-required" => "approval-required",
             "auto-accept-edits" => "auto-accept-edits",
             "auto" => "auto",
+            "plan" => "plan",
             "never" => "never",
             "on-request" => "on-request",
             "untrusted" => "untrusted",
@@ -401,7 +402,11 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
+            super::super::login::verify_send_auth_authority_sync(
+                svc,
+                session,
+                origin.may_use_subscription(),
+            )?;
         }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
@@ -428,6 +433,7 @@ async fn run_inner(
                     obj.remove("expectedConfigDir");
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
+                    obj.remove("hostUnattended");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -460,7 +466,7 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         obj.insert("hostControlOrigin".into(), Value::from(origin.wire()));
                         if let Some(scope) = expected_scope {
@@ -474,7 +480,7 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostControlOrigin".into(), origin.into());
@@ -486,10 +492,16 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostTurnOrigin".into(), origin.into());
+                        }
+                        if crate::service::tab_conditions::nobody_to_ask(
+                            &svc.mux.read(),
+                            &context.tab_id,
+                        ) {
+                            obj.insert("hostUnattended".into(), Value::Bool(true));
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
@@ -636,7 +648,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                origin.is_owner(),
+                                origin.may_use_subscription(),
                             )
                             .map(|_| ())?;
                         }
@@ -644,7 +656,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                origin.is_owner(),
+                                origin.may_use_subscription(),
                             )
                             .map(|_| ())?;
                             if cli_context.binding_nonce != *nonce
@@ -672,7 +684,7 @@ async fn run_inner(
                                 super::super::login::verify_send_auth_authority_sync(
                                     &owner,
                                     &runtime,
-                                    origin.is_owner(),
+                                    origin.may_use_subscription(),
                                 )?;
                             }
                         }
@@ -894,7 +906,11 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
+            super::super::login::verify_send_auth_authority_sync(
+                svc,
+                session,
+                origin.may_use_subscription(),
+            )?;
         }
         match step {
             RuntimeStep::Continue {
@@ -958,7 +974,7 @@ async fn run_inner(
                                 let candidate_id = candidate.id.clone();
                                 unavailable::replace_model(settings, candidate);
                                 fallback_settings = Some(settings.clone());
-                                unavailable::publish(svc, session, &context, "model_rerouted",
+                                unavailable::publish(svc, session, &context, "runtime_warning",
                                     format!("Model {model} is unavailable for this account. Trying {candidate_id}."), &candidate_id);
                                 next = plan(session, &context, operation).await?;
                                 continue;
@@ -988,7 +1004,7 @@ async fn run_inner(
                 }
                 // Declined input never entered the turn, so it stays held for the next prompt.
                 if before_acceptance
-                    && super::super::turn_requests::submit_joins_turn(session, operation)
+                    && super::super::turn_requests::refusal_is_final(session, operation)
                 {
                     if reason.code == RuntimeFailureCode::AuthenticationRequired {
                         super::super::declared_controls::require_authentication(svc, session);

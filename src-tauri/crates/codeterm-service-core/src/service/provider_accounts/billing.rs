@@ -110,6 +110,56 @@ pub(crate) fn advance_scope_generation(
     *entry
 }
 
+/// An answer given by signing in inside Domios, when no key was set beside it.
+const SIGN_IN_BINDING: &str = "sign-in";
+/// An answer that keeps the sign-in and leaves this exact key unused.
+const DECLINED_PREFIX: &str = "nokey:";
+const UNBOUND: &str = "unbound";
+
+/// What the owner answered, and the account and key they were asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BillingAnswer {
+    pub method: String,
+    pub binding: String,
+}
+
+impl BillingAnswer {
+    /// Whether this answer is about the account and key `authority` reports.
+    pub(crate) fn applies_to(&self, authority: &serde_json::Value) -> bool {
+        let field = |name: &str| authority.get(name).and_then(serde_json::Value::as_str);
+        // A sign-in status read outside the running agent does not say which key is set.
+        if authority.get("billingSubject").is_none() {
+            return true;
+        }
+        let key = field("declinableKey");
+        // A subscription covers every account of this person and leaves every key unused.
+        if self.method == "subscription" {
+            return true;
+        }
+        if self.binding == SIGN_IN_BINDING {
+            return key.is_none();
+        }
+        match self.binding.strip_prefix(DECLINED_PREFIX) {
+            Some(declined) => key == Some(declined),
+            None => field("billingSubject") == Some(self.binding.as_str()),
+        }
+    }
+
+    fn stored(&self) -> String {
+        format!("{}|{}", self.method, self.binding)
+    }
+}
+
+/// The binding for an answer about `authority`; `keep_sign_in` leaves the key beside it unused.
+pub(crate) fn binding_for(authority: &serde_json::Value, keep_sign_in: bool) -> String {
+    let field = |name: &str| authority.get(name).and_then(serde_json::Value::as_str);
+    let declined = field("declinableKey").map(|key| format!("{DECLINED_PREFIX}{key}"));
+    match field("billingSubject") {
+        Some(subject) if !keep_sign_in || declined.is_none() => subject.to_owned(),
+        _ => declined.unwrap_or_else(|| SIGN_IN_BINDING.to_owned()),
+    }
+}
+
 /// Reads the confirmed billing method for the exact `(installation_id, provider, account, profile)`.
 /// Never inspects provisional login state, failed/cancelled attempts, or observed auth.
 pub(crate) fn confirmed_billing_method(
@@ -119,6 +169,16 @@ pub(crate) fn confirmed_billing_method(
     account: &str,
     profile: Option<&str>,
 ) -> Option<String> {
+    billing_answer(svc, installation_id, provider, account, profile).map(|answer| answer.method)
+}
+
+pub(crate) fn billing_answer(
+    svc: &ServiceContext,
+    installation_id: Option<&str>,
+    provider: &str,
+    account: &str,
+    profile: Option<&str>,
+) -> Option<BillingAnswer> {
     let cfg = svc.try_ext::<crate::config::ConfigState>()?;
     let key = billing_scope_key(installation_id, account, profile);
     let raw = {
@@ -134,20 +194,34 @@ pub(crate) fn confirmed_billing_method(
             .to_owned()
     };
     let provider_arc = svc.agent_registry.provider_arc(provider);
-    normalize_provider_billing_method(provider_arc.as_deref(), &raw).map(str::to_owned)
+    let (method, binding) = raw
+        .split_once('|')
+        .map_or((raw.as_str(), None), |(method, binding)| {
+            (method, Some(binding))
+        });
+    let method = normalize_provider_billing_method(provider_arc.as_deref(), method)?;
+    // An answer saved before answers named an account may keep a subscription, never start a key.
+    let binding = binding.unwrap_or(if method == "subscription" {
+        SIGN_IN_BINDING
+    } else {
+        UNBOUND
+    });
+    Some(BillingAnswer {
+        method: method.to_owned(),
+        binding: binding.to_owned(),
+    })
 }
 
-/// Resolves the host-authoritative confirmed billing method for a tab's provider, account, and
+/// Resolves the stored billing answer for a tab's provider, account, and
 /// launch profile. Scoped strictly to `(local_installation_id, provider, account, profile)`.
-pub(crate) fn selected_billing_method(
+pub(crate) fn selected_billing_answer(
     svc: &ServiceContext,
-    _tab: &crate::multiplexer::types::Tab,
     provider: &str,
     account: &str,
     profile: Option<&str>,
-) -> Option<String> {
+) -> Option<BillingAnswer> {
     let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
-    confirmed_billing_method(svc, installation_id.as_deref(), provider, account, profile)
+    billing_answer(svc, installation_id.as_deref(), provider, account, profile)
 }
 
 /// Single host-authorized confirmation operation used by both matching CLI login completion and
@@ -157,6 +231,15 @@ pub(crate) fn selected_billing_method(
 pub(crate) fn confirm_billing_selection(
     svc: &ServiceContext,
     req: BillingConfirmationRequest<'_>,
+) -> Result<String, String> {
+    confirm_bound_billing_selection(svc, req, SIGN_IN_BINDING.to_owned())
+}
+
+/// Like [`confirm_billing_selection`], for an answer given about one known account and key.
+pub(crate) fn confirm_bound_billing_selection(
+    svc: &ServiceContext,
+    req: BillingConfirmationRequest<'_>,
+    binding: String,
 ) -> Result<String, String> {
     let provider_arc = svc.agent_registry.provider_arc(req.provider);
     let selected = normalize_provider_billing_method(provider_arc.as_deref(), req.selected_method)
@@ -198,7 +281,11 @@ pub(crate) fn confirm_billing_selection(
                     .expect("inserted billing table")
             }
         };
-        table.insert(scope_key, toml::Value::String(selected.to_owned()));
+        let answer = BillingAnswer {
+            method: selected.to_owned(),
+            binding,
+        };
+        table.insert(scope_key, toml::Value::String(answer.stored()));
         Ok(())
     })?;
     generations.insert(gen_key, current.saturating_add(1));

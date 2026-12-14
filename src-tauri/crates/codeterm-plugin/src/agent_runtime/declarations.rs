@@ -25,6 +25,7 @@ pub(super) fn validate_settings(settings: &RuntimeSettings) -> Result<(), Runtim
             || commands.iter().any(|v| {
                 v.description.len() > 4096
                     || v.argument_hint.as_ref().is_some_and(|s| s.len() > 4096)
+                    || v.path.as_ref().is_some_and(|s| s.len() > 4096)
             })
         {
             return Err(invalid());

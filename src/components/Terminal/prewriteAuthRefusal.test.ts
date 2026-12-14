@@ -1,3 +1,4 @@
+import { canRetryChatSend } from "./chatDeliveryModel";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +27,9 @@ import {
   subscribePrewriteAuthRefusal,
 } from "./chatSendStore";
 
+const draft = { text: "hello", attachments: ["/opaque/photo.png"], recordedVoiceAttachments: [], capsules: {},
+  reply: { label: "Quote", excerpt: "quoted", ref: "row", path: "/opaque/quote.txt" } };
+
 describe("prewrite auth refusal and local-owner subscription readiness", () => {
   beforeEach(() => {
     forgetChatSendsInMemory();
@@ -49,7 +53,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       const check = async () => { attempts.push(Date.now() - start); return "temporary" as const; };
       const exhausted = recoverTemporaryAccess(start, new AbortController().signal, check, vi.fn(), clock);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(await exhausted).toBe("settings");
+      expect(await exhausted).toBe("temporary");
       expect(attempts.map((time, index) => time - (attempts[index - 1] ?? 0)))
         .toEqual([250, 500, 1000, 2000, ...Array(10).fill(4000)]);
       for (const result of ["ready", "settings", "signIn"] as const) {
@@ -82,14 +86,14 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       expect(check).not.toHaveBeenCalled();
       const hung = recoverTemporaryAccess(Date.now() - 59_000, new AbortController().signal, check, vi.fn(), clock);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(await hung).toBe("settings");
+      expect(await hung).toBe("temporary");
       expect(check).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
   });
 
-  it("renders quiet transient access, an actionable exhaustion, and cancels inactive chat recovery", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  it("renders quiet transient access, then keeps trying by itself while the tab is open and says when it works again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.createElement("div");
@@ -107,9 +111,10 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       return { access: response } as T;
     });
     const onDismissError = vi.fn();
+    const startedAt = new Map<string, number>();
     const render = (key: string, active = true) => act(async () => root.render(createElement(ChatTabRecovery, {
       tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError,
-      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now() } },
+      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: startedAt.get(key) ?? (startedAt.set(key, performance.now()), performance.now()) } },
       accountRecovery: { active, providerId: "fixture", state },
       bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [], providerName: "Fixture",
     })));
@@ -119,22 +124,34 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       response = "ready";
       await act(async () => vi.advanceTimersByTimeAsync(250));
       expect(calls).toHaveLength(1);
-      expect(onDismissError).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toContain("Press Enter to send your message.");
 
       response = "temporary";
       await render("exhausted");
       await act(async () => vi.advanceTimersByTimeAsync(750));
-      expect(host.textContent).toContain("Checking account access");
+      expect(host.textContent).toContain("Checking your account");
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect([...host.querySelectorAll("button")].filter(button => button.textContent === "Account settings")).toHaveLength(1);
-      expect(host.textContent).not.toContain("Checking account access");
+      const retry = [...host.querySelectorAll("button")].filter(button => button.textContent === "Try again");
+      expect(retry).toHaveLength(1);
+      expect(host.textContent).not.toContain("Checking your account");
       expect(calls).toHaveLength(15);
+      response = "ready";
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(calls).toHaveLength(16);
+      expect(host.textContent).toContain("Fixture is available again");
+      expect(onDismissError).not.toHaveBeenCalled();
 
-      await render("inactive");
-      await render("inactive", false);
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(calls).toHaveLength(15);
-      expect(host.textContent).toBe("");
+      response = "temporary";
+      await render("hidden");
+      await act(async () => vi.advanceTimersByTimeAsync(61_000));
+      await render("hidden", false);
+      const before = calls.length;
+      await act(async () => vi.advanceTimersByTimeAsync(120_000));
+      expect(calls).toHaveLength(before);
+      response = "ready";
+      await render("hidden");
+      expect(calls).toHaveLength(before + 1);
+      expect(host.textContent).toContain("Fixture is available again");
     } finally {
       await act(async () => root.unmount());
       __setInvokeForTest(null);
@@ -149,15 +166,16 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(isProvenPrewriteAuthRefusal("admission_unknown: runtime_auth_refused: ambiguous")).toBe(false);
     expect(isProvenAdmissionRefusal("runtime_auth_refused: scope changed")).toBe(true);
     expect(formatPrewriteAuthRefusal("runtime_auth_refused: Scope changed")).toBe("Scope changed");
-    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("account access is currently blocked");
+    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("wasn't sent");
   });
 
-  it("removes optimistic bubble and notifies composer on late prewrite refusal without leaving a retry bubble", () => {
+  it("keeps the refused message with all its parts until the composer takes it back", () => {
     const tabId = "general-tab";
     addChatSend(tabId, {
       id: "corr-1",
       correlationId: "corr-1",
       content: "hello claude",
+      draft,
       sentAtMs: 1000,
     });
     const onRefusal = vi.fn();
@@ -174,18 +192,20 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       correlationId: "corr-1",
     });
 
-    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(readChatSends(tabId)).toEqual([expect.objectContaining({ draft, requestFailed: true })]);
+    expect(canRetryChatSend(readChatSends(tabId)[0])).toBe(true);
     expect(onRefusal).toHaveBeenCalledTimes(1);
     expect(onRefusal.mock.calls[0][0].error).toContain("Subscription billing confirmation");
     unsub();
   });
 
-  it("also prunes optimistic bubbles on reconciled prewrite auth refusals without duplicate replay", () => {
+  it("also keeps a refused message that is only learned from a status read", () => {
     const tabId = "general-tab-reconcile";
     addChatSend(tabId, {
       id: "corr-2",
       correlationId: "corr-2",
       content: "draft text",
+      draft,
       sentAtMs: 1000,
     });
     const onRefusal = vi.fn();
@@ -204,9 +224,20 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       },
     ]);
 
-    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(readChatSends(tabId)).toEqual([expect.objectContaining({ draft, requestFailed: true })]);
+    expect(canRetryChatSend(readChatSends(tabId)[0])).toBe(true);
     expect(onRefusal).toHaveBeenCalledTimes(1);
     unsub();
+  });
+
+  it("shows one plain sentence, never codes or pieces of a transport reply", () => {
+    for (const reason of [
+      'HTTP 409: {"ok":false,"error":{"message":"runtime_auth_refused: {\\"cliAuth\\":\\"unknown',
+      "runtime_auth_refused: blocked_unverified",
+      'HTTP 409: {"error":{"message":"runtime_auth_refused: access_temporary: Plain sentence. Next step."}}',
+    ]) expect(formatPrewriteAuthRefusal(reason)).not.toMatch(/[{}"\\]|\w_\w/);
+    expect(formatPrewriteAuthRefusal('HTTP 409: {"error":{"message":"runtime_auth_refused: access_temporary: Plain sentence. Next step."}}'))
+      .toBe("Plain sentence. Next step.");
   });
 
   it("restores refused draft only when the composer stayed empty and unedited, preserving newer edits", () => {

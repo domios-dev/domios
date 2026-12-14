@@ -578,6 +578,21 @@ fn restored_running_tool_rows_settle_as_interrupted_and_settled_rows_stay_unchan
 }
 
 #[test]
+fn a_restored_denied_action_can_no_longer_be_approved() {
+    let mut denied = row("denied", 1, "system", "");
+    denied.system_subtype = Some("action_denied".into());
+    denied.tool_input = Some(serde_json::json!({"title":"opaque","approval":{"threadId":"child"}}));
+
+    let (settled, changed) = settle_restored_row(denied, 42_000);
+    assert!(changed);
+    assert_eq!(
+        settled.tool_input,
+        Some(serde_json::json!({"title":"opaque"}))
+    );
+    assert!(!settle_restored_row(settled, 42_000).1);
+}
+
+#[test]
 fn apply_restored_rows_settles_running_tools_in_cache_maps_and_archive() {
     use super::super::events::{RuntimeEvent, RuntimeMaps};
     use codeterm_plugin::agent_runtime::AgentRuntimeEvent;

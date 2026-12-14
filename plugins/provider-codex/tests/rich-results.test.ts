@@ -66,7 +66,7 @@ for (const parser of parsers) {
   assert.equal(web.tool_detail, webEnd.query);
   assert.equal(web.tool_flow_id, "turn-opaque");
   assert.equal(web.tool_status, "success");
-  assert.deepEqual(web.tool_rich_result, { kind: "web", query: webEnd.query, action: "search", resultCount: 3 });
+  assert.deepEqual(web.tool_rich_result, { kind: "web", query: webEnd.query, action: "Search", resultCount: 3 });
   assert.ok(!JSON.stringify(messages[0]).includes("opaque-title"), "web search result content is never copied into the row");
 
   const generated = messages[1].blocks[0].data;
@@ -89,7 +89,7 @@ for (const parser of parsers) {
   assert.equal(lookup.tool_kind, "web");
   assert.equal(lookup.tool_summary, extension.query);
   assert.deepEqual(lookup.tool_rich_result, {
-    kind: "web", query: extension.query, action: "openPage", url: extension.action.url, resultCount: 1,
+    kind: "web", query: extension.query, action: "Open a page", url: extension.action.url, resultCount: 1,
   });
   assert.ok(!JSON.stringify(messages[3]).includes("images.example.test"), "remote result thumbnails are never carried");
 

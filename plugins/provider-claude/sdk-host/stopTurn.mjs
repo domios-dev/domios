@@ -1,4 +1,4 @@
-import { settleStoppedTasks } from "./backgroundTasks.mjs";
+import { hasLiveBackgroundTasks, settleStoppedTasks } from "./backgroundTasks.mjs";
 import { makeRpcNotification } from "./protocol.mjs";
 import { withTimeout } from "./reusableQuery.mjs";
 import { userMessagesSince } from "./transcriptWindow.mjs";
@@ -31,6 +31,8 @@ export async function stopTurn(active, host) {
   active.controller.abort();
   // The query outlives Stop, and a plain interrupt would let it run a still unread message.
   const cancelQueued = active.midTurn.hasUnread();
+  // One that Claude could not take back any more is stopped as soon as it starts.
+  if (cancelQueued) active.reusable.stopInputs(active.midTurn.unread());
   const receipt = Promise.resolve().then(() => active.query?.interrupt?.({ cancelQueued }));
   if (cancelQueued) active.withdrawal = reportWithdrawn(active, receipt, host);
   const interrupted = receipt.then(() => active.settled);
@@ -38,6 +40,12 @@ export async function stopTurn(active, host) {
     await withTimeout(interrupted, host.settleTimeoutMs, "Claude interrupt");
   } catch {
     if (!host.isActive() || host.isClosed()) return;
+    if (active.midTurn.waitsForUnread() && host.keepsQuery() && hasLiveBackgroundTasks(host.session)) {
+      // Nothing is running, so closing Claude would only end the background work.
+      active.midTurn.abandon();
+      active.endHeldTurn();
+      return;
+    }
     const ended = settleStoppedTasks(host.session, host.emit, host.session?.sessionId, active.turnId, { includeBackground: true });
     active.stopNote = "Claude did not stop in time, so Domios closed its session."
       + (ended > 0 ? ` ${ended} background ${ended === 1 ? "task" : "tasks"} ended too.` : "");

@@ -2,6 +2,7 @@ pub(super) const FIRST_WEEK_SECONDS: u64 = 7 * 24 * 60 * 60;
 const MAX_CAPABILITIES: usize = 16;
 const MAX_LINE_BYTES: usize = 240;
 const MAX_FRAGMENT_BYTES: usize = 4096;
+pub(super) const HEADING: &str = "\n\n## Relevant capabilities\n\n";
 const RULE: &str = "These installed Domios capabilities exist. Mention one only when it directly helps the user's request, in your own words, at most once per topic. Never advertise unprompted.";
 
 #[derive(Clone)]
@@ -19,7 +20,7 @@ pub(super) fn build(
     if !enabled || now.saturating_sub(first_seen) >= FIRST_WEEK_SECONDS {
         return None;
     }
-    let mut fragment = format!("\n\n## Relevant capabilities\n\n{RULE}\n");
+    let mut fragment = format!("{HEADING}{RULE}\n");
     for capability in capabilities.iter().take(MAX_CAPABILITIES) {
         let line = single_line(&format!("{}: {}", capability.id, capability.purpose));
         if fragment.len() + line.len() + 3 > MAX_FRAGMENT_BYTES {

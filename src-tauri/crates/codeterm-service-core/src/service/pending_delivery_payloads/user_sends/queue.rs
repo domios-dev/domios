@@ -1,6 +1,7 @@
 use super::*;
 use crate::ports::host::UiEvents;
 use crate::service::chat_send_transaction::ChatSendState;
+use crate::service::messenger::WorkOrigin;
 use codeterm_wire::envelope::{parse_envelope_spans, MessageSegment};
 
 const MAX_APPEND_BYTES: usize = 2048;
@@ -332,14 +333,14 @@ impl crate::service::ServiceContext {
         tab_id: &str,
         action: QueuedSendAction,
     ) -> Result<QueuedSendOutcome, String> {
-        self.change_composer_send_queue_with_origin(tab_id, action, false)
+        self.change_composer_send_queue_with_origin(tab_id, action, WorkOrigin::Owner)
     }
 
     pub fn change_composer_send_queue_with_origin(
         &self,
         tab_id: &str,
         action: QueuedSendAction,
-        direct_local_owner: bool,
+        origin: WorkOrigin,
     ) -> Result<QueuedSendOutcome, String> {
         self.require_tab_input_allowed(tab_id, None)?;
         self.bind_user_send_owner();
@@ -366,7 +367,10 @@ impl crate::service::ServiceContext {
                 let Some(record) = store.queue_edit_target(tab_id, &key)? else {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
-                if record.direct_local_owner && !direct_local_owner {
+                if record.input_provenance.is_local() && !origin.is_owner() {
+                    return Err("Only the owner of this computer can add to their message.".into());
+                }
+                if record.direct_local_owner && !origin.is_direct_owner() {
                     return Err(
                         "Queued direct local owner sends can only be edited by the direct local owner."
                             .into(),

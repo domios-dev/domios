@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { isResetCommand } from "./conversationReset.mjs";
 
 /** Without it the CLI can drop a queued message silently, and a turn waiting on it would never end. */
 const LIFECYCLE_CAPABILITY = "msg_lifecycle_v1";
@@ -87,6 +86,9 @@ export function createMidTurnInput({ capability = createMidTurnCapability() } = 
     abandoned,
     abandon: () => signalAbandoned(),
     hasUnread,
+    unread: () => [...inputs].filter(([, input]) => input.state === "unread").map(([uuid]) => uuid),
+    /** True when Claude's answer is over and the turn only waits for messages Claude has not read. */
+    waitsForUnread: () => heldForUnread,
     owns: (uuid) => inputs.has(uuid),
     /** The own-uuid echo: the only proof of delivery, accepted once. */
     read: (uuid) => {
@@ -124,18 +126,24 @@ export async function steerRunningTurn({ params, getTurn, session, buildMessage,
   }
   const text = typeof params.prompt === "string" ? params.prompt : "";
   if (text.trimStart().startsWith("/")) decline("A command waits for the running turn to end");
-  if (isResetCommand(turn.userText)) decline("The conversation is being cleared; this message opens the new one");
-  const [ready, mark] = await Promise.all([turn.midTurn.ready(), markTranscript().catch(() => null)]);
-  if (!ready || getTurn() !== turn) {
-    decline("The running Claude turn takes no more input");
-  }
-  const attachments = Array.isArray(params.attachments) ? params.attachments : [];
-  const uuid = crypto.randomUUID();
-  const message = { ...buildMessage(text, attachments, uuid), priority: "next" };
-  const sendId = typeof params.sendId === "string" ? params.sendId : "";
-  const input = { sendId, userText: text, attachments: describeAttachments(attachments), mark };
-  if (!turn.midTurn.write(uuid, input, () => turn.push(message))) {
-    decline("The running Claude turn takes no more input");
-  }
-  return { threadId: session.sessionId, sendId, queued: true };
+  const prepared = Promise.all([turn.midTurn.ready(), markTranscript().catch(() => null)]);
+  const write = async () => {
+    const [ready, mark] = await prepared;
+    if (!ready || getTurn() !== turn) {
+      decline("The running Claude turn takes no more input");
+    }
+    const attachments = Array.isArray(params.attachments) ? params.attachments : [];
+    const uuid = crypto.randomUUID();
+    const message = { ...buildMessage(text, attachments, uuid), priority: "next" };
+    const sendId = typeof params.sendId === "string" ? params.sendId : "";
+    const input = { sendId, userText: text, attachments: describeAttachments(attachments), mark };
+    if (!turn.midTurn.write(uuid, input, () => turn.push(message))) {
+      decline("The running Claude turn takes no more input");
+    }
+    return { threadId: session.sessionId, sendId, queued: true };
+  };
+  // Messages reach Claude in the order they were sent, however long each one took to prepare.
+  const written = (turn.lastSteer ?? Promise.resolve()).then(write);
+  turn.lastSteer = written.catch(() => {});
+  return written;
 }

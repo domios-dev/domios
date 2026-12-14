@@ -425,9 +425,12 @@ pub(crate) fn init_states(
         service::tab_todos::forget_permanently_closed_todos(storage, ghost_evicted);
     }
     let retired = if storage.storage().is_some() {
-        notif_state
-            .lock()
-            .retire_tabless_conditions(|tab_id| mux_state_inner.get_tab(tab_id).is_some())
+        let mut store = notif_state.lock();
+        let ended = store.end_restored_questions();
+        if ended > 0 {
+            log::info!("[notify-persist] closed {ended} question(s) the restart ended");
+        }
+        store.retire_tabless_conditions(|tab_id| mux_state_inner.get_tab(tab_id).is_some())
     } else {
         Vec::new()
     };

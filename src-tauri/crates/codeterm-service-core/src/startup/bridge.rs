@@ -135,6 +135,7 @@ async fn start_telegram_bridge_with_base(
 
     svc.ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
         .set_task(handle, Utc::now());
+    svc.close_ended_questions();
     log::info!("[bridge] Telegram bridge started");
     Ok(())
 }

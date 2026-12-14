@@ -63,11 +63,54 @@ fn backup_state_path(path: &std::path::Path) -> std::path::PathBuf {
     ))
 }
 
-fn write_json_atomic(path: &std::path::Path, json: &Json) -> Result<(), String> {
+const MAX_ATTEMPTS: usize = 3;
+
+/// The file a settings path stands for: a link, as dotfile setups have, stays a link.
+fn settings_file(path: &std::path::Path) -> std::path::PathBuf {
+    path.is_symlink()
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten()
+        .unwrap_or_else(|| path.into())
+}
+
+/// Replaces the settings only while they still hold `original` (`None`: no file), so nobody's edit
+/// is lost. `Ok(false)` means someone else saved them in the meantime.
+fn replace_settings(
+    path: &std::path::Path,
+    original: Option<&str>,
+    json: &Json,
+) -> Result<bool, String> {
     let pretty = serde_json::to_string_pretty(json).map_err(|e| e.to_string())?;
-    let temporary = path.with_extension("json.codeterm-tmp");
-    std::fs::write(&temporary, pretty).map_err(|e| e.to_string())?;
-    std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+    let target = settings_file(path);
+    let mut replacement =
+        codeterm_util::atomic_write::PreparedAtomicWrite::prepare(&target, pretty.as_bytes())
+            .map_err(|e| e.to_string())?;
+    let current = match std::fs::read_to_string(&target) {
+        Ok(current) => Some(current),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if current.as_deref() != original {
+        return Ok(false);
+    }
+    replacement.publish().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Starts over from the new content when someone else saved the settings in the meantime.
+fn until_unchanged(
+    path: &std::path::Path,
+    mut work: impl FnMut() -> Result<bool, String>,
+) -> Result<(), String> {
+    for _ in 0..MAX_ATTEMPTS {
+        if work()? {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "{} kept changing while Domios was updating it",
+        path.display()
+    ))
 }
 
 /// True only when the hook matches the CURRENT callback contract. Identity is
@@ -369,6 +412,16 @@ pub fn install_integration_at(
             "provider integration installation requires explicit local-user consent".into(),
         );
     }
+    until_unchanged(path, || try_install_at(path, || ()))?;
+    log::info!("[agent-claude] hooks installed at {:?}", path);
+    Ok(())
+}
+
+/// `before_replace` lets a test save the settings at the worst moment.
+fn try_install_at(
+    path: &std::path::Path,
+    before_replace: impl FnOnce(),
+) -> Result<bool, String> {
     let existed = path.exists();
     let original = if existed {
         std::fs::read_to_string(path).map_err(|e| e.to_string())?
@@ -428,18 +481,24 @@ pub fn install_integration_at(
     }
     let backup = backup_path(path);
     let backup_state = backup_state_path(path);
-    match (backup.exists(), backup_state.exists()) {
+    let fresh_backup = match (backup.exists(), backup_state.exists()) {
         (false, false) => {
-            std::fs::write(&backup, original).map_err(|e| e.to_string())?;
+            std::fs::write(&backup, &original).map_err(|e| e.to_string())?;
             std::fs::write(&backup_state, if existed { "present" } else { "absent" })
                 .map_err(|e| e.to_string())?;
+            true
         }
-        (true, true) => {}
+        (true, true) => false,
         _ => return Err("integration backup state is incomplete".into()),
+    };
+    before_replace();
+    let replaced = replace_settings(path, existed.then_some(original.as_str()), &json)?;
+    if !replaced && fresh_backup {
+        // It holds settings that were never ours to restore; the next attempt takes a new one.
+        std::fs::remove_file(&backup).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&backup_state).map_err(|e| e.to_string())?;
     }
-    write_json_atomic(path, &json)?;
-    log::info!("[agent-claude] hooks installed at {:?}", path);
-    Ok(())
+    Ok(replaced)
 }
 
 pub fn install_integration(
@@ -450,8 +509,12 @@ pub fn install_integration(
 }
 
 pub fn uninstall_integration_at(path: &std::path::Path) -> Result<(), String> {
+    until_unchanged(path, || try_uninstall_at(path))
+}
+
+fn try_uninstall_at(path: &std::path::Path) -> Result<bool, String> {
     if !path.exists() {
-        return Ok(());
+        return Ok(true);
     }
 
     let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -461,7 +524,7 @@ pub fn uninstall_integration_at(path: &std::path::Path) -> Result<(), String> {
         .as_object_mut()
         .ok_or("settings.json must contain a JSON object")?;
     let Some(hooks_value) = root.get_mut("hooks") else {
-        return Ok(());
+        return Ok(true);
     };
     let hooks = hooks_value
         .as_object_mut()
@@ -487,11 +550,14 @@ pub fn uninstall_integration_at(path: &std::path::Path) -> Result<(), String> {
         }
     }
 
-    if changed {
-        write_json_atomic(path, &json)?;
+    if !changed {
+        return Ok(true);
+    }
+    let replaced = replace_settings(path, Some(&content), &json)?;
+    if replaced {
         log::info!("[agent-claude] hooks removed");
     }
-    Ok(())
+    Ok(replaced)
 }
 
 pub fn uninstall_integration() -> Result<(), String> {
@@ -514,7 +580,8 @@ pub(crate) fn restore_integration_at(path: &std::path::Path) -> Result<(), Strin
             std::fs::remove_file(&path).map_err(|error| error.to_string())?;
         }
     } else {
-        std::fs::write(&path, original).map_err(|error| error.to_string())?;
+        codeterm_util::atomic_write::write_atomic(&settings_file(path), original)
+            .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -919,6 +986,51 @@ mod tests {
         restore_integration_at(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
+
+    #[test]
+    fn settings_saved_by_someone_else_meanwhile_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let theirs = r#"{"model":"theirs"}"#;
+        assert!(!try_install_at(&path, || std::fs::write(&path, theirs).unwrap()).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "no temporary file or stale backup stays behind"
+        );
+
+        install_integration_at(&path, &integration_options()).unwrap();
+        let installed: Json =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(installed["model"], "theirs");
+        assert!(installed.pointer("/hooks/Stop/0").is_some());
+        assert_eq!(
+            std::fs::read_to_string(backup_path(&path)).unwrap(),
+            theirs
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_private_settings_stay_linked_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.json");
+        let path = dir.path().join("settings.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        install_integration_at(&path, &integration_options()).unwrap();
+        assert!(path.is_symlink());
+        assert!(std::fs::read_to_string(&real).unwrap().contains("hooks"));
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
     #[test]
     fn permission_request_hook_forwards_the_payload_instead_of_an_empty_body() {
         let dir = tempfile::tempdir().unwrap();

@@ -772,14 +772,12 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         subscription_type: None,
         config_directory: None,
     };
-    // Authenticated reopen missing confirmation skips login and requests explicit owner confirmation.
+    // A paid key nobody confirmed never serves a tab that works for someone else.
     let unconfirmed_api = classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false);
     assert_eq!(unconfirmed_api["skipLogin"], true);
-    assert_eq!(unconfirmed_api["billingConfirmationRequired"], true);
+    assert_eq!(unconfirmed_api["billingConfirmationRequired"], false);
     assert_eq!(unconfirmed_api["entitlement"], "blocked_unverified");
-    assert!(unconfirmed_api["recoveryAction"]
-        .as_str()
-        .is_some_and(|s| s.contains("without repeating sign-in")));
+    assert_eq!(unconfirmed_api["allowedForInference"], false);
 
     // Confirmed Console/API selection authorizes paid API usage cleanly.
     let api_auth = classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), false);

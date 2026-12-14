@@ -65,6 +65,29 @@ pub fn stop_switch_source_blocking(
     result.and(cleanup)
 }
 
+pub(crate) fn stop_removed_provider(svc: &ServiceContext, provider: &str) {
+    if svc.agent_registry.provider_arc(provider).is_some() {
+        return;
+    }
+    let tabs: Vec<_> = SESSIONS
+        .lock()
+        .iter()
+        .filter(|(_, session)| session.provider == provider)
+        .map(|(tab, _)| tab.clone())
+        .collect();
+    for tab in tabs {
+        let svc = svc.clone();
+        let provider = provider.to_string();
+        crate::async_runtime::spawn(async move {
+            if svc.agent_registry.provider_arc(&provider).is_none() {
+                if let Err(error) = stop(&svc, &tab).await {
+                    log::warn!("[runtime] removed provider shutdown failed for {tab}: {error}");
+                }
+            }
+        });
+    }
+}
+
 pub(super) async fn stop_session(
     svc: &ServiceContext,
     tab: &str,

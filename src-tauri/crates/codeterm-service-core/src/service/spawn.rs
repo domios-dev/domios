@@ -28,6 +28,8 @@ pub use spawn_model::normalize_session_model;
 pub use spawn_model::persist_model_launch_identity;
 pub use spawn_model::resolve_fresh_agent_model;
 pub use spawn_model::resolve_fresh_agent_model_with_notice;
+pub use spawn_model::resolve_launch_model_with_notice;
+pub use spawn_model::resolve_personal_chat_model_with_notice;
 pub use spawn_model::CatalogBackgroundModelPort;
 pub use spawn_model::ModelFallbackNotice;
 pub use spawn_model_catalogue::{
@@ -306,7 +308,8 @@ impl ServiceContext {
         if let Some(ref warning) = cli_warning {
             log::warn!("[spawn] {}", warning);
         }
-        let mut model_resolution = resolve_fresh_agent_model_with_notice(
+        let mut model_resolution = resolve_launch_model_with_notice(
+            super::provider_accounts::attendance::spec_opens_personal_chat(self, &spec),
             &self.configuration(),
             &self.agent_registry,
             &agent_cmd,

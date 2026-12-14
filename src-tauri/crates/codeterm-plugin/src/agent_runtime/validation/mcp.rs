@@ -64,11 +64,37 @@ fn valid_server_info_version(value: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
 }
 
-fn valid_static_error(value: &str) -> bool {
-    matches!(
-        value,
-        "Authentication required" | "Connection failed" | "Ambiguous server entry"
-    )
+/// The provider plugin removes credentials and link details before it reports a reason.
+fn valid_error(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
+}
+
+/// A web page over https, or a plain http page on this computer only.
+pub(super) fn valid_sign_in_url(value: &str) -> bool {
+    if value.len() > 8192 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains(['@', '\\']) {
+        return false;
+    }
+    scheme.eq_ignore_ascii_case("https")
+        || scheme.eq_ignore_ascii_case("http")
+            && ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+                authority
+                    .to_ascii_lowercase()
+                    .strip_prefix(host)
+                    .is_some_and(|port| {
+                        port.is_empty()
+                            || port.strip_prefix(':').is_some_and(|digits| {
+                                digits.bytes().all(|b| b.is_ascii_digit())
+                                    && digits.parse::<u16>().is_ok()
+                            })
+                    })
+            })
 }
 
 fn valid_static_reason(value: &str) -> bool {
@@ -132,9 +158,16 @@ pub(super) fn validate_result(
             return Err(invalid("MCP tool count exceeds bound"));
         }
         if let Some(error) = server.error.as_deref() {
-            if !valid_static_error(error) {
+            if !valid_error(error) {
                 return Err(invalid("invalid MCP server error summary"));
             }
+        }
+        if server
+            .sign_in_url
+            .as_deref()
+            .is_some_and(|url| !valid_sign_in_url(url))
+        {
+            return Err(invalid("invalid MCP sign-in link"));
         }
         if server.can_reconnect
             && (matches!(

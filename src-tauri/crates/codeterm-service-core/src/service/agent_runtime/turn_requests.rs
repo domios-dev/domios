@@ -975,21 +975,11 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
     })
 }
 
-/// The thread these requests were written to is gone, so none of them keeps the next submit waiting.
-pub(super) fn retire_replaced_thread(session: &Session) {
-    for pending in session.turn_requests.lock().values() {
-        pending.settled.store(true, Ordering::Release);
-    }
-}
-
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
 /// A declared turn-scoped submit owns its turn until its reply, so another submit while a turn
 /// is outstanding would be a concurrent prompt the runtime never declared it accepts.
 pub(crate) fn holds_new_submit(session: &Session) -> bool {
-    if session.maps.lock().replacing_thread() {
-        return true;
-    }
     if !submit_owns_turn(session) {
         return false;
     }
@@ -1038,6 +1028,20 @@ pub(super) fn call_joins_turn(operation: &RuntimeOperation, call: &RpcCall) -> b
         RuntimeOperation::SubmitTurn { active_turn_id: Some(active), .. }
             if call.target.as_ref().and_then(|target| target.turn_id.as_ref()) == Some(active)
     )
+}
+
+/// Whether a refusal proves the running turn never got the input. A request that spans
+/// its whole turn can still echo the input later, so its refusal proves nothing.
+pub(super) fn refusal_is_final(session: &Session, operation: &RuntimeOperation) -> bool {
+    submit_joins_turn(session, operation)
+        || !submit_owns_turn(session)
+            && matches!(
+                operation,
+                RuntimeOperation::SubmitTurn {
+                    active_turn_id: Some(_),
+                    ..
+                }
+            )
 }
 
 pub(super) fn submit_owns_turn(session: &Session) -> bool {

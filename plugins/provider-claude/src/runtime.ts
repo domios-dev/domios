@@ -351,6 +351,12 @@ function validateBinding(ctx: RuntimeContext, op: Operation): void {
   }
 }
 
+/** The mode an approved plan returns to, saved by the app while the tab plans. */
+function planReturn(settings: RuntimeSettings): { planReturnMode?: string } {
+  const mode = asText(asObject(settings).planReturnMode);
+  return mode ? { planReturnMode: mode } : {};
+}
+
 export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
   validateBinding(ctx, op);
   switch (op.kind) {
@@ -361,6 +367,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "openThread":
       return rpcRequest("session/start", {
+        ...planReturn(op.settings),
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
@@ -369,6 +376,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "resumeThread":
       return rpcRequest("session/resume", {
+        ...planReturn(op.settings),
         threadId: op.threadId,
         cwd: ctx.cwd,
         model: op.settings.model,
@@ -478,7 +486,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       fail("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value as Record<string, unknown> : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
@@ -646,12 +654,14 @@ export function runtimeResponse(
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
       const commands = normalizeCommands(value.commands);
+      const models = Array.isArray(value.models) ? value.models as RuntimeSettings["models"] : undefined;
       const effectiveSettings: RuntimeSettings = {
         ...op.settings,
         ...(asText(value.model) ? { model: asText(value.model) } : {}),
         ...(asText(value.effort) ? { effort: asText(value.effort) } : {}),
         ...(asText(value.mode) ? { mode: asText(value.mode) } : {}),
         ...(commands ? { commands } : {}),
+        ...(models ? { models } : {}),
       };
       return {
         kind: "complete",
