@@ -224,6 +224,9 @@ fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> Run
         model: confirmed.model.or_else(|| previous.model.clone()),
         effort: confirmed.effort.or_else(|| previous.effort.clone()),
         mode: confirmed.mode.or_else(|| previous.mode.clone()),
+        plan_return_mode: confirmed
+            .plan_return_mode
+            .or_else(|| previous.plan_return_mode.clone()),
         ..previous.clone()
     };
     match session_mode {

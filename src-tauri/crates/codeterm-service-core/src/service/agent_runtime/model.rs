@@ -806,6 +806,7 @@ pub fn settings_from_config(
         model: config["model"].as_str().map(str::to_string),
         effort: config["effort"].as_str().map(str::to_string),
         mode: config["mode"].as_str().map(str::to_string),
+        plan_return_mode: config["planReturnMode"].as_str().map(str::to_string),
         additional_directories: config["additionalDirectories"]
             .as_array()
             .map(|paths| {

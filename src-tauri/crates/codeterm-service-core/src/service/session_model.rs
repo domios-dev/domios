@@ -985,7 +985,29 @@ fn apply_runtime_controls(
         if let Some(mode) = settings.mode.as_ref() {
             tab.structured_runtime_mode = Some(mode.clone());
             leave_restorable_plan_mode(tab, mode);
+            record_plan_return_mode(tab, mode, settings.plan_return_mode.as_deref());
         }
+    }
+}
+
+/// The mode before planning lives with the tab's runtime settings only while the tab plans.
+fn record_plan_return_mode(
+    tab: &mut crate::multiplexer::types::Tab,
+    live: &str,
+    before: Option<&str>,
+) {
+    const KEY: &str = "planReturnMode";
+    if live != "plan" {
+        if let Some(config) = tab
+            .agent_runtime_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            config.remove(KEY);
+        }
+    } else if let Some(before) = before {
+        tab.agent_runtime_config
+            .get_or_insert_with(|| serde_json::json!({}))[KEY] = before.into();
     }
 }
 

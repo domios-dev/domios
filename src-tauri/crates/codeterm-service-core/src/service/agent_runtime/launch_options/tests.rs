@@ -288,6 +288,16 @@ fn confinement_refuses_the_host_switch_and_locks_the_picker() {
 }
 
 #[test]
+fn a_restart_while_planning_keeps_the_way_back_except_full_access_for_confined_tabs() {
+    let full = || Some("full-access".to_owned());
+    assert_eq!(restored_plan_return(Some("plan"), full(), false), full());
+    assert_eq!(restored_plan_return(Some("plan"), full(), true), None);
+    assert_eq!(restored_plan_return(Some("auto"), full(), false), None);
+    let edits = || Some("auto-accept-edits".to_owned());
+    assert_eq!(restored_plan_return(Some("plan"), edits(), true), edits());
+}
+
+#[test]
 fn undeclared_spawn_default_is_not_persisted_as_a_runtime_mode() {
     use crate::{multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture};
     let (mut mux, id) = MultiplexerState::new();

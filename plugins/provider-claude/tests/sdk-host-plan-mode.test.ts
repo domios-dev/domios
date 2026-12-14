@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createCanUseToolHandler, isQuerySettingChange, matchesReusablePermissionMode } from "../sdk-host/controls.mjs";
 import { adoptMode, setSessionMode } from "../sdk-host/planMode.mjs";
 import { handleSystemMessage } from "../sdk-host/stream.mjs";
+import { runtimePlan, runtimeReduce } from "../src/runtime";
 import { buildQuestionPromptEvent, buildRuntimeAnswerReply } from "../src/runtimePrompts";
+import { SID, cleanup, liveTurn, tmpDir } from "./fixtures/live-turn";
 
 const PLAN = "# Opaque plan\n\n1. First step";
 
@@ -119,4 +121,39 @@ assert.equal(isQuerySettingChange(
   { matchesSettings: ({ allowDangerouslySkipPermissions }: any) => allowDangerouslySkipPermissions === true },
   { nextModel: null, nextEffort: null, nextSdkMode: "plan" },
 ), false);
+
+// A restart while planning: what the app saved brings back the same way out of the plan.
+{
+  const first = await liveTurn();
+  try {
+    const ctx: any = {
+      tabId: "tab", cwd: tmpDir, hostVersion: "1", epoch: 1, bindingNonce: "n", threadId: SID,
+      settings: {}, claimedSends: [], activeTurns: [], threadParents: [],
+    };
+    const saved = () => {
+      const { method, params } = first.events.filter((event: any) => event.method === "session/updated").at(-1);
+      const [event] = runtimeReduce(ctx, null, [{ kind: "notification", method, params }] as any).events as any[];
+      return event.settings;
+    };
+    await first.acceptUser();
+    first.ownResult();
+    await first.turn;
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "full-access" });
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "plan" });
+    assert.equal(saved().planReturnMode, "full-access");
+
+    const resume = runtimePlan({ ...ctx, threadId: undefined }, { kind: "resumeThread", threadId: SID, settings: saved(), instructions: "" } as any);
+    await first.mgr.handle("session/resume", (resume.action as any).call.params);
+    assert.equal(first.mgr.session.permissionMode, "plan");
+    assert.equal(first.mgr.session.modeBeforePlan, "bypassPermissions");
+    assert.equal(first.mgr.session.allowDangerouslySkipPermissions, true);
+    assert.equal(saved().planReturnMode, "full-access", "a second restart knows it too");
+
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "approval-required" });
+    assert.equal(saved().planReturnMode, undefined);
+    await first.mgr.handle("session/close", {});
+  } finally {
+    cleanup();
+  }
+}
 console.log("plan mode: passed");
