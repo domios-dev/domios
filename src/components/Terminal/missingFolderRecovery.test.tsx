@@ -306,14 +306,25 @@ describe("D3: proven zero-write 409 refusal says not sent and preserves text wit
     expect(host.textContent).toMatch(/not sent/i);
     expect(host.textContent).not.toContain("Delivery unconfirmed");
     expect(host.textContent).not.toMatch(/\/api\/|HTTP 409|\{/);
+    // One visible line under the bubble and one way to resend (via the dot actions, not a second inline button).
+    expect(host.querySelectorAll("span")).toHaveLength(3);
+    expect(host.querySelectorAll("button")).toHaveLength(1);
 
     expect(beginChatSendRetry(tabId, "bubble-1")).toBeTruthy();
   });
 
-  it("keeps uncertainty when bytes_written is not proven false (submit_unconfirmed or admission_unknown)", async () => {
+  it("keeps uncertainty whenever the server may still hold, queue, or have written the message, even with bytes_written=false", async () => {
     for (const [label, statusCode, body] of [
-      ["submit_unconfirmed", 502, JSON.stringify({ ok: false, error: { code: "submit_unconfirmed", bytes_written: true, message: "written" } })],
+      ["submit_unconfirmed", 502, JSON.stringify({ ok: false, error: { code: "submit_unconfirmed", bytes_written: true, delivery_state: "unconfirmed", message: "written" } })],
       ["admission_unknown", 503, JSON.stringify({ ok: false, admission: "unknown", safe_to_resend: false, error: { code: "admission_unknown", message: "admission_unknown: lost" } })],
+      ["machine_sleeping", 503, JSON.stringify({ ok: false, error: { code: "machine_sleeping", bytes_written: false, delivery_state: "pending", message: "cloud peer draining" } })],
+      ["cloud_wake_held", 202, JSON.stringify({ ok: true, held: true, bytes_written: false, send_id: "cloud-wake:1" })],
+      ["cloud_outbox_queued", 202, JSON.stringify({ ok: true, queued: true, bytes_written: false, outbox_id: "outbox-1", status: "queued" })],
+      ["delivery_pending_receipt", 200, JSON.stringify({ ok: true, delivery: "pending", send_id: "agent-pty:1", bytes_written: false })],
+      ["safe_to_resend_false", 409, JSON.stringify({ ok: false, safe_to_resend: false, error: { code: "tab_busy_refused", bytes_written: false, delivery_state: "pending" } })],
+      ["ingested_state", 409, JSON.stringify({ ok: false, error: { code: "tab_busy_refused", bytes_written: false, delivery_state: "ingested" } })],
+      ["unknown_code", 409, JSON.stringify({ ok: false, error: { code: "future_parked_state", bytes_written: false, delivery_state: "pending" } })],
+      ["duplicate_reservation", 409, JSON.stringify({ ok: false, error: { code: "tab_busy_refused", bytes_written: false, delivery_state: "pending", detail: "duplicate reservation must resolve the existing ledger status" } })],
     ] as const) {
       forgetChatSendsInMemory();
       const tabId = `tab-${label}`;
@@ -325,8 +336,8 @@ describe("D3: proven zero-write 409 refusal says not sent and preserves text wit
       addChatSend(tabId, { id: "b", correlationId: "tok", content: "hello", sentAtMs: 1 });
       await expect(sendTrackedChatMessage(tabId, "tok", "hello")).rejects.toThrow();
       const [send] = readChatSends(tabId);
-      expect(deliveryState(send)).toBe("uncertain");
-      expect(canRetryChatSend(send)).toBe(false);
+      expect(deliveryState(send), label).toBe("uncertain");
+      expect(canRetryChatSend(send), label).toBe(false);
     }
   });
 });
