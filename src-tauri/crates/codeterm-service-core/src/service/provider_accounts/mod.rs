@@ -692,34 +692,44 @@ pub(crate) fn prepare_named_session_hook(
     else {
         return Ok(None);
     };
-    let consent = super::provider_hooks::integration_consent(svc, &provider);
-    if consent == Some(false) {
+    if super::provider_hooks::integration_consent(svc, &provider) == Some(false) {
         return Ok(Some(false));
     }
-    let Some(harness) = svc.agent_registry.provider_arc(&provider) else {
+    if svc.agent_registry.provider_arc(&provider).is_none() {
         return Ok(None);
-    };
-    provisioning::require_running()?;
-    let available = harness.named_account_session_hook(std::path::Path::new(&home), false)?;
-    if available != Some(false) || consent != Some(true) {
-        return Ok(available);
     }
     let owner = svc.clone();
     provisioning::hook(svc, move || {
         let home = std::path::PathBuf::from(home);
+        let run_hook = |repair: bool| {
+            owner
+                .agent_registry
+                .with_provider(&provider, |provider| {
+                    provider.named_account_session_hook(&home, repair)
+                })
+                .transpose()
+                .map(Option::flatten)
+        };
+        let consent = super::provider_hooks::integration_consent(&owner, &provider);
+        if consent == Some(false) {
+            return Ok(Some(false));
+        }
+        let available = {
+            let _credentials = owner
+                .ext_or_init::<State>(State::default)
+                .share_credentials()?;
+            run_hook(false)?
+        };
+        if available != Some(false) || consent != Some(true) {
+            return Ok(available);
+        }
         home_writer::write_home(&owner, home.clone(), || {
             // Withdrawal records its refusal before it takes the credentials, so this read is final.
             let consent = super::provider_hooks::integration_consent(&owner, &provider);
             if consent == Some(false) {
                 return Ok(Some(false));
             }
-            owner
-                .agent_registry
-                .with_provider(&provider, |provider| {
-                    provider.named_account_session_hook(&home, consent == Some(true))
-                })
-                .transpose()
-                .map(Option::flatten)
+            run_hook(consent == Some(true))
         })
     })
 }
