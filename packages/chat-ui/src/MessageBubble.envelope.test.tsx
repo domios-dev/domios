@@ -109,7 +109,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     const bubble = host.querySelector('[role="group"][aria-label="User message"]')!;
     const chip = bubble.querySelector<HTMLButtonElement>('button[aria-label="Open image image.png"]')!;
     expect(chip).not.toBeNull();
-    expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab");
+    expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab", undefined, expect.any(AbortSignal));
     expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
     await act(async () => chip.focus());
     const preview = document.querySelector('[role="region"][aria-label="Preview image.png"]');

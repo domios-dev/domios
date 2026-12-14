@@ -124,6 +124,11 @@ fn frame_body_start(source: &str) -> usize {
     source.len()
 }
 
+const FILE_LIMIT: usize = 32;
+/// Media that clients stream a few at a time; the chat's own block parser has the same limits.
+const STREAMED_KINDS: [&str; 4] = ["compare", "audio", "video", "model3d"];
+const STREAMED_FILE_LIMIT: usize = 256;
+
 /// Scans direct author text; routed wrappers remain inert without host provenance.
 pub fn scan_artifacts(source: &str, trusted: bool) -> ArtifactScan {
     scan(source, trusted, None)
@@ -179,7 +184,8 @@ fn scan(
     let mut inline_ticks = 0;
     let mut raw_html: Option<HtmlBoundary> = None;
     let mut opaque = false;
-    let mut count = 0;
+    let mut files = 0;
+    let mut streamed = 0;
     let mut consumed: Vec<std::ops::Range<usize>> = Vec::new();
     while at < source.len() {
         if at > 0 && at != body_start && source.as_bytes()[at - 1] != b'\n' {
@@ -336,8 +342,12 @@ fn scan(
                     {
                         match paths {
                             Some(Preview::Card(paths, view)) => {
-                                count += paths.len();
-                                if count <= 32 {
+                                if STREAMED_KINDS.contains(&kind) {
+                                    streamed += paths.len();
+                                } else {
+                                    files += paths.len();
+                                }
+                                if files <= FILE_LIMIT && streamed <= STREAMED_FILE_LIMIT {
                                     result.cards.push(FileCard {
                                         start,
                                         end: next,

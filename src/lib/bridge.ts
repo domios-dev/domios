@@ -17,6 +17,7 @@ import { checkBuildMismatch } from "./buildMismatchGuard";
 import { classifyTabTarget, hasCompositeTabArgument, remoteTransportCall } from "./remoteTabTransport";
 import { hasLiveRemoteTabEventStream, onRemoteTabEventSignal, subscribeRemoteTabEvent } from "./remoteTabEvents";
 import { createPreviewPreparation, type PreviewPreparation } from "./previewPreparation";
+import { createPreviewRecovery } from "./previewRecovery";
 import { EVENT_STREAM_READY } from "./eventStreamReady";
 
 const preparePreviews = createPreviewPreparation({
@@ -40,6 +41,20 @@ const preparePreviews = createPreviewPreparation({
     window.addEventListener(EVENT_STREAM_READY, handler);
     return () => window.removeEventListener(EVENT_STREAM_READY, handler);
   },
+});
+
+export const recoverPreview = createPreviewRecovery({
+  prepare: preparePreviews,
+  wait: (milliseconds, signal) => new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    signal?.addEventListener("abort", finish);
+  }),
 });
 
 export type UnlistenFn = () => void;
@@ -176,7 +191,27 @@ if (typeof PerformanceObserver !== "undefined") {
   } catch { /* longtask unsupported */ }
 }
 
-export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
+async function invokeTransport<T>(cmd: string, args?: Args): Promise<T> {
+  const remote = remoteTransportCall(cmd, args);
+  if (remote) {
+    const value = await invokeRaw<unknown>("mesh_remote_tab_action", {
+      ordinaryTabId: remote.ordinaryTabId,
+      peerId: remote.peerId,
+      method: remote.method,
+      suffix: remote.suffix,
+      body: remote.body,
+      signal: args?.signal,
+    });
+    return (remote.select ? remote.select(value) : value) as T;
+  }
+  if (hasCompositeTabArgument(args)) {
+    throw new Error(`Remote tab action "${cmd}" is unavailable; local fallback is forbidden`);
+  }
+  return await invokeRaw<T>(cmd, args);
+}
+
+/** `signal` only stops the automatic retries of a preview read. */
+export async function invoke<T>(cmd: string, args?: Args, signal?: AbortSignal): Promise<T> {
   const t0 = performance.now();
   try {
     const target = classifyTabTarget(args?.tabId ?? args?.tab_id ?? args?.ptyId ?? args?.pty_id);
@@ -190,24 +225,13 @@ export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
       && !(cmd === "check_local_preview_files" && Array.isArray(args?.paths) && args.paths.length === 0)) {
       const tabId = String(args?.tabId ?? "");
       if (!tabId) throw new Error("Local previews require a tab identity");
-      await preparePreviews(tabId);
+      if (cmd !== "check_local_preview_files") {
+        return await recoverPreview(tabId, () => invokeTransport<T>(cmd, args), signal);
+      }
+      // A batch check omits refused paths silently, so it settles the index first when it can.
+      await preparePreviews(tabId).catch(() => {});
     }
-    const remote = remoteTransportCall(cmd, args);
-    if (remote) {
-      const value = await invokeRaw<unknown>("mesh_remote_tab_action", {
-        ordinaryTabId: remote.ordinaryTabId,
-        peerId: remote.peerId,
-        method: remote.method,
-        suffix: remote.suffix,
-        body: remote.body,
-        signal: args?.signal,
-      });
-      return (remote.select ? remote.select(value) : value) as T;
-    }
-    if (hasCompositeTabArgument(args)) {
-      throw new Error(`Remote tab action "${cmd}" is unavailable; local fallback is forbidden`);
-    }
-    return await invokeRaw<T>(cmd, args);
+    return await invokeTransport<T>(cmd, args);
   } catch (err) {
     if (isCommandNotFoundError(err)) {
       checkBuildMismatch().catch(() => {});

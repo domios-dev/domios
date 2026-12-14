@@ -19,6 +19,10 @@ interface Candidate {
   jsonQuote: boolean; jsonEscape: boolean;
 }
 const HEADER_LIMIT = 16_384;
+const FILE_LIMIT = 32;
+// Streamed files load a few at a time and hold no frame; as many as the client keeps addresses for.
+const STREAMED_FILE_LIMIT = 256;
+const STREAMED_KINDS: readonly DsKind[] = ["compare", "audio", "video", "model3d"];
 const JSON_BODY_KINDS: readonly DsKind[] = ["tasks"];
 const JSON_CLOSE_KINDS: readonly DsKind[] = ["tasks", "canvas"];
 const previewFileCount = (block: DsBlock) =>
@@ -52,6 +56,7 @@ export class DsBlockScanner {
   private transient: DsSegment | null = null;
   private lifecycle: DsLifecycle = "streaming";
   private fileCount = 0;
+  private streamedCount = 0;
   private revision = 0;
   private authority: DsAuthority;
 
@@ -77,7 +82,7 @@ export class DsBlockScanner {
   reset(authority: DsAuthority): void {
     this.source = ""; this.cursor = 0; this.lineSearch = 0; this.proseStart = 0; this.proseFences = new DsPersistentList<DsFenceSpan>(); this.candidate = null;
     this.fence = null; this.inert = new DsPersistentList<string>(); this.inertStart = null; this.list = false; this.inlineTicks = 0; this.markdownHtml = null; this.htmlOpaque = false; this.literalLine = false; this.listIndent = 0; this.listBlank = false; this.parts = new DsPersistentList<DsSegment>(); this.transient = null;
-    this.lifecycle = "streaming"; this.fileCount = 0; this.revision++;
+    this.lifecycle = "streaming"; this.fileCount = 0; this.streamedCount = 0; this.revision++;
     this.authority = { ...authority };
   }
 
@@ -291,9 +296,10 @@ export class DsBlockScanner {
   private commit(block: DsBlock | null): void {
     const c = this.candidate!;
     const files = block && !c.inert && this.authority.trusted ? previewFileCount(block) : 0;
-    if (files) {
-      this.fileCount += files;
-      if (this.fileCount > 32) block = null;
+    if (files && block) {
+      if (STREAMED_KINDS.includes(block.kind)) this.streamedCount += files;
+      else this.fileCount += files;
+      if (this.fileCount > FILE_LIMIT || this.streamedCount > STREAMED_FILE_LIMIT) block = null;
     }
     const span = { id: this.identity(c.start), start: c.start, end: this.cursor };
     this.parts.push(c.inert ? { ...span, type: "inert", text: this.source.slice(c.start, this.cursor) } : block ? (this.authority.trusted ? { ...span, type: "block", block } : { ...span, type: "inert", text: this.source.slice(c.start, this.cursor) }) : { ...span, type: "malformed", kind: c.kind });

@@ -494,3 +494,97 @@ async fn tab_media_streams_release_file_handles() {
     std::fs::remove_dir(&directory).unwrap();
     assert!(stalled.next().await.unwrap().is_err());
 }
+
+#[tokio::test]
+async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them() {
+    let fixture = MediaFixture::new();
+    let write = |path: std::path::PathBuf, bytes: u64| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, png_bytes()).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(bytes).unwrap();
+        path
+    };
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
+    let images: Vec<_> = (0..8u64)
+        .map(|n| {
+            write(
+                pad.join(format!("shots/{n}.png")),
+                (2 + 5 * n) * 1024 * 1024,
+            )
+        })
+        .collect();
+    let auth = Some("Bearer media-test-token");
+    let responses = futures_util::future::join_all(
+        images
+            .iter()
+            .map(|path| fixture.request_lease(&fixture.owner, path, auth)),
+    )
+    .await;
+    for (response, path) in responses.into_iter().zip(&images) {
+        assert_eq!(response.status(), StatusCode::OK, "{}", path.display());
+    }
+
+    // The owning chat also refuses another agent's pad and secret names, with a reason.
+    for (path, code) in [
+        (
+            write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024),
+            "preview_outside",
+        ),
+        (write(pad.join(".git/shot.png"), 1024), "preview_outside"),
+        (pad.join("shots/gone.png"), "preview_missing"),
+    ] {
+        let response = fixture.request_lease(&fixture.owner, &path, auth).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code, "{}", path.display());
+    }
+}
+
+#[tokio::test]
+async fn a_hundred_and_twenty_pictures_lease_at_once_and_every_address_stays_valid() {
+    let fixture = MediaFixture::new();
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
+    let images: Vec<_> = (0..120).map(|n| pad.join(format!("{n}.png"))).collect();
+    for path in &images {
+        std::fs::write(path, png_bytes()).unwrap();
+    }
+    let auth = Some("Bearer media-test-token");
+    let leases = futures_util::future::join_all(
+        images
+            .iter()
+            .map(|path| fixture.request_lease(&fixture.owner, path, auth)),
+    )
+    .await;
+    let mut urls = Vec::new();
+    for lease in leases {
+        assert_eq!(lease.status(), StatusCode::OK);
+        let lease: serde_json::Value =
+            serde_json::from_slice(&to_bytes(lease.into_body(), 4096).await.unwrap()).unwrap();
+        urls.push(lease["url"].as_str().unwrap().to_owned());
+    }
+    for url in urls {
+        let request = Request::builder()
+            .uri(url)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let picture = fixture.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(picture.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn leases_still_have_a_request_limit() {
+    let admission = Admission::default().with_limit(2);
+    for _ in 0..2 {
+        drop(admission.enter().await.unwrap());
+    }
+    assert!(admission.enter().await.unwrap_err() > Duration::from_secs(1));
+}

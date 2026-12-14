@@ -8,8 +8,10 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err("Local preview path must be absolute".into());
     }
+    // Windows reads any two leading separators, such as `/\`, as a network path.
     if raw.starts_with(['\\', '\0'])
         || raw.starts_with("//")
+        || raw.starts_with("/\\")
         || raw.len() > 4096
         || (!cfg!(windows) && raw.contains('\\'))
     {
@@ -120,8 +122,17 @@ impl PreviewSource {
         let mut source =
             secure_open(&path).map_err(|e| format!("Unable to open preview file: {e}"))?;
         let metadata = source.file.metadata().map_err(|e| e.to_string())?;
-        if !metadata.is_file() || multiple_links(&source.file, &metadata)? {
+        if !metadata.is_file() {
+            return Err("Local preview source is not a file".into());
+        }
+        if multiple_links(&source.file, &metadata)? {
             return Err("Local preview source is not a regular single-link file".into());
+        }
+        #[cfg(windows)]
+        if !opened_at(&source.file, &canonical)
+            .map_err(|error| format!("Unable to open preview file: {error}"))?
+        {
+            return Err("Unable to open preview file: it was replaced".into());
         }
         source.path = canonical;
         source.size = metadata.len();
@@ -204,6 +215,7 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
+    let mut in_cloud = false;
     let mut current = PathBuf::new();
     let mut parents = Vec::new();
     for part in path.components() {
@@ -217,18 +229,61 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&current)?;
-        if handle.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        in_cloud = handle.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        if in_cloud && !is_cloud_tag(reparse_tag(&handle)?) {
             return Err(std::io::Error::other("Reparse points are forbidden"));
         }
         parents.push(handle);
     }
-    let file = parents.pop().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = parents.pop().ok_or(std::io::ErrorKind::InvalidInput)?;
+    if in_cloud {
+        // Only a normal open makes the sync client fetch the content of an online-only file.
+        let content = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        if identity(&content)? != identity(&file)? {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        parents.push(std::mem::replace(&mut file, content));
+    }
     Ok(PreviewSource {
         path: path.into(),
         size: 0,
         file,
         _parents: parents,
     })
+}
+
+/// OneDrive and other sync clients mark files with these tags; they never lead to another path.
+#[cfg(windows)]
+fn is_cloud_tag(tag: u32) -> bool {
+    const IO_REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
+    const CLOUD_VARIANT_MASK: u32 = 0x0000_F000;
+    const IO_REPARSE_TAG_ONEDRIVE: u32 = 0x8000_0021;
+    (tag & !CLOUD_VARIANT_MASK) == IO_REPARSE_TAG_CLOUD || tag == IO_REPARSE_TAG_ONEDRIVE
+}
+
+#[cfg(windows)]
+fn reparse_tag(file: &File) -> std::io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+    };
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if read == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(info.ReparseTag)
 }
 
 #[cfg(windows)]
@@ -244,6 +299,33 @@ fn handle_information(
         return Err(std::io::Error::last_os_error());
     }
     Ok(info)
+}
+
+/// A short name can be handed to another file between the check and the open.
+#[cfg(windows)]
+fn opened_at(file: &File, checked: &Path) -> std::io::Result<bool> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // Zero flags ask for the normalized DOS path, the form `canonicalize` returns.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                0,
+            )
+        } as usize;
+        if length == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if length < buffer.len() {
+            let path = std::ffi::OsString::from_wide(&buffer[..length]);
+            return Ok(Path::new(&path) == checked);
+        }
+        buffer.resize(length + 1, 0);
+    }
 }
 
 #[cfg(windows)]
