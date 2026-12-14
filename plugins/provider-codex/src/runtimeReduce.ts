@@ -12,6 +12,7 @@ import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
+import { SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, configWarningWords, hookWarningRow, signInRow } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -40,6 +41,7 @@ interface ReduceState {
   agents?:RuntimeAgents;
   compacting?:string;
   compactionTurn?:string;
+  configWarnings?:{words:string[]; shown:number};
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
 }
@@ -54,6 +56,7 @@ function copyReducerState(state: ReduceState): ReduceState {
   if (state.parents) copy.parents = Object.assign(Object.create(null),state.parents);
   if (state.childEdits) copy.childEdits = {...state.childEdits};
   if (state.childActive) copy.childActive = {...state.childActive};
+  if (state.configWarnings) copy.configWarnings = {...state.configWarnings,words:[...state.configWarnings.words]};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning)
     .map(([id,parts]) => [id,{summary:[...parts.summary],content:[...parts.content]}]));
@@ -64,7 +67,10 @@ function initial(ctx: RuntimeContext, raw: JsonValue): ReduceState {
   if (state.epoch === ctx.epoch && state.bindingNonce === ctx.bindingNonce && state.threadId === ctx.threadId) {
     return copyReducerState(state as unknown as ReduceState);
   }
-  return {epoch:ctx.epoch,bindingNonce:ctx.bindingNonce,threadId:ctx.threadId,seq:0,items:Object.create(null),completed:[],compacted:[],evidenced:[],activeTurnId:ctx.activeTurnId};
+  const fresh: ReduceState = {epoch:ctx.epoch,bindingNonce:ctx.bindingNonce,threadId:ctx.threadId,seq:0,items:Object.create(null),completed:[],compacted:[],evidenced:[],activeTurnId:ctx.activeTurnId};
+  // Codex reports broken settings before it opens the chat that has to show them.
+  const early = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).configWarnings : undefined;
+  return early ? {...fresh,configWarnings:{...early,words:[...early.words]}} : fresh;
 }
 function timing(params: Record<string,unknown>): {startedAt?:number; completedAt?:number} {
   const turn = object(params.turn);
@@ -229,6 +235,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       }
       continue;
     }
+    if (frame.kind === "notification" && frame.method === "configWarning") {
+      const words = configWarningWords(params);
+      const held = state.configWarnings ??= {words:[],shown:0};
+      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
+      continue;
+    }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
       const limits = object(params.rateLimits);
       if (isSideLimit(limits)) {
@@ -273,7 +285,11 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         delete state.compacting;
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
         if (Object.keys(settings).length) events.push({kind:"controlsConfirmed",threadId,settings});
-        events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)}); break;
+        events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)});
+        const held = state.configWarnings;
+        for (; held && held.shown < held.words.length; held.shown++)
+          events.push({kind:"chatItem",threadId,item:stamp(state,configWarningRow(held.words[held.shown],turnId,held.shown,state.seq+1),{...params,turnId})});
+        break;
       }
       case "turn/completed": {
         if (!turnId || state.completed.includes(turnId)) break;
@@ -351,6 +367,16 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.compacted.push(itemId);
           events.push({kind:"contextCompacted",threadId,itemId});
         }
+        break;
+      }
+      case "hook/completed": {
+        const row = hookWarningRow(params,state.seq+1);
+        if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,params)});
+        break;
+      }
+      case SIGN_IN_STARTED:
+      case SIGN_IN_COMPLETED: {
+        events.push({kind:"chatItem",threadId,item:stamp(state,signInRow(frame.method,params,turnId,state.seq+1),params)});
         break;
       }
       case AUTO_WARNING: {

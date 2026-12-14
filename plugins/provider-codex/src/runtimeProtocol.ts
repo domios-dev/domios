@@ -45,6 +45,7 @@ export const notificationMethods = [
   "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/commandExecution/outputDelta",
   "item/fileChange/outputDelta", "item/fileChange/patchUpdated", "item/mcpToolCall/progress", "serverRequest/resolved", "error",
   "item/autoApprovalReview/completed", "guardianWarning",
+  "configWarning", "hook/completed", "modelProvider/authRecoveryStarted", "modelProvider/authRecoveryCompleted",
 ] as const;
 
 export const serverRequestMethods = [
