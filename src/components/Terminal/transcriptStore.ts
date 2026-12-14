@@ -122,9 +122,9 @@ export function trimTranscriptReading(key: string, visibleIds: ReadonlySet<strin
   updateTranscript(key, (state) => trimReadingHistory(state, visibleIds, side));
 }
 
-/** The reader is back at the tail: older pages that no longer join it are forgotten. */
-export function releaseTranscriptReading(key: string): void {
-  updateTranscript(key, releaseReadHistory);
+/** The reader is back at the tail: older pages that no longer join it, or `all` of them, are forgotten. */
+export function releaseTranscriptReading(key: string, all = false): void {
+  updateTranscript(key, (state) => releaseReadHistory(state, all));
 }
 
 /** Resolves live row appends against this window's stored rows. Rows held under another

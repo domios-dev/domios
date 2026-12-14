@@ -680,8 +680,13 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
 
     let again = older.read(&session, &mut port, second.start).await.unwrap();
     assert_eq!(seen(&again), seen(&first), "a dropped page reads again");
-    let unknown = older.read(&session, &mut port, START - 777).await.unwrap();
-    assert_eq!(unknown.messages[0].id, "c", "no row is ever skipped");
+    let asked = port.reads.len();
+    assert_eq!(
+        older.read(&session, &mut port, START - 777).await.err(),
+        Some(RuntimeFailure::Superseded),
+        "a place from before a restart never gets rows from another one"
+    );
+    assert_eq!(port.reads.len(), asked);
 
     session.cache.lock().begin_backfill();
     assert!(!older.available(&session), "a new replay counts anew");

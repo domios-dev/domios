@@ -752,14 +752,20 @@ function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): Transcr
   const oldest = transcriptBackfillCursor(state);
   // A page must join the loaded rows: the tail may have moved on while it was being read.
   if (oldest != null && oldest !== SOURCE_END && range.end !== oldest) return { state, outcome: "rejected_range" };
+  let rows = ownedRows(batch.authority, batch.rows);
+  if (unit === "items") {
+    // After a restart numbers can name newer rows: placed ones are skipped, ones back on disk refuse the page.
+    // A live row has no number yet, so the page still gives it its place.
+    const gone = new Set(state.segments.flatMap((segment) => [segment.shedEnds?.first, segment.shedEnds?.last]));
+    if (rows.some((row) => gone.has(row.id))) return { state, outcome: "rejected_range" };
+    const placed = segmentRowIds(state.segments.filter((segment) => segment.range != null));
+    rows = rows.filter((row) => !placed.has(row.id));
+  }
   // Paging older never evicts: the bound applies to tail growth only.
   return {
     state: {
       ...state,
-      segments: orderedSegments([
-        ...state.segments,
-        { kind: "backfill", range, rows: ownedRows(batch.authority, batch.rows) },
-      ]),
+      segments: orderedSegments([...state.segments, { kind: "backfill", range, rows }]),
       evictedOlder: Math.max(0, state.evictedOlder - batch.rows.length),
     },
     outcome: "adopted",

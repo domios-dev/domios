@@ -71,6 +71,17 @@ test("a chat paged by row numbers puts far pages back on disk too, and never hid
   assert.equal(transcriptHole(refilled), null);
   assert.deepEqual(ids(refilled), item(0, 105).rows.map((row) => row.id));
 
+  // Numbered anew, the page above the reader can hold rows they already have, or rows that went back to disk.
+  const near = commit(commit(createTranscriptState(), "snapshot", item(80, 100)).state, "backfill", item(70, 80)).state;
+  for (const [shift, first] of [[4, 64], [20, 70]]) {
+    assert.deepEqual(ids(commit(near, "backfill", item(60, 70, shift)).state), item(first, 100).rows.map((row) => row.id));
+  }
+  const top = trimReadingHistory(commit(full, "snapshot", item(100, 101)).state, new Set(["i-30"]), "older", 0);
+  const above = trimReadingHistory(top, new Set(["i-30"]), "newer", 20);
+  assert.ok(transcriptHole(above) && transcriptBackfillCursor(above)! > 0);
+  const end = transcriptBackfillCursor(above)!;
+  assert.equal(commit(above, "backfill", item(end - 10, end, 55)).outcome, "rejected_range");
+
   assert.equal(commit(trimmed, "backfill", item(30, 40, 3)).outcome, "rejected_range");
   const renumbered = commit(trimmed, "snapshot", item(60, 90, 500)).state;
   assert.equal(transcriptHole(renumbered), null);

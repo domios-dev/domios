@@ -1,6 +1,9 @@
 use super::{is_current, prepared, HistoryPort, Replay, RpcPort, Session};
 use crate::service::{
-    agent_runtime::model::{HistoryBackfill, RuntimeFailure},
+    agent_runtime::{
+        engine::recovery::called_off,
+        model::{HistoryBackfill, RuntimeFailure},
+    },
     tab_chat::fork_history::sanitize_row_fork_cursor,
     ServiceContext,
 };
@@ -12,6 +15,8 @@ use std::{collections::HashMap, sync::Arc};
 /// Item offset of the first row in memory when older ones lie with the agent or in this host's
 /// session log. Older rows count down from it, so a new row never moves an offset.
 pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
+/// The most pages a fork or revert reads to find its message.
+const FIND_PAGES: usize = 64;
 
 #[derive(Clone)]
 struct Place {
@@ -67,8 +72,8 @@ impl OlderHistory {
         self.place(session).is_some()
     }
 
-    /// Reads the one page ending at `before`. An offset from before a restart starts again above
-    /// the rows in memory: its reader may see a row twice, and never misses one.
+    /// Reads the one page ending at `before`. An offset from before a restart names no page any
+    /// more, so it is refused: rows from another place must not pass for older ones.
     pub(super) async fn read<P: HistoryPort>(
         &self,
         session: &Session,
@@ -80,7 +85,6 @@ impl OlderHistory {
         let cursor = place
             .cursors
             .get(&before)
-            .or_else(|| place.cursors.get(&LOADED_ROWS_START))
             .filter(|_| current())
             .ok_or(RuntimeFailure::Superseded)?;
         let RuntimeResult::HistoryPage {
@@ -174,19 +178,36 @@ pub(in crate::service::agent_runtime) async fn load(
 }
 
 /// The newest page above the rows in memory that `wanted` accepts. Pages it refuses are dropped.
+/// Stop ends the search, and so does its bound; the error says so in plain words.
 pub(in crate::service::agent_runtime) async fn find(
     svc: &ServiceContext,
     tab: &str,
     session: &Arc<Session>,
     wanted: impl Fn(&[ChatMsg]) -> bool,
-) -> Result<Option<OlderPage>, RuntimeFailure> {
-    let mut before = LOADED_ROWS_START;
-    while before > 0 && session.older_history.available(session) {
-        let page = load(svc, tab, session, before).await?;
-        if wanted(&page.messages) {
-            return Ok(Some(page));
+) -> Result<Option<OlderPage>, String> {
+    let mut stop = session.recovery.observe();
+    let search = async {
+        let mut before = LOADED_ROWS_START;
+        for _ in 0..FIND_PAGES {
+            if before == 0 || !session.older_history.available(session) {
+                return Ok(None);
+            }
+            let page = load(svc, tab, session, before)
+                .await
+                .map_err(|error| format!("Older messages could not be loaded: {error}"))?;
+            if wanted(&page.messages) {
+                return Ok(Some(page));
+            }
+            before = page.start;
         }
-        before = page.start;
+        if before == 0 {
+            return Ok(None);
+        }
+        Err("This message is too far back in the chat. Choose a later one".to_string())
+    };
+    tokio::select! {
+        biased;
+        _ = called_off(&mut stop, false) => Err("Stopped".into()),
+        found = search => found,
     }
-    Ok(None)
 }

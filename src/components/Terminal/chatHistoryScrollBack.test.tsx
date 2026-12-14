@@ -31,6 +31,7 @@ async function open(pages: number, pageAt: PageAt, openPages = 1) {
   let followTail!: MutableRefObject<boolean>;
   const reads: number[] = [];
   let observers = 0;
+  let wheelAt = 0;
   const from = Math.max(0, pages - openPages);
   commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: from * MB, end: pages * MB },
     rows: many(pages - from, at => text(`unused-${at}`)).flatMap((_, at) => pageAt(from + at)) });
@@ -67,7 +68,12 @@ async function open(pages: number, pageAt: PageAt, openPages = 1) {
     sources: () => timelineSourceIds(view.enrichedMessages.map(entry => entry.item as TimelineItem)),
     /** The reader leaves the bottom, as the scroll handler records it, and the browser reports the scroll. */
     leaveBottom: () => act(async () => { view.setHistoryReading(true); log.dispatchEvent(new Event("scroll")); }),
-    wheel: (deltaY: number) => act(async () => { log.dispatchEvent(new WheelEvent("wheel", { deltaY })); }),
+    /** `after`: milliseconds since the last wheel event; momentum sends them a few apart. */
+    wheel: (deltaY: number, after = 1000) => act(async () => {
+      const event = new WheelEvent("wheel", { deltaY });
+      Object.defineProperty(event, "timeStamp", { value: wheelAt += after });
+      log.dispatchEvent(event);
+    }),
   };
 }
 
@@ -120,6 +126,25 @@ it("a command-heavy chat reaches its first message, counting a run over many pag
   expect(chat.view().canBackfillOlder).toBe(false);
   expect(chat.sources().has("w0")).toBe(true);
   expect(new Set(chat.reads).size).toBe(chat.reads.length);
+});
+
+it("commands that joined the run at the top are never called nothing to show", async () => {
+  const chat = await open(40, page => page === 39 ? [command("c39"), command("c40"), ...many(120, at => text(`n-${at}`))] : [command(`c${page}`)]);
+  await chat.leaveBottom();
+  expect(chat.reads.length).toBeLessThanOrEqual(9);
+  expect(chat.sources().has("c31")).toBe(true);
+  expect(chat.button()!.textContent).toContain("Load previous messages");
+});
+
+it("the momentum of the last gesture starts no further step, a new gesture does", async () => {
+  const chat = await open(400, page => [text(`m${page}`)], 110);
+  await chat.wheel(-120);
+  await chat.leaveBottom();
+  const first = chat.reads.length;
+  for (let event = 0; event < 5; event++) await chat.wheel(-20, 16);
+  expect(chat.reads).toHaveLength(first);
+  await chat.wheel(-120);
+  expect(chat.reads.length).toBeGreaterThan(first);
 });
 
 it("one huge output spread over silent pages is crossed in bounded steps", async () => {

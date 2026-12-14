@@ -160,17 +160,22 @@ fn announce_large(svc: &ServiceContext, tab: &str, session: &Session) {
         .recovery
         .opening_large
         .store(true, Ordering::Release);
-    let thread = session.context.lock().thread_id.clone();
     {
         let mut state = session.state.lock();
-        let saved = serde_json::to_value(state.snapshot()).ok();
         // An agent that already runs opens the chat without a new epoch, which would say so.
-        // A kept refusal stays: the start is about to answer with it.
-        if matches!(
-            state.phase,
-            RuntimePhase::Unloaded { .. } | RuntimePhase::Degraded { .. }
-        ) && launch::refused_start(thread.as_deref(), saved.as_ref()).is_ok()
-        {
+        // A kept refusal stays, as in `launch::refused_start`: the start is about to answer with it.
+        let opens = match &state.phase {
+            RuntimePhase::Unloaded { .. } => true,
+            RuntimePhase::Degraded { reason } => match state.failure_code {
+                Some(RuntimeFailureCode::ModelUnavailable) => false,
+                Some(RuntimeFailureCode::ProviderRefused) => {
+                    reason.contains(super::super::login::AUTH_REFUSED_BEFORE_WRITE.trim())
+                }
+                _ => true,
+            },
+            _ => false,
+        };
+        if opens {
             state.phase = RuntimePhase::Loading;
         }
     }
@@ -178,7 +183,7 @@ fn announce_large(svc: &ServiceContext, tab: &str, session: &Session) {
 }
 
 /// Resolves when this start is called off: true when the person stopped it.
-async fn called_off(cancelled: &mut watch::Receiver<bool>, replaceable: bool) -> bool {
+pub(super) async fn called_off(cancelled: &mut watch::Receiver<bool>, replaceable: bool) -> bool {
     while cancelled.changed().await.is_ok() {
         let stopped = *cancelled.borrow_and_update();
         if stopped || replaceable {
@@ -186,6 +191,19 @@ async fn called_off(cancelled: &mut watch::Receiver<bool>, replaceable: bool) ->
         }
     }
     std::future::pending().await
+}
+
+/// Ends the agent of a start the person stopped, and keeps the start from going on by itself.
+async fn stopped_by_person(svc: &ServiceContext, session: &Arc<Session>) -> RuntimeFailure {
+    let reason = RuntimeFailure::ProcessExited {
+        code: None,
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+    *session.recovery.terminal.lock() = Some(reason.clone());
+    launch::retire(svc, session).await;
+    reason
 }
 
 pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
@@ -301,8 +319,16 @@ pub(super) async fn ensure(
         && alive
         && matches!(session.state.lock().phase, RuntimePhase::Ready);
     session.recovery.starting.store(!loaded, Ordering::Release);
+    // A copy watches for Stop here, so the start below still sees every other change.
+    let mut stop = cancelled.clone();
     let large = match resume.as_ref().filter(|_| !loaded) {
-        Some(resume) => large_chat(svc, tab, &resume.thread).await,
+        Some(resume) => tokio::select! {
+            biased;
+            _ = called_off(&mut stop, false) => {
+                return Err(stopped_by_person(svc, session).await);
+            }
+            large = large_chat(svc, tab, &resume.thread) => large,
+        },
         None => Some(false),
     };
     session
@@ -312,7 +338,8 @@ pub(super) async fn ensure(
     if large == Some(true) {
         announce_large(svc, tab, session);
     }
-    let mut deadline = Instant::now() + session.recovery.opening_limit();
+    let opening_end = Instant::now() + session.recovery.opening_limit();
+    let mut deadline = opening_end;
     let trigger = if initial_failure.is_some() {
         "provider_restart"
     } else {
@@ -376,7 +403,7 @@ pub(super) async fn ensure(
             deadline = if large == Some(false) {
                 next_deadline
             } else {
-                Instant::now() + LARGE_CHAT_TIMEOUT
+                opening_end
             };
         }
         let usual_end = Instant::now() + ATTEMPT_TIMEOUT;
@@ -427,15 +454,7 @@ pub(super) async fn ensure(
             }
         };
         if stopped {
-            let reason = RuntimeFailure::ProcessExited {
-                code: None,
-                signal: None,
-                stderr: String::new(),
-                requested: true,
-            };
-            *session.recovery.terminal.lock() = Some(reason.clone());
-            launch::retire(svc, session).await;
-            return Err(reason);
+            return Err(stopped_by_person(svc, session).await);
         }
         match result {
             Ok(()) => {

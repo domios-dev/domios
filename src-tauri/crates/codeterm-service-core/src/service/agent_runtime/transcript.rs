@@ -120,7 +120,10 @@ fn archive_log<'a>(
     };
     if full {
         *writer = None;
-        std::fs::rename(path, rotated)?;
+        // Windows refuses while a reader has the file open: the log grows on and the next append tries again.
+        if let Err(error) = std::fs::rename(path, rotated) {
+            log::debug!("[runtime-transcript] rotation put off: {error}");
+        }
     }
     let current = writer.get_or_insert_with(|| ArchiveWriter {
         path: path.to_path_buf(),

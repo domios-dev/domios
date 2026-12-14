@@ -92,6 +92,11 @@ pub fn transcript_page(
     if let Some((session, before)) = agent.zip(before.filter(|before| *before <= first)) {
         let page = crate::async_runtime::block_on(older::load(svc, tab, &session, before))
             .map_err(|reason| match reason {
+                // The agent is there, so the place itself is gone: it was counted before a restart.
+                RuntimeFailure::Superseded if session.older_history.available(&session) => {
+                    "This chat was reopened. Go to the newest message and scroll up from there"
+                        .to_string()
+                }
                 RuntimeFailure::Superseded => {
                     "Older messages can be loaded once the agent is running again".to_string()
                 }

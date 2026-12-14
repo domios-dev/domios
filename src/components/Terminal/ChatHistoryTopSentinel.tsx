@@ -13,6 +13,9 @@ import {
 } from "./chatHistorySentinelModel";
 import { chatScrollKeyDirection } from "./chatScrollGesture";
 
+/** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
+const WHEEL_GESTURE_GAP_MS = 150;
+
 export type ChatHistoryLoadSource = "sentinel" | "manual";
 
 export interface ChatHistoryTopSentinelProps {
@@ -56,6 +59,9 @@ function useChatHistorySentinel({
   onLoad: () => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
+  /** A gesture began since the history came to rest; the momentum of an earlier one asks for nothing. */
+  const newGestureRef = useRef(false);
+  const wheelAtRef = useRef(-Infinity);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const latestOnLoad = useLatestCallback(onLoad, []);
@@ -78,18 +84,29 @@ function useChatHistorySentinel({
     const onScroll = () => {
       const up = scroller!.scrollTop < top;
       top = scroller!.scrollTop;
-      if (up && userScrollingRef?.current) latestOnReadUp();
+      if (up && userScrollingRef?.current) readUp();
       controller.ask();
     };
+    const readUp = () => { if (newGestureRef.current) latestOnReadUp(); };
+    const onPointer = () => { newGestureRef.current = true; };
     // At the very top nothing scrolls any more, so the wheel and the keys speak for the reader.
-    const onWheel = (event: WheelEvent) => { if (event.deltaY < 0 && !event.ctrlKey) latestOnReadUp(); };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.target === scroller && chatScrollKeyDirection(event.code, event.shiftKey) < 0) latestOnReadUp();
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      if (event.timeStamp - wheelAtRef.current > WHEEL_GESTURE_GAP_MS) newGestureRef.current = true;
+      wheelAtRef.current = event.timeStamp;
+      if (event.deltaY < 0 && scroller!.scrollTop <= 0) readUp();
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target !== scroller || chatScrollKeyDirection(event.code, event.shiftKey) >= 0) return;
+      if (!event.repeat) newGestureRef.current = true;
+      readUp();
+    };
+    scroller?.addEventListener("pointerdown", onPointer, { passive: true });
     scroller?.addEventListener("scroll", onScroll, { passive: true });
     scroller?.addEventListener("wheel", onWheel, { passive: true });
     scroller?.addEventListener("keydown", onKey);
     return () => {
+      scroller?.removeEventListener("pointerdown", onPointer);
       scroller?.removeEventListener("scroll", onScroll);
       scroller?.removeEventListener("wheel", onWheel);
       scroller?.removeEventListener("keydown", onKey);
@@ -99,6 +116,9 @@ function useChatHistorySentinel({
   }, [createObserver, latestOnLoad, latestOnReadUp, mounted, scrollRef, sentinelRef, sessionKey, userScrollingRef]);
 
   const { active, hasMore, loading, paused, focusSuspended, stalled } = config;
+  useLayoutEffect(() => {
+    if (paused) newGestureRef.current = false;
+  }, [paused]);
   useEffect(() => {
     controllerRef.current?.update({ active, hasMore, loading, paused, focusSuspended, stalled });
   }, [active, hasMore, loading, paused, focusSuspended, stalled]);

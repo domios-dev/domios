@@ -394,9 +394,7 @@ async fn operate_with_policy(
     let older = if in_memory {
         None
     } else {
-        older::find(svc, tab_id, &session, |rows| shows_turn(&mut rows.iter()))
-            .await
-            .map_err(|error| format!("Older messages could not be loaded: {error}"))?
+        older::find(svc, tab_id, &session, |rows| shows_turn(&mut rows.iter())).await?
     };
     if !in_memory && older.is_none() {
         return Err(if assistant_cursor_mode {

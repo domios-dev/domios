@@ -301,6 +301,33 @@ fn a_full_session_log_rotates_once_and_nothing_retained_is_lost() {
 }
 
 #[test]
+fn a_rotation_that_fails_loses_no_row_and_is_tried_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (io, cache) = (TranscriptIo::default(), tracking_cache());
+    let rotated = root.path().join("archive.prev.jsonl");
+    let ids = |path: &Path| -> Vec<String> {
+        let rows = chatbackend_history::read_log(path).unwrap();
+        rows.into_iter().map(|row| row.id).collect()
+    };
+    cache.lock().reconcile(row("one", 0, "assistant", "one"));
+    append(&io, &cache, root.path(), 1);
+    // A directory with content cannot be replaced by a file on any system.
+    std::fs::create_dir(&rotated).unwrap();
+    std::fs::write(rotated.join("file"), b"").unwrap();
+    cache.lock().reconcile(row("two", 0, "assistant", "two"));
+    append(&io, &cache, root.path(), 1);
+    assert_eq!(ids(&root.path().join("archive.jsonl")), ["one", "two"]);
+
+    std::fs::remove_dir_all(&rotated).unwrap();
+    cache
+        .lock()
+        .reconcile(row("three", 0, "assistant", "three"));
+    append(&io, &cache, root.path(), 1);
+    assert_eq!(ids(&rotated), ["one", "two"]);
+    assert_eq!(ids(&root.path().join("archive.jsonl")), ["three"]);
+}
+
+#[test]
 fn a_failed_append_keeps_its_rows_for_the_next_one() {
     let root = tempfile::tempdir().unwrap();
     let (io, cache) = (TranscriptIo::default(), tracking_cache());

@@ -430,7 +430,7 @@ export function useChatWindowView({
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
   const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
-    : backfillNotice === "interrupted" ? "Earlier messages did not load. Try again"
+    : backfillNotice === "interrupted" ? "Earlier messages did not load. Try again, or go to the newest message and scroll up from there"
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
     transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null);
@@ -504,6 +504,7 @@ export function useChatWindowView({
         return;
       }
       let gained = 0;
+      let shown = false;
       let top = visibleMessages[0];
       const end = await readOlderChatStep({
         before: backfillCursor!,
@@ -516,8 +517,10 @@ export function useChatWindowView({
         onPage: page => {
           const below = top ? [top] : [];
           gained += page.messages ? Math.max(0, conversationEntries([...page.messages, ...below], undefined, cwd).length - below.length) : page.rows;
+          // Rows that only joined the group at the top are no new row, but they are there to see.
+          shown ||= gained > 0 || conversationEntries(page.messages ?? [], undefined, cwd).length > 0;
           top = page.messages?.[0] ?? top;
-          if (!fill && gained + hiddenMessageCount > 0) setPendingReveal(signal);
+          if (!fill && (shown || hiddenMessageCount > 0)) setPendingReveal(signal);
           return gained;
         },
         readerAway: fill ? undefined : readerAway,
@@ -527,7 +530,7 @@ export function useChatWindowView({
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice("exhausted");
       else if (end === "lost") setBackfillNotice("lost");
-      else if (end !== "enough") setBackfillNotice(gained === 0 ? "limit" : "resting");
+      else if (end !== "enough") setBackfillNotice(shown ? "resting" : "limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -619,8 +622,10 @@ export function useChatWindowView({
     setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
     setNewerInterrupted(false);
-    releaseTranscriptReading(windowKey);
-  }, [followTailRef, updateWindowAnchor, windowKey]);
+    // Pages whose place is no longer known would keep the next read from starting above the newest rows.
+    releaseTranscriptReading(windowKey, backfillNotice === "interrupted");
+    if (backfillNotice === "interrupted") setBackfillNotice(null);
+  }, [backfillNotice, followTailRef, updateWindowAnchor, windowKey]);
 
   const prepareMessage = useLatestCallback((messageId: string) => {
     const anchor = chatMessageAnchor(allTimelineItems, messageId);

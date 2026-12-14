@@ -86,10 +86,11 @@ export function trimReadingHistory(
   };
 }
 
-/** Back at the tail: forget the pages above the hole, so paging older starts again right above the tail. */
-export function releaseReadHistory(state: TranscriptState): TranscriptState {
+/** Back at the tail: forget the pages above the hole, so paging older starts again right above the tail.
+ *  `all` forgets every older page, also without a hole. */
+export function releaseReadHistory(state: TranscriptState, all = false): TranscriptState {
   let last = state.segments.length - 1;
-  while (last >= 0 && !state.segments[last].shed) last -= 1;
+  while (last >= 0 && !state.segments[last].shed && !(all && isStoredPage(state.segments[last]))) last -= 1;
   if (last < 0) return state;
   const evicted = state.segments.slice(0, last + 1)
     .reduce((total, segment) => total + (segment.placement === "oldest" ? 0 : segment.rows.length), 0);

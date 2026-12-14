@@ -1,7 +1,7 @@
 import { act, useRef, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import { transcriptRowCount, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { transcriptBackfillCursor, transcriptRowCount, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { timelineSourceIds } from "./chatPagingModel";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
@@ -109,6 +109,24 @@ it("a reader whose newer messages cannot come back is told so and still reaches 
   await chat.step(() => chat.view().showLatest());
   expect(sources(chat.view()).has("p119-19")).toBe(true);
   expect(chat.view().newerMessageLabel).toBe("Scroll to latest");
+});
+
+it("a reader whose place is no longer known keeps it, and pages again from the newest message", async () => {
+  const chat = await mount(60);
+  for (let index = 0; index < 3; index++) await chat.step(() => chat.view().loadOlder());
+  const before = shownIds(chat.view());
+  const cursor = () => transcriptBackfillCursor(readTranscriptWindow(KEY).transcript)!;
+  const lost = cursor();
+  chat.refused.current = true;
+  while (await chat.step(() => chat.view().loadOlder()) === 0);
+  expect(shownIds(chat.view())).toEqual(expect.arrayContaining(before));
+  expect(cursor()).toBe(lost);
+  expect(chat.view().olderMessageLabel).toContain("go to the newest message");
+  await chat.step(() => chat.view().showLatest());
+  expect(cursor()).toBe(59 * MB);
+  chat.refused.current = false;
+  await chat.step(() => chat.view().loadOlder());
+  expect(cursor()).toBeLessThan(59 * MB);
 });
 
 it("stops after one bounded step over silent history and continues from the cursor", async () => {
