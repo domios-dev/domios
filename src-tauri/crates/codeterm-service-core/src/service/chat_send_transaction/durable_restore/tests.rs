@@ -175,3 +175,20 @@ fn a_withdrawn_receipt_restores_as_proven_unread() {
         Some(super::super::RPC_WITHDRAWN_UNREAD)
     );
 }
+
+#[test]
+fn a_message_kept_by_an_agent_of_an_earlier_launch_no_longer_waits_to_be_read() {
+    let ledger = ChatSendLedger::default();
+    let mut kept = receipt("kept", 1);
+    kept.state = ReceiptState::Uncertain;
+    kept.reason = Some(format!("{}: opaque", super::super::RPC_KEPT_BY_AGENT));
+    for _ in 0..2 {
+        ledger.restore_user_receipt(&kept);
+        let status = ledger.status("kept").unwrap();
+        assert_eq!(status.state, ChatSendState::Unknown);
+        assert!(status
+            .error
+            .unwrap()
+            .starts_with(super::super::RPC_MAY_HAVE_READ));
+    }
+}

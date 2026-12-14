@@ -420,7 +420,9 @@ host keeps the first request as the turn's owner, hands `runtimeResponse` only t
 reply that ends the turn, and reports in `streamWindow.turnRequests` the sequence
 after which each joined prompt was accepted (`acceptedAfterSequence`). Acceptance is
 not reading. In both modes the send has no deadline: without evidence the end of the
-turn leaves it unconfirmed, and it is never resent.
+turn leaves it unconfirmed, and it is never resent. A prompt the agent took in before
+its turn was stopped stays in `turnRequests` under its old `turnId`; emit `sendEvidence`
+with that `turnId` when a later turn's output proves the model read it.
 When a stop makes the agent give written input back, emit `sendWithdrawn` before the
 turn's end, but only with proof that the model never read it. The send then fails as
 `withdrawn_unread` and Chat offers to send it again.

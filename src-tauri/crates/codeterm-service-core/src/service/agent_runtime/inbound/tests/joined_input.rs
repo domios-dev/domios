@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::service::chat_send_transaction::{
-    RPC_KEPT_BY_AGENT, RPC_TURN_UNANSWERED, RPC_WITHDRAWN_UNREAD,
+    RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ, RPC_WITHDRAWN_UNREAD,
 };
 use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
@@ -189,6 +189,64 @@ fn a_stopped_turn_keeps_its_unread_message_unconfirmed_and_sends_only_the_unwrit
 }
 
 #[test]
+fn a_message_kept_from_a_stopped_turn_settles_on_the_next_turns_evidence_or_says_it_may_be_read() {
+    for evidence in [true, false] {
+        let source = source();
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+        let svc = &fixture.service;
+        let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+        let unread = join(svc, &tab, "opaque unread");
+        let prompt = agent.read();
+        agent.answer(&busy, "end_turn");
+        until(&session, "the agent took the message in", || {
+            accepted(&session, &unread)
+        });
+        agent.answer(&prompt, "cancelled");
+        until(&session, "the stopped turn settles its message", || {
+            !open(&session, &unread)
+        });
+
+        admit(svc, &tab, "opaque later");
+        user_delivery::drain(svc, &tab).unwrap();
+        let next = agent.read();
+        assert!(
+            accepted(&session, &unread),
+            "the next turn's window still says when the agent took it in"
+        );
+        if evidence {
+            prove(svc, &session, &unread);
+        }
+        agent.answer(&next, "end_turn");
+        let noted = || {
+            let status = svc.chat_send_ledger.status(&unread.send_id).unwrap();
+            status.state == ChatSendState::Sent
+                || status
+                    .error
+                    .is_some_and(|error| error.starts_with(RPC_MAY_HAVE_READ))
+        };
+        until(&session, "the next turn ends", || {
+            noted() && session.turn_requests.lock().is_empty()
+        });
+        let receipt = svc
+            .pending_delivery_payloads
+            .user_sends
+            .receipts(&tab)
+            .unwrap()
+            .into_iter()
+            .find(|receipt| receipt.send_id == unread.send_id)
+            .unwrap();
+        if evidence {
+            assert_eq!(state(svc, &unread), ChatSendState::Sent);
+            assert_eq!(receipt.state, ReceiptState::Delivered);
+        } else {
+            assert_eq!(state(svc, &unread), ChatSendState::Unknown);
+            assert!(receipt.reason.unwrap().starts_with(RPC_MAY_HAVE_READ));
+        }
+        assert_nothing_written(&mut agent.0);
+    }
+}
+
+#[test]
 fn a_dead_agent_leaves_each_joined_message_its_own_state() {
     let source = source();
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
@@ -213,8 +271,8 @@ fn a_dead_agent_leaves_each_joined_message_its_own_state() {
     let status = svc.chat_send_ledger.status(&unread.send_id).unwrap();
     assert_eq!(status.state, ChatSendState::Unknown);
     assert!(
-        status.error.unwrap().starts_with(RPC_TURN_UNANSWERED),
-        "a dead process keeps nothing, so the reason is only that it never answered"
+        status.error.unwrap().starts_with(RPC_MAY_HAVE_READ),
+        "a dead process keeps nothing, and the row drawn at the write proves no delivery"
     );
     assert!(queued(svc, &tab).is_empty());
 }

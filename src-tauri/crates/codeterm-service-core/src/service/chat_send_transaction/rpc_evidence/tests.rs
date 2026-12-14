@@ -498,6 +498,31 @@ fn input_queued_by_the_agent_has_no_deadline_and_keeps_its_note_until_evidence()
 }
 
 #[test]
+fn a_joined_prompt_awaits_its_read_and_stops_saying_unread_when_its_process_ends() {
+    let ledger = ChatSendLedger::default();
+    let send = started(&ledger, "nonce-a");
+    let written = ledger.mark_rpc_awaiting_read(&send.send_id).unwrap();
+    assert_eq!(written.state, ChatSendState::Written);
+    assert_eq!(written.pending_reason.as_deref(), Some(RPC_AWAITS_READ));
+    let unread = ledger.mark_rpc_uncertain(&send.send_id).unwrap();
+    assert_eq!(unread.pending_reason, None);
+    ledger.note_rpc_kept_by_agent(&send.send_id).unwrap();
+    let ended = ledger.rpc_uncertain_for_launch("tab-a", Some("nonce-a"));
+    assert_eq!(ended.len(), 1);
+    assert!(ended[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .starts_with(RPC_MAY_HAVE_READ));
+    assert!(ledger.release_rpc_kept(&send.send_id, "opaque").is_none());
+    let delivered = ledger
+        .confirm_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id, None)
+        .unwrap();
+    assert_eq!(delivered.state, ChatSendState::Sent);
+    assert_eq!(delivered.error, None);
+}
+
+#[test]
 fn rpc_uncertain_without_correlated_refusal_stays_non_retryable() {
     let ledger = ChatSendLedger::default();
     let send = started(&ledger, "nonce-a");
