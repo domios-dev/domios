@@ -2874,12 +2874,14 @@ function readEvidence(ctx, steering, update, sequence, turnId) {
   if (!boundary && !output || sequence === void 0 || !ctx.threadId) return [];
   const events = [];
   for (const { sendId, turnId: joined, acceptedAfterSequence } of ctx.streamWindow?.turnRequests ?? []) {
-    if (joined !== turnId || acceptedAfterSequence === void 0 || sequence <= acceptedAfterSequence) continue;
+    if (acceptedAfterSequence === void 0 || sequence <= acceptedAfterSequence) continue;
     const progress = steering.reads.get(sendId);
     if (progress === "read" || !ctx.claimedSends.some((claim) => claim.sendId === sendId && claim.threadId === ctx.threadId)) continue;
-    if (progress === "boundary") {
+    if (joined === turnId ? progress === "boundary" : progress === "output" && boundary) {
       steering.reads.set(sendId, "read");
-      events.push({ kind: "sendEvidence", threadId: ctx.threadId, sendId, turnId });
+      events.push({ kind: "sendEvidence", threadId: ctx.threadId, sendId, turnId: joined });
+    } else if (joined !== turnId) {
+      if (output) steering.reads.set(sendId, "output");
     } else if (boundary) steering.reads.set(sendId, "boundary");
   }
   return events;
@@ -3676,6 +3678,7 @@ function runtimeReduce(ctx, raw, frames) {
     if (liveCompaction) cursor.loading = false;
     if (!attributable && projection === null)
       projection = { ...object5(reduceStream(ctx, null, [], cursor).state), turn: 0 };
+    if (state.promptSteering && state.inFlight && attributable && updateKind === "user_message_chunk" && state.promptSend && object5(projection).evidenced?.includes(state.promptSend.sendId)) continue;
     const frameContext = !window ? ctx : { ...ctx, claimedSends: ctx.claimedSends.filter((claim2) => window.turnRequests?.some((request2) => request2.sendId === claim2.sendId && request2.written === true && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)) };
     const claim = frameContext.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && claim2.sendId === state.promptSend?.sendId);
     const reduced = reduceStream(frameContext, projection, [frame], cursor, state.inFlight && attributable && claim ? { sendId: claim.sendId, input: claim.input } : void 0, false, admitImage);
