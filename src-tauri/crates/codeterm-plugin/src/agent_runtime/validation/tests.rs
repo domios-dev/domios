@@ -267,8 +267,7 @@ fn a_replaced_thread_must_name_another_thread_and_end_its_batch() {
         )
         .is_ok()
     };
-    let replaced =
-        |from: &str, to: &str| json!({"kind":"threadReplaced","threadId":from,"newThreadId":to});
+    let replaced = |from: &str, to: &str| json!({"kind":"threadReplaced","threadId":from,"newThreadId":to,"requestId":"move-1"});
     let usage = json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2});
     assert!(valid(vec![usage.clone(), replaced("own", "next")]));
     assert!(!valid(vec![replaced("own", "next"), usage]));

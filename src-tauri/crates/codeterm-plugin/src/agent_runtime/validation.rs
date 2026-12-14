@@ -948,13 +948,8 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::SessionTitle { thread_id, .. }
             | AgentRuntimeEvent::PromptCache { thread_id, .. }
             | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,
-            AgentRuntimeEvent::ThreadReplaced {
-                thread_id,
-                new_thread_id,
-            } => {
-                if !identifier(new_thread_id) || new_thread_id == thread_id {
-                    return Err(mismatch("replacement names no new thread"));
-                }
+            AgentRuntimeEvent::ThreadReplaced { thread_id, .. } => {
+                context::validate_replacement(event)?;
                 if reduction
                     .events
                     .last()

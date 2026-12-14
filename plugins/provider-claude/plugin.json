@@ -554,7 +554,6 @@
       "notificationMethods": [
         "account/updated",
         "session/updated",
-        "session/replaced",
         "session/notice",
         "turn/compacting",
         "turn/started",

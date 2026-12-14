@@ -3,6 +3,7 @@ import {
   compareQueryFingerprints,
   matchesReusableModel,
 } from "./controls.mjs";
+import { reportsEarlierWork } from "./conversationReset.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
 import { classifyPromptSuggestionMessage, emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
 import { makeRpcNotification } from "./protocol.mjs";
@@ -182,7 +183,7 @@ export function createReusableQuerySession({
     if (msg.type !== "prompt_suggestion") {
       if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)) {
         const msgSessionId = extractMsgSessionId(msg);
-        if (msgSessionId === null || msgSessionId === fingerprint.sessionId) {
+        if (msgSessionId === null || msgSessionId === fingerprint.sessionId || reportsEarlierWork(fingerprint.sessionRef, msg)) {
           onIdleTaskMessage?.(msg, fingerprint.sessionId, handleGeneration);
         }
       }
@@ -324,6 +325,8 @@ export function createReusableQuerySession({
     activeElicitationHandler: null,
     agentToolHandler: null,
     agentElicitationHandler: null,
+    /** Set while the host decides about a move: a question asked meanwhile belongs to the new thread. */
+    moving: null,
     isDead: () => dead,
     /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */
     distrust: () => { distrusted = true; },

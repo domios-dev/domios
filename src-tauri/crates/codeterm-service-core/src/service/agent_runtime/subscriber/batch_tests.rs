@@ -485,6 +485,45 @@ fn native_first_request_starts_provider_turn_before_approval_and_commits() {
     });
 }
 
+fn replacement(next: &str) -> RuntimeFrame {
+    RuntimeFrame::Request {
+        request_id: RpcId::String("move-1".into()),
+        method: "fixture/replaced".into(),
+        params: json!({"event":{"kind":"threadReplaced","threadId":"thread","newThreadId":next,"requestId":"move-1"}}),
+    }
+}
+
+/// The agent follows the host's answer, so a refusal must leave the tab where it was.
+#[test]
+fn a_refused_replacement_keeps_the_old_thread_and_says_why() {
+    crate::async_runtime::block_on(async {
+        let mut scene = fixtures::scene();
+        {
+            let mut mux = scene.fixture.service.mux.write();
+            let workspace = mux.create_workspace("Other".into(), None).id;
+            let other = mux.create_tab(&workspace).unwrap();
+            mux.get_tab_mut(&other).unwrap().agent_session_id = Some("taken".into());
+        }
+        run(&mut scene, vec![replacement("taken")], false, false).await;
+
+        let reply = fixtures::read(&mut scene.peer).await;
+        assert_eq!(reply["id"], "move-1");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()));
+        let context = scene.session.context.lock().clone();
+        assert_eq!(context.thread_id.as_deref(), Some("thread"));
+        assert!(scene.session.prompts.lock().is_empty());
+        let mux = scene.fixture.service.mux.read();
+        let tab = mux.get_tab(&context.tab_id).unwrap();
+        assert_eq!(tab.agent_session_id.as_deref(), Some("thread"));
+        assert!(tab.context_epoch_archives.is_empty());
+        assert!(!super::super::turn_requests::holds_new_submit(
+            &scene.session
+        ));
+    });
+}
+
 /// The frame that names the new thread and the first row of that thread can arrive together.
 #[test]
 fn a_replaced_thread_moves_the_tab_and_the_frames_behind_it() {
@@ -500,16 +539,16 @@ fn a_replaced_thread_moves_the_tab_and_the_frames_behind_it() {
         };
         run(
             &mut scene,
-            vec![
-                row("thread"),
-                frame(json!({"kind":"threadReplaced","threadId":"thread","newThreadId":"next"})),
-                row("next"),
-            ],
+            vec![row("thread"), replacement("next"), row("next")],
             false,
             false,
         )
         .await;
 
+        let reply = fixtures::read(&mut scene.peer).await;
+        assert_eq!(reply["id"], "move-1");
+        assert!(reply.get("result").is_some());
+        assert!(scene.session.prompts.lock().is_empty());
         let context = scene.session.context.lock().clone();
         assert_eq!(context.thread_id.as_deref(), Some("next"));
         assert_eq!(

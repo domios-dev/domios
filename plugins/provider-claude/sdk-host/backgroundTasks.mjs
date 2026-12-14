@@ -224,7 +224,7 @@ function emitTaskUpdated(emit, threadId, turnId, task, currentGeneration) {
   }));
 }
 
-function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
+export function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
   if (!session || task.kind !== "subagent") return;
   const childId = task.agentId || task.taskId;
   if (!childId || childId === threadId) return;
@@ -275,7 +275,7 @@ function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
   }));
 }
 
-function emitFullSnapshot(emit, session, threadId, turnId, reason) {
+export function emitFullSnapshot(emit, session, threadId, turnId, reason) {
   const ledger = session?.backgroundTasks;
   if (!ledger || !threadId) return;
   const tasks = [];
@@ -290,11 +290,6 @@ function emitFullSnapshot(emit, session, threadId, turnId, reason) {
     handleGeneration: ledger.handleGeneration,
     tasks,
   }));
-}
-
-/** Work that outlived the conversation belongs to the new thread's list. */
-export function emitReplacedSessionTasks(emit, session) {
-  if (hasLiveBackgroundTasks(session)) emitFullSnapshot(emit, session, session.sessionId, null, "session_replaced");
 }
 
 function appendRecentStep(task, stepText) {

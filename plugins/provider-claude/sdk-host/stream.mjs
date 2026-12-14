@@ -10,6 +10,7 @@ import {
   promptCacheTtlMs,
   summarizeToolCall,
   extractMsgSessionId,
+  UUID_RE,
 } from "./messages.mjs";
 import {
   createBackgroundTaskLedger,
@@ -21,10 +22,10 @@ import {
 import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
+import { reportsEarlierWork } from "./conversationReset.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
 import { followMode } from "./planMode.mjs";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Pin root session identity strictly from the guarded initial init,
 // and reject any foreign-session frame before it can mutate state or consume acceptance.
@@ -39,7 +40,9 @@ export function validateAndBindRootSession(session, msg, { onSessionUpdated = ()
     if (changed) onSessionUpdated();
     return { accepted: true, threadId: session.sessionId, msgSessionId };
   }
-  if (msgSessionId !== null && msgSessionId !== session.sessionId) {
+  // While a move waits for the host, Claude already writes under the new id.
+  if (msgSessionId !== null && msgSessionId !== session.sessionId && msgSessionId !== session.nextSessionId
+    && !reportsEarlierWork(session, msg)) {
     return { accepted: false, threadId: session.sessionId, msgSessionId };
   }
   return { accepted: true, threadId: session.sessionId, msgSessionId };

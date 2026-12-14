@@ -125,6 +125,7 @@ export async function steerRunningTurn({ params, getTurn, session, buildMessage,
   const text = typeof params.prompt === "string" ? params.prompt : "";
   if (text.trimStart().startsWith("/")) decline("A command waits for the running turn to end");
   if (isResetCommand(turn.userText)) decline("The conversation is being cleared; this message opens the new one");
+  if (session.nextSessionId) decline("Claude is opening a new conversation; this message waits for it");
   const [ready, mark] = await Promise.all([turn.midTurn.ready(), markTranscript().catch(() => null)]);
   if (!ready || getTurn() !== turn) {
     decline("The running Claude turn takes no more input");

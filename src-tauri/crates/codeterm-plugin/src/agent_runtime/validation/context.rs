@@ -68,3 +68,16 @@ pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> 
         _ => Ok(()),
     }
 }
+
+pub(super) fn validate_replacement(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> {
+    match event {
+        AgentRuntimeEvent::ThreadReplaced {
+            thread_id,
+            new_thread_id,
+            request_id,
+        } if !identifier(new_thread_id) || new_thread_id == thread_id || !rpc_id(request_id) => {
+            Err(mismatch("replacement names no new thread"))
+        }
+        _ => Ok(()),
+    }
+}

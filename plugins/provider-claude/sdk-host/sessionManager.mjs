@@ -52,7 +52,8 @@ import {
   settleStoppedTasks,
   syncBackgroundHandleGeneration,
 } from "./backgroundTasks.mjs";
-import { createConversationReset, isResetCommand } from "./conversationReset.mjs";
+import { newRequestId } from "./askPerson.mjs";
+import { askToMove, createConversationReset, isResetCommand } from "./conversationReset.mjs";
 import { readLiveModels } from "./liveModels.mjs";
 import {
   createSessionRecord,
@@ -75,7 +76,7 @@ import {
   readHistoryPage,
 } from "./transcriptWindow.mjs";
 import { runCompaction } from "./compaction.mjs";
-import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
+import { announceLostBackgroundWork, leaveFullAccess, notify, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
 import { loadPinnedSdk, requireRecordedSession } from "./sessionStartup.mjs";
 import { stopTurn } from "./stopTurn.mjs";
@@ -493,7 +494,7 @@ export class ClaudeSdkSessionManager {
     try {
       page = await readHistoryPage(this.env, {
         cwd: this.session.cwd,
-        sessionId: this.session.sessionId,
+        sessionId: this.session.knownChildren.get(threadId)?.sessionId ?? this.session.sessionId,
         agentId: isKnownChild ? threadId : null,
         cursor: params.cursor,
         rows: HISTORY_PAGE_LIMIT,
@@ -741,10 +742,14 @@ export class ClaudeSdkSessionManager {
     });
   }
 
-  #runTurn(turnId, reusable, options) {
-    const ports = this.#answerPorts(turnId, options.controller);
+  #answerFor(turnId, reusable, controller) {
+    const ports = this.#answerPorts(turnId, controller);
     reusable.activeToolHandler = createCanUseToolHandler(ports);
     reusable.activeElicitationHandler = createElicitationHandler(ports);
+  }
+
+  #runTurn(turnId, reusable, options) {
+    this.#answerFor(turnId, reusable, options.controller);
     reusable.midTurnCapability ??= createMidTurnCapability();
     const turn = {
       turnId, controller: options.controller, reusable, query: reusable.queryHandle, userText: options.userText,
@@ -760,7 +765,7 @@ export class ClaudeSdkSessionManager {
   // Claude answers finished background work by itself; that answer is a turn with no user message.
   #startCliTurn(reusable) {
     if (this.closed || this.activeTurn || this.reusableQuery !== reusable) return;
-    void this.#runTurn(`cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, reusable, {
+    void this.#runTurn(newRequestId("cli"), reusable, {
       cliStarted: true, controller: new AbortController(), retainLiveQuery: true,
     });
   }
@@ -782,7 +787,8 @@ export class ClaudeSdkSessionManager {
   async #verifyTranscriptUserAppend(expectedUuid) {
     if (!this.session || !expectedUuid) return false;
     try {
-      return await holdsUserMessage(this.env, this.session, expectedUuid);
+      const { cwd, sessionId, nextSessionId } = this.session;
+      return await holdsUserMessage(this.env, { cwd, sessionId: nextSessionId ?? sessionId }, expectedUuid);
     } catch {
       return false;
     }
@@ -814,16 +820,32 @@ export class ClaudeSdkSessionManager {
     const ctx = this.#streamContext(reusable, handleGeneration);
     const reset = createConversationReset({
       session: this.session, emit: this.emit, turnId, endsWithTurn: isResetCommand(userText),
+      continuedTurnId: () => newRequestId("cli"),
+      ask: (params, onAnswer) => {
+        reusable.moving = askToMove({ params, pendingControls: this.pendingControls, emit: this.emit, onAnswer });
+        return reusable.moving;
+      },
+      onMoved: (continued) => {
+        reusable.updateSessionId(this.session.sessionId);
+        if (continued) {
+          turn.turnId = continued;
+          this.#answerFor(continued, reusable, controller);
+        }
+        this.#emitSessionUpdated();
+      },
+      onRefused: (reason) => {
+        if (this.closed) return;
+        notify(this.emit, this.session, `Claude could not go on in a new conversation here, so this one stays open. ${reason}`);
+        announceLostBackgroundWork(this.emit, this.session, reusable);
+        void reusable.close("cancelled");
+      },
     });
     ctx.emit = reset.emit;
-    const reportTurnEnd = (status, error) => {
-      if (reset.finish({ status, ...(error ? { error } : {}) })) {
-        this.#emitSessionUpdated();
-        return;
-      }
+    const reportTurnEnd = async (status, error) => {
+      if (await reset.finish({ status, ...(error ? { error } : {}) })) return;
       this.emit(makeRpcNotification("turn/completed", {
         threadId: this.session?.sessionId || "",
-        turnId,
+        turnId: turn.turnId,
         status,
         ...(error ? { error } : {}),
       }));
@@ -885,7 +907,10 @@ export class ClaudeSdkSessionManager {
               emittedTurnStarted = true;
               this.emit(makeRpcNotification("turn/started", { threadId, turnId }));
             }
-            processTurnMessage(ctx, threadId, turnId, msg, streamState);
+            // Until the host agreed to the move, the new conversation counts as this one.
+            const own = guard.msgSessionId !== null && guard.msgSessionId === this.session.nextSessionId
+              ? { ...msg, session_id: threadId } : msg;
+            processTurnMessage(ctx, threadId, turn.turnId, own, streamState);
             if (streamState.sawResult) endNativeTurn();
           },
           onEnded: (error) => {
@@ -939,7 +964,7 @@ export class ClaudeSdkSessionManager {
         settleStoppedTasks(this.session, this.emit, this.session?.sessionId, turnId);
       }
 
-      if (!this.closed && emittedTurnStarted) reportTurnEnd(status, error);
+      if (!this.closed && emittedTurnStarted) await reportTurnEnd(status, error);
       const completedOwnerTurn = retainLiveQuery && !this.closed
         && status === "completed"
         && (streamState.sawUserAccepted || cliStarted)
@@ -948,7 +973,7 @@ export class ClaudeSdkSessionManager {
       // A turn the CLI itself stopped leaves its background commands running in the same process.
       const stoppedInPlace = retainLiveQuery && !this.closed && status === "interrupted" && streamState.sawResult;
       keepAlive = (completedOwnerTurn || stoppedInPlace) && !streamEndOutcome && !reusable.isDead();
-      if (completedOwnerTurn && promptSuggestionsEnabled && reset.previousId() === null) {
+      if (completedOwnerTurn && promptSuggestionsEnabled && !reset.hasMoved()) {
         armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
       } else {
         const unavailable = controller.signal.aborted || this.closed
@@ -956,17 +981,17 @@ export class ClaudeSdkSessionManager {
           : streamEndOutcome || "not_started_status";
         reportUnavailableSuggestion(promptSuggestionsEnabled ? unavailable : "disabled_provider");
       }
-      return { status, error, userAccepted: streamState.sawUserAccepted, threadId: reset.previousId() };
+      return { status, error, userAccepted: streamState.sawUserAccepted, threadId: reset.endedThread() };
     } catch (error) {
       const status = controller.signal.aborted ? "interrupted" : "failed";
       const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
-      if (!this.closed && emittedTurnStarted) reportTurnEnd(status, message);
+      if (!this.closed && emittedTurnStarted) await reportTurnEnd(status, message);
       reportUnavailableSuggestion(status === "interrupted" ? "cancelled" : "error");
-      return { status, error: message, userAccepted: streamState.sawUserAccepted, threadId: reset.previousId() };
+      return { status, error: message, userAccepted: streamState.sawUserAccepted, threadId: reset.endedThread() };
     } finally {
       this.#cancelPendingControls("Turn ended before decision");
-      if (this.activeTurn?.turnId === turnId) {
+      if (this.activeTurn === turn) {
         this.activeTurn = null;
       }
       if (!keepAlive && this.reusableQuery === reusable) {

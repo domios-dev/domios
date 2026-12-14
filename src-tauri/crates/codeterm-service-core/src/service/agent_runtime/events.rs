@@ -656,6 +656,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ThreadReplaced {
             thread_id,
             new_thread_id,
+            ..
         } => RuntimeEvent::ThreadReplaced {
             thread_id: thread_id.clone(),
             new_thread_id: new_thread_id.clone(),

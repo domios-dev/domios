@@ -540,15 +540,16 @@ export function runtimeReduce(
     const threadId = ctx.threadId;
     const turnId = asText(params.turnId);
 
-    if (frame.kind === "request") {
+    // Claude wants to leave this thread: the turn that asked for it ends here, then the thread does.
+    const moves = frame.kind === "request" && frame.method === "session/replaced";
+    const newThreadId = moves ? asText(params.newThreadId) : undefined;
+    if (frame.kind === "request" && !newThreadId) {
       const build = PROMPT_EVENTS[frame.method];
       const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
       events.push(...(params.outlivesTurn === true ? besideTurn(prompt) : prompt));
       continue;
     }
 
-    // Claude left this thread by its own command: the turn that asked for it ends here, then the thread does.
-    const newThreadId = frame.method === "session/replaced" ? asText(params.newThreadId) : undefined;
     const method = newThreadId ? "turn/completed" : frame.method;
     if (state.retryRow && ANSWER_FRAMES.has(method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
@@ -1115,7 +1116,9 @@ export function runtimeReduce(
       default:
         break;
     }
-    if (newThreadId && newThreadId !== threadId) events.push({ kind: "threadReplaced", threadId, newThreadId });
+    if (frame.kind === "request" && newThreadId && newThreadId !== threadId) {
+      events.push({ kind: "threadReplaced", threadId, newThreadId, requestId: frame.requestId } as AgentEvent);
+    }
   }
 
   boundItems(state);

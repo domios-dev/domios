@@ -919,10 +919,11 @@ pub enum AgentRuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
-    /// The agent left this thread by its own command and goes on in a new one. Last in its batch.
+    /// The agent asks to go on in a new thread. Last in its batch; both move once the host accepts.
     ThreadReplaced {
         thread_id: String,
         new_thread_id: String,
+        request_id: RpcId,
     },
     SessionTitle {
         thread_id: String,
