@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { authorizeClosure } from './check-release-closure.mjs';
 import { pythonInterpreter } from './ci-runner-paths.mjs';
 import { assertPublicText } from './release-public-text.mjs';
-import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
+import { describeRunnerLoad, readRunnerLoad } from './release-runner-load.mjs';
 import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, runVersionEnded, supersededPr } from './release-train-stages.mjs';
 import { sourceRepository } from './source-repository.mjs';
 
@@ -62,7 +62,7 @@ function diverged(remote, head) {
   return spawnSync('git', ['merge-base', '--is-ancestor', remote, head]).status !== 0;
 }
 
-export function collect({ version: requested, dryRun, publish, keepLocal }) {
+export function collect({ version: requested, publish, keepLocal }) {
   const head = git('rev-parse', 'HEAD');
   const status = git('status', '--porcelain');
   const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
@@ -94,7 +94,7 @@ export function collect({ version: requested, dryRun, publish, keepLocal }) {
   if (!state.pr || state.pr.state !== 'MERGED') {
     git('fetch', '--no-tags', 'origin', 'master');
     state.masterContained = spawnSync('git', ['merge-base', '--is-ancestor', 'FETCH_HEAD', head]).status === 0;
-    state.runners = readRunnerLoad({ repo: REPO, sample: host => sampleHost(host, { remote: !dryRun }) });
+    state.runners = readRunnerLoad({ repo: REPO });
     state.preflight = { errors: preflightErrors({ status, version, head, published: publishedVersions }) };
     state.preflight.ok = state.preflight.errors.length === 0;
     state.guards = { passed: guardsPassed(head, version, packageVersion) };
@@ -426,7 +426,7 @@ export function main(argv) {
   let previous = null;
   let repeats = 0, runVersion = null;
   for (;;) {
-    const state = collect({ version, dryRun, publish, keepLocal });
+    const state = collect({ version, publish, keepLocal });
     if (runVersionEnded(runVersion, state.version)) { console.log(`\nv${runVersion} is published, verified and on the fleet.`); return 0; }
     runVersion ??= state.version;
     const plan = planStages(state);

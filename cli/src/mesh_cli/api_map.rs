@@ -59,6 +59,7 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
             template.as_deref(),
         ),
         Commands::Identify => ("GET".into(), "/api/identify".into(), None),
+        Commands::MachineLoad => ("GET".into(), "/api/machine-load".into(), None),
         Commands::Todo { .. } => {
             unsupported("agent todo checklists are local to the owning tab")
         }

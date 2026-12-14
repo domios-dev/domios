@@ -253,6 +253,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
             | "/api/system/default-cwd"
             | "/api/config"
             | "/api/network"
+            | "/api/machine-load"
             | "/api/notifications"
             | "/api/notifications/channels"
             | "/api/agents/done"

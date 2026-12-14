@@ -27,6 +27,7 @@ import { ActivityDots } from "../shared/ActivityDots";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { MachineGlyph } from "../shared/MachineGlyph";
 import { MachineThisBadge } from "../shared/MachineRow";
+import { MachineLoadWarning } from "./MachineLoadWarning";
 import { menuKeyAction } from "./menuKeyboard";
 import { peerStatus, resolvedPeerName, unpairedCloudMachines } from "./peerPickerModel";
 import "./machineSwitcher.css";
@@ -227,6 +228,8 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
   const selectedTone = !all && selectedAppearance ? machineGlyphColor(
     desaturateMachineColor(selectedAppearance.theme.blue, selectedOnline), viewer.background, viewer.foreground, 0.15,
   ) : undefined;
+  // A relayed read counts as owner activity and keeps a cloud machine awake, so cloud machines are never watched.
+  const watchedPeer = !target ? null : selectedPeer && selectedOnline && selectedPeer.kind !== "cloud" && !selectedPeer.cloud ? target.id : undefined;
   const onlineCount = 1
     + visiblePeers.filter(peer => peerStatus(peer, generals.find(g => g.peerId === peer.instance_id)?.availability).online).length
     + unpairedCloud.filter(machine => cloudMachineCardView(machine).listOnline).length;
@@ -242,7 +245,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <div className="relative" data-testid="peer-picker">
+    <div className="relative flex min-w-0 items-center gap-1" data-testid="peer-picker">
       <button
         ref={triggerRef}
         type="button"
@@ -275,6 +278,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
         {localSelected && <MachineThisBadge className="ct-machine-switcher__this hidden min-[400px]:inline-flex" />}
         <ChevronDown size={12} className="ct-machine-switcher__chevron shrink-0 opacity-60" aria-hidden="true" />
       </button>
+      {watchedPeer !== undefined && <MachineLoadWarning key={watchedPeer} peerId={watchedPeer} machine={target ? label : local.name} />}
       <AnchoredPopover open={open} anchor={triggerRef} placement={compact ? "bottom-end" : "bottom-start"} onClose={() => setOpen(false)}>
         <div ref={menuRef}
           onKeyDown={onOptionKeyDown} onBlur={event => {

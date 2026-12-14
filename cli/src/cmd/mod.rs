@@ -28,6 +28,7 @@ pub mod install;
 pub mod integration;
 pub mod live_transcript;
 pub mod local_io;
+pub mod machine_load;
 pub mod manifest;
 pub mod mcp;
 pub mod mem;

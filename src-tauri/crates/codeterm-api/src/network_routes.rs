@@ -12,6 +12,15 @@ use codeterm_service_core::api_support::OptionalJson;
 
 mod reads;
 
+pub(crate) fn host_router() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/api/machine-load", get(machine_load_handler))
+        .route("/api/keepawake", get(keepawake_status_handler))
+        .route("/api/keepawake/start", post(keepawake_start_handler))
+        .route("/api/keepawake/stop", post(keepawake_stop_handler))
+}
+
 pub async fn web_link_token(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
@@ -167,6 +176,14 @@ pub struct KeepAwakeStartBody {
     display: Option<bool>,
     gnome_policy: Option<bool>,
     system_block: Option<bool>,
+}
+
+pub async fn machine_load_handler(
+) -> Result<Json<codeterm_service_core::machine_load::MachineLoad>, (StatusCode, String)> {
+    tokio::task::spawn_blocking(codeterm_service_core::machine_load::read)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 pub async fn keepawake_status_handler(

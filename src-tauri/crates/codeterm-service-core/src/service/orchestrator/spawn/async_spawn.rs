@@ -79,7 +79,7 @@ impl ServiceContext {
         }
         // Low disk turns lanes into silent stalls (workers idle, reports lost
         // to ENOSPC) — warn loudly at spawn time while there is still room.
-        if let Some(free_gb) = free_disk_gb(params.cwd.as_deref().unwrap_or("/")) {
+        if let Some(free_gb) = crate::machine_load::free_disk_gb(params.cwd.as_deref().unwrap_or("/")) {
             if free_gb < 10 {
                 log::warn!(
                     "[spawn] LOW DISK: {free_gb}GB free — worker lanes fill disk fast (cargo targets); reclaim finished-lane targets before spawning more"

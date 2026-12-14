@@ -41,6 +41,13 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
         ApiVerdict::Rest,
     ),
     (
+        "machine-load",
+        &["codeterm", "machine-load"],
+        Local::Socket,
+        MeshRelay::Fallthrough,
+        ApiVerdict::Rest,
+    ),
+    (
         "model-provider",
         &["codeterm", "model-provider", "list"],
         Local::Socket,
@@ -491,6 +498,7 @@ fn mesh_unsupported_reasons_are_preserved() {
 fn api_map_still_builds_identical_rest_bodies() {
     let cases: &[(&[&str], &str, &str)] = &[
         (&["codeterm", "identify"], "GET", "/api/identify"),
+        (&["codeterm", "machine-load"], "GET", "/api/machine-load"),
         (&["codeterm", "workspace", "list"], "GET", "/api/workspaces"),
         (
             &["codeterm", "cron", "delete", "cron_1"],

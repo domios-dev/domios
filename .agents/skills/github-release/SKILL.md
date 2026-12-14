@@ -88,9 +88,9 @@ the same command on that report is a resume, not a manual step; any other rerun 
 Runner routing: `scripts/release-runner-preferences.json` names each release selector's preferred
 self-hosted labels, so a selector routed hosted earlier returns to them. A selector stays or returns
 self-hosted when a matching runner is online and idle per the GitHub runners API, which decides
-whether a job can run; its `host-<machine>` mesh peer only samples load. A sample under the free
-memory and CPU limits, or no sample at all ("load unverified": the peer is off the mesh or a remote
-probe tab needs an owner credential), keeps self-hosted. An offline or busy runner or a sampled host
+whether a job can run; its `host-<machine>` mesh peer only samples load, read with `domios machine-load
+--mesh PEER`. A sample under the free memory and CPU limits, or no sample at all ("load unverified": the
+peer is off the mesh or runs a Domios without that command), keeps self-hosted. An offline or busy runner or a sampled host
 over the limit routes to the hosted image. The route stage writes only variables whose value differs and logs each restore command
 (`bash scripts/check-release-runners.sh` reports the same decision). Hosted is always a working
 fallback: packaging job timeouts fit a cold hosted build.

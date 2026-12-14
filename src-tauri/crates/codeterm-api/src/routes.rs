@@ -310,18 +310,7 @@ pub(super) fn create_router_with_preview_admission(
             "/api/network/serve/disable",
             post(network_routes::serve_disable_handler),
         )
-        .route(
-            "/api/keepawake",
-            get(network_routes::keepawake_status_handler),
-        )
-        .route(
-            "/api/keepawake/start",
-            post(network_routes::keepawake_start_handler),
-        )
-        .route(
-            "/api/keepawake/stop",
-            post(network_routes::keepawake_stop_handler),
-        )
+        .merge(network_routes::host_router())
         .route(
             "/api/themes",
             get(theme_routes::list_themes_api).post(theme_routes::save_theme_api),

@@ -64,6 +64,7 @@ export function foreignLoad(sample, limits = LOAD_LIMITS) {
   if (!(freeGiB >= limits.minFreeGiB)) {
     loads.push(`memory pressure: ${freeGiB.toFixed(1)} of ${(sample.total / GIB).toFixed(1)} GiB free, need ${limits.minFreeGiB}`);
   }
+  if (sample.cpuPercent > limits.maxLoadPerCpu * 100) loads.push(`cpu pressure: ${Math.round(sample.cpuPercent)}% of ${sample.cpus} cpus`);
   const perCpu = sample.load?.[0] / sample.cpus;
   if (perCpu > limits.maxLoadPerCpu) loads.push(`cpu pressure: load ${sample.load[0].toFixed(1)} on ${sample.cpus} cpus`);
   return loads;
@@ -114,39 +115,36 @@ export function localSample() {
   return { reachable: true, free: os.freemem(), total: os.totalmem(), load: os.loadavg(), cpus: os.cpus().length, platform: process.platform };
 }
 
-const PROBE = 'node -e "const o=require(\'os\');console.log(JSON.stringify({free:o.freemem(),total:o.totalmem(),' +
-  'load:o.loadavg(),cpus:o.cpus().length,platform:process.platform}))"';
-
-export function parseProbeOutput(output) {
-  const line = String(output).split(/\r?\n/).map(row => row.trim()).reverse().find(row => row.startsWith('{"free":'));
-  if (!line) throw new Error('probe printed no sample');
-  const sample = JSON.parse(line);
-  if (![sample.free, sample.total, sample.cpus].every(Number.isFinite) || !Array.isArray(sample.load)) throw new Error('malformed probe sample');
-  return { reachable: true, ...sample };
+// `domios machine-load --json` of a mesh peer; an unmeasured memory value is no sample at all.
+export function parseMachineLoad(load) {
+  const { memory_available_bytes: free, memory_total_bytes: total, cpu_percent: cpuPercent, cpus } = load ?? {};
+  if (![free, total].every(Number.isFinite)) throw new Error('peer reported no memory sample');
+  return { reachable: true, free, total, cpuPercent, cpus };
 }
 
-// Runner hosts are mesh peers named like their host-<machine> label. A remote probe tab needs an owner
-// credential; a peer this caller cannot probe, or one missing from the mesh, yields no sample (load unverified).
-export function sampleHost(host, { remote = true } = {}) {
-  let tab;
-  let peer;
+// Runner hosts are mesh peers named like their host-<machine> label. The read needs no owner credential; a peer
+// that is off the mesh or too old to answer yields no sample (load unverified).
+export function sampleHost(host, { run = commandJson } = {}) {
   try {
-    const mesh = commandJson('domios', ['mesh', 'status', '--json']).result.account_mesh;
-    peer = mesh.pairs.find(row => row.name.toLowerCase() === host);
-    const local = commandJson('domios', ['mesh', 'peers', '--json']).result.installations
+    const mesh = run('domios', ['mesh', 'status', '--json']).result.account_mesh;
+    const peer = mesh.pairs.find(row => row.name.toLowerCase() === host);
+    const local = run('domios', ['mesh', 'peers', '--json']).result.installations
       .find(row => row.installation_id === mesh.local_installation_id);
     if (local?.name.toLowerCase() === host) return localSample();
     if (!peer?.online) return { reachable: false, error: `mesh peer ${host} is not online` };
-    if (!remote) return { reachable: false, error: 'remote probe tab not opened in a dry run' };
-    tab = commandJson('domios', ['tab', 'new', '--mesh', peer.name, '--purpose', 'qa', '--no-team', '--eager', '--json',
-      '--description', 'release-train: one-shot runner load probe']).result.tab_id;
-    const run = commandJson('domios', ['tab', 'exec', PROBE, '--mesh', peer.name, '--tab', tab, '--timeout', '30000', '--json']).result;
-    return parseProbeOutput(run.output);
+    return parseMachineLoad(run('domios', ['machine-load', '--mesh', peer.name, '--json']).result);
   } catch (error) {
-    return { reachable: false, error: (error.stderr?.toString() || error.message).split('\n').find(Boolean) };
-  } finally {
-    if (tab) execFileSync('domios', ['tab', 'close', '--tab', tab, '--mesh', peer.name], { stdio: 'ignore', windowsHide: true });
+    return { reachable: false, error: commandError(error) };
   }
+}
+
+// `--json` failures print their error envelope on stdout; argument errors may still use stderr.
+function commandError(error) {
+  try {
+    const { message } = JSON.parse(error.stdout).error;
+    if (message) return message.split('\n')[0];
+  } catch { /* not an error envelope */ }
+  return (error.stderr?.toString() || error.message).split('\n').find(Boolean);
 }
 
 export function readRunnerLoad({ repo = sourceRepository(), sample = sampleHost } = {}) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessRunnerLoad, describeRunnerLoad, parseProbeOutput, parseSelectors, PREFERRED_SELF_HOSTED } from './release-runner-load.mjs';
+import { assessRunnerLoad, describeRunnerLoad, foreignLoad, parseSelectors, PREFERRED_SELF_HOSTED, sampleHost } from './release-runner-load.mjs';
 
 const GIB = 1024 ** 3;
 const windowsLabels = ['self-hosted', 'Windows', 'windows-build', 'host-rog'];
@@ -92,10 +92,29 @@ test('one healthy runner among loaded ones keeps the selector self-hosted', () =
   assert.deepEqual(windows(rows).runners, ['blackstar-windows-x64']);
 });
 
-test('the probe tab output yields the last sample line; anything else is unverifiable', () => {
-  const echo = 'PS> node -e "...JSON.stringify({free:o.freemem()})"\n{"free":1,"total":2,"load":[0,0,0],"cpus":4,"platform":"win32"}';
-  assert.deepEqual(parseProbeOutput(echo), { reachable: true, free: 1, total: 2, load: [0, 0, 0], cpus: 4, platform: 'win32' });
-  assert.throws(() => parseProbeOutput('node: command not found'), /no sample/);
+test('a remote host is sampled through the read-only machine-load command and never opens a tab', () => {
+  const calls = [];
+  const load = { state: 'ok', cpu_percent: 12.5, cpus: 16, memory_available_bytes: 24 * GIB, memory_total_bytes: 31 * GIB };
+  const run = (answer, online = true) => (_command, args) => {
+    calls.push(args.join(' '));
+    if (args[1] === 'status') return { result: { account_mesh: { local_installation_id: 'own', pairs: [{ name: 'ROG', online }] } } };
+    if (args[1] === 'peers') return { result: { installations: [{ installation_id: 'own', name: 'desk' }] } };
+    if (answer instanceof Error) throw answer;
+    return { result: answer };
+  };
+  const sample = sampleHost('rog', { run: run(load) });
+  assert.deepEqual(sample, { reachable: true, free: 24 * GIB, total: 31 * GIB, cpuPercent: 12.5, cpus: 16 });
+  assert.deepEqual(calls.at(-1), 'machine-load --mesh ROG --json');
+  assert.ok(calls.every(call => !call.startsWith('tab ')));
+  assert.deepEqual(foreignLoad(sample), []);
+  assert.match(foreignLoad({ ...sample, cpuPercent: 97 })[0], /cpu pressure: 97% of 16 cpus/);
+  assert.match(foreignLoad({ ...sample, free: 6 * GIB })[0], /memory pressure/);
+
+  const unmeasured = sampleHost('rog', { run: run({ ...load, memory_available_bytes: null }) });
+  assert.deepEqual(unmeasured, { reachable: false, error: 'peer reported no memory sample' });
+  const old = Object.assign(new Error('Command failed'), { stdout: '{"ok":false,"error":{"message":"HTTP 404"}}', stderr: '' });
+  assert.deepEqual(sampleHost('rog', { run: run(old) }), { reachable: false, error: 'HTTP 404' });
+  assert.equal(sampleHost('rog', { run: run(load, false) }).reachable, false);
 });
 
 test('invalid selector values refuse instead of guessing a route', () => {
