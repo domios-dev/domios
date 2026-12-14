@@ -218,7 +218,12 @@ fn apply_switch(
             });
         }
     }
-    let mode = if let Some(requested) = mode.map(str::trim).filter(|value| !value.is_empty()) {
+    // The picker sends the running mode along with a new model; that is no choice of a mode.
+    let running = live.and_then(|session| session.context.lock().settings.mode.clone());
+    let mode = if let Some(requested) = mode
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && Some(*value) != running.as_deref())
+    {
         let supported = svc
             .agent_registry
             .with_provider(&provider, |provider| {
@@ -228,6 +233,7 @@ fn apply_switch(
                         control
                             .runtime_modes
                             .iter()
+                            .filter(|mode| !mode.only_current)
                             .map(|mode| mode.id.clone())
                             .collect::<Vec<_>>()
                     })
@@ -449,6 +455,7 @@ async fn switch_inner(
     let persisted_mode = confirmed
         .mode
         .clone()
+        .filter(|mode| mode != codeterm_plugin::agent_runtime::OWN_SETTINGS_MODE)
         .filter(|_| before.settings.modes.is_none() && confirmed.modes.is_none());
     {
         let mut mux = svc.mux.write();
@@ -460,6 +467,9 @@ async fn switch_inner(
             return Err(RuntimeFailure::Superseded);
         }
         target.restorable_launch.structured_runtime_mode = persisted_mode.clone();
+        if mode.is_some() {
+            target.restorable_launch.agent_access = None;
+        }
         if let (Some(options), Some(mode)) = (
             target.restorable_launch.runtime_launch_options.as_mut(),
             persisted_mode.as_ref(),

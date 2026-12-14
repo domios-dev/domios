@@ -32,8 +32,31 @@ fn permission_request(requested: Option<bool>, authorized: bool) -> bool {
     requested.unwrap_or(authorized) && authorized
 }
 
-pub(super) fn runtime_launch_mode(full_access: bool) -> &'static str {
-    if full_access {
+/// Whether this is a fresh chat nobody gave an access mode, opened on this machine.
+pub(super) fn opens_own_access(
+    svc: &ServiceContext,
+    provider: &str,
+    spec: &crate::service::spawn::SpawnTabSpec,
+) -> bool {
+    let unchosen = spec.chatbackend_launch.as_ref().map_or(true, |launch| {
+        let params = &launch.params;
+        launch.agent.resume_session_id.is_none()
+            && launch.runtime_fork.is_none()
+            && launch.owner_linkage.is_none()
+            && params.existing_tab_id.is_none()
+            && params.skip_permissions.is_none()
+            && params.sandbox.is_none()
+            && params.execution_intent.is_none()
+            && params.neighbor_authority.is_none()
+            && params.remote_origin_peer_id.is_none()
+    });
+    unchosen && crate::service::agent_runtime::own_access::offered(svc, provider)
+}
+
+pub(super) fn runtime_launch_mode(full_access: bool, own_access: bool) -> &'static str {
+    if own_access {
+        codeterm_plugin::agent_runtime::OWN_SETTINGS_MODE
+    } else if full_access {
         "full-access"
     } else {
         "auto-accept-edits"

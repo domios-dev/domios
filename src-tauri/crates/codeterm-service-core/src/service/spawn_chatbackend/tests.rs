@@ -874,8 +874,12 @@ fn runtime_resume_preserves_exact_thread_and_refuses_replacement() {
 
 #[test]
 fn runtime_launch_mode_uses_authorized_host_choice() {
-    assert_eq!(super::runtime_launch_mode(true), "full-access");
-    assert_eq!(super::runtime_launch_mode(false), "auto-accept-edits");
+    assert_eq!(super::runtime_launch_mode(true, false), "full-access");
+    assert_eq!(
+        super::runtime_launch_mode(false, false),
+        "auto-accept-edits"
+    );
+    assert_eq!(super::runtime_launch_mode(true, true), "cli-default");
 }
 
 #[test]

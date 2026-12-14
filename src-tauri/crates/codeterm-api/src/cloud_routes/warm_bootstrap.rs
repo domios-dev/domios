@@ -181,6 +181,8 @@ pub(super) async fn peer_warm_bootstrap(
             &provenance,
             &env,
             |prefs| {
+                codeterm_service_core::config::access_origin::keep_domios_access(&data_root)
+                    .map_err(|error| format!("The earlier access choice was not kept: {error}"))?;
                 let mut cfg = state_clone.config.lock();
                 let count = apply_portable_preferences_to_config(&mut cfg, prefs);
                 cfg.general_agent.first_run_complete = true;

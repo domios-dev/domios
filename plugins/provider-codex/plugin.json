@@ -257,6 +257,26 @@
         {
           "id": "full-access",
           "displayName": "Full access"
+        },
+        {
+          "id": "cli-default",
+          "displayName": "As set in Codex",
+          "onlyCurrent": true
+        },
+        {
+          "id": "ask-read-only",
+          "displayName": "Ask, read only",
+          "onlyCurrent": true
+        },
+        {
+          "id": "read-only",
+          "displayName": "Read only, never ask",
+          "onlyCurrent": true
+        },
+        {
+          "id": "workspace-no-ask",
+          "displayName": "Edit this folder, never ask",
+          "onlyCurrent": true
         }
       ]
     },

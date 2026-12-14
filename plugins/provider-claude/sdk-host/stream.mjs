@@ -22,7 +22,8 @@ import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./cla
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
-import { followMode } from "./planMode.mjs";
+import { notify } from "./liveSettings.mjs";
+import { followInit, OWN_MODE } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -554,8 +555,11 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
     }
-    followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
+    const refusedFullAccess = followInit(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
+    if (refusedFullAccess) {
+      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.");
+    }
     return;
   }
 
@@ -627,7 +631,9 @@ export function createSessionRecord(launchScope, {
   systemPrompt = "", persisted = false, identityPinned = false,
 }) {
   return {
-    sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
+    sessionId, cwd, model, effort, allowDangerouslySkipPermissions,
+    // A resumed or copied chat is no fresh one, so it never reads its mode from the person's settings.
+    permissionMode: persisted && permissionMode === OWN_MODE ? "default" : permissionMode,
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
     systemPrompt, persisted, identityPinned,

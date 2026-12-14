@@ -425,7 +425,14 @@ pub enum RuntimeThreadHistoryAction {
 pub struct RuntimeModeDescriptor {
     pub id: String,
     pub display_name: String,
+    /// A mode the person's own agent settings can lead to; shown while it runs, never offered.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(skip)]
+    pub only_current: bool,
 }
+
+/// Declared by an agent that starts with the person's own access settings when none is sent.
+pub const OWN_SETTINGS_MODE: &str = "cli-default";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

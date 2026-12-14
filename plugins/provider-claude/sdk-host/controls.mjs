@@ -1,7 +1,7 @@
 import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { claudeExecutable } from "./environment.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
-import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
+import { buildPlanApprovalRequest, isPlanApproval, OWN_MODE, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -15,7 +15,9 @@ const RUNTIME_TO_SDK_MODE = Object.freeze({
   "auto-accept-edits": "acceptEdits",
   "auto": "auto",
   "plan": "plan",
+  "dont-ask": "dontAsk",
   "full-access": "bypassPermissions",
+  [OWN_MODE]: OWN_MODE,
   "default": "default",
   "acceptEdits": "acceptEdits",
   "bypassPermissions": "bypassPermissions",
@@ -26,7 +28,9 @@ const SDK_TO_RUNTIME_MODE = Object.freeze({
   "acceptEdits": "auto-accept-edits",
   "auto": "auto",
   "plan": "plan",
+  "dontAsk": "dont-ask",
   "bypassPermissions": "full-access",
+  [OWN_MODE]: OWN_MODE,
 });
 
 export function normalizeRuntimeModeToSdk(mode) {
@@ -456,7 +460,7 @@ export function buildTurnQueryOptions({
     cwd: session.cwd,
     model: session.model || undefined,
     effort: session.effort || undefined,
-    permissionMode: session.permissionMode || "default",
+    ...(session.permissionMode === OWN_MODE ? {} : { permissionMode: session.permissionMode || "default" }),
     ...(session.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
     ...(session.disallowedTools.length > 0 ? { disallowedTools: [...session.disallowedTools] } : {}),
     ...(session.allowedTools.length > 0 ? { allowedTools: [...session.allowedTools] } : {}),
@@ -1015,7 +1019,8 @@ export function resolveNextSettings(session, params = {}) {
       return { ok: false, reason: "Effort must be a string" };
     }
   }
-  if (params.mode !== undefined && params.mode !== null && params.mode !== "") {
+  // "As set in Claude" names no mode, so it never replaces one that is known.
+  if (params.mode !== undefined && params.mode !== null && params.mode !== "" && params.mode !== OWN_MODE) {
     const mapped = normalizeRuntimeModeToSdk(params.mode);
     if (!mapped) return { ok: false, reason: `Unsupported permission mode '${params.mode}'` };
     nextSdkMode = mapped;

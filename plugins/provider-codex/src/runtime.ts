@@ -22,7 +22,7 @@ import { questionAnswerInput, reconcileHistoryQuestions } from "./runtimeQuestio
 import { runtimeAnswer } from "./runtimePrompts";
 import { approveDeniedParams } from "./runtimeAutoReviews";
 import { restoreContextItems } from "./runtimeContext";
-import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
+import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexAccessNotice, codexEffectiveSettings, codexResumedSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
 export { runtimeReduce } from "./runtimeReduce";
 
@@ -284,17 +284,21 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       if (!threadId) return refused("New thread identity unverified");
       if (op.settings.mode === "workspace-write" && !codexWorkspaceWriteConfirmed(value)) return refused("Provider did not confirm the requested workspace-write sandbox");
       if (!codexWritableRootsConfirmed(op.settings,value)) return refused("Provider did not confirm the exact read-only writable roots");
-      return {kind:"complete",result:{kind:"threadLoaded",threadId,settings:codexEffectiveSettings(op.settings,value)}};
+      const settings = codexEffectiveSettings(op.settings,value);
+      const events = codexAccessNotice(threadId,op.settings,settings);
+      return {kind:"complete",result:{kind:"threadLoaded",threadId,settings},...(events.length ? {events} : {})};
     }
     case "resumeThread": {
       if (state.stage === "unarchive") return continuation(threadPlan(ctx,op,state.windowsSandbox === "mxc" ? "mxc" : undefined,true));
       if (!userThread(value,op.threadId)) return refused("Resumed thread identity unverified");
       if (state.stage !== "verify" && op.settings.mode === "workspace-write" && !codexWorkspaceWriteConfirmed(value)) return refused("Provider did not confirm the requested workspace-write sandbox");
       if (state.stage !== "verify" && !codexWritableRootsConfirmed(op.settings,value)) return refused("Provider did not confirm the exact read-only writable roots");
-      if (state.stage !== "verify") return continuation(request("thread/read",{threadId:op.threadId,includeTurns:false},{stage:"verify",settings:codexEffectiveSettings(op.settings,value)}));
+      if (state.stage !== "verify") return continuation(request("thread/read",{threadId:op.threadId,includeTurns:false},{stage:"verify",settings:codexResumedSettings(op.settings,value)}));
       const idle = threadStatus(object(value.thread).status)?.state === "idle";
-      return {kind:"complete",result:{kind:"threadLoaded",threadId:op.threadId,settings:state.settings as RuntimeSettings},
-        ...(idle ? {events:[{kind:"turnState",threadId:op.threadId,state:"idle",...(ctx.activeTurnId ? {turnId:ctx.activeTurnId} : {})}]} : {})};
+      const settings = state.settings as RuntimeSettings;
+      const events: import("@codeterm/plugin-sdk").AgentEvent[] = [...codexAccessNotice(op.threadId,op.settings,settings),
+        ...(idle ? [{kind:"turnState" as const,threadId:op.threadId,state:"idle" as const,...(ctx.activeTurnId ? {turnId:ctx.activeTurnId} : {})}] : [])];
+      return {kind:"complete",result:{kind:"threadLoaded",threadId:op.threadId,settings},...(events.length ? {events} : {})};
     }
     case "readHistory": return historyResponse(op,state,value);
     case "submitTurn": {

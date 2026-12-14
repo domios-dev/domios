@@ -43,6 +43,7 @@ pub mod lost_session;
 pub mod mcp;
 pub mod model;
 mod model_unavailable;
+pub(crate) mod own_access;
 mod owned_context;
 #[cfg(any(unix, test))]
 mod ownership;

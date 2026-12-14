@@ -1,4 +1,4 @@
-import type { HostOwnedCapabilities, JsonValue, RuntimeSettings, RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentEvent, HostOwnedCapabilities, JsonValue, RuntimeSettings, RuntimeContext } from "@codeterm/plugin-sdk";
 import { object, text } from "./runtimeProtocol";
 
 const windowsSandboxFeatures = ["prefer_mxc", "experimental_windows_sandbox", "enable_experimental_windows_sandbox", "elevated_windows_sandbox"];
@@ -126,17 +126,34 @@ export function codexServiceTier(settings: RuntimeSettings): Record<string, stri
   return settings.serviceTier === undefined ? {} : {serviceTier:settings.serviceTier.id};
 }
 
+/** No policy is sent, so Codex applies the person's own config.toml. */
+const OWN_SETTINGS = "cli-default";
+const FULL_ACCESS = "full-access";
+const policies: Record<string, [string,string,string]> = {
+  "approval-required":["untrusted","user","readOnly"],
+  "auto-accept-edits":["on-request","user","workspaceWrite"],
+  "auto":["on-request","auto_review","workspaceWrite"],
+  "full-access":["never","user","dangerFullAccess"],
+  "read-only":["never","user","readOnly"],
+  "ask-read-only":["on-request","user","readOnly"],
+  "workspace-no-ask":["never","user","workspaceWrite"],
+  "read-only-with-writable-roots":["never","user","workspaceWrite"],
+  "workspace-write":["never","user","workspaceWrite"],
+};
+/** Modes only the person's own settings lead to; any other chat is named as before. */
+const ownModes = [OWN_SETTINGS,"ask-read-only","workspace-no-ask"];
+
+/** Names the person's own policy only when a mode means exactly that; otherwise it stays theirs. */
+function ownMode(approval: unknown, reviewer: unknown, sandbox: unknown): string {
+  return ["approval-required","auto-accept-edits","auto","full-access","read-only","ask-read-only","workspace-no-ask"].find(id => {
+    const policy = policies[id];
+    return approval === policy[0] && (approval === "never" || reviewer === policy[1]) && sandbox === policy[2];
+  }) ?? OWN_SETTINGS;
+}
+
 export function codexRuntimePolicy(settings: RuntimeSettings): Record<string, unknown> {
   const selected = settings.mode ?? "auto-accept-edits";
-  const policies: Record<string, [string,string,string]> = {
-    "approval-required":["untrusted","user","readOnly"],
-    "auto-accept-edits":["on-request","user","workspaceWrite"],
-    "auto":["on-request","auto_review","workspaceWrite"],
-    "full-access":["never","user","dangerFullAccess"],
-    "read-only":["never","user","readOnly"],
-    "read-only-with-writable-roots":["never","user","workspaceWrite"],
-    "workspace-write":["never","user","workspaceWrite"],
-  };
+  if (selected === OWN_SETTINGS) return {};
   const policy = policies[selected];
   if (!policy) throw {code:"unsupported",message:`Unsupported runtime mode: ${selected}`};
   const padOnly = selected === "read-only-with-writable-roots";
@@ -147,7 +164,8 @@ export function codexRuntimePolicy(settings: RuntimeSettings): Record<string, un
     ...(policy[2] === "workspaceWrite" && settings.additionalDirectories?.length ? {writableRoots:[...settings.additionalDirectories]} : {})}};
 }
 export function codexThreadConfig(settings: RuntimeSettings, hostOwned?: HostOwnedCapabilities): Record<string, JsonValue> {
-  const workspaceWrite = (codexRuntimePolicy(settings).sandboxPolicy as {type:string}).type === "workspaceWrite";
+  const own = settings.mode === OWN_SETTINGS;
+  const workspaceWrite = object(codexRuntimePolicy(settings).sandboxPolicy).type === "workspaceWrite";
   // Codex has no feature switch for update_plan.
   return {check_for_update_on_startup:false,project_doc_max_bytes:65536,
     ...(["read-only","workspace-write","read-only-with-writable-roots"].includes(settings.mode ?? "") ? {
@@ -155,7 +173,7 @@ export function codexThreadConfig(settings: RuntimeSettings, hostOwned?: HostOwn
       "sandbox_workspace_write.exclude_tmpdir_env_var":true,"sandbox_workspace_write.exclude_slash_tmp":true,
     } : {}),
     ...(workspaceWrite && settings.networkAccess !== undefined ? {"sandbox_workspace_write.network_access":settings.networkAccess} : {}),
-    ...(settings.additionalDirectories?.length ? {"sandbox_workspace_write.writable_roots":[...settings.additionalDirectories]} : {}),
+    ...(!own && settings.additionalDirectories?.length ? {"sandbox_workspace_write.writable_roots":[...settings.additionalDirectories]} : {}),
     ...(settings.effort ? {model_reasoning_effort:settings.effort} : {}),
     ...(hostOwned?.questions ? {"features.default_mode_request_user_input":false} : {})};
 }
@@ -168,21 +186,40 @@ export function codexReportedSettings(raw: unknown, requested?: RuntimeSettings)
   const serviceTier = tier === undefined ? undefined : tier === null || typeof tier === "string" ? {id:tier === "default" ? null : tier === "fast" ? "priority" : tier} : undefined;
   const model = text(settings.model) ?? text(thread.model);
   const effort = text(settings.reasoningEffort) ?? text(settings.effort) ?? text(thread.reasoningEffort) ?? text(thread.effort);
-  const sandbox = object(settings.sandboxPolicy ?? settings.sandbox ?? thread.sandboxPolicy ?? thread.sandbox).type;
+  const policy = object(settings.sandboxPolicy ?? settings.sandbox ?? thread.sandboxPolicy ?? thread.sandbox);
+  const sandbox = policy.type;
   const approval = settings.approvalPolicy ?? thread.approvalPolicy;
   const reviewer = settings.approvalsReviewer ?? thread.approvalsReviewer;
-  const mode = text(settings.mode) ?? text(thread.mode) ?? (approval === "untrusted" ? "approval-required"
+  const own = ownModes.includes(requested?.mode ?? "") && approval !== undefined && sandbox !== undefined;
+  // Later turns name the whole sandbox, so what the person allowed there has to come along.
+  const ownSandbox = own && requested?.mode === OWN_SETTINGS && sandbox === "workspaceWrite" ? {
+    ...(typeof policy.networkAccess === "boolean" ? {networkAccess:policy.networkAccess} : {}),
+    ...(Array.isArray(policy.writableRoots) ? {additionalDirectories:policy.writableRoots.filter(root => typeof root === "string") as string[]} : {}),
+  } : {};
+  const mode = own ? ownMode(approval,reviewer,sandbox) :text(settings.mode) ?? text(thread.mode) ?? (approval === "untrusted" ? "approval-required"
     : approval === "never" && sandbox === "dangerFullAccess" ? "full-access"
     : approval === "never" && sandbox === "readOnly" ? "read-only"
     : approval === "never" && sandbox === "workspaceWrite" ? "workspace-write"
     : approval === "on-request" && reviewer === "auto_review" ? "auto"
-    : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : undefined);
+    : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits"
+    // A chat that did not get Full access must never be shown with it.
+    : requested?.mode === FULL_ACCESS && approval !== undefined && sandbox !== undefined ? ownMode(approval,reviewer,sandbox) : undefined);
   const effectiveMode = requested?.mode === "read-only-with-writable-roots" && mode === "workspace-write" ? requested.mode : mode;
-  return {...(serviceTier !== undefined ? {serviceTier} : {}),...(model ? {model} : {}),...(effort ? {effort} : {}),...(effectiveMode ? {mode:effectiveMode} : {})};
+  return {...(serviceTier !== undefined ? {serviceTier} : {}),...(model ? {model} : {}),...(effort ? {effort} : {}),...(effectiveMode ? {mode:effectiveMode} : {}),...ownSandbox};
 }
 export function codexEffectiveSettings(requested: RuntimeSettings, reply: unknown): RuntimeSettings {
   const {serviceTier: _requestedTier,...other} = requested;
   return {...other,...codexReportedSettings(reply,requested)};
+}
+/** Full access from the person's settings counts when a chat is opened, not when it comes back with changed ones. */
+export function codexResumedSettings(requested: RuntimeSettings, reply: unknown): RuntimeSettings {
+  const settings = codexEffectiveSettings(requested,reply);
+  return requested.mode === OWN_SETTINGS && settings.mode === FULL_ACCESS ? {...settings,mode:"auto-accept-edits"} : settings;
+}
+/** Codex opens the chat with less access than asked for when the rules of this computer forbid Full access. */
+export function codexAccessNotice(threadId: string, requested: RuntimeSettings, loaded: RuntimeSettings): AgentEvent[] {
+  return requested.mode !== FULL_ACCESS || loaded.mode === FULL_ACCESS ? [] : [{kind:"notice",threadId,
+    message:"Codex does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which."}];
 }
 
 export function codexWorkspaceWriteConfirmed(raw: unknown): boolean {

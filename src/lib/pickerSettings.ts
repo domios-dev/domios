@@ -154,7 +154,7 @@ export function pickerSections({ descriptor, controls, model, effort, runtimeMod
     });
     else if (descriptor?.agent_runtime?.runtimeModes?.length) known.set("mode", {
       id: "runtime-mode", label: "Runtime mode", category: "mode", kind: "select", current: runtimeMode ?? "",
-      options: descriptor.agent_runtime.runtimeModes.map(mode => ({ value: mode.id, label: mode.displayName })), applyTarget: { kind: "mode" },
+      options: descriptor.agent_runtime.runtimeModes.filter(mode => mode.id === runtimeMode || !("onlyCurrent" in mode)).map(mode => ({ value: mode.id, label: mode.displayName })), applyTarget: { kind: "mode" },
     });
   }
   if (descriptor?.agent_runtime?.serviceTiers?.length) {

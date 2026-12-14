@@ -175,6 +175,7 @@ impl ServiceContext {
             .get("model")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
+        let mut own_access = false;
         if local_runtime {
             if let Some(metadata) = spec.chatbackend_launch.as_ref() {
                 super::spawn_capability::validate_runtime_launch_arguments(
@@ -205,13 +206,12 @@ impl ServiceContext {
             let personal_chat =
                 super::provider_accounts::attendance::spec_opens_personal_chat(self, &spec);
             launch_options::apply_model(self, &plugin_id, &mut config, resume, personal_chat)?;
+            own_access = personal_chat && launch_options::opens_own_access(self, &plugin_id, &spec);
+            let mode = runtime_launch_mode(full_access, own_access);
             config
                 .as_object_mut()
                 .ok_or("Runtime spawn config must be an object")?
-                .insert(
-                    "mode".into(),
-                    serde_json::json!(runtime_launch_mode(full_access)),
-                );
+                .insert("mode".into(), serde_json::json!(mode));
             if let Some(tier) = tier {
                 config["serviceTier"] = serde_json::json!(tier);
             }
@@ -388,6 +388,9 @@ impl ServiceContext {
                 }
                 runtime_launch::apply_runtime_fork_tab_state(tab, runtime_fork.as_ref(), &config);
                 tab.audience = spec.audience;
+                if own_access {
+                    super::agent_runtime::own_access::begin(tab, &plugin_id);
+                }
                 tab.role_profile = role_profile.clone();
                 tab.taskless_authorized_gates = taskless_authorized_gates.clone();
                 tab.watcher = watcher.clone();
