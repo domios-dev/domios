@@ -116,7 +116,7 @@ function scopedThoughtItems(rows: ChatMsg[], epoch: string): LiveTranscriptThoug
       id, content, seq, timestamp, type: kind === "tool" ? "tool_call" : kind, sourceSessionId: epoch,
       toolId, toolName, toolArgs, toolDescription, toolTitle, toolSummary, toolDetail, toolResult,
       toolError, toolExitCode, toolDurationMs, toolCallSourceId,
-      toolPairing: toolPairing === "exact" || toolPairing === "unavailable" ? toolPairing : undefined,
+      toolPairing: toolPairing === "exact" || toolPairing === "unavailable" || toolPairing === "paired" ? toolPairing : undefined,
     }];
   });
   return reduceToolEvents(normalized).map((item) => {

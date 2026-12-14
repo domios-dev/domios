@@ -33,6 +33,30 @@ fn queued(uuid: &str, mode: &str) -> Value {
 }
 
 #[test]
+fn a_result_without_its_call_reads_the_same_natively_and_in_js() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = json!({
+        "type": "user", "sessionId": SESSION, "uuid": "r-1", "timestamp": "2026-01-01T00:00:00Z",
+        "message": { "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "call-1", "content": "opaque", "is_error": true },
+        ]},
+    })
+    .to_string();
+    let rows = native.runtime_stored_history(SESSION, &jsonl).unwrap();
+    assert_eq!(
+        serde_json::to_value(&rows).unwrap(),
+        serde_json::to_value(js.runtime_stored_history(SESSION, &jsonl).unwrap()).unwrap()
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "call-1:result");
+    assert_eq!(rows[0].tool_id.as_deref(), Some("call-1"));
+    assert_eq!(rows[0].tool_result.as_deref(), Some("opaque"));
+}
+
+#[test]
 fn unanswered_turns_and_queued_prompts_read_the_same_natively_and_in_js() {
     if require_plugins().is_none() {
         return;

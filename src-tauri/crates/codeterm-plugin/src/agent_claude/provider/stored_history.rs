@@ -302,17 +302,31 @@ pub(super) fn runtime_stored_history(
                         if let Some(tool_use_id) =
                             block_obj.get("tool_use_id").and_then(Value::as_str)
                         {
-                            if let Some(&row_idx) = tool_index_by_id.get(tool_use_id) {
-                                let is_err = block_obj.get("is_error").and_then(Value::as_bool)
-                                    == Some(true);
-                                let target = &mut rows[row_idx];
-                                target.tool_result =
-                                    Some(extract_tool_result_text(block_obj.get("content")));
-                                target.tool_error = Some(is_err);
-                                target.tool_status =
-                                    Some(if is_err { "error" } else { "completed" }.into());
-                                target.tool_pairing = Some("paired".into());
-                            }
+                            let is_err =
+                                block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
+                            let row_idx = match tool_index_by_id.get(tool_use_id) {
+                                Some(&row_idx) => row_idx,
+                                None => {
+                                    // The call is in an earlier window; the chat joins them by tool id.
+                                    seq += 1;
+                                    rows.push(ChatMsg {
+                                        id: format!("{tool_use_id}:result"),
+                                        seq,
+                                        kind: "tool_result".into(),
+                                        tool_id: Some(tool_use_id.to_owned()),
+                                        timestamp: timestamp.clone(),
+                                        ..Default::default()
+                                    });
+                                    rows.len() - 1
+                                }
+                            };
+                            let target = &mut rows[row_idx];
+                            target.tool_result =
+                                Some(extract_tool_result_text(block_obj.get("content")));
+                            target.tool_error = Some(is_err);
+                            target.tool_status =
+                                Some(if is_err { "error" } else { "completed" }.into());
+                            target.tool_pairing = Some("paired".into());
                         }
                     }
                     Some("text") => {

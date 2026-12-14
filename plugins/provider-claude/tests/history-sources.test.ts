@@ -6,6 +6,7 @@ import type { ChatMsg } from "@codeterm/plugin-sdk";
 import {
   createTranscriptState, reduceTranscript, transcriptBackfillCursor, transcriptRows,
 } from "../../../packages/chat-core/src/transcript";
+import { reduceToolEvents } from "../../../packages/chat-core/src/toolEvents";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import {
@@ -105,7 +106,12 @@ try {
     for (const liveTail of [pages.at(-1)!, pages.slice(-2).flat()]) {
       const opened = openAndPageToTop(file, liveTail, 24 * 1024);
       assert.ok(opened.pages > 2);
-      assert.deepEqual(opened.rows.map((row) => row.id), rowIds(whole));
+      // A result whose call is in an older window is its own row until the chat joins them.
+      assert.deepEqual(rowIds(opened.rows.filter((row) => row.type !== "tool_result")), rowIds(whole));
+      const shown = (rows: readonly unknown[]) => reduceToolEvents(rows as NormalizedChatMessage[])
+        .flatMap((item) => item.kind === "tool" ? item.event.toolRun?.members ?? [item.event] : [])
+        .map((event) => [event.id, event.result, event.status]);
+      assert.deepEqual(shown(opened.rows), shown(whole));
     }
   }
 
@@ -178,6 +184,27 @@ try {
     assert.deepEqual(rowIds(project((await page()).records)), ["u1", "q-sent", "m-a1:text:0"]);
     assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "q-sent"), true);
     assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "foreign"), false);
+  }
+
+  // A stored page joins a result to its call across windows, and shows a large record from the message the host kept.
+  {
+    const stored = (value: Entry, oversized = false) =>
+      runtimeStoredRecords(SESSION, [{ row: 0, offset: 7, value, ...(oversized ? { oversized } : {}) }] as any) as unknown as NormalizedChatMessage[];
+    const call = stored(answer("a1", "u1", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }]));
+    const result = stored(user("r1", "a1", [{ type: "tool_result", tool_use_id: "t1", content: "failed", is_error: true }]), true);
+    const joined = reduceToolEvents([...call, ...result]);
+    assert.equal(joined.length, 1);
+    assert.ok(joined[0].kind === "tool" && joined[0].event.id === "t1");
+    assert.deepEqual([joined[0].event.result, joined[0].event.status], ["failed", "error"]);
+    assert.deepEqual(reduceToolEvents(result), [], "a result waits for its call instead of showing alone");
+    const live = reduceToolEvents([{ ...call[0], toolResult: "failed, as the live session told it" }, ...result]);
+    assert.ok(live[0].kind === "tool" && live[0].event.result === "failed, as the live session told it");
+
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBO\n[truncated]" } };
+    const [large] = stored(user("u-image", null, [{ type: "text", text: "what is this" }, image]), true);
+    assert.deepEqual([large.id, large.type, large.content, large.attachments?.length], ["u-image", "user", "what is this", 1]);
+    const [lost] = stored({ type: "user", uuid: "u-lost", sessionId: SESSION }, true);
+    assert.deepEqual([lost.id, lost.type], ["u-lost", "system"]);
   }
 
   // Records larger than a window are read alone; one past the limit keeps its place and id.

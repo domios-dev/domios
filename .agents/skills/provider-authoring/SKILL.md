@@ -86,7 +86,9 @@ Type and where are optional; missing paths never satisfy equality. Only
 filesystem, environment, sqlite or subprocess host function is exposed.
 `maxRecordBytes` may lower the existing source threshold; omitted retains it.
 `oversized.keep` lists paths whose bounded metadata survives in oversized
-records; the plugin owns its truncation rows. Invalid JSON records are counted
+records; the plugin owns its truncation rows. A kept object or array over half
+the remaining budget has its long strings cut, and is left out when it still does
+not fit; a kept string is never cut. Invalid JSON records are counted
 and dropped. Keep text/records sibling fixture parity, including offsets and
 oversized metadata. Measure the 1 MiB marshalling oracle in canonical before
 claiming a speedup; live VM timing remains a separate end-to-end gate.
