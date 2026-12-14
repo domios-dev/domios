@@ -842,3 +842,85 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
     .unwrap_err();
     assert!(failed_err.contains("Could not verify SDK access"));
 }
+
+#[tokio::test]
+async fn runtime_output_in_a_later_turn_clears_the_access_state_and_the_refusal_does_not() {
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    let epoch = scene.session.context.lock().epoch;
+    let tab = scene.session.context.lock().tab_id.clone();
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .provider_signals
+        .api_error = Some(codeterm_provider_signals::ApiErrorKind::Authentication);
+    let row = |turn: &str, kind: &str| AgentRuntimeEvent::ChatItem {
+        thread_id: "thread".into(),
+        item: ChatMsg {
+            id: format!("{turn}:{kind}"),
+            kind: kind.into(),
+            content: "opaque".into(),
+            tool_flow_id: Some(turn.into()),
+            ..Default::default()
+        },
+    };
+    let lost = || {
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provider_signals
+            .access_lost()
+    };
+    for event in [
+        capacity_error("refused", json!({})),
+        row("refused", "tool_call"),
+        row("next", "assistant"),
+    ] {
+        publish_events(svc, &scene.session, epoch, vec![event], 1)
+            .await
+            .unwrap();
+        assert!(lost());
+    }
+    publish_events(svc, &scene.session, epoch, vec![row("next", "thinking")], 2)
+        .await
+        .unwrap();
+    assert!(!lost());
+}
+
+#[tokio::test]
+async fn runtime_billing_row_sets_the_billing_reason_and_offers_one_retry() {
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    fail(
+        &scene,
+        "refused",
+        json!({"apiError":"billing","actionUrl":"https://provider.test/settings/billing"}),
+        1,
+    )
+    .await;
+    let tab = scene.session.context.lock().tab_id.clone();
+    assert_eq!(
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provider_signals
+            .api_error,
+        Some(codeterm_provider_signals::ApiErrorKind::Billing)
+    );
+    assert!(svc.ext::<DelayedSendQueue>().list(None).is_empty());
+    assert_eq!(
+        scene
+            .session
+            .cache
+            .lock()
+            .snapshot()
+            .iter()
+            .filter(|item| item.system_subtype.as_deref()
+                == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE))
+            .count(),
+        1
+    );
+}

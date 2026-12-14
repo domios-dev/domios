@@ -207,6 +207,10 @@ fn observe_at(
         state.retry.reason = Some(
             if signal.retryable_kind == Some(RuntimeRetryableErrorKind::OutputLimit) {
                 "output limit".into()
+            } else if observation.and_then(|observation| observation.api_error)
+                == Some(codeterm_provider_signals::ApiErrorKind::Billing)
+            {
+                "the provider reported a billing problem".into()
             } else {
                 row.blocks
                     .iter()

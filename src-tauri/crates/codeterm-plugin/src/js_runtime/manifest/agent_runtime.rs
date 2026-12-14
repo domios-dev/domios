@@ -298,6 +298,10 @@ impl AgentRuntimeCapability {
                     .limit_message
                     .as_ref()
                     .is_some_and(|contract| !contract.valid())
+                    || profile
+                        .mid_turn_prompt
+                        .as_ref()
+                        .is_some_and(|contract| !contract.valid())
                     || !valid_auth_env(&profile.auth_env)
                     || profile
                         .limits_source

@@ -296,7 +296,7 @@ async fn ensure_account(
         #[cfg(not(any(test, feature = "test-support")))]
         let has_provision_hook = false;
         let invocation = if implicit && !has_provision_hook {
-            provisioning::require_idle(svc).map_err(RuntimeFailure::Refused)?;
+            provisioning::require_running().map_err(RuntimeFailure::Refused)?;
             let invocation = provision();
             if let Some(acquisition) = &acquisition {
                 let completed_refusal = invocation
@@ -311,7 +311,7 @@ async fn ensure_account(
         } else {
             let observation =
                 provisioning::start(svc, provision).map_err(RuntimeFailure::Refused)?;
-            let invocation = observation.wait(std::time::Duration::from_secs(60)).await;
+            let invocation = observation.wait(provisioning::RUN_LIMIT).await;
             if let Some(acquisition) = &acquisition {
                 acquisition.settled.store(
                     invocation.is_ok() || observation.observed_completed_refusal(),

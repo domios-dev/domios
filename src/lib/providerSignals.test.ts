@@ -6,6 +6,7 @@ assert.equal(providerErrorReason("usage_limit"), "Usage limit reached");
 assert.equal(providerErrorReason("server_overloaded"), "Provider overloaded");
 assert.equal(providerErrorReason("auth_expiry"), "Sign-in expired");
 assert.equal(providerErrorReason("authentication"), "Sign in to continue");
+assert.equal(providerErrorReason("billing"), "Billing problem");
 assert.equal(providerErrorReason("other"), "Provider error");
 assert.equal(providerErrorReason(null), null);
 assert.equal(providerErrorReason(undefined), null);

@@ -13,7 +13,7 @@ export const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-turn-
 const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
 fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n");
 if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
-for (const sid of [SID, OTHER_SID]) storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: "earlier" }]);
+const transcripts = new Map([SID, OTHER_SID].map((sid) => [sid, storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: "earlier" }])]));
 
 export const cleanup = () => fs.rmSync(tmpDir, { recursive: true, force: true });
 
@@ -24,6 +24,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   let liveAccount: () => Promise<any> = async () => API_ACCOUNT;
   const waitingForUser: Array<(msg: any) => void> = [];
   const nextUser = () => new Promise<any>((resolve) => { waitingForUser.push(resolve); });
+  const written: any[] = [];
   let delivered = () => {};
   const onDelivered = new Promise<void>((resolve) => { delivered = resolve; });
 
@@ -37,13 +38,13 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
       options,
       closed: false,
       interrupts: 0,
-      onInterrupt: async () => {},
+      onInterrupt: async (_options?: any): Promise<any> => {},
       emit: (msg: any) => { out.push({ session_id: SID, ...msg }); wake(); },
       end: (error: Error | null = null) => { failure = error; ended = true; wake(); },
     };
     if (!probe) {
       queries.push(handle);
-      void (async () => { for await (const msg of prompt) waitingForUser.shift()?.(msg); })();
+      void (async () => { for await (const msg of prompt) { written.push(msg); waitingForUser.shift()?.(msg); } })();
     }
     const gen: any = (async function* () {
       while (!probe) {
@@ -56,7 +57,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
     gen.initializationResult = async () => ({ commands: [] });
     gen.accountInfo = () => (probe ? Promise.resolve(API_ACCOUNT) : liveAccount());
     gen.supportedCommands = async () => [];
-    gen.interrupt = () => { handle.interrupts += 1; return handle.onInterrupt(); };
+    gen.interrupt = (options: any) => { handle.interrupts += 1; return handle.onInterrupt(options); };
     gen.close = async () => { handle.closed = true; handle.end(); };
     return gen;
   };
@@ -85,7 +86,8 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const user = await received;
   const live = queries[0];
   return {
-    mgr, events, queries, live, turn, user, nextUser,
+    mgr, events, queries, live, turn, user, nextUser, written,
+    record: (line: string) => fs.appendFileSync(transcripts.get(SID)!, line),
     setLiveAccount: (fn: () => Promise<any>) => { liveAccount = fn; },
     isSettled: async () => { await new Promise((resolve) => setImmediate(resolve)); return settled; },
     acceptUser: () => {

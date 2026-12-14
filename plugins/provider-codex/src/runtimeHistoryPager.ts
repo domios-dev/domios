@@ -1,5 +1,6 @@
 import { goalIntent } from "./runtimeGoal";
-import type { ChatMsg, JsonValue, OpenItem, Operation, RpcReply, RuntimeHistoryQuestion, RuntimePlan, RuntimeStep } from "@codeterm/plugin-sdk";
+import type { ChatMsg, JsonValue, OpenItem, Operation, RpcReply, RuntimeHistoryQuestion, RuntimePlan, RuntimeStep, RuntimeTurnDetail } from "@codeterm/plugin-sdk";
+import { threadStatus, turnOutcome } from "./runtimeTurnStatus";
 import { HISTORY_CHUNK_BYTES, serializedBytes } from "./runtimeHistoryBounds";
 import { projectHistoryItem } from "./runtimeStoredHistory";
 import { reconcileHistoryQuestions } from "./runtimeQuestions";
@@ -15,7 +16,10 @@ interface Position {
   nextTurn?: string|null;
   offset?: number;
   historyItemLimit?: number;
+  ended?: EndedTurn;
+  confirm?: boolean;
 }
+interface EndedTurn { id:string; detail?:RuntimeTurnDetail }
 const PREFIX = "history:";
 function failure(message:string):never { throw {code:"provider_refused",message}; }
 function encode(position:Position):string { return PREFIX + JSON.stringify(position); }
@@ -43,13 +47,27 @@ function nextCursor(value:Record<string,unknown>, previous:string|null):string|n
   if (next && (next.length > 4096 || next === previous)) failure("History RPC cursor did not advance");
   return next;
 }
-function finish(op:Read, items:ChatMsg[], openItems:OpenItem[], questions:RuntimeHistoryQuestion[], next?:Position):RuntimeStep {
+function finish(op:Read, items:ChatMsg[], openItems:OpenItem[], questions:RuntimeHistoryQuestion[], next?:Position, ended?:EndedTurn):RuntimeStep {
   return {kind:"complete",result:{kind:"historyPage",threadId:op.threadId,order:"desc",items,openItems,
-    ...(questions.length ? {questions} : {}),...(next ? {nextCursor:encode(next)} : {})}};
+    ...(questions.length ? {questions} : {}),...(next ? {nextCursor:encode({...next,ended:undefined})} : {})},
+    ...(ended ? {events:[{kind:"turnState",threadId:op.threadId,turnId:ended.id,state:"idle",...(ended.detail ? {detail:ended.detail} : {})}]} : {})};
 }
-export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:RpcReply):RuntimeStep {
+/** The turn the host still shows as running, when the newest turn record says it is over. */
+function endedTurn(state:Position, turn:Record<string,unknown>, activeTurnId?:string):EndedTurn|undefined {
+  if (state.cursor !== null || !activeTurnId || turn.id !== activeTurnId
+    || !["completed","interrupted","failed"].includes(String(turn.status))) return undefined;
+  const detail = turnOutcome(turn);
+  return {id:activeTurnId,...(detail ? {detail} : {})};
+}
+export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:RpcReply, activeTurnId?:string):RuntimeStep {
   const state = raw as unknown as Position;
   if (state.thread !== op.threadId) failure("History checkpoint differs from bound thread");
+  if (state.confirm) {
+    // Both records must agree, because a wrong end would stop showing a running turn.
+    const thread = reply.kind === "success" ? object(object(reply.value).thread) : {};
+    const idle = thread.id === op.threadId && threadStatus(thread.status)?.state === "idle";
+    return {kind:"continue",plan:pagedHistoryPlan({...op,cursor:encode({...state,confirm:undefined,ended:idle ? state.ended : undefined})})};
+  }
   if (reply.kind === "error") {
     const smaller = object(reply.error.data).historyPageLimit;
     if (state.stage === "items" && reply.error.code === -32097
@@ -73,6 +91,9 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
     if (!text(turn.id) || String(turn.id).length > 4096) failure("History turn identity missing or oversized");
     const position:Position = {pager:1,thread:op.threadId,stage:"items",cursor:null,nextTurn:next,
       turn:{id:String(turn.id),status:turn.status === "inProgress" ? "inProgress" : "completed",startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}};
+    const ended = endedTurn(state,turn,activeTurnId);
+    if (ended) return {kind:"continue",plan:{action:{kind:"request",call:{method:"thread/read",params:{threadId:op.threadId,includeTurns:false}}},
+      state:{...position,ended,confirm:true} as unknown as JsonValue}};
     return {kind:"continue",plan:pagedHistoryPlan({...op,cursor:encode(position)})};
   }
   if (value.data.length > (state.historyItemLimit ?? 16)) failure("History item page exceeds requested limit");
@@ -88,11 +109,11 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
       && !["completed","failed","interrupted","declined"].includes(String(object(item).status));
     const opened = active ? rows.map(item=>({turnId:state.turn!.id,item})) : [];
     const used = serializedBytes({rows,opened,questions:nextQuestions});
-    if (bytes+used>HISTORY_CHUNK_BYTES && index>offset) return finish(op,items,openItems,questions,{...state,offset:index});
+    if (bytes+used>HISTORY_CHUNK_BYTES && index>offset) return finish(op,items,openItems,questions,{...state,offset:index},state.ended);
     bytes += used;
     items.unshift(...rows);openItems.unshift(...opened);questions=nextQuestions;
   }
   const position:Position = next ? {...state,cursor:next,offset:0}
     : {pager:1,thread:op.threadId,stage:state.nextTurn ? "turns" : "goal",cursor:state.nextTurn ?? null};
-  return finish(op,items,openItems,questions,position);
+  return finish(op,items,openItems,questions,position,state.ended);
 }

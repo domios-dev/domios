@@ -197,6 +197,15 @@ pub(crate) fn task_binding_from_spawn(agent: &AgentSpawnSpec) -> Option<TaskBind
         .get("CODETERM_TASK_ID")
         .filter(|s| !s.trim().is_empty())
         .cloned();
+    if let Some(identity) = super::worker_ack::startup_task_identity_from_env(&agent.extra_env) {
+        return Some(TaskBinding {
+            plan_id: Some(identity.plan_id),
+            task_id: Some(identity.task_id),
+            attempt_id: Some(identity.attempt_id),
+            spawn_handle: None,
+            bound_at: now_unix_ms(),
+        });
+    }
     let spawn_handle = task_spawn_handle(agent.task.as_deref());
     if plan_id.is_none() && task_id.is_none() && spawn_handle.is_none() {
         return None;

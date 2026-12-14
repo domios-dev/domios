@@ -216,9 +216,9 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     return {kind:"complete",result:{kind:"historyPage",threadId:op.threadId,items:[],openItems:[],...(op.order ? {order:op.order} : {})}};
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && ["turns","items"].includes(String(state.stage)))
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm && ["turns","items"].includes(String(state.stage)))
       return historyComplete(op,{items:[],openItems:[]});
-    return pagedHistoryResponse(op,state,reply);
+    return pagedHistoryResponse(op,state,reply,ctx.activeTurnId);
   }
   if (reply.kind === "error") {
     const model = (op.kind === "openThread" && state.stage === "thread/start"

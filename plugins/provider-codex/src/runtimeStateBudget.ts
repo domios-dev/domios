@@ -6,8 +6,8 @@ import { utf8Bytes } from "./runtimeHistoryBounds";
 export const STATE_TEXT_CAP = 16 * 1024;
 export const STATE_TOTAL_BUDGET = 192 * 1024;
 export const EVENT_TEXT_CAP = 256 * 1024;
-export const RETIRED_ROW_CAP = 256;
 export const ID_LIST_CAP = 128;
+const FINISHED_AGENT_CAP = 32;
 const TRUNCATED = "[earlier output truncated]\n";
 const HEAVY = ["content","toolResult","toolDetail"] as const;
 
@@ -15,7 +15,6 @@ export interface BudgetState {
   seq: number;
   items: Record<string,RuntimeItem>;
   open?: string[];
-  retired?: string[];
   agents?: {rows: Record<string,string>};
   reasoning?: Record<string,{summary:string[]; content:string[]}>;
   completed: string[];
@@ -24,6 +23,8 @@ export interface BudgetState {
   questions?: string[];
   abandoned?: string[];
   childCompleted?: string[];
+  childActive?: Record<string,string>;
+  parents?: Record<string,string>;
 }
 
 export function capText(value: string, cap: number): string {
@@ -79,8 +80,16 @@ export function capRow<T extends ChatMsg>(row: T, cap: number): T {
   return capped ?? row;
 }
 
-export function isRetired(state: Pick<BudgetState,"retired">, id: string): boolean {
-  return !!state.retired?.includes(id);
+const KEPT = new Set<string>(["id","seq","type","toolInput",...HEAVY]);
+
+/** The copy of a running row: the host keeps every field an update leaves out, so an oversized one is dropped here. */
+function capCopy(row: RuntimeItem, cap: number): RuntimeItem {
+  const capped = capRow(row,cap);
+  const heavy = Object.keys(capped).filter(key => !KEPT.has(key) && size(capped[key as keyof RuntimeItem]) > cap);
+  if (!heavy.length) return capped;
+  const copy: Record<string,unknown> = {...capped};
+  for (const key of heavy) delete copy[key];
+  return copy as unknown as RuntimeItem;
 }
 
 export function markOpen(state: BudgetState, id: string): void {
@@ -92,20 +101,18 @@ export function markClosed(state: BudgetState, id: string): void {
   if (state.reasoning) delete state.reasoning[id];
 }
 
-function retire(row: RuntimeItem): RuntimeItem {
-  const slim: RuntimeItem = {id:row.id,seq:row.seq,type:row.type,content:""};
-  if (row.timestamp) slim.timestamp = row.timestamp;
-  if (row.toolFlowId) slim.toolFlowId = row.toolFlowId;
-  if (row.toolStatus) slim.toolStatus = row.toolStatus;
-  return slim;
+/** An update extends a row only while its item runs and this state still holds it; the final item carries everything. */
+export function canExtend(state: BudgetState, id: string): boolean {
+  return !!state.open?.includes(id) && !!state.items[id];
 }
 
 function tail(values: string[] | undefined): string[] | undefined {
   return values && values.length > ID_LIST_CAP ? values.slice(values.length - ID_LIST_CAP) : values;
 }
 
-/** Keeps only rows a later frame can extend; finished rows shrink to identity and age out. */
+/** Keeps unfinished work only. The host owns finished rows, their order and repeated updates. */
 export function compactState(state: BudgetState): void {
+  boundAgents(state);
   const agents = new Set(Object.values(state.agents?.rows ?? {}));
   const done = new Set(state.completed);
   const open = new Set((state.open ?? []).filter(id => {
@@ -113,20 +120,11 @@ export function compactState(state: BudgetState): void {
     return row && (!row.toolStatus || row.toolStatus === "running") && !(row.toolFlowId && done.has(row.toolFlowId));
   }));
   state.open = [...open];
-  const retired = new Set(state.retired ?? []);
   for (const [id,row] of Object.entries(state.items)) {
     if (agents.has(id)) continue;
-    if (row.toolStatus === "running" || open.has(id)) {
-      state.items[id] = capRow(row,STATE_TEXT_CAP);
-      retired.delete(id);
-    } else {
-      state.items[id] = retire(row);
-      retired.add(id);
-    }
+    if (row.toolStatus === "running" || open.has(id)) state.items[id] = capCopy(row,STATE_TEXT_CAP);
+    else forget(state,id);
   }
-  const order = [...retired].filter(id => state.items[id]).sort((a,b) => state.items[a].seq - state.items[b].seq);
-  for (const id of order.slice(0,Math.max(0,order.length - RETIRED_ROW_CAP))) delete state.items[id];
-  state.retired = order.slice(Math.max(0,order.length - RETIRED_ROW_CAP));
   for (const parts of Object.values(state.reasoning ?? {})) {
     parts.summary = parts.summary.map(part => capText(part,STATE_TEXT_CAP));
     parts.content = parts.content.map(part => capText(part,STATE_TEXT_CAP));
@@ -137,26 +135,58 @@ export function compactState(state: BudgetState): void {
   state.questions = tail(state.questions);
   state.abandoned = tail(state.abandoned);
   state.childCompleted = tail(state.childCompleted);
-  fitTotal(state);
+  const idle = Object.keys(state.parents ?? {}).filter(child => !state.childActive?.[child]);
+  for (const child of idle.slice(0,Math.max(0,idle.length - ID_LIST_CAP))) delete state.parents![child];
+  fitTotal(state,agents);
 }
 
 const MIN_RUNNING_CAP = 1024;
+const size = (value: unknown): number => utf8Bytes(JSON.stringify(value) ?? "");
 
-/** Brings the serialized state under the plugin budget: oldest retired identities, then running tails, then all identities. */
-function fitTotal(state: BudgetState): void {
-  if (utf8Bytes(JSON.stringify(state)) <= STATE_TOTAL_BUDGET) return;
-  const retiredOrder = () => (state.retired ?? []).filter(id => state.items[id]);
-  while (retiredOrder().length > 0 && utf8Bytes(JSON.stringify(state)) > STATE_TOTAL_BUDGET) {
-    const drop = retiredOrder().slice(0,Math.max(1,Math.ceil(retiredOrder().length / 4)));
-    for (const id of drop) delete state.items[id];
-    state.retired = retiredOrder();
-  }
-  for (let cap = STATE_TEXT_CAP / 2; cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
-    if (utf8Bytes(JSON.stringify(state)) <= STATE_TOTAL_BUDGET) return;
-    for (const [id,row] of Object.entries(state.items)) state.items[id] = capRow(row,cap);
+function forget(state: BudgetState, id: string): void {
+  delete state.items[id];
+  if (state.open) state.open = state.open.filter(open => open !== id);
+  if (state.reasoning) delete state.reasoning[id];
+}
+
+/** Brings the state under the plugin budget: shorter running texts first, then the largest copies, then the oldest agents. */
+function fitTotal(state: BudgetState, agents: ReadonlySet<string>): void {
+  if (size(state) <= STATE_TOTAL_BUDGET) return;
+  for (let cap = STATE_TEXT_CAP / 2; size(state) > STATE_TOTAL_BUDGET && cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
+    for (const [id,row] of Object.entries(state.items)) state.items[id] = capCopy(row,cap);
     for (const parts of Object.values(state.reasoning ?? {})) {
       parts.summary = parts.summary.map(part => capText(part,cap));
       parts.content = parts.content.map(part => capText(part,cap));
     }
   }
+  let excess = size(state) - STATE_TOTAL_BUDGET;
+  if (excess <= 0) return;
+  // Room for the next updates, so a full state is not trimmed again on every one of them.
+  excess += STATE_TOTAL_BUDGET / 4;
+  // The host still shows a running row whose copy is dropped here, and its final item replaces it.
+  const copies = Object.keys(state.items).filter(id => !agents.has(id))
+    .map(id => ({id,bytes:size({[id]:state.items[id]}) + size(state.reasoning?.[id] ?? "")}))
+    .sort((a,b) => b.bytes - a.bytes);
+  for (const {id,bytes} of copies) {
+    if (excess <= 0) return;
+    forget(state,id);
+    excess -= bytes;
+  }
+  for (const [agent,id] of Object.entries(state.agents?.rows ?? {})) {
+    if (excess <= 0) return;
+    excess -= size({[id]:state.items[id],[agent]:id});
+    forgetAgent(state,agent,id);
+  }
+}
+
+function forgetAgent(state: BudgetState, agent: string, id: string): void {
+  delete state.items[id];
+  delete state.agents!.rows[agent];
+}
+
+/** A finished agent may still be sent more work, so only the newest of them are kept. */
+function boundAgents(state: BudgetState): void {
+  const finished = Object.entries(state.agents?.rows ?? {}).filter(([,id]) => ["completed","failed","interrupted","closed"]
+    .includes(String((state.items[id]?.toolInput as Record<string,unknown> | undefined)?.agent_state)));
+  for (const [agent,id] of finished.slice(0,Math.max(0,finished.length - FINISHED_AGENT_CAP))) forgetAgent(state,agent,id);
 }

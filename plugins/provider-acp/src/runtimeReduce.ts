@@ -198,6 +198,11 @@ function interruptRunningTools(state:StreamState, events:AgentEvent[]):void {
       ...(agent ? agentFields(row.id,agent) : {})},true);
   }
 }
+/** A partial update needs the finished call it continues, but only until the next turn; an interrupted call may still end later. */
+function forgetFinished(state:StreamState):void {
+  for (const [id,row] of Object.entries(state.items))
+    if (row.toolStatus !== "running" && row.toolStatus !== "interrupted" && !state.agents?.[id]) removeEntry(state,"items",id);
+}
 function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamState {
   const previous=object(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
@@ -221,10 +226,10 @@ function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamS
   }
   const copy=cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
-    copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
+    forgetFinished(copy);copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
     if (hasRunningTool(copy.items)) copy.unsettledPrior=true;
   } else if (copy.prompt !== cursor.prompt) {
-    copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
+    forgetFinished(copy);copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
     if (!cursor.loading && hasRunningTool(copy.items)) copy.unsettledPrior=true;
   } else if (copy.loading && !cursor.loading && hasRunningTool(copy.items)) {
     copy.unsettledPrior=true;
@@ -248,9 +253,9 @@ function emit(state:StreamState, events:AgentEvent[], row:ChatMsg, patch=false):
   if (row.toolStatus === "running" && !previous && !admitToolIdentity(state,{id:row.id,seq:row.seq,type:row.type,content:"",
     ...(row.toolId ? {toolId:row.toolId} : {}),...(row.toolTitle ? {toolTitle:row.toolTitle} : {}),
     ...(row.toolName ? {toolName:row.toolName} : {}),...(row.toolKind ? {toolKind:row.toolKind} : {}),toolStatus:row.toolStatus})) {
-    let exhausted:ChatMsg={...row,toolStatus:"interrupted",toolInterrupted:true,toolDetail:"[ACP tool tracking capacity exhausted]"};
-    exhausted=boundedToolRow(exhausted);
-    events.push({kind:"chatItem",threadId:state.sessionId,item:exhausted});
+    // No room to follow this call here; its updates reach the host as patches of the row shown now.
+    noteEvictedCalls(state,[row.id]);
+    events.push({kind:"chatItem",threadId:state.sessionId,item:row});
     return;
   }
   putEntry(state,"items",row.id,retained);
@@ -272,14 +277,22 @@ function emitImage(state:StreamState, events:AgentEvent[], image:{mimeType:strin
     ? {id,seq:0,type:"assistant",content:imageTooLarge(image.data)}
     : {id,seq:0,type:"image",content:"",imageData:image.data,imageMimeType:image.mimeType});
 }
+const toolKey=(id:string):string => `tool:${id}`;
+function noteEvictedCalls(state:StreamState, ids:readonly string[]):void {
+  const filter=recordEvicted(state.evictedMessages,ids.map(toolKey));
+  if (filter !== undefined) state.evictedMessages=filter;
+}
 function admitToolIdentity(state:StreamState, retained:ChatMsg):boolean {
   let bytes=mapBytes(state,"items")+utf8Length(JSON.stringify({[retained.id]:retained}))-1;
   const submittedId=`${state.sessionId}:turn:${state.turn}:item:1`;
+  const evicted:string[]=[];
   for (const [id,row] of Object.entries(state.items)) {
     if (bytes <= 16384) break;
     if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
+    if (row.type === "tool_call") evicted.push(id);
     bytes+=removeEntry(state,"items",id);
   }
+  noteEvictedCalls(state,evicted);
   return bytes <= 16384;
 }
 /** Offsets belong to the active turn; older messages give way least recently used first, so a new message always keeps its identity. */
@@ -615,7 +628,9 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         if (!state.seenItems.includes(id)) {state.ordinal++;state.seenItems.push(id);}
         const imageNotices:string[]=[];
         let row=reduceTool(update,previous,state.seq+1,imageNotices,admitImage);
-        if (row && (previous || kind === "tool_call")) {
+        if (row && !previous && kind === "tool_call_update") {
+          if (evictedMayInclude(state.evictedMessages,toolKey(id))) events.push({kind:"chatItemPatch",threadId:state.sessionId,item:boundedToolRow(row)});
+        } else if (row) {
           if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted=false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record=withLaunch(state.agents?.[id],row,update);
@@ -692,14 +707,17 @@ function boundState(state:StreamState):void {
   for (const key of ["evidenced","compacted","seenItems"] as const) state[key]=state[key].slice(-32);
   let bytes=utf8Length(JSON.stringify({...state,items:{},controls:{},warnings:{},offsetById:{}}));
   for (const key of mapKeys) bytes+=mapBytes(state,key)-2;
+  const evicted:string[]=[];
   for (const key of ["items","controls","warnings"] as const) {
     for (const id of Object.keys(state[key])) {
       if (bytes <= 47000) break;
       const value=state[key][id];
       if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
+      if (key === "items" && object(value).type === "tool_call") evicted.push(id);
       bytes+=removeEntry(state,key,id);
     }
   }
+  noteEvictedCalls(state,evicted);
   for (const key of ["evidenced","compacted","seenItems"] as const) {
     while (bytes > 47000 && state[key].length) {
       const count=state[key].length;

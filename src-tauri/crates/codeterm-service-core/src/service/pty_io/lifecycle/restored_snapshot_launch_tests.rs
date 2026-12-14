@@ -33,12 +33,9 @@ fn restored_structured_prompt_server_is_registered_by_the_shared_launch_builder(
     assert!(input.params.structured_prompt_server.is_none());
     assert!(crate::service::structured_endpoint::sse(&tab_id).is_none());
 
-    let command = super::restored_snapshot_launch_command_for_service(
-        &fixture.service,
-        &tab_id,
-        "structured-restore-fixture",
-        &input,
-    );
+    let command =
+        super::restored_snapshot_launch_command_for_service(&fixture.service, &tab_id, &input)
+            .unwrap();
 
     let endpoint = crate::service::structured_endpoint::sse(&tab_id);
     crate::service::structured_prompt::clear_tab(&tab_id);
@@ -795,12 +792,9 @@ fn restored_snapshot_service_builder_keeps_direct_spec_and_owned_session() {
         None,
         None,
     );
-    let command = super::restored_snapshot_launch_command_for_service(
-        &fixture.service,
-        &tab_id,
-        "direct-restore-fixture",
-        &input,
-    );
+    let command =
+        super::restored_snapshot_launch_command_for_service(&fixture.service, &tab_id, &input)
+            .unwrap();
     let spec = command.direct.as_ref().unwrap();
     assert_eq!(spec.program, "fixture");
     assert_eq!(spec.args, ["--resume", "exact-own-session"]);
@@ -858,12 +852,9 @@ fn restored_snapshot_shell_commands_match_the_service_builders_byte_for_byte() {
             None,
             None,
         );
-        let prepared = super::restored_snapshot_launch_command_for_service(
-            &fixture.service,
-            &tab_id,
-            provider_id,
-            &input,
-        );
+        let prepared =
+            super::restored_snapshot_launch_command_for_service(&fixture.service, &tab_id, &input)
+                .unwrap();
         let expected = if session_id.is_some() {
             crate::service::orchestrator::build_agent_command_for_service(
                 &fixture.service,

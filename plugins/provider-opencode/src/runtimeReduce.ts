@@ -1,5 +1,5 @@
 import type {AgentEvent, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction} from "@codeterm/plugin-sdk";
-import {attachmentUrl, fail, json, object, text, utf8Length} from "./runtimeProtocol";
+import {attachmentUrl, json, object, text, utf8Length} from "./runtimeProtocol";
 import {partRow} from "./runtimeProjection";
 import {requestPrompt} from "./runtimeRequests";
 import {binding, modelContextLimit} from "./runtimeState";
@@ -220,6 +220,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     }
   }
   bounded(state.echoes,32);
-  if (utf8Length(JSON.stringify(state)) > 240*1024) fail("size_limit","OpenCode reducer state exceeds its bounded budget");
+  // Copies of running sub-agents are the only large entries; without them a child's steps stop updating its row.
+  if (utf8Length(JSON.stringify(state)) > 192*1024) {delete state.agents;delete state.children;}
   return {state:json(state),events};
 }

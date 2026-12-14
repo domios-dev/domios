@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, test } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "@codeterm/chat-ui";
-import { ChatDeliveryState } from "./ChatDeliveryState";
+import { ChatDeliveryState, WithdrawnMessageNotice } from "./ChatDeliveryState";
 import type { DeliveryState } from "./chatDeliveryModel";
 
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
@@ -38,6 +38,23 @@ test("bubble states stay dot-only and recovery appears only on activation", asyn
     }
   }
   assert.equal(retried, 1); assert.equal(edited, 1); assert.equal(removed, 2);
+  await act(async () => root.unmount());
+});
+
+test("resending a message the agent still holds warns on the action itself", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const actions = async (error: string) => {
+    await act(async () => root.render(<ChatDeliveryState key={error} state="uncertain" error={error} onRetry={() => {}} onEdit={() => {}} onRemove={() => {}} />));
+    assert.ok(host.querySelector('[role="status"]')?.getAttribute("aria-label")?.endsWith("opaque"));
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
+    return [...document.querySelectorAll('[role="dialog"] button')].map(button => button.textContent);
+  };
+  const plain = await actions("agent_refused_while_busy: opaque");
+  const kept = await actions("agent_kept_unread: opaque");
+  assert.equal(kept.length, plain.length);
+  assert.notEqual(kept[0], plain[0]);
+  assert.ok(!kept.includes("Retry"));
   await act(async () => root.unmount());
 });
 
@@ -112,6 +129,20 @@ test("a known runtime failure code is said in plain words", async () => {
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"),
     "Not delivered: the agent restarted before this message reached it. Resend with domios send.");
   assert.ok(!host.textContent?.includes("chat_backend_recipient_changed_before_write"));
+  await act(async () => root.unmount());
+});
+
+test("a message Stop took back unread is sent again by one click, and no other failure offers that", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  let resent = 0;
+  const render = (error: string) => act(async () => root.render(<WithdrawnMessageNotice error={error} onResend={() => { resent += 1; }} />));
+  await render("withdrawn_unread");
+  assert.equal(resent, 0);
+  await act(async () => host.querySelector("button")!.click());
+  assert.equal(resent, 1);
+  await render("launch_ended_before_write");
+  assert.equal(host.querySelector("button"), null);
   await act(async () => root.unmount());
 });
 

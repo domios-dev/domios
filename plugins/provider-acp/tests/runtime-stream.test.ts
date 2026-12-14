@@ -163,10 +163,43 @@ const liveOne=reduceStream(context,null,historyFrames,cursor);
 const liveSettled=settleStream(context,liveOne.state,"end_turn");
 const liveTwo=reduceStream(context,liveSettled.state,[frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{...cursor,prompt:2});
 const history=reduceStream(context,liveTwo.state,[...historyFrames,frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{prompt:0,replay:1,loading:true});
-assert.deepEqual((history.state as Record<string,JsonValue>).items,(liveTwo.state as Record<string,JsonValue>).items,"multi-turn replay preserves ordinals across tool and plan boundaries");
+const rowIds=(events:readonly AgentEvent[])=>[...new Set(events.flatMap(event=>event.kind === "chatItem" ? [event.item.id] : []))];
+assert.deepEqual(rowIds(history.events),rowIds([...liveOne.events,...liveTwo.events]),"multi-turn replay preserves ordinals across tool and plan boundaries");
+assert.equal("history-call" in ((liveTwo.state as Record<string,JsonValue>).items as object),false,"a finished call leaves the state with its turn");
+const wideFrame=(update:Record<string,JsonValue>):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:"session-fixture",update}});
+for (const calls of [64,300,1000]) {
+  let state:JsonValue=null;const shown=new Map<string,ChatMsg>();
+  const feed=(update:Record<string,JsonValue>)=>{
+    const step=reduceStream(context,state,[wideFrame(update)],cursor);state=step.state;
+    assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 48*1024);
+    for (const event of step.events) foldRow(shown,event);
+  };
+  for (let index=0;index<calls;index++) feed({sessionUpdate:"tool_call",toolCallId:`wide-${index}`,title:`Call ${index}`,kind:"read",status:"in_progress",rawInput:{text:"x".repeat(2000)}});
+  for (let index=0;index<calls;index++) assert.equal(shown.get(`wide-${index}`)?.toolStatus,"running");
+  for (let index=0;index<calls;index++) feed({sessionUpdate:"tool_call_update",toolCallId:`wide-${index}`,status:"completed",content:[{type:"content",content:{type:"text",text:`done ${index}`}}]});
+  for (let index=0;index<calls;index++) {
+    const row=shown.get(`wide-${index}`)!;
+    assert.deepEqual([row.toolStatus,row.toolResult,row.toolTitle],["completed",`done ${index}`,`Call ${index}`],"every parallel call reports its own end");
+  }
+}
+{
+  let state:JsonValue=null,peak=0,calls=0;
+  for (let turn=1;turn<=600;turn++) {
+    const at={...cursor,prompt:turn};
+    for (let index=0;index<(turn<=200 ? 9 : 8);index++,calls++) {
+      const id=`long-${calls}`;
+      state=reduceStream(context,state,[wideFrame({sessionUpdate:"tool_call",toolCallId:id,title:"Run",kind:"execute",status:"in_progress"})],at).state;
+      state=reduceStream(context,state,[wideFrame({sessionUpdate:"tool_call_update",toolCallId:id,status:"completed",rawOutput:"x".repeat(1024)})],at).state;
+      peak=Math.max(peak,Buffer.byteLength(JSON.stringify(state)));
+    }
+    state=settleStream(context,state,"end_turn").state;
+  }
+  assert.equal(calls,5000);assert.ok(peak < 16*1024,`state peaked at ${peak} bytes`);
+}
 assert.equal(Object.keys((history.state as Record<string,JsonValue>).items as object).length,7);
 const replayAgain=reduceStream(context,history.state,[...historyFrames,frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{prompt:0,replay:2,loading:true});
-assert.deepEqual((replayAgain.state as Record<string,JsonValue>).items,(history.state as Record<string,JsonValue>).items,"repeated remote replay preserves all row identities and content");
+const replayedContent=(events:readonly AgentEvent[])=>events.flatMap(event=>event.kind === "chatItem" ? [{...event.item,seq:0}] : []);
+assert.deepEqual(replayedContent(replayAgain.events),replayedContent(history.events),"repeated remote replay preserves all row identities and content");
 const withoutTurn=reduceStream({...context,activeTurnId:undefined},null,[frame("user_message_chunk","Hello"),frame("agent_message_chunk","Answer")],cursor);
 assert.ok(withoutTurn.events.some(event=>event.kind === "sendEvidence" && event.turnId === "session-fixture:turn:1"));
 assert.ok(withoutTurn.events.some(event=>event.kind === "turnState" && event.turnId === "session-fixture:turn:1"));

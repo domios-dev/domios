@@ -156,7 +156,7 @@ function applyLikeRust(
     session_id: "sess-u1",
     message: { id: "msg_unicode_1", content: [{ type: "text", text: fullReply }] },
   }, streamState);
-  // Repeated identical final must not emit duplicate chatItem.
+  // The host drops a repeated identical final, so the reducer may pass it on unchanged.
   processTurnMessage(streamCtx, "sess-u1", turnId, {
     type: "assistant",
     uuid: "a-unicode-1",
@@ -185,13 +185,14 @@ function applyLikeRust(
   }
   assert.notEqual(appends[1].offset, deltas[0].length, "Cyrillic byte offset must differ from UTF-16 length");
 
-  // Authoritative final MUST still be emitted once even though deltas were locally complete, and repeated final suppressed.
+  // Authoritative final MUST still be emitted once even though deltas were locally complete.
   const assistantChatItems = reduced.events.filter(
     (e): e is Extract<AgentEvent, { kind: "chatItem" }> => e.kind === "chatItem" && e.item.id === "msg_unicode_1:text:0",
   );
-  assert.equal(assistantChatItems.length, 2, "expected initial item/started + single authoritative final");
+  assert.equal(assistantChatItems.length, 3, "expected item/started, the final and its repeat");
   assert.equal(assistantChatItems[0].item.content, "");
   assert.equal(assistantChatItems[1].item.content, fullReply);
+  assert.deepEqual(assistantChatItems[2], assistantChatItems[1], "a repeat must match, or the host shows it as a change");
 
   // Normal path: zero rejected appends, full text retained.
   const normalRust = applyLikeRust(reduced.events);
@@ -236,7 +237,7 @@ function applyLikeRust(
     { kind: "notification", method: "item/delta", params: { threadId: "sess-u1", turnId: turn1, itemId: "msg_g:text:0", delta: "ял", offset: 8 } },
     // Authoritative final -> accepted once.
     { kind: "notification", method: "item/completed", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "Принял" } } },
-    // Late partial after final + late item/started after final + repeated final -> all rejected!
+    // Late partial after final + late item/started after final -> rejected; the repeated final passes unchanged.
     { kind: "notification", method: "item/delta", params: { threadId: "sess-u1", turnId: turn1, itemId: "msg_g:text:0", delta: " late", offset: 12 } },
     { kind: "notification", method: "item/started", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "" } } },
     { kind: "notification", method: "item/completed", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "Принял" } } },
@@ -258,6 +259,7 @@ function applyLikeRust(
     items.map((i) => [i.item.id, i.item.content]),
     [
       ["msg_g:text:0", ""],
+      ["msg_g:text:0", "Принял"],
       ["msg_g:text:0", "Принял"],
     ],
   );

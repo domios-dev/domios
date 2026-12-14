@@ -114,6 +114,64 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(turnPlan.action.kind, "request");
   assert.equal(turnPlan.action.call.method, "turn/start");
 
+  // The prompt's reply proves the end of its turn; a reply without an outcome proves nothing.
+  {
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const { turnId } = turnPlan.state as { turnId: string };
+    const events = (status?: string) => {
+      const step = runtimeResponse(boundCtx, op, turnPlan.state, {
+        kind: "success", value: { threadId: "sess-1", turnId, sendId: "send-1", ...(status ? { status } : {}) },
+      });
+      assert.equal(step.kind, "complete");
+      return step.events;
+    };
+    const end = { kind: "turnState", threadId: "sess-1", turnId, state: "idle" };
+    assert.deepEqual(events("completed"), [end]);
+    assert.deepEqual(events("interrupted"), [{ ...end, detail: "interrupted" }]);
+    assert.deepEqual(events("failed"), [{ ...end, detail: "failed" }]);
+    assert.equal(events(), undefined);
+  }
+
+  // Input for the running turn joins it; a queued reply names no turn, and a decline stays with the host.
+  {
+    const running = { ...boundCtx, activeTurnId: "turn-1" };
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", activeTurnId: "turn-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const plan = runtimePlan(running, op);
+    assert.equal(plan.action.kind, "request");
+    assert.equal(plan.action.call.method, "turn/steer");
+    assert.deepEqual(plan.action.call.target, { threadId: "sess-1", turnId: "turn-1" });
+    const reply = (value: any) => runtimeResponse(running, op, plan.state, { kind: "success", value });
+    const queued = reply({ threadId: "sess-1", sendId: "send-1", queued: true });
+    assert.equal(queued.kind, "complete");
+    assert.equal(queued.result.turnId, undefined);
+    assert.equal(queued.events, undefined);
+    const foreign = reply({ threadId: "sess-1", sendId: "other", queued: true });
+    assert.equal(foreign.kind, "refused");
+    assert.equal(foreign.beforeAcceptance, false);
+    const late = runtimeResponse(running, op, plan.state, { kind: "error", error: { code: -32096, message: "opaque" } });
+    assert.equal(late.kind, "refused");
+    assert.equal(late.beforeAcceptance, true);
+    // Read or given back unread settles a claimed send once; whichever comes first stands.
+    const claimed = { ...running, claimedSends: [{ sendId: "send-1", threadId: "sess-1", input: op.input }] };
+    const frame = (method: string, sendId = "send-1") => ({
+      kind: "notification", method, params: { threadId: "sess-1", turnId: "turn-1", sendId, itemId: "row-1" },
+    }) as const;
+    const kinds = (...frames: any[]) => runtimeReduce(claimed, null, frames).events.map((event) => event.kind);
+    assert.deepEqual(runtimeReduce(claimed, null, [frame("user/withdrawn")]).events, [
+      { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
+    ]);
+    assert.deepEqual(kinds(frame("user/delivered"), frame("user/withdrawn")), ["chatItem", "sendEvidence"]);
+    assert.deepEqual(kinds(frame("user/withdrawn", "foreign")), []);
+    const declared = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")).capabilities.agentRuntime;
+    for (const method of ["user/delivered", "user/withdrawn"]) assert.ok(declared.notificationMethods.includes(method));
+  }
+
   // Entitlement-blocked error refuses before acceptance.
   const blockedStep = runtimeResponse(boundCtx, {
     kind: "submitTurn",

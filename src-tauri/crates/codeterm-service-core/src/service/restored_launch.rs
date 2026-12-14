@@ -330,23 +330,39 @@ pub fn restored_fresh_launch_input(
 }
 
 impl RestoredFreshLaunchInput {
-    /// `None` falls back to fresh launch when the provider cannot resume.
-    /// Fresh launches carry a marker; resumes use the existing session id.
+    /// `None` means the provider cannot build the command; an account failure keeps its reason.
     pub fn command(
         &self,
         service: &crate::service::ServiceContext,
         tab_id: &str,
-    ) -> Option<String> {
-        let invocation = crate::service::provider_accounts::invocation(
+    ) -> Result<Option<String>, String> {
+        let Some(invocation) = self.invocation(service)? else {
+            return Ok(None);
+        };
+        Ok(codeterm_plugin::provider_account::with_context(
+            invocation,
+            || self.command_scoped(service, tab_id),
+        ))
+    }
+
+    fn invocation(
+        &self,
+        service: &crate::service::ServiceContext,
+    ) -> Result<
+        Option<Option<std::sync::Arc<codeterm_plugin::provider_account::InvocationContext>>>,
+        String,
+    > {
+        let Some(provider) = self.params.agent.as_deref() else {
+            return Ok(None);
+        };
+        crate::service::provider_accounts::invocation(
             service,
-            self.params.agent.as_deref()?,
+            provider,
             self.params.account_id.as_deref(),
         )
-        .ok()?;
-        codeterm_plugin::provider_account::with_context(invocation, || {
-            self.command_scoped(service, tab_id)
-        })
+        .map(Some)
     }
+
     fn command_scoped(
         &self,
         service: &crate::service::ServiceContext,
@@ -389,20 +405,19 @@ impl RestoredFreshLaunchInput {
             ),
         })
     }
+
     pub fn prepared_command(
         &self,
         service: &crate::service::ServiceContext,
         tab_id: &str,
-    ) -> Option<crate::service::orchestrator::PreparedAgentCommand> {
-        let invocation = crate::service::provider_accounts::invocation(
-            service,
-            self.params.agent.as_deref()?,
-            self.params.account_id.as_deref(),
-        )
-        .ok()?;
-        codeterm_plugin::provider_account::with_context(invocation, || {
-            self.prepared_command_scoped(service, tab_id)
-        })
+    ) -> Result<Option<crate::service::orchestrator::PreparedAgentCommand>, String> {
+        let Some(invocation) = self.invocation(service)? else {
+            return Ok(None);
+        };
+        Ok(codeterm_plugin::provider_account::with_context(
+            invocation,
+            || self.prepared_command_scoped(service, tab_id),
+        ))
     }
     pub fn prepared_command_with_invocation(
         &self,

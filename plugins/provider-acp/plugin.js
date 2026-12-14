@@ -1813,6 +1813,10 @@ function interruptRunningTools(state, events) {
     }, true);
   }
 }
+function forgetFinished(state) {
+  for (const [id, row] of Object.entries(state.items))
+    if (row.toolStatus !== "running" && row.toolStatus !== "interrupted" && !state.agents?.[id]) removeEntry(state, "items", id);
+}
 function initial(ctx, raw, cursor) {
   const previous = object(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
@@ -1854,6 +1858,7 @@ function initial(ctx, raw, cursor) {
   }
   const copy = cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
+    forgetFinished(copy);
     copy.replay = cursor.replay;
     copy.turn = 1;
     copy.ordinal = 0;
@@ -1867,6 +1872,7 @@ function initial(ctx, raw, cursor) {
     copy.started = false;
     if (hasRunningTool(copy.items)) copy.unsettledPrior = true;
   } else if (copy.prompt !== cursor.prompt) {
+    forgetFinished(copy);
     copy.turn = Math.max(copy.turn + 1, cursor.prompt);
     copy.ordinal = 0;
     copy.seenItems = [];
@@ -1922,9 +1928,8 @@ function emit(state, events, row, patch = false) {
     ...row.toolKind ? { toolKind: row.toolKind } : {},
     toolStatus: row.toolStatus
   })) {
-    let exhausted = { ...row, toolStatus: "interrupted", toolInterrupted: true, toolDetail: "[ACP tool tracking capacity exhausted]" };
-    exhausted = boundedToolRow(exhausted);
-    events.push({ kind: "chatItem", threadId: state.sessionId, item: exhausted });
+    noteEvictedCalls(state, [row.id]);
+    events.push({ kind: "chatItem", threadId: state.sessionId, item: row });
     return;
   }
   putEntry(state, "items", row.id, retained);
@@ -1943,14 +1948,22 @@ function emitImage(state, events, image, admitImage) {
   const id = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
   emit(state, events, image.data.length > IMAGE_DATA_BUDGET || !admitImage(image.data.length) ? { id, seq: 0, type: "assistant", content: imageTooLarge(image.data) } : { id, seq: 0, type: "image", content: "", imageData: image.data, imageMimeType: image.mimeType });
 }
+var toolKey = (id) => `tool:${id}`;
+function noteEvictedCalls(state, ids) {
+  const filter = recordEvicted(state.evictedMessages, ids.map(toolKey));
+  if (filter !== void 0) state.evictedMessages = filter;
+}
 function admitToolIdentity(state, retained) {
   let bytes = mapBytes(state, "items") + utf8Length(JSON.stringify({ [retained.id]: retained })) - 1;
   const submittedId = `${state.sessionId}:turn:${state.turn}:item:1`;
+  const evicted = [];
   for (const [id, row] of Object.entries(state.items)) {
     if (bytes <= 16384) break;
     if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
+    if (row.type === "tool_call") evicted.push(id);
     bytes += removeEntry(state, "items", id);
   }
+  noteEvictedCalls(state, evicted);
   return bytes <= 16384;
 }
 function rememberOffset(state, base, cursor) {
@@ -2279,7 +2292,9 @@ ${body2}`;
         }
         const imageNotices = [];
         let row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
-        if (row && (previous || kind === "tool_call")) {
+        if (row && !previous && kind === "tool_call_update") {
+          if (evictedMayInclude(state.evictedMessages, toolKey(id))) events.push({ kind: "chatItemPatch", threadId: state.sessionId, item: boundedToolRow(row) });
+        } else if (row) {
           if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted = false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record2 = withLaunch(state.agents?.[id], row, update);
@@ -2355,14 +2370,17 @@ function boundState(state) {
   for (const key of ["evidenced", "compacted", "seenItems"]) state[key] = state[key].slice(-32);
   let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, warnings: {}, offsetById: {} }));
   for (const key of mapKeys) bytes += mapBytes(state, key) - 2;
+  const evicted = [];
   for (const key of ["items", "controls", "warnings"]) {
     for (const id of Object.keys(state[key])) {
       if (bytes <= 47e3) break;
       const value = state[key][id];
       if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
+      if (key === "items" && object(value).type === "tool_call") evicted.push(id);
       bytes += removeEntry(state, key, id);
     }
   }
+  noteEvictedCalls(state, evicted);
   for (const key of ["evidenced", "compacted", "seenItems"]) {
     while (bytes > 47e3 && state[key].length) {
       const count2 = state[key].length;
@@ -2832,9 +2850,44 @@ function launchSelection(requested, reported, attempted) {
   return { kind: "complete" };
 }
 
+// plugins/provider-acp/src/runtimeMidTurn.ts
+var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function release(value) {
+  return typeof value === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value) ? value.split(".").map(Number) : void 0;
+}
+function promptSteering(ctx, reportedVersion) {
+  const declared = object4(object4(ctx.providerSettings).midTurnPrompt);
+  const first = release(declared.minVersion), own2 = release(reportedVersion);
+  if (!first || !own2 || typeof declared.replyBoundary !== "string" || !declared.replyBoundary) return void 0;
+  const differs = first.findIndex((part, index) => part !== own2[index]);
+  return differs < 0 || own2[differs] > first[differs] ? { boundary: declared.replyBoundary.split("."), reads: /* @__PURE__ */ new Map() } : void 0;
+}
+function endsReply(update, boundary) {
+  if (update.sessionUpdate !== "usage_update") return false;
+  let value = update._meta;
+  for (const key of boundary) value = object4(value)[key];
+  return value !== void 0 && value !== null;
+}
+function readEvidence(ctx, steering, update, sequence, turnId) {
+  const boundary = endsReply(update, steering.boundary);
+  const output = update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk";
+  if (!boundary && !output || sequence === void 0 || !ctx.threadId) return [];
+  const events = [];
+  for (const { sendId, turnId: joined, acceptedAfterSequence } of ctx.streamWindow?.turnRequests ?? []) {
+    if (joined !== turnId || acceptedAfterSequence === void 0 || sequence <= acceptedAfterSequence) continue;
+    const progress = steering.reads.get(sendId);
+    if (progress === "read" || !ctx.claimedSends.some((claim) => claim.sendId === sendId && claim.threadId === ctx.threadId)) continue;
+    if (progress === "boundary") {
+      steering.reads.set(sendId, "read");
+      events.push({ kind: "sendEvidence", threadId: ctx.threadId, sendId, turnId });
+    } else if (boundary) steering.reads.set(sendId, "boundary");
+  }
+  return events;
+}
+
 // plugins/provider-acp/src/runtime.ts
 var epochs = /* @__PURE__ */ new Map();
-var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var object5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 var record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 function fail2(code, message) {
   throw { code, message };
@@ -2917,7 +2970,7 @@ function ownSession(ctx, state) {
   return ctx.threadId;
 }
 function agentIdentity(raw) {
-  const info = object4(raw);
+  const info = object5(raw);
   if (!label(info.name) || !label(info.version) || info.title !== void 0 && !label(info.title)) return {};
   return { agentName: typeof info.title === "string" ? info.title : info.name, binaryVersion: info.version };
 }
@@ -2961,7 +3014,7 @@ function optionRequest(state, sessionId, id, value) {
   return plan;
 }
 function launchMode(ctx, state) {
-  const settings = object4(ctx.providerSettings);
+  const settings = object5(ctx.providerSettings);
   const mode = settings.sessionMode ?? settings.fullAccessMode;
   if (typeof mode !== "string") return void 0;
   const option = state.settings?.configOptions?.find((entry) => entry.category === "mode" && entry.options.some((value) => value.value === mode));
@@ -2969,7 +3022,7 @@ function launchMode(ctx, state) {
   return mode !== state.settings?.mode && state.settings?.modes?.some((entry) => entry.id === mode) ? { mode } : void 0;
 }
 function modeAttempt(raw) {
-  const attempted = object4(raw).attempted;
+  const attempted = object5(raw).attempted;
   return Array.isArray(attempted) && attempted[attempted.length - 1] === "mode";
 }
 function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthentication = true, settleResumed = false) {
@@ -2977,13 +3030,13 @@ function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthenti
   if (selection.kind === "refused") return refuseThread(op, state, "provider_refused", selection.message);
   if (selection.kind === "set") {
     const plan = optionRequest(state, sessionId, selection.id, selection.value);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, selection.category], confirmAuthentication, settleResumed };
+    plan.state = { ...object5(plan.state), attempted: [...attempted, selection.category], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   const entry = attempted.includes("mode") ? void 0 : launchMode(ctx, state);
   if (entry?.optionId) {
     const plan = optionRequest(state, sessionId, entry.optionId, entry.mode);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
+    plan.state = { ...object5(plan.state), attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   if (entry) {
@@ -3006,11 +3059,11 @@ function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthenti
 function modeContinuation(ctx, op, state, raw, mode) {
   if (!state.sessionActive || !state.sessionId || op.kind === "resumeThread" && state.sessionId !== op.threadId)
     return refused("binding_mismatch", "ACP session is not active in this runtime");
-  const attempted = object4(raw).attempted;
+  const attempted = object5(raw).attempted;
   if (!Array.isArray(attempted) || attempted.length > 3 || attempted[attempted.length - 1] !== "mode" || !attempted.every((value) => value === "model" || value === "thought_level" || value === "mode"))
     return refused("protocol_error", "Invalid session selection continuation");
   if (mode) applySettings(state, { mode });
-  return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
+  return loadedThread(ctx, op, state, state.sessionId, attempted, object5(raw).confirmAuthentication === true, object5(raw).settleResumed === true);
 }
 function refuseThread(op, state, code, message) {
   if (op.kind === "openThread") {
@@ -3037,7 +3090,7 @@ function attachmentFileName(rawPath) {
   return parts.length ? parts[parts.length - 1] : rawPath;
 }
 function sessionCapabilitiesSummary(raw) {
-  const session = object4(object4(raw).sessionCapabilities);
+  const session = object5(object5(raw).sessionCapabilities);
   const summary = {
     compactCommand: "compact",
     ...record(session.fork) ? { fork: true } : {},
@@ -3060,7 +3113,7 @@ function decodeListedSessions(raw) {
   const sessions = [];
   const seen = /* @__PURE__ */ new Set();
   for (const entry of raw.slice(0, 100)) {
-    const item = object4(entry);
+    const item = object5(entry);
     const sessionId = typeof item.sessionId === "string" ? item.sessionId.trim() : "";
     const cwd = typeof item.cwd === "string" ? normalizeSessionCwd(item.cwd) : "";
     if (!sessionId || sessionId.length > 4096 || !cwd || cwd.length > 4096 || seen.has(sessionId)) continue;
@@ -3089,7 +3142,7 @@ function inlineFileResourceLinks(rawText, seenPaths) {
   return links;
 }
 function supportsHttpMcp(capabilities) {
-  return object4(capabilities?.mcpCapabilities).http === true;
+  return object5(capabilities?.mcpCapabilities).http === true;
 }
 function selectHostMcpServers(ctx, capabilities, forceStdio = false) {
   const descriptor = ctx.hostMcp;
@@ -3133,7 +3186,7 @@ function runtimePlan(ctx, op) {
   }
   if (op.kind === "control" && op.action === "login") {
     try {
-      const method = agentAuthMethod(state.authMethods, object4(op.value).methodId);
+      const method = agentAuthMethod(state.authMethods, object5(op.value).methodId);
       return request("authenticate", { methodId: method.id });
     } catch {
       return refusePlan("Authentication method was not declared or is unavailable");
@@ -3141,7 +3194,7 @@ function runtimePlan(ctx, op) {
   }
   if (op.kind === "control" && op.action === "settings") {
     const sessionId = ownSession(ctx, state);
-    const value = object4(op.value);
+    const value = object5(op.value);
     const option = modelOption(state.settings);
     if (value.model === void 0) return refusePlan("Settings control requires a model change");
     if (value.model === option?.currentValue) return refusePlan("Settings already match the reported session model");
@@ -3151,7 +3204,7 @@ function runtimePlan(ctx, op) {
   }
   if (op.kind === "control" && ["config", "mode"].includes(op.action)) {
     const sessionId = ownSession(ctx, state);
-    const value = object4(op.value);
+    const value = object5(op.value);
     if (op.action === "mode") {
       if (typeof op.value !== "string" || !state.settings?.modes?.some((mode) => mode.id === op.value))
         return refusePlan("Session mode was not advertised");
@@ -3168,15 +3221,15 @@ function runtimePlan(ctx, op) {
     return optionRequest(state, sessionId, option.id, value.value);
   }
   if (op.kind === "control" && op.action === "listSessions") {
-    if (!record(object4(state.capabilities.sessionCapabilities).list))
+    if (!record(object5(state.capabilities.sessionCapabilities).list))
       return refusePlan("ACP agent did not advertise session/list");
-    const value = object4(op.value);
+    const value = object5(op.value);
     const cwd = typeof value.cwd === "string" && value.cwd.trim() ? value.cwd.trim() : ctx.cwd;
     const cursor = typeof value.cursor === "string" && value.cursor.trim() ? value.cursor.trim() : void 0;
     return request(methods.list, { cwd, ...cursor ? { cursor } : {} });
   }
   if (op.kind === "control" && op.action === "closeSession") {
-    if (!record(object4(state.capabilities.sessionCapabilities).close))
+    if (!record(object5(state.capabilities.sessionCapabilities).close))
       return refusePlan("ACP agent did not advertise session/close");
     const sessionId = ownSession(ctx, state);
     return request(methods.close, { sessionId });
@@ -3193,7 +3246,7 @@ function runtimePlan(ctx, op) {
       return sessionRequest(ctx, state.capabilities, methods.newSession);
     case "forkThread": {
       if (ctx.threadId || state.sessionId) return refusePlan("ACP session is already bound");
-      if (!record(object4(state.capabilities.sessionCapabilities).fork))
+      if (!record(object5(state.capabilities.sessionCapabilities).fork))
         return refusePlan("ACP agent did not advertise session/fork");
       return sessionRequest(ctx, state.capabilities, methods.fork, op.sourceThreadId);
     }
@@ -3202,7 +3255,7 @@ function runtimePlan(ctx, op) {
       if (state.sessionActive && state.sessionId === op.threadId)
         return { action: { kind: "local" }, state: { method: "boundSession" } };
       const capabilities = state.capabilities;
-      const session = object4(capabilities.sessionCapabilities);
+      const session = object5(capabilities.sessionCapabilities);
       const method = record(session.resume) ? methods.resume : capabilities.loadSession === true ? methods.load : null;
       if (!method) return refusePlan("ACP agent did not advertise session/load or session/resume");
       state.sessionActive = false;
@@ -3212,13 +3265,13 @@ function runtimePlan(ctx, op) {
     }
     case "submitTurn": {
       const sessionId = ownSession(ctx, state);
-      if (op.activeTurnId && (!state.steering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
+      if (op.activeTurnId && (!state.steering && !state.promptSteering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
         return refusePlan("ACP steering requires this runtime's advertised running prompt");
       state.nativeCompaction = false;
       const slash = op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some((command) => command.name === slash[1]))
         return refusePlan("Command was not advertised by this session");
-      const promptCaps = object4(state.capabilities.promptCapabilities);
+      const promptCaps = object5(state.capabilities.promptCapabilities);
       const blocks = [];
       const seenPaths = /* @__PURE__ */ new Set();
       for (const attachment of op.input.attachments) {
@@ -3265,12 +3318,19 @@ function runtimePlan(ctx, op) {
         plan2.state = { method: methods.steering, turnId: op.activeTurnId };
         return plan2;
       }
+      if (state.promptSteering && op.activeTurnId) {
+        if (slash) return refusePlan("A command waits for the running ACP prompt to end");
+        const plan2 = request(methods.prompt, { sessionId, prompt: [{ type: "text", text: op.input.text }, ...blocks] });
+        if (plan2.action.kind === "request") plan2.action.call.target = { threadId: sessionId, turnId: op.activeTurnId };
+        return plan2;
+      }
+      state.promptSteering?.reads.clear();
       const prompt = [];
       if (state.instructions) prompt.push({ type: "text", text: state.instructions });
       prompt.push({ type: "text", text: op.input.text });
       prompt.push(...blocks);
       if (state.inFlight && !ctx.activeTurnId) endAbandonedPrompts(ctx, state);
-      const ordinal = Math.max(state.promptOrdinal ?? 0, state.cursor.prompt, Number(object4(state.projection).turn) || 0, ctx.restoredRowOrdinal ?? 0, ...(state.queued ?? []).map((value) => value.prompt)) + 1;
+      const ordinal = Math.max(state.promptOrdinal ?? 0, state.cursor.prompt, Number(object5(state.projection).turn) || 0, ctx.restoredRowOrdinal ?? 0, ...(state.queued ?? []).map((value) => value.prompt)) + 1;
       state.promptOrdinal = ordinal;
       if (state.inFlight) {
         (state.queued ?? (state.queued = [])).push({ prompt: ordinal, sendId: op.sendId });
@@ -3312,7 +3372,7 @@ function promoteQueued(ctx, state) {
     state.promptSend = { sendId: queued.sendId };
     state.inFlight = true;
     const next = reduceStream(ctx, state.projection ?? null, [], state.cursor);
-    state.projection = { ...object4(next.state), started: true };
+    state.projection = { ...object5(next.state), started: true };
     events.push({ kind: "turnState", threadId: sessionId, turnId: `${sessionId}:turn:${queued.prompt}`, state: "working" });
     if (!queued.completed) break;
     const settledQueued = settleStream(ctx, state.projection, queued.completed.stopReason, void 0, void 0, queued.completed.detail);
@@ -3325,12 +3385,12 @@ function promoteQueued(ctx, state) {
 }
 function steeringResponse(ctx, op, raw, reply) {
   const sessionId = ctx.threadId;
-  const turnId = object4(raw).turnId;
+  const turnId = object5(raw).turnId;
   if (reply.kind === "error") {
     if (reply.error.code === -32e3) return refused("authentication_required", reply.error.message);
     return { kind: "refused", reason: { code: "provider_refused", message: reply.error.message }, beforeAcceptance: [-32601, -32602].includes(reply.error.code) };
   }
-  const outcome = object4(reply.value).outcome;
+  const outcome = object5(reply.value).outcome;
   if (outcome === "promptRequired") return refused("provider_refused", "The agent's turn ended before this input joined it");
   if (outcome !== "injected" && outcome !== "startedNewTurn" || !sessionId || typeof turnId !== "string")
     return { kind: "refused", reason: { code: "protocol_error", message: "Invalid ACP steering response" }, beforeAcceptance: false };
@@ -3338,7 +3398,7 @@ function steeringResponse(ctx, op, raw, reply) {
 }
 function runtimeResponse(ctx, op, raw, reply) {
   binding(ctx, op);
-  const method = object4(raw).method;
+  const method = object5(raw).method;
   if (op.kind === "submitTurn" && method === methods.steering) return steeringResponse(ctx, op, raw, reply);
   if (reply.kind === "error") {
     const sessionOperation = op.kind === "openThread" && method === methods.newSession || op.kind === "forkThread" && method === methods.fork || op.kind === "resumeThread" && (method === methods.load || method === methods.resume);
@@ -3355,7 +3415,7 @@ function runtimeResponse(ctx, op, raw, reply) {
       return { kind: "refused", reason: { code: reply.error.code === -32e3 ? "authentication_required" : "provider_refused", message: reply.error.message }, beforeAcceptance: false };
     }
     if (state2 && op.kind === "submitTurn" && method === methods.prompt) {
-      const turn = object4(raw).prompt;
+      const turn = object5(raw).prompt;
       state2.queued = state2.queued?.filter((queued) => queued.prompt !== turn || queued.sendId !== op.sendId);
       const errorReason = rpcErrorReason(reply.error);
       if (state2.cursor.prompt === turn && state2.promptSend?.sendId === op.sendId) {
@@ -3390,9 +3450,9 @@ function runtimeResponse(ctx, op, raw, reply) {
     }
     if (op.kind === "resumeThread" && sessionOperation && reply.error.code !== -32e3)
       return refused("session_load_refused", reply.error.message);
-    if (sessionOperation && ![-32e3, -32002, -32601].includes(reply.error.code) && state2 && !state2.sessionActive && object4(raw).mcpOffered === true && ctx.hostMcp) {
+    if (sessionOperation && ![-32e3, -32002, -32601].includes(reply.error.code) && state2 && !state2.sessionActive && object5(raw).mcpOffered === true && ctx.hostMcp) {
       const sessionId = op.kind === "resumeThread" ? op.threadId : op.kind === "forkThread" ? op.sourceThreadId : void 0;
-      if (object4(raw).mcpTransport === "http") {
+      if (object5(raw).mcpTransport === "http") {
         return { kind: "continue", plan: sessionRequest(ctx, state2.capabilities, method, sessionId, true) };
       }
       state2.mcpUnavailable = `Domios tools are unavailable for this agent: ${Array.from(reply.error.message).slice(0, 1e3).join("")}`;
@@ -3418,7 +3478,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     }
     return refused("provider_refused", rpcErrorReason(reply.error));
   }
-  const value = object4(reply.value);
+  const value = object5(reply.value);
   if (op.kind === "control" && op.action === "login" && method === "authenticate") {
     const next = request(methods.initialize, { protocolVersion, clientCapabilities: clientCapabilities(ctx), clientInfo: { name: "domios", title: "Domios", version: ctx.hostVersion } });
     next.state = { method: methods.initialize, authenticated: true };
@@ -3438,13 +3498,15 @@ function runtimeResponse(ctx, op, raw, reply) {
       return refused("protocol_error", "Invalid ACP authentication declaration");
     }
     const prior = negotiated(ctx);
-    const authenticated = object4(raw).authenticated === true || prior?.authenticated === true;
-    const steering = object4(object4(value._meta).steering).supported === true;
+    const authenticated = object5(raw).authenticated === true || prior?.authenticated === true;
+    const steering = object5(object5(value._meta).steering).supported === true;
+    const prompted = steering ? void 0 : op.kind === "initialize" ? promptSteering(ctx, object5(value.agentInfo).version) : prior?.promptSteering;
     remember(ctx, {
       epoch: ctx.epoch,
       nonce: ctx.bindingNonce,
-      capabilities: object4(value.agentCapabilities),
+      capabilities: object5(value.agentCapabilities),
       steering,
+      promptSteering: prompted,
       authMethods,
       authenticated,
       required: authenticated ? false : prior?.required,
@@ -3464,7 +3526,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     const sessionCapabilities = sessionCapabilitiesSummary(value.agentCapabilities);
     return {
       kind: "complete",
-      result: op.kind === "initialize" ? { kind: "initialized", ...agentIdentity(value.agentInfo), ...steering ? { midTurnInput: true } : {}, ...sessionCapabilities ? { sessionCapabilities } : {} } : { kind: "done" },
+      result: op.kind === "initialize" ? { kind: "initialized", ...agentIdentity(value.agentInfo), ...steering ? { midTurnInput: true } : prompted ? { midTurnInput: true, midTurnReply: "turn" } : {}, ...sessionCapabilities ? { sessionCapabilities } : {} } : { kind: "done" },
       events: [{ kind: "authentication", authentication: authentication(authMethods, authenticated, authenticated ? false : prior?.required) }]
     };
   }
@@ -3479,17 +3541,17 @@ function runtimeResponse(ctx, op, raw, reply) {
   if ((op.kind === "openThread" || op.kind === "resumeThread") && ["session/set_config_option", "session/set_model"].includes(String(method))) {
     if (!state.sessionActive || !state.sessionId || op.kind === "resumeThread" && state.sessionId !== op.threadId)
       return refused("binding_mismatch", "ACP session is not active in this runtime");
-    const settings = method === "session/set_model" ? selectedSessionModel(state.settings, state.modelStateId, object4(raw).modelId) : Array.isArray(value.configOptions) ? sessionSettings(value) : void 0;
+    const settings = method === "session/set_model" ? selectedSessionModel(state.settings, state.modelStateId, object5(raw).modelId) : Array.isArray(value.configOptions) ? sessionSettings(value) : void 0;
     if (!settings) return refuseThread(op, state, "protocol_error", "Invalid session option response");
     applySettings(state, settings, method === "session/set_config_option");
-    const attempted = object4(raw).attempted;
+    const attempted = object5(raw).attempted;
     if (!Array.isArray(attempted) || attempted.length > 3 || !attempted.every((value2) => value2 === "model" || value2 === "thought_level" || value2 === "mode"))
       return refused("protocol_error", "Invalid session selection continuation");
-    return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
+    return loadedThread(ctx, op, state, state.sessionId, attempted, object5(raw).confirmAuthentication === true, object5(raw).settleResumed === true);
   }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && method === "session/set_mode") {
-    if (typeof object4(raw).modeId !== "string") return refused("protocol_error", "Invalid session mode continuation");
-    return modeContinuation(ctx, op, state, raw, object4(raw).modeId);
+    if (typeof object5(raw).modeId !== "string") return refused("protocol_error", "Invalid session mode continuation");
+    return modeContinuation(ctx, op, state, raw, object5(raw).modeId);
   }
   if (op.kind === "resumeThread" && method === "boundSession") {
     if (!state.sessionActive || state.sessionId !== op.threadId) return refused("binding_mismatch", "ACP session is not active in this runtime");
@@ -3497,7 +3559,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   if (op.kind === "openThread" || op.kind === "resumeThread") {
     if (op.kind === "resumeThread") {
-      const allowed = method === methods.load ? state.capabilities.loadSession === true : method === methods.resume && record(object4(state.capabilities.sessionCapabilities).resume);
+      const allowed = method === methods.load ? state.capabilities.loadSession === true : method === methods.resume && record(object5(state.capabilities.sessionCapabilities).resume);
       if (!allowed) return refused("provider_refused", "ACP session method was not advertised");
     } else if (method !== methods.newSession) return refused("protocol_error", "Invalid ACP session response");
     const sessionId = op.kind === "openThread" ? value.sessionId : op.threadId;
@@ -3514,7 +3576,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   if (op.kind === "control" && ["config", "mode", "settings"].includes(op.action)) {
     const sessionId = ownSession(ctx, state);
-    const settings = ["config", "settings"].includes(op.action) && method === "session/set_config_option" && Array.isArray(value.configOptions) ? sessionSettings(value) : ["config", "settings"].includes(op.action) && method === "session/set_model" ? selectedSessionModel(state.settings, state.modelStateId, object4(raw).modelId) ?? null : op.action === "mode" && method === "session/set_mode" && typeof op.value === "string" ? { mode: op.value } : null;
+    const settings = ["config", "settings"].includes(op.action) && method === "session/set_config_option" && Array.isArray(value.configOptions) ? sessionSettings(value) : ["config", "settings"].includes(op.action) && method === "session/set_model" ? selectedSessionModel(state.settings, state.modelStateId, object5(raw).modelId) ?? null : op.action === "mode" && method === "session/set_mode" && typeof op.value === "string" ? { mode: op.value } : null;
     if (!settings) return refused("protocol_error", "Invalid session control response");
     applySettings(state, settings, method === "session/set_config_option");
     return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: sessionId, settings: op.action === "settings" ? state.settings ?? settings : settings }] };
@@ -3553,7 +3615,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   if (op.kind === "submitTurn" && method === methods.prompt) {
     const sessionId = ownSession(ctx, state);
     if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP prompt response is missing stopReason");
-    const turn = typeof object4(raw).prompt === "number" ? object4(raw).prompt : object4(state.projection).turn;
+    const turn = typeof object5(raw).prompt === "number" ? object5(raw).prompt : object5(state.projection).turn;
     const stopDetail = promptStopDetail(value);
     if (turn !== state.cursor.prompt || !state.inFlight) {
       const queued = state.queued?.find((queued2) => queued2.prompt === turn);
@@ -3577,7 +3639,7 @@ function runtimeReduce(ctx, raw, frames) {
   binding(ctx);
   const state = negotiated(ctx);
   if (!ctx.threadId || !state || state.sessionId !== ctx.threadId) return { state: raw, events: [] };
-  const own2 = frames.flatMap((frame, index) => object4(frame.params).sessionId === ctx.threadId && (frame.kind === "notification" && (frame.method === methods.update || frame.method === methods.extensionUpdate) || frame.kind === "request" && clientRequest(frame.method)) ? [{ frame, index }] : []);
+  const own2 = frames.flatMap((frame, index) => object5(frame.params).sessionId === ctx.threadId && (frame.kind === "notification" && (frame.method === methods.update || frame.method === methods.extensionUpdate) || frame.kind === "request" && clientRequest(frame.method)) ? [{ frame, index }] : []);
   const prompts = frames.flatMap((frame) => {
     if (frame.kind !== "request") return [];
     const request2 = runtimePrompt(ctx, frame.method, frame.params);
@@ -3592,8 +3654,8 @@ function runtimeReduce(ctx, raw, frames) {
     const witness = window?.turnRequests?.find((request2) => request2.sendId === state.promptSend?.sendId);
     const sequence = window?.frameSequences?.[index];
     const attributable = !window || witness?.written === true && witness.afterSequence !== void 0 && sequence !== void 0 && sequence > witness.afterSequence;
-    const update = sessionUpdate(object4(frame.params).update), updateKind = update.sessionUpdate;
-    const liveCompaction = !state.cursor.loading && (["compaction_update", "compaction_summary_chunk"].includes(String(updateKind)) || updateKind === "session_info_update" && Object.keys(object4(object4(update._meta)["opencode/compaction"])).length > 0);
+    const update = sessionUpdate(object5(frame.params).update), updateKind = update.sessionUpdate;
+    const liveCompaction = !state.cursor.loading && (["compaction_update", "compaction_summary_chunk"].includes(String(updateKind)) || updateKind === "session_info_update" && Object.keys(object5(object5(update._meta)["opencode/compaction"])).length > 0);
     if ((ctx.restoredRowOrdinal ?? 0) > 0 && (state.cursor.loading || !attributable) && !liveCompaction && [
       "user_message_chunk",
       "agent_message_chunk",
@@ -3604,21 +3666,23 @@ function runtimeReduce(ctx, raw, frames) {
       "compaction_update",
       "compaction_summary_chunk"
     ].includes(String(updateKind))) continue;
-    const sameBinding = object4(projection).epoch === ctx.epoch && object4(projection).nonce === ctx.bindingNonce && object4(projection).sessionId === ctx.threadId;
+    const sameBinding = object5(projection).epoch === ctx.epoch && object5(projection).nonce === ctx.bindingNonce && object5(projection).sessionId === ctx.threadId;
     const cursor = attributable ? state.cursor : {
       ...state.cursor,
-      prompt: sameBinding ? Number(object4(projection).prompt) || 0 : 0,
-      loading: state.cursor.loading || sameBinding && object4(projection).loading === true,
+      prompt: sameBinding ? Number(object5(projection).prompt) || 0 : 0,
+      loading: state.cursor.loading || sameBinding && object5(projection).loading === true,
       unattributed: true
     };
     if (liveCompaction) cursor.loading = false;
     if (!attributable && projection === null)
-      projection = { ...object4(reduceStream(ctx, null, [], cursor).state), turn: 0 };
+      projection = { ...object5(reduceStream(ctx, null, [], cursor).state), turn: 0 };
     const frameContext = !window ? ctx : { ...ctx, claimedSends: ctx.claimedSends.filter((claim2) => window.turnRequests?.some((request2) => request2.sendId === claim2.sendId && request2.written === true && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)) };
     const claim = frameContext.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && claim2.sendId === state.promptSend?.sendId);
     const reduced = reduceStream(frameContext, projection, [frame], cursor, state.inFlight && attributable && claim ? { sendId: claim.sendId, input: claim.input } : void 0, false, admitImage);
     projection = reduced.state;
     events.push(...reduced.events);
+    if (state.promptSteering && state.inFlight && attributable)
+      events.push(...readEvidence(ctx, state.promptSteering, update, sequence, `${ctx.threadId}:turn:${state.cursor.prompt}`));
   }
   const reduction = { state: projection, events };
   if (state.nativeCompaction && events.some((event) => event.kind === "contextCompacted" || event.kind === "turnState" && (event.detail === "failed" || event.detail === "interrupted"))) state.nativeCompaction = false;
@@ -3639,7 +3703,7 @@ var targets = /* @__PURE__ */ new Set(["darwin-aarch64", "darwin-x86_64", "linux
 function invalid() {
   throw new Error("Invalid or oversized ACP registry v1 index");
 }
-function object5(value) {
+function object6(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   return value;
 }
@@ -3657,7 +3721,7 @@ function args(value) {
 }
 function env(value) {
   if (value === void 0) return {};
-  const entries = Object.entries(object5(value));
+  const entries = Object.entries(object6(value));
   if (entries.length > 128) invalid();
   for (const [key, value2] of entries) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key) || key.toUpperCase().startsWith("CODETERM")) invalid();
@@ -3671,22 +3735,22 @@ function url(value) {
   return text2;
 }
 function distribution(value) {
-  const raw = object5(value);
+  const raw = object6(value);
   fields(raw, ["binary", "npx", "uvx"]);
   if (!Object.keys(raw).length) invalid();
   const result = {};
   for (const kind of ["npx", "uvx"]) {
     if (raw[kind] === void 0) continue;
-    const entry = object5(raw[kind]);
+    const entry = object6(raw[kind]);
     fields(entry, ["package", "args", "env"]);
     result[kind] = { package: string(entry.package, 256), args: args(entry.args), env: env(entry.env) };
   }
   if (raw.binary !== void 0) {
-    const entries = Object.entries(object5(raw.binary));
+    const entries = Object.entries(object6(raw.binary));
     if (!entries.length || entries.length > targets.size) invalid();
     result.binary = Object.fromEntries(entries.map(([target, value2]) => {
       if (!targets.has(target)) invalid();
-      const entry = object5(value2);
+      const entry = object6(value2);
       fields(entry, ["archive", "cmd", "args", "env", "sha256"]);
       const sha256 = entry.sha256 === void 0 ? void 0 : string(entry.sha256, 64);
       if (sha256 !== void 0 && !/^[a-f\d]{64}$/i.test(sha256)) invalid();
@@ -3706,12 +3770,12 @@ function utf8Bytes(value) {
 }
 function decodeRegistry(text2) {
   if (text2.length > registryBounds.bytes || utf8Bytes(text2) > registryBounds.bytes) invalid();
-  const index = object5(JSON.parse(text2));
+  const index = object6(JSON.parse(text2));
   fields(index, ["version", "agents"]);
   if (index.version !== "1.0.0" || !Array.isArray(index.agents) || index.agents.length > registryBounds.agents) invalid();
   const ids = /* @__PURE__ */ new Set();
   const agents = index.agents.map((value) => {
-    const entry = object5(value);
+    const entry = object6(value);
     fields(entry, ["id", "name", "version", "description", "distribution", "repository", "website", "authors", "license", "license_url", "icon"]);
     const id = string(entry.id, 128);
     if (!/^[a-z][a-z0-9-]*$/.test(id) || ids.has(id)) invalid();

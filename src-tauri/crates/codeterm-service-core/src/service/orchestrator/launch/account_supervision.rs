@@ -1,5 +1,6 @@
 use super::*;
 use crate::multiplexer::types::Tab;
+use crate::service::launch_authority;
 use codeterm_plugin::provider_account::InvocationContext;
 use std::sync::Arc;
 
@@ -264,41 +265,33 @@ impl LaunchAccount {
             return Err("launch_account_source_changed: admitted switch launch was revoked".into());
         }
         let expected = self.expected.lock();
-        if current.session_binding_nonce.is_none()
-            || current.session_binding_nonce != expected.session_binding_nonce
-            || current.lifecycle_epoch != expected.lifecycle_epoch
-            || current.lifecycle_operation_id != expected.lifecycle_operation_id
-            || current.restorable_launch.account_id != expected.restorable_launch.account_id
-            || current.restorable_launch.account_namespace
-                != expected.restorable_launch.account_namespace
-            || current.team_id != expected.team_id
-            || current.parent_tab_id != expected.parent_tab_id
-            || current.role != expected.role
-            || current.role_profile != expected.role_profile
-            || current.task_binding != expected.task_binding
-            || current.cwd != expected.cwd
-            || current.can_spawn != expected.can_spawn
-            || current.depth != expected.depth
-            || current.report_target_tab_id != expected.report_target_tab_id
-            || current.report_target_mesh_peer != expected.report_target_mesh_peer
-            || current.spawned_by_tab_id != expected.spawned_by_tab_id
-            || current.ownership != expected.ownership
-            || current.neighbor_authority != expected.neighbor_authority
-            || current.backing != expected.backing
-            || current.frozen
-            || current
-                .agent_type
-                .as_deref()
-                .is_some_and(|provider| provider != self.provider)
-            || current.agent_session_id.as_deref().is_some_and(|session| {
-                Some(session) != self.resume.as_deref()
-                    && Some(session) != expected.agent_session_id.as_deref()
-            })
-            || (current.agent_type.is_none() && self.resume.is_none())
-        {
-            return Err("launch_account_source_changed: provider, account, nonce or lifecycle authority changed".into());
+        let mut changed = launch_authority::changed(&expected, current);
+        changed.extend(launch_authority::differing(&[
+            (
+                launch_authority::PROVIDER,
+                current
+                    .agent_type
+                    .as_deref()
+                    .map_or(self.resume.is_none(), |provider| provider != self.provider),
+            ),
+            (
+                "conversation",
+                current.agent_session_id.as_deref().is_some_and(|session| {
+                    Some(session) != self.resume.as_deref()
+                        && Some(session) != expected.agent_session_id.as_deref()
+                }),
+            ),
+            (
+                "missing launch nonce",
+                current.session_binding_nonce.is_none() && expected.session_binding_nonce.is_none(),
+            ),
+            ("sleep state", current.frozen),
+        ]));
+        if changed.is_empty() {
+            Ok(())
+        } else {
+            Err(launch_authority::refusal(&changed))
         }
-        Ok(())
     }
 
     pub(super) fn set_booting(&self, svc: &ServiceContext, tab: &str, value: bool) {
@@ -399,8 +392,9 @@ impl LaunchAccount {
                 }
                 Ok(resolved)
             };
-            self.start_resolution(svc, &tab, provision)
-                .and_then(|job| job.wait_blocking(std::time::Duration::from_secs(60)))
+            self.start_resolution(svc, &tab, provision).and_then(|job| {
+                job.wait_blocking(crate::service::provider_accounts::provisioning::RUN_LIMIT)
+            })
         };
         crate::startup::boot_timing::mark(tab, None, "account_supervision_settled");
         result

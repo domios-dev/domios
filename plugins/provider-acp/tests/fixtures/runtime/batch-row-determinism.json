@@ -3788,6 +3788,20 @@
         }
       },
       {
+        "kind": "chatItemPatch",
+        "threadId": "session-fixture",
+        "item": {
+          "id": "det-tool-0",
+          "seq": 115,
+          "type": "tool_call",
+          "content": "",
+          "toolId": "det-tool-0",
+          "collapsed": true,
+          "toolStatus": "failed",
+          "toolError": true
+        }
+      },
+      {
         "kind": "chatItem",
         "threadId": "session-fixture",
         "item": {
