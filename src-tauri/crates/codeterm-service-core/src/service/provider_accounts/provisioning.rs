@@ -35,12 +35,22 @@ fn busy(holder: Option<&Owner>) -> String {
 
 thread_local! {
     static OWNED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static JOB: std::cell::RefCell<Option<Arc<Owner>>> = const { std::cell::RefCell::new(None) };
     static STARTUP: std::cell::RefCell<Option<(usize, String)>> = const { std::cell::RefCell::new(None) };
 }
-struct Scope(Option<usize>);
+struct Scope(Option<usize>, Option<Arc<Owner>>);
+impl Scope {
+    fn enter(state: usize, job: Arc<Owner>) -> Self {
+        Self(
+            OWNED.with(|owned| owned.replace(Some(state))),
+            JOB.with(|current| current.replace(Some(job))),
+        )
+    }
+}
 impl Drop for Scope {
     fn drop(&mut self) {
         OWNED.with(|owned| owned.set(self.0));
+        JOB.with(|current| current.replace(self.1.take()));
     }
 }
 
@@ -250,6 +260,19 @@ impl Drop for Retained {
     }
 }
 
+/// Refuses when the job running on this thread was already abandoned.
+pub(super) fn require_current() -> Result<(), String> {
+    let abandoned = JOB.with(|job| {
+        job.borrow()
+            .as_ref()
+            .is_some_and(|job| job.cancelled.load(Ordering::Acquire))
+    });
+    if abandoned {
+        return Err(UNCONFIRMED.into());
+    }
+    Ok(())
+}
+
 pub(crate) fn require_running() -> Result<(), String> {
     if crate::crash::shutdown::is_shutting_down() {
         return Err(SHUTDOWN.into());
@@ -342,7 +365,7 @@ fn start_job(
     let identity = identity(svc);
     let service = svc.clone();
     let handle = svc.rt.spawn_blocking(move || {
-        let _scope = Scope(OWNED.with(|owned| owned.replace(Some(identity))));
+        let _scope = Scope::enter(identity, job.clone());
         let result = {
             // Joining here keeps a job without a thread from holding up the queue.
             let queued = Queued::join(&service, expected.as_ref());
@@ -416,8 +439,12 @@ impl Observation {
             return None;
         }
         let value = result.take()?;
-        // A job that never got its turn refused nothing about the account.
-        let refused = value.is_err() && self.owner.granted.lock().is_some();
+        // A job without a turn, or one that met a busy home, refused nothing about the account.
+        let refused = self.owner.granted.lock().is_some()
+            && value
+                .as_ref()
+                .err()
+                .is_some_and(|reason| !reason.starts_with("account_provisioning_busy:"));
         self.refused.store(refused, Ordering::Relaxed);
         Some(value)
     }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::multiplexer::state::MultiplexerState;
-use crate::service::provider_accounts::test_support;
+use crate::service::provider_accounts::{home_writer::write_home, test_support};
 use crate::service::test_fixture::ServiceFixture;
 use std::sync::mpsc;
 
@@ -79,4 +79,83 @@ fn a_cancelled_waiter_leaves_the_queue_without_running() {
     assert_eq!((retained_count(svc), abandoned(svc)), (1, 0));
     release.send(()).unwrap();
     assert!(holder.wait_blocking(DEADLINE).unwrap().is_none());
+}
+
+#[test]
+fn an_abandoned_writer_keeps_its_account_home_while_other_accounts_proceed() {
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let svc = &fixture.service;
+    let mut receipt = test_support::work_receipt(svc);
+    let root = fixture.temp.path();
+    let write = |name: &str, text: &'static str| {
+        let (owner, file) = (svc.clone(), root.join(name));
+        start(svc, move || {
+            write_home(&owner, file.clone(), || {
+                std::fs::write(&file, text).map_err(|error| error.to_string())?;
+                Ok(None)
+            })
+        })
+        .unwrap()
+    };
+    let (entered, entry) = mpsc::channel();
+    let (release, blocked) = mpsc::channel::<()>();
+    let (owner, file) = (svc.clone(), root.join("same"));
+    let stuck = start(svc, move || {
+        write_home(&owner, file.clone(), || {
+            entered.send(()).unwrap();
+            let _ = blocked.recv_timeout(DEADLINE);
+            std::fs::write(&file, "old").map_err(|error| error.to_string())?;
+            Ok(None)
+        })
+    })
+    .unwrap();
+    entry.recv_timeout(DEADLINE).unwrap();
+    assert!(stuck.wait_blocking(Duration::ZERO).is_err());
+
+    assert!(write("other", "new").wait_blocking(DEADLINE).is_ok());
+    let refused = write("same", "new");
+    let reason = refused.wait_blocking(DEADLINE).unwrap_err();
+    assert!(reason.starts_with("account_provisioning_busy:"), "{reason}");
+    assert!(!refused.observed_completed_refusal());
+    assert!(!root.join("same").exists());
+
+    release.send(()).unwrap();
+    crate::async_runtime::block_on(test_support::settled(&mut receipt)).unwrap();
+    assert!(write("same", "new").wait_blocking(DEADLINE).is_ok());
+    assert_eq!(std::fs::read_to_string(root.join("same")).unwrap(), "new");
+}
+
+#[test]
+fn a_job_abandoned_before_writing_never_overwrites_the_newer_one() {
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let svc = &fixture.service;
+    let mut receipt = test_support::work_receipt(svc);
+    let file = fixture.temp.path().join("home");
+    let (entered, entry) = mpsc::channel();
+    let (release, blocked) = mpsc::channel::<()>();
+    let (owner, target) = (svc.clone(), file.clone());
+    let stale = start(svc, move || {
+        entered.send(()).unwrap();
+        let _ = blocked.recv_timeout(DEADLINE);
+        write_home(&owner, target.clone(), || {
+            std::fs::write(&target, "old").map_err(|error| error.to_string())?;
+            Ok(None)
+        })
+    })
+    .unwrap();
+    entry.recv_timeout(DEADLINE).unwrap();
+    drop(stale);
+    let (owner, target) = (svc.clone(), file.clone());
+    assert!(start(svc, move || {
+        write_home(&owner, target.clone(), || {
+            std::fs::write(&target, "new").map_err(|error| error.to_string())?;
+            Ok(None)
+        })
+    })
+    .unwrap()
+    .wait_blocking(DEADLINE)
+    .is_ok());
+    release.send(()).unwrap();
+    crate::async_runtime::block_on(test_support::settled(&mut receipt)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
 }
