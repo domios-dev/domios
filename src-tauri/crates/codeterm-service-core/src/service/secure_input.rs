@@ -22,6 +22,7 @@ mod browser_action;
 mod plugin_input;
 mod protected_slots;
 mod provider_delivery;
+mod retry;
 mod vault_delivery;
 pub use browser_action::{
     redact_view_for_requester, scrub_urls_from_text, validate_official_provider_login_url,
@@ -32,6 +33,7 @@ pub use plugin_input::{
     SecureInputPluginMeta,
 };
 use protected_slots::{load_protected_slots, persist_protected_slots};
+use retry::{CODE_OWNER_REFUSED, CODE_REQUESTER_CANCELLED};
 
 pub const SECURE_INPUT_CHANGED_EVENT: &str = "secure-input-requests-changed";
 pub const DEFAULT_TTL_SECS: u64 = 300;
@@ -365,6 +367,9 @@ pub struct SecureInputRequestView {
     pub reason_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal_code: Option<String>,
+    /// The request that replaced this one when the owner tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retried_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_input: Option<SecureInputPluginMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -589,6 +594,14 @@ impl SecureInputRegistry {
         params: SecureInputCreateParams,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
+        Self::create_locked(&mut self.inner.lock(), params, now)
+    }
+
+    fn create_locked(
+        inner: &mut RegistryInner,
+        params: SecureInputCreateParams,
+        now: u64,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
         if params.target_installation_id.trim().is_empty() {
             return Err(SecureInputError::BadRequest(
                 "Target machine installation id is required".into(),
@@ -638,6 +651,7 @@ impl SecureInputRegistry {
             status: SecureInputStatus::Pending,
             reason_detail: None,
             refusal_code: None,
+            retried_as: None,
             plugin_input: params.plugin_input,
             browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
@@ -649,8 +663,7 @@ impl SecureInputRegistry {
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };
 
-        let mut inner = self.inner.lock();
-        expire_stale_locked(&mut inner, now);
+        expire_stale_locked(inner, now);
         let active_count = inner
             .requests
             .values()
@@ -802,7 +815,12 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
-        self.cancel_if(request_id, detail, now, |view| {
+        let code = if is_owner {
+            CODE_OWNER_REFUSED
+        } else {
+            CODE_REQUESTER_CANCELLED
+        };
+        self.cancel_if(request_id, code, detail, now, |view| {
             is_owner
                 || (view.requester_peer_id.is_none()
                     && view.requester_tab_id.as_deref() == requester_tab)
@@ -817,7 +835,7 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
-        self.cancel_if(request_id, detail, now, |view| {
+        self.cancel_if(request_id, CODE_REQUESTER_CANCELLED, detail, now, |view| {
             view.requester_peer_id.as_deref() == Some(requester_peer_id)
                 && (requester_tab.is_none() || view.requester_tab_id.as_deref() == requester_tab)
         })
@@ -826,6 +844,7 @@ impl SecureInputRegistry {
     fn cancel_if(
         &self,
         request_id: &str,
+        code: &str,
         detail: Option<&str>,
         now: u64,
         authorized: impl FnOnce(&SecureInputRequestView) -> bool,
@@ -852,6 +871,7 @@ impl SecureInputRegistry {
             ));
         }
         entry.view.status = SecureInputStatus::Refused;
+        entry.view.refusal_code = Some(code.to_owned());
         entry.view.browser_action = None;
         entry.view.reason_detail = Some(
             detail

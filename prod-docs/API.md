@@ -109,7 +109,8 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for `vault:<NAME>`, `provider-login:<tab>`, `provider-key:<provider>`, or `plugin-input:<plugin-id>:<slot>`. Local `plugin-input` requests validate plugin trust (core/official), enabled state, declared slot, kind, and grant/handler readiness up front and return typed refusal codes on error. |
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
-| POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
+| POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. `refusalCode` is `owner_refused` or `requester_cancelled`; any other refusal is a failed delivery, explained by `reasonDetail`. |
+| POST | `/api/secure-input/requests/{id}/retry` | — | Local Owner only. After a failed delivery, open a new request for the same target; the old one reports its id as `retriedAs`. The value is never kept. |
 | POST | `/api/secure-input/requests/{id}/browser-action/refresh` | — | Local Owner only. Refresh or clear the verified browser action on the existing request. |
 | POST | `/api/secure-input/requests/{id}/provider-login/start` | `{expectedInstallationId?, methodId}` | Local Owner only. Authorize the selected sign-in method for the request's remote target. |
 | POST | `/api/secure-input/provider-login/assist/initiate` | `{ownerPeer, tabId, providerId, reason, account?, profile?, loginId?, sessionId?, nonce?, epoch?, methodId?, ttlSecs?}` | Local Owner or authorized Tab. Request help from a paired Full-access owner machine. The requester receives status only. |
@@ -346,4 +347,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 284 -->
+<!-- revision: 285 -->

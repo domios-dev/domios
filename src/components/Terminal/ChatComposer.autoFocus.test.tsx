@@ -53,6 +53,7 @@ function emptySecureInput(overrides: Partial<SecureInputContextValue> = {}): Sec
       _expectedInstallationId: string,
       _methodId: string,
     ) => null,
+    retry: async (_requestId: string) => {},
     dismiss: (_requestId: string) => {},
     setTabDocked: (_tabId: string, _docked: boolean) => {},
     ...overrides,

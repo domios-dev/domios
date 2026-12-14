@@ -114,6 +114,7 @@ function ProviderHarness({
         _methodId: string,
       ): Promise<SecureInputRequestView | null> => null,
     ),
+    retry: vi.fn(async (_requestId: string) => {}),
     dismiss: vi.fn((_requestId: string) => {}),
     setTabDocked,
   };

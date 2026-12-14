@@ -5,6 +5,7 @@
 //! - `GET  /api/secure-input/requests/{id}`: Local Owner or creating Tab reads typed status only.
 //! - `POST /api/secure-input/requests/{id}/submit`: Strictly Local Owner submits value once.
 //! - `POST /api/secure-input/requests/{id}/cancel`: Local Owner or creating Tab cancels request.
+//! - `POST /api/secure-input/requests/{id}/retry`: Local Owner opens a new field after a failure.
 //! - `POST /api/secure-input/deliver`: Target machine accepts Local Owner or Full-access Peer
 //!   with Owner origin and routes the value directly to its declared consumer.
 
@@ -63,6 +64,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/secure-input/requests/{id}/cancel",
             post(cancel_request),
         )
+        .route("/api/secure-input/requests/{id}/retry", post(retry_request))
         .route("/api/secure-input/deliver", post(deliver_secret))
         .route(
             "/api/secure-input/provider-login/browser-action",
@@ -843,6 +845,21 @@ async fn cancel_request(
         view.redacted_for_requester()
     };
     Ok(no_store_json(response_view))
+}
+
+async fn retry_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<(HeaderMap, Json<SecureInputRequestView>), (StatusCode, String)> {
+    require_local_owner(&state, &headers)?;
+    let view = state
+        .svc
+        .secure_input()
+        .retry(&id, secure_input::now_ms())
+        .map_err(map_service_error)?;
+    secure_input::emit_requests_changed(&state.svc);
+    Ok(no_store_json(view))
 }
 
 async fn submit_request(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SecureInputRequestView } from "./SecureInputRequestCard";
 import {
+  canRetrySecureInput,
   isVerifiedOfficialHttpsUrl,
   primaryPendingSecureInputForTab,
   requestBelongsToTab,
@@ -131,6 +132,23 @@ describe("secureInputUiModel", () => {
     expect(
       selectGlobalFloatingSecureInputRequests(all, new Set(), dismissed).map((r) => r.requestId),
     ).toEqual(["sir_tab", "sir_other", "sir_owner"]);
+  });
+
+  it("keeps a failed delivery visible until it is dismissed or tried again, and hides a refusal", () => {
+    const failed = makeRequest({ status: "refused", reasonDetail: "The vault is locked" });
+    const visible = (request: SecureInputRequestView, dismissed: string[] = []) =>
+      selectTabSecureInputRequests([request], "tab-a", new Set(dismissed)).length === 1;
+
+    expect(visible(failed)).toBe(true);
+    expect(visible(failed, ["sir_model_1"])).toBe(false);
+    expect(visible({ ...failed, retriedAs: "sir_model_2" })).toBe(false);
+    expect(visible({ ...failed, refusalCode: "owner_refused" })).toBe(false);
+    expect(visible({ ...failed, refusalCode: "requester_cancelled" })).toBe(false);
+
+    expect(canRetrySecureInput(failed)).toBe(true);
+    expect(canRetrySecureInput({ ...failed, refusalCode: "already_exists" })).toBe(false);
+    expect(canRetrySecureInput({ ...failed, refusalCode: "owner_refused" })).toBe(false);
+    expect(canRetrySecureInput({ ...failed, status: "uncertain" })).toBe(false);
   });
 
   it("selects the first pending request for a tab and ignores settled entries", () => {

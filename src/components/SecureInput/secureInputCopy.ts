@@ -130,7 +130,14 @@ export function secureInputDeliveredLabel(request: SecureInputRequestView): stri
   return `Sent to ${sendTarget(request)}.`;
 }
 
-export const SECURE_INPUT_REFUSED = "You refused this request.";
+export function secureInputRefusedLabel(request: SecureInputRequestView): string {
+  if (request.refusalCode === "owner_refused") return "You refused this request.";
+  if (request.refusalCode === "requester_cancelled") return "The agent cancelled this request.";
+  const outcome = secureInputSaves(request) ? "Not saved." : "Not sent.";
+  const reason = request.reasonDetail?.trim() || "No reason was given";
+  return `${outcome} ${/[.!?…]$/.test(reason) ? reason : `${reason}.`}`;
+}
+
 export const SECURE_INPUT_EXPIRED = "This request expired. The agent can ask again.";
 export const SECURE_INPUT_UNCERTAIN =
   "Not sure it arrived. Ask the agent for a new request; don't resend.";
