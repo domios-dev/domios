@@ -4877,14 +4877,32 @@ function runtimeClass(code, status) {
   if (code?.startsWith("http") || code?.startsWith("responseStream")) return "transport_error";
   return "provider_error";
 }
+function extractJsonMessage(raw) {
+  const trimmed = raw.trim();
+  const start = trimmed.startsWith("{") ? 0 : trimmed.endsWith("}") ? trimmed.indexOf("{") : -1;
+  if (start < 0) return void 0;
+  try {
+    const parsed = object2(JSON.parse(trimmed.slice(start)));
+    const nested = object2(parsed.error);
+    const extracted = text2(nested.message) ?? text2(parsed.message) ?? text2(parsed.detail);
+    return extracted?.trim() || void 0;
+  } catch {
+    return void 0;
+  }
+}
+function readableDiagnostic(raw) {
+  if (!raw) return void 0;
+  return extractJsonMessage(raw) ?? raw;
+}
 function runtimeError(value, willRetry = false, limits) {
   const error = typeof value === "string" ? { message: value } : object2(value);
   const info = error.codexErrorInfo;
   const infoObject = object2(info);
   const keys = Object.keys(infoObject);
   const code = typeof info === "string" ? info : keys.length === 1 ? keys[0] : void 0;
-  const diagnostic = text2(error.additionalDetails) ?? text2(error.message);
-  const limited = outputLimit(error) || outputLimit({ message: diagnostic });
+  const rawDiagnostic = text2(error.additionalDetails) ?? text2(error.message);
+  const diagnostic = readableDiagnostic(text2(error.additionalDetails)) ?? readableDiagnostic(text2(error.message));
+  const limited = outputLimit(error) || outputLimit({ message: rawDiagnostic });
   const message = diagnostic ?? (limited ? "Output limit reached" : "Provider request failed");
   const status = statusCode(error.status) ?? statusCode(error.statusCode) ?? statusCode(error.httpStatusCode) ?? statusCode(infoObject.httpStatusCode) ?? nestedStatus(infoObject);
   const kind = runtimeClass(code, status);

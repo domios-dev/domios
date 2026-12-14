@@ -112,3 +112,20 @@ for (const payload of [
 }
 assert.equal(provider.parseSessionObservations({type:"event_msg",payload:{type:"task_complete"}})?.retry_succeeded,true);
 console.log("transcript output limit signals: 4 fixture checks passed");
+
+for (const [raw, expected] of [
+  ['{"error":{"message":"QA simulated Responses API error","type":"invalid_request_error","code":"qa_simulated_error"}}', "QA simulated Responses API error"],
+  ['unexpected status 400 Bad Request: {"error":{"message":"Invalid model"}}', "Invalid model"],
+  ['{"detail":"Request rejected"}', "Request rejected"],
+  ['Plain provider error', "Plain provider error"],
+] as const) {
+  const reduced = runtime.runtimeReduce(context, null, [{
+    kind: "notification",
+    method: "turn/completed",
+    params: { threadId: "own", turn: { id: "json-err", status: "failed", error: { additionalDetails: raw, message: raw } } },
+  } as RuntimeFrame]);
+  const item = reduced.events.find(event => event.kind === "chatItem");
+  assert.ok(item?.kind === "chatItem");
+  assert.equal(item.item.content, expected);
+}
+console.log("json error extraction: 4 checks passed");

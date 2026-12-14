@@ -262,6 +262,8 @@ export function selectTabAsks(state: ExtendedState, tabId: string): Notification
   const tab = state.tabs[tabId];
   return state.notifications.filter((notification) => {
     if (notification.answer?.asked_from_tab !== tabId) return false;
+    // The chat transcript already renders its own stop line and Retry button for a failed turn.
+    if (notification.condition === "provider_turn_error") return false;
     const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
     if (!action || action.type !== "respond_prompt_option") return true;
     // A request with its own id is already shown above the composer.

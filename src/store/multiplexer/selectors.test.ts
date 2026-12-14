@@ -133,3 +133,13 @@ promptState.notifications = [{ id: "notice", tab_id: "prompt", workspace_id: nul
 assert.equal(selectTabAsks(promptState, "prompt").length, 1);
 assert.equal(selectTabAsks({ ...promptState, notifications: [{ ...promptState.notifications[0], resolved: true }] }, "prompt").length, 0);
 assert.equal(selectTabAsks({ ...promptState, tabs: { prompt: { ...promptTab, agent_type: "codex", pending_prompt: null, pending_prompt_kind: null } } }, "prompt").length, 0);
+const turnErrorState = sampleState({ prompt: sampleTab("prompt") });
+turnErrorState.notifications = [{
+  id: "turn-err", tab_id: "prompt", workspace_id: null, title: "Agent stopped",
+  body: "The agent stopped: the model service reported an error. Press Retry to continue.",
+  severity: "Error", level: "failure", timestamp: 2, read: false,
+  condition: "provider_turn_error",
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "answer", label: "Retry" }],
+}];
+assert.equal(selectTabAsks(turnErrorState, "prompt").length, 0);
