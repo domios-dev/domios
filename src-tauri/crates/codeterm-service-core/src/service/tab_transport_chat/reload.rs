@@ -294,6 +294,11 @@ impl ServiceContext {
             return Ok(ChatBackendRebind::NotLive);
         }
         self.retire_bound_session(tab_id, &plugin_id, &session_id, &bound);
+        if mode == RebindMode::Reload
+            && crate::service::agent_runtime::engine::person_stopped(tab_id)
+        {
+            return Ok(ChatBackendRebind::NotLive);
+        }
         self.reopen_marked(tab_id)
     }
 

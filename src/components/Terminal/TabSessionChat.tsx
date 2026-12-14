@@ -1110,6 +1110,7 @@ function TabSessionChatBody({
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
+          runtimeStoppedQuietly={runtime.state?.state === "unloaded" && !runtime.state.reason?.trim()}
           agentActive={agentActivity.active}
           selected={messageSelection.selected}
           selecting={messageSelection.active}

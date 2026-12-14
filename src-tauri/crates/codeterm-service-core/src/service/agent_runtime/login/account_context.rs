@@ -203,7 +203,8 @@ fn runtime_failure_code(error: &RuntimeFailure) -> RuntimeFailureCode {
         | RuntimeFailure::PipeEof
         | RuntimeFailure::PipeFailure { .. }
         | RuntimeFailure::SseEventTooLarge { .. }
-        | RuntimeFailure::WrittenAwaitingEvidence => RuntimeFailureCode::ProcessUnavailable,
+        | RuntimeFailure::WrittenAwaitingEvidence
+        | RuntimeFailure::StoppedByPerson => RuntimeFailureCode::ProcessUnavailable,
         RuntimeFailure::InvalidFrame(_) | RuntimeFailure::ProtocolError { .. } => {
             RuntimeFailureCode::ProtocolError
         }

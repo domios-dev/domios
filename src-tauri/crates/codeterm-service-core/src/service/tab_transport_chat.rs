@@ -593,15 +593,18 @@ impl TabTransport for ChatBackendTransport<'_> {
 impl ChatBackendTransport<'_> {
     fn transcript_text(&self) -> Result<String, String> {
         if super::agent_runtime::requested_for_tab(self.svc, &self.tab_id) {
-            return super::agent_runtime::transport::snapshot(self.svc, &self.tab_id).map(
-                |(_, messages)| {
-                    messages
-                        .into_iter()
-                        .map(|message| message.content)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-            );
+            let messages = match super::agent_runtime::transport::snapshot(self.svc, &self.tab_id) {
+                Ok((_, messages)) => messages,
+                Err(_) if super::agent_runtime::engine::person_stopped(&self.tab_id) => {
+                    super::tab_chat::tab_current_transcript_snapshot(self.svc, &self.tab_id, 0)?.0
+                }
+                Err(error) => return Err(error),
+            };
+            return Ok(messages
+                .into_iter()
+                .map(|message| message.content)
+                .collect::<Vec<_>>()
+                .join("\n"));
         }
         // No cursor ⇒ the plugin returns the full transcript.
         let msgs = self

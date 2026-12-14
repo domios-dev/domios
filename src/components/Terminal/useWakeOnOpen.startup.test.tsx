@@ -447,3 +447,64 @@ it.each(["terminal", "chat"] as const)("keeps a real %s attachment loading throu
     host.remove();
   }
 });
+
+it("clears the wake request after Stop during opening or a failed wake, and never auto-wakes again", async () => {
+  for (const outcome of ["stopped", "failed"] as const) {
+    const id = `wake-settle-${outcome}`;
+    const calls: string[] = [];
+    __setInvokeForTest(<T,>(command: string): Promise<T> => {
+      calls.push(command);
+      return Promise.resolve({} as T);
+    });
+    const sleeping: Tab = {
+      id,
+      title: "Fixture",
+      tab_type: "Terminal",
+      pty_id: null,
+      cwd: "/repo",
+      frozen: true,
+      backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "saved" },
+      agent_type: "fixture",
+      agent_session_id: "saved",
+      session_binding_nonce: "bound",
+    };
+    const settled: Tab = outcome === "stopped"
+      ? {
+          ...sleeping,
+          frozen: false,
+          agent_booting: false,
+          boot_stage: undefined,
+          agent_runtime_state: { state: "unloaded", epoch: 1 },
+        }
+      : {
+          ...sleeping,
+          frozen: false,
+          agent_booting: false,
+          boot_stage: "spawn_failed",
+          boot_failure_reason: "opaque-wake-failure",
+          agent_runtime_state: { state: "degraded", reason: "opaque-wake-failure", epoch: 1 },
+        };
+    let latestRequested = false;
+    function Probe({ tab, visible }: { tab: Tab; visible: boolean }) {
+      const wake = useWakeOnOpen(tab, visible);
+      latestRequested = wake.requested;
+      return <span data-phase={restoreStageView(tab, wake).phase} data-requested={String(wake.requested)} />;
+    }
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Probe tab={sleeping} visible={true} />));
+      expect(calls).toEqual(["wake_tab"]);
+      expect(latestRequested).toBe(true);
+      await act(async () => root.render(<Probe tab={settled} visible={true} />));
+      expect(latestRequested).toBe(false);
+      expect(host.querySelector("span")?.getAttribute("data-phase")).toBe(outcome === "stopped" ? "ready" : "failed");
+      await act(async () => root.render(<Probe tab={settled} visible={false} />));
+      await act(async () => root.render(<Probe tab={settled} visible={true} />));
+      expect(calls).toEqual(["wake_tab"]);
+    } finally {
+      await act(async () => root.unmount());
+      __setInvokeForTest(null);
+    }
+  }
+});

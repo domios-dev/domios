@@ -127,7 +127,7 @@ fn starts(svc: &ServiceContext, session: &Arc<Session>) -> bool {
     !running(session) || super::super::login::billing_choice_changed(svc, session)
 }
 
-fn running(session: &Session) -> bool {
+pub(super) fn running(session: &Session) -> bool {
     session.process.lock().as_ref().is_some_and(|process| {
         process.ended.borrow().is_none() && process.client.ended().borrow().is_none()
     })
@@ -142,6 +142,17 @@ pub(super) async fn gate(session: &Arc<Session>) -> Result<SemaphorePermit<'_>, 
         .map_err(|_| RuntimeFailure::Superseded)
 }
 
+async fn gate_until_stopped<'a>(
+    session: &'a Arc<Session>,
+    stopped: &mut watch::Receiver<bool>,
+) -> Result<Option<SemaphorePermit<'a>>, RuntimeFailure> {
+    tokio::select! {
+        biased;
+        _ = stopped.changed() => Ok(None),
+        permit = gate(session) => permit.map(Some),
+    }
+}
+
 /// The tab's turn to start, with the check its agent starts from. Waiting for another tab holds
 /// nothing of this one, and only a tab whose turn it is makes the others wait. `stopped` also
 /// knows a Stop from before this wait.
@@ -149,6 +160,7 @@ pub(super) async fn admit<'a>(
     svc: &ServiceContext,
     session: &'a Arc<Session>,
     mut stopped: watch::Receiver<bool>,
+    start_gen: u64,
 ) -> Result<(SemaphorePermit<'a>, Option<Entry>), RuntimeFailure> {
     let deadline = Instant::now() + LONGEST_WAIT;
     let mut check = if starts(svc, session) {
@@ -162,13 +174,18 @@ pub(super) async fn admit<'a>(
                 Some(answer) => answer,
                 // With an agent running, Stop meant its turn, or the start that holds this tab's turn.
                 None if *stopped.borrow() && !running(session) => {
-                    return Err(recovery::stopped_while_waiting(svc, session).await);
+                    return Err(recovery::stopped_while_waiting(svc, session, start_gen).await);
                 }
                 None => return Err(RuntimeFailure::Superseded),
             },
             None => None,
         };
-        let permit = gate(session).await?;
+        let Some(permit) = gate_until_stopped(session, &mut stopped).await? else {
+            if *stopped.borrow() && !running(session) {
+                return Err(recovery::stopped_while_waiting(svc, session, start_gen).await);
+            }
+            return Err(RuntimeFailure::Superseded);
+        };
         if !starts(svc, session) {
             return Ok((permit, None));
         }

@@ -469,3 +469,49 @@ it("exposes the accessible Fork from here action only for non-streaming own-sess
     host.remove();
   }
 });
+
+it("explains under a waiting message bubble when the agent was stopped", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const msg: NormalizedChatMessage = { id: "waiting-1", type: "user", content: "held message" };
+  const entry = { msg, item: { kind: "message" as const, message: msg }, origin: undefined };
+  const queued: DeliverySend = {
+    id: "waiting-1",
+    correlationId: "corr-waiting-1",
+    content: "held message",
+    sentAtMs: 1,
+    status: {
+      send_id: "host-waiting-1",
+      tab_id: "tab-1",
+      correlationId: "corr-waiting-1",
+      state: "held",
+      error: null,
+      pending_reason: "stopped_by_person",
+      ledger_id: "ledger-1",
+      sequence: 1,
+      retained_from: 1,
+    },
+  };
+  try {
+    await act(async () => root.render(
+      <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
+        deliverySend={queued} deliveryView="queued" selected={false} joinNext={false}
+        selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
+        forkable={false} revertible={false} context={context} />,
+    ));
+    expect(host.textContent).toContain("Waiting. Send a message or press Restart to start the agent.");
+
+    await act(async () => root.render(
+      <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
+        deliverySend={{ ...queued, status: { ...queued.status!, pending_reason: "awaiting_agent_ready" } }}
+        deliveryView="queued" selected={false} joinNext={false}
+        selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
+        forkable={false} revertible={false} context={context} />,
+    ));
+    expect(host.textContent).not.toContain("Waiting. Send a message or press Restart to start the agent.");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

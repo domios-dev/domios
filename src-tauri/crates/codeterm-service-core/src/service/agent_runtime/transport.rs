@@ -804,6 +804,7 @@ fn loaded_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, Strin
     });
     let ensured = match cached {
         Some(session) => Ok(session),
+        None if engine::person_stopped(tab) => Err(RuntimeFailure::StoppedByPerson),
         None => crate::async_runtime::block_on(engine::ensure(svc, tab)),
     };
     log::debug!(

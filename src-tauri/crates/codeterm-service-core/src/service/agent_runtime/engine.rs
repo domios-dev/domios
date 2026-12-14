@@ -54,8 +54,9 @@ pub(crate) fn recovering(tab: &str) -> bool {
     for_tab(tab).is_some_and(|session| session.recovery.active())
 }
 pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
-    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop())
+    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop_session(&session))
 }
+pub(crate) use recovery::{clear_person_stop, is_person_stop, person_stopped};
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
     SESSIONS
         .lock()
@@ -230,6 +231,13 @@ pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, Run
     accounts::ensure(svc, tab, None).await
 }
 
+pub(crate) async fn ensure_if_not_stopped(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    accounts::ensure_if_not_stopped(svc, tab).await
+}
+
 pub(crate) async fn ensure_expected_observed(
     svc: &ServiceContext,
     tab: &str,
@@ -260,6 +268,7 @@ async fn ensure_scoped(
     expected_nonce: Option<String>,
     original: Option<crate::multiplexer::types::Tab>,
     acquisition: Option<Arc<accounts::ExpectedAcquisition>>,
+    respect_person_stop: bool,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
@@ -478,11 +487,13 @@ async fn ensure_scoped(
             .map_err(|_| RuntimeFailure::Superseded)?
             .map_err(RuntimeFailure::Refused)?;
     }
-    let cancellation = session.recovery.observe();
+    let (start_gen, cancellation, waiting_start) = session
+        .recovery
+        .begin_start(!account_check::running(&session), respect_person_stop)?;
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
     let (permit, check) = if prepared.is_ok() {
-        account_check::admit(svc, &session, cancellation.clone()).await?
+        account_check::admit(svc, &session, cancellation.clone(), start_gen).await?
     } else {
         (account_check::gate(&session).await?, None)
     };
@@ -498,6 +509,7 @@ async fn ensure_scoped(
                 cancellation,
                 None,
                 check,
+                start_gen,
             )
             .await
         }
@@ -505,16 +517,11 @@ async fn ensure_scoped(
     }
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
     if let Err(reason) = result {
-        if !matches!(reason, RuntimeFailure::Superseded) {
-            launch::retire_refused_start(svc, &session, &reason).await;
-            let epoch = session.state.lock().epoch;
-            recovery::apply_degraded(&session, epoch, &reason);
-            publish(svc, tab, &session);
-            super::lost_session::schedule(svc, &session, &reason);
-        }
+        recovery::handle_ensure_failure(svc, tab, &session, &reason).await;
         return Err(reason);
     }
-    drop(permit);
+    drop((permit, waiting_start));
+    svc.wake_user_owner_on_state_change(tab);
     Ok(session)
 }
 

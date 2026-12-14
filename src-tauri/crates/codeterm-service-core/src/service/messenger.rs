@@ -461,7 +461,9 @@ impl Messenger {
         }
         if svc.tab_chat_backing(to_tab).is_some() {
             svc.wake_frozen_tab(to_tab)?;
-            svc.chatbackend_reopen_if_restored(to_tab)?;
+            if !super::agent_runtime::requested_for_tab(svc, to_tab) {
+                svc.chatbackend_reopen_if_restored(to_tab)?;
+            }
             let (plugin_id, session_id) = svc
                 .tab_chat_backing(to_tab)
                 .ok_or_else(|| "chatBackend Tab lost its backing".to_string())?;
@@ -631,19 +633,32 @@ impl Messenger {
         body: &str,
         message_id: String,
     ) -> Result<Delivery, String> {
-        let is_chatbackend = {
+        let (resolved, is_chatbackend) = {
             let mux = svc.mux.read();
             let resolved = mux
                 .resolve_tab_id(to_tab)
                 .ok_or_else(|| "agent_unavailable: planner Tab missing".to_string())?;
-            matches!(
+            let is_chatbackend = matches!(
                 mux.get_tab(&resolved).map(|tab| &tab.backing),
                 Some(crate::multiplexer::types::TabBacking::ChatBackend { .. })
-            )
+            );
+            (resolved, is_chatbackend)
         };
         if is_chatbackend {
-            svc.wake_frozen_tab(to_tab)?;
-            svc.chatbackend_reopen_if_restored(to_tab)?;
+            svc.wake_frozen_tab(&resolved)?;
+            let token = envelope.id.as_deref().unwrap_or(message_id.as_str());
+            let key = format!("runtime-envelope:{token}");
+            let duplicate_stopped = super::agent_runtime::engine::person_stopped(&resolved)
+                && svc
+                    .pending_delivery_payloads
+                    .user_sends
+                    .runtime_envelope_id(&resolved, &key)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if !duplicate_stopped {
+                svc.chatbackend_reopen_if_restored(&resolved)?;
+            }
         }
         let target = {
             let mux = svc.mux.read();

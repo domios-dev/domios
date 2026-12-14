@@ -69,6 +69,7 @@ fn permanent_refusals_and_unsafe_bindings_consume_no_attempts() {
         },
         RuntimeFailure::ConversationMissing,
         RuntimeFailure::Superseded,
+        RuntimeFailure::StoppedByPerson,
         RuntimeFailure::WrittenAwaitingEvidence,
         RuntimeFailure::ProcessExited {
             code: None,
@@ -171,25 +172,19 @@ fn give_up_first_start(
     });
     assert!(ended.borrow().is_some(), "the agent process has ended");
     assert!(session.process.lock().is_none());
-    assert!(matches!(
-        session.state.lock().phase,
-        RuntimePhase::Degraded { .. }
-    ));
     (session, result.err().expect("the start was given up"))
 }
 
 #[test]
 fn stop_ends_the_agent_of_a_first_start() {
-    let (_, failure) = give_up_first_start(|_, tab, _| {
+    let (session, failure) = give_up_first_start(|_, tab, _| {
         assert!(super::super::cancel_recovery_for_stop(&tab));
     });
     assert!(matches!(
-        failure,
-        RuntimeFailure::ProcessExited {
-            requested: true,
-            ..
-        }
+        session.state.lock().phase,
+        RuntimePhase::Unloaded { reason: None }
     ));
+    assert!(matches!(failure, RuntimeFailure::StoppedByPerson));
 }
 
 #[test]
@@ -201,6 +196,10 @@ fn a_large_chat_past_its_limit_ends_its_agent_and_is_not_started_again() {
         let process = session.process.lock().clone().unwrap();
         process.client.close(RuntimeFailure::Deadline);
     });
+    assert!(matches!(
+        session.state.lock().phase,
+        RuntimePhase::Degraded { .. }
+    ));
     assert_eq!(failure, RuntimeFailure::Deadline);
     assert_eq!(session.recovery.exhausted_counts(), Some((1, 1)));
 }
@@ -426,19 +425,376 @@ fn owner_stop_cancels_a_pending_exact_resume() {
         };
         let (result, stopped) = tokio::join!(recover, stop);
         assert_eq!(stopped["reason"], "recovery_cancelled");
-        assert!(matches!(
-            result,
-            Err(RuntimeFailure::ProcessExited {
-                requested: true,
-                ..
-            })
-        ));
+        assert!(matches!(result, Err(RuntimeFailure::StoppedByPerson)));
     });
     assert_eq!(attempts.load(Ordering::Acquire), 2);
     assert!(matches!(
         session.state.lock().phase,
-        RuntimePhase::Degraded { .. }
+        RuntimePhase::Unloaded { reason: None }
     ));
+}
+
+struct StopTab(String);
+
+impl Drop for StopTab {
+    fn drop(&mut self) {
+        test_support::stop_test(&self.0);
+    }
+}
+
+fn prepare_sleeping_runtime_tab(svc: &ServiceContext, tab: &str) -> (String, String) {
+    test_support::stop_test(tab);
+    let mut mux = svc.mux.write();
+    let target = mux.get_tab_mut(tab).unwrap();
+    target.frozen = true;
+    target.restored_from_snapshot = true;
+    target.agent_booting = false;
+    target.agent_runtime_state = None;
+    target.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+    target.boot_failure_reason = None;
+    target.agent_runtime_config = Some(json!({ "systemPrompt": "fixture" }));
+    (
+        target.agent_type.clone().unwrap(),
+        target.session_binding_nonce.clone().unwrap(),
+    )
+}
+
+fn assert_quiet_stopped(svc: &ServiceContext, tab: &str) {
+    let target = svc.mux.read().get_tab(tab).unwrap().clone();
+    assert!(!target.frozen);
+    assert!(!target.agent_booting);
+    assert!(target.boot_stage.is_none(), "{:?}", target.boot_stage);
+    assert!(target.boot_failure_reason.is_none());
+    let snapshot = target.agent_runtime_state.unwrap();
+    assert_eq!(snapshot["state"], "unloaded");
+    assert!(snapshot.get("reason").is_none_or(Value::is_null));
+    let session = for_tab(tab).unwrap();
+    assert!(matches!(
+        session.state.lock().phase,
+        RuntimePhase::Unloaded { reason: None }
+    ));
+    assert!(session.process.lock().is_none());
+    assert_eq!(session.gate.available_permits(), 1);
+}
+
+#[test]
+fn wake_stop_during_start_ends_quietly_and_restart_succeeds_first_time() {
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let (provider, nonce) = prepare_sleeping_runtime_tab(svc, &tab);
+    let (entered, resume_request) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            match calls.fetch_add(1, Ordering::AcqRel) {
+                0 => Ok(serve_resume(false, entered.lock().take())),
+                1 => Ok(serve_resume(false, None)),
+                _ => panic!("unexpected extra start attempt"),
+            }
+        })))
+        .is_ok());
+
+    crate::async_runtime::block_on(async {
+        let wake_svc = svc.clone();
+        let wake_tab = tab.clone();
+        let wake = tokio::task::spawn_blocking(move || wake_svc.wake_tab_on_open(&wake_tab));
+        tokio::time::timeout(Duration::from_secs(10), resume_request)
+            .await
+            .unwrap()
+            .unwrap();
+        let stopped = crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone())
+            .await
+            .unwrap();
+        assert_eq!(stopped["reason"], "recovery_cancelled");
+        wake.await.unwrap().unwrap();
+    });
+    assert_quiet_stopped(svc, &tab);
+
+    // Reopening the tab never starts it by itself after Stop.
+    svc.wake_tab_on_open(&tab).unwrap();
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert_quiet_stopped(svc, &tab);
+
+    // Even when Stop landed before start_locked populated `adapter`, Restart succeeds first time.
+    let session = for_tab(&tab).unwrap();
+    session.adapter.lock().take();
+    svc.thaw_tab_for_restart(&tab).unwrap();
+    let restarted = crate::async_runtime::block_on(
+        crate::service::agent_runtime::restart::restart(svc, &tab, &provider, &nonce, None, false),
+    )
+    .unwrap_or_else(|failure| panic!("restart after Stop failed: {failure}"));
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    assert!(matches!(restarted.state.lock().phase, RuntimePhase::Ready));
+    let target = svc.mux.read().get_tab(&tab).unwrap().clone();
+    assert_eq!(
+        target.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
+    assert!(!target.agent_booting);
+    assert_eq!(target.agent_runtime_state.unwrap()["state"], "loaded");
+}
+
+#[test]
+fn two_tabs_wake_stop_during_start_then_restart_succeeds_on_both() {
+    let (fixture, tab1, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let (provider, nonce1) = prepare_sleeping_runtime_tab(svc, &tab1);
+    let (workspace, cwd) = {
+        let mux = svc.mux.read();
+        (
+            mux.snapshot().workspaces[0].id.clone(),
+            mux.get_tab(&tab1).unwrap().cwd.clone(),
+        )
+    };
+    let tab2 = svc.mux.write().create_tab(&workspace).unwrap();
+    let _cleanup2 = StopTab(tab2.clone());
+    let nonce2 = uuid::Uuid::new_v4().to_string();
+    {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(&tab2).unwrap();
+        target.agent_type = Some(provider.clone());
+        target.agent_session_id = Some("own-thread-2".into());
+        target.session_binding_nonce = Some(nonce2.clone());
+        target.reported_session_binding_nonce = Some(nonce2.clone());
+        target.cwd = cwd;
+        target.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id: provider.clone(),
+            session_id: "own-thread-2".into(),
+        };
+    }
+    super::super::super::authority::record_spawn(svc, &tab2, &provider, &nonce2).unwrap();
+    prepare_sleeping_runtime_tab(svc, &tab2);
+
+    let (entered1, req1) = tokio::sync::oneshot::channel();
+    let (entered2, req2) = tokio::sync::oneshot::channel();
+    let paused = Mutex::new(std::collections::VecDeque::from([entered1, entered2]));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            let n = calls.fetch_add(1, Ordering::AcqRel);
+            if n < 2 {
+                Ok(serve_session_resume(paused.lock().pop_front(), None, None))
+            } else {
+                Ok(serve_session_resume(None, None, None))
+            }
+        })))
+        .is_ok());
+
+    crate::async_runtime::block_on(async {
+        let (s1, t1) = (svc.clone(), tab1.clone());
+        let (s2, t2) = (svc.clone(), tab2.clone());
+        let wake1 = tokio::task::spawn_blocking(move || s1.wake_tab_on_open(&t1));
+        let wake2 = tokio::task::spawn_blocking(move || s2.wake_tab_on_open(&t2));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            req1.await.unwrap();
+            req2.await.unwrap();
+        })
+        .await
+        .unwrap();
+        let stop1 = crate::service::stop_execution::stop_agent_turn(svc.clone(), tab1.clone())
+            .await
+            .unwrap();
+        let stop2 = crate::service::stop_execution::stop_agent_turn(svc.clone(), tab2.clone())
+            .await
+            .unwrap();
+        assert_eq!(stop1["reason"], "recovery_cancelled");
+        assert_eq!(stop2["reason"], "recovery_cancelled");
+        wake1.await.unwrap().unwrap();
+        wake2.await.unwrap().unwrap();
+    });
+    assert_quiet_stopped(svc, &tab1);
+    assert_quiet_stopped(svc, &tab2);
+
+    for (tab, nonce) in [(&tab1, &nonce1), (&tab2, &nonce2)] {
+        for_tab(tab).unwrap().adapter.lock().take();
+        svc.thaw_tab_for_restart(tab).unwrap();
+        let restarted =
+            crate::async_runtime::block_on(crate::service::agent_runtime::restart::restart(
+                svc, tab, &provider, nonce, None, false,
+            ))
+            .unwrap_or_else(|failure| panic!("restart after Stop failed for {tab}: {failure}"));
+        assert!(matches!(restarted.state.lock().phase, RuntimePhase::Ready));
+        let target = svc.mux.read().get_tab(tab).unwrap().clone();
+        assert_eq!(
+            target.boot_stage,
+            Some(codeterm_types::pty::BootStage::AgentReady)
+        );
+        assert_eq!(target.agent_runtime_state.unwrap()["state"], "loaded");
+    }
+    assert_eq!(attempts.load(Ordering::Acquire), 4);
+}
+
+#[test]
+fn stop_during_wake_keeps_waiting_message_and_next_message_starts_once() {
+    use crate::service::chat_send_transaction::ChatSendState;
+    use crate::service::parked_user_delivery::UserWake;
+
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    prepare_sleeping_runtime_tab(svc, &tab);
+    let (entered, resume_request) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let submitted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (submitted_tx, mut submitted_rx) = tokio::sync::watch::channel(0usize);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    let captured = submitted.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            match calls.fetch_add(1, Ordering::AcqRel) {
+                0 => Ok(serve_session_resume(entered.lock().take(), None, None)),
+                1 => Ok(serve_session_resume(
+                    None,
+                    Some(captured.clone()),
+                    Some(submitted_tx.clone()),
+                )),
+                _ => panic!("unexpected extra start attempt"),
+            }
+        })))
+        .is_ok());
+
+    let waiting_send_id = crate::async_runtime::block_on(async {
+        let wake_svc = svc.clone();
+        let wake_tab = tab.clone();
+        let wake = tokio::task::spawn_blocking(move || wake_svc.wake_tab_on_open(&wake_tab));
+        tokio::time::timeout(Duration::from_secs(10), resume_request)
+            .await
+            .unwrap()
+            .unwrap();
+        let store = &svc.pending_delivery_payloads.user_sends;
+        let authority = svc.user_send_authority(&tab).unwrap();
+        let reservation = store
+            .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+            .unwrap();
+        let record = store
+            .admit(
+                &reservation,
+                "waiting before stop",
+                "waiting before stop",
+                None,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        let send_id = record.send_id.clone();
+        drop(reservation);
+
+        let stopped = crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone())
+            .await
+            .unwrap();
+        assert_eq!(stopped["reason"], "recovery_cancelled");
+        wake.await.unwrap().unwrap();
+        send_id
+    });
+    assert_quiet_stopped(svc, &tab);
+
+    // A non-admission drain after Stop neither expires the waiting message nor auto-starts.
+    crate::service::agent_runtime::user_delivery::drain(svc, &tab).unwrap();
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert_eq!(
+        svc.pending_delivery_payloads
+            .user_sends
+            .queued(&tab)
+            .unwrap()
+            .len(),
+        1
+    );
+    let waiting_status = svc.chat_send_ledger.status(&waiting_send_id).unwrap();
+    assert_eq!(waiting_status.state, ChatSendState::Pending);
+    assert_eq!(
+        waiting_status.pending_reason.as_deref(),
+        Some("stopped_by_person")
+    );
+    assert!(submitted.lock().is_empty());
+
+    // A new message admitted after Stop clears the stop gate and delivers both messages once.
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let authority = svc.user_send_authority(&tab).unwrap();
+    let reservation = store
+        .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+        .unwrap();
+    let next = store
+        .admit(
+            &reservation,
+            "message after stop",
+            "message after stop",
+            None,
+        )
+        .unwrap();
+    svc.chat_send_ledger.admit_user(&next);
+    drop(reservation);
+    svc.wake_user_owner(&tab, UserWake::Admission);
+
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while *submitted_rx.borrow_and_update() < 2 {
+                submitted_rx.changed().await.unwrap();
+            }
+            drop(store.tab(&tab).runtime_drain.acquire().await.unwrap());
+        })
+        .await
+        .unwrap();
+    });
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    assert_eq!(
+        submitted.lock().as_slice(),
+        ["waiting before stop", "message after stop"]
+    );
+    assert!(store.queued(&tab).unwrap().is_empty());
+    let target = svc.mux.read().get_tab(&tab).unwrap().clone();
+    assert_eq!(
+        target.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
+    assert_eq!(target.agent_runtime_state.unwrap()["state"], "loaded");
+}
+
+#[test]
+fn failed_wake_clears_restoring_stage_and_allows_restart() {
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let (provider, nonce) = prepare_sleeping_runtime_tab(svc, &tab);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            match calls.fetch_add(1, Ordering::AcqRel) {
+                0 => Err(RuntimeFailure::SpawnFailed {
+                    reason: "opaque wake failure".into(),
+                }),
+                1 => Ok(serve_resume(false, None)),
+                _ => panic!("unexpected extra start attempt"),
+            }
+        })))
+        .is_ok());
+
+    assert!(svc.wake_tab_on_open(&tab).is_err());
+    let target = svc.mux.read().get_tab(&tab).unwrap().clone();
+    assert!(!target.frozen);
+    assert!(!target.agent_booting);
+    assert_eq!(
+        target.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
+    assert_eq!(target.agent_runtime_state.unwrap()["state"], "degraded");
+    let session = for_tab(&tab).unwrap();
+    assert_eq!(session.gate.available_permits(), 1);
+    session.adapter.lock().take();
+
+    svc.thaw_tab_for_restart(&tab).unwrap();
+    let restarted = crate::async_runtime::block_on(
+        crate::service::agent_runtime::restart::restart(svc, &tab, &provider, &nonce, None, false),
+    )
+    .unwrap_or_else(|failure| panic!("restart after failed wake failed: {failure}"));
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    assert!(matches!(restarted.state.lock().phase, RuntimePhase::Ready));
+    let target = svc.mux.read().get_tab(&tab).unwrap().clone();
+    assert_eq!(
+        target.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
 }
 
 fn unload(session: &Session) {
@@ -494,3 +850,62 @@ fn serve_resume(
     });
     Arc::new(process)
 }
+
+fn serve_session_resume(
+    mut paused: Option<tokio::sync::oneshot::Sender<()>>,
+    submitted: Option<Arc<Mutex<Vec<String>>>>,
+    submitted_tx: Option<tokio::sync::watch::Sender<usize>>,
+) -> Arc<Process> {
+    let (host, peer) = tokio::io::duplex(4096);
+    let (reader, writer) = tokio::io::split(host);
+    let process = Process::for_test(super::super::super::rpc::Client::attach(reader, writer));
+    let mut ended = process.ended.clone();
+    crate::async_runtime::spawn(async move {
+        let (reader, mut writer) = tokio::io::split(peer);
+        let mut lines = BufReader::new(reader).lines();
+        let mut turn = 0usize;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let id = &request["id"];
+            let mut submitted_count = None;
+            let reply = match request["method"].as_str() {
+                Some("fixture/initialize") => json!({"jsonrpc":"2.0","id":id,"result":{}}),
+                Some("fixture/resume") => {
+                    if let Some(entered) = paused.take() {
+                        let _ = entered.send(());
+                        let _ = ended.changed().await;
+                        break;
+                    }
+                    json!({"jsonrpc":"2.0","id":id,"result":{"deadline":false}})
+                }
+                Some("fixture/submit") => {
+                    turn += 1;
+                    let operation: RuntimeOperation =
+                        serde_json::from_value(request["params"].clone()).unwrap();
+                    if let RuntimeOperation::SubmitTurn { input, .. } = operation {
+                        if let Some(list) = &submitted {
+                            let mut guard = list.lock();
+                            guard.push(input.text);
+                            submitted_count = Some(guard.len());
+                        }
+                    }
+                    json!({"jsonrpc":"2.0","id":id,"result":{"turnId":format!("turn-{turn}")}})
+                }
+                other => panic!("unexpected runtime request: {other:?}"),
+            };
+            if writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .is_err()
+            {
+                break;
+            }
+            if let (Some(count), Some(tx)) = (submitted_count, &submitted_tx) {
+                tx.send_replace(count);
+            }
+        }
+    });
+    Arc::new(process)
+}
+
+mod wake_stop;

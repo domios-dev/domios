@@ -125,7 +125,7 @@ fn persisted(
             StoredHistoryFailure::Unavailable.error(format!("Stored runtime transcript: {error}"))
         })? {
             Some(rows) => rows,
-            None if degraded => {
+            None if degraded || engine::person_stopped(tab_id) => {
                 match crate::service::agent_runtime::transcript::fallback_rows(provider, thread)
                     .map_err(|error| {
                         StoredHistoryFailure::Unavailable

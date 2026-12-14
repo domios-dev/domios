@@ -88,7 +88,8 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   const activeStage = Boolean(stage && (backendStages.has(stage) || sessionStages.has(stage) || connectingStages.has(stage)));
   const ready = !tab.frozen && !wakeRequiresRetry && runtime?.state !== "degraded" && runtime?.state !== "loginPending" && !deadlinePending
     && (stage === "agent_ready" || lazyFirstTurnComposerIsLive(tab) || (!agent && (stage === "shell_ready" || stage === "pty_reattached"))
-      || (!activeStage && !tab.agent_booting && runtime?.state === "loaded"));
+      || (!activeStage && !tab.agent_booting
+        && (runtime?.state === "loaded" || (runtime?.state === "unloaded" && !runtime.reason?.trim()))));
   // A restored chat keeps its saved runtime state until its own start publishes "loading".
   const notStarted = chat ? !runtime || runtime.state === "loaded" || runtime.state === "unloaded" : !tab.pty_id;
   const queued = agent && !tab.frozen && !recoveringSilently && notStarted
@@ -109,7 +110,7 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
     phase = wake?.requested ? "restoring" : "sleeping";
     current = -1;
     detail = wake?.requested ? "Wake requested" : null;
-  } else if (!recoveringSilently && !deadlinePending && !activeStage && runtime?.state === "degraded") {
+  } else if (!recoveringSilently && !deadlinePending && runtime?.state === "degraded" && (!activeStage || !tab.agent_booting)) {
     phase = "failed";
     detail = activeBootReason || runtime?.reason || "The session could not be restored.";
   } else if (runtime?.state === "loginPending" || stage === "awaiting_owner_prompt") {

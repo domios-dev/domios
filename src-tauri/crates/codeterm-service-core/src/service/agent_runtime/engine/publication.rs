@@ -222,6 +222,31 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             {
                 target.frozen = true;
             }
+        } else if lifecycle && value["state"] == "unloaded" && value["reason"].is_null() {
+            if target.boot_stage.is_some_and(|stage| {
+                !matches!(
+                    stage,
+                    codeterm_types::pty::BootStage::AgentReady
+                        | codeterm_types::pty::BootStage::PtyReattached
+                )
+            }) {
+                target.set_boot_stage(None, None);
+            }
+        } else if lifecycle && value["state"] == "degraded" {
+            if target.boot_stage.is_some_and(|stage| {
+                !matches!(
+                    stage,
+                    codeterm_types::pty::BootStage::AgentReady
+                        | codeterm_types::pty::BootStage::PtyReattached
+                        | codeterm_types::pty::BootStage::SpawnFailed
+                )
+            }) {
+                crate::service::boot_stage::apply_boot_stage(
+                    target,
+                    codeterm_types::pty::BootStage::SpawnFailed,
+                    value["reason"].as_str(),
+                );
+            }
         }
         if let Some(previous) = &target.agent_runtime_state {
             super::super::background::preserve_projection(previous, &mut value, &context);

@@ -224,7 +224,7 @@ export type RuntimeHistoryState = "loading" | "complete" | "failed";
 
 /** Single typed restore state for a runtime; falls back to legacy autoRestart / storeMismatch fields. */
 export function effectiveRestoreState(state: AgentRuntimeState | null | undefined): RuntimeRestoreState | null {
-  if (!state || state.state === "loaded") return null;
+  if (!state || state.state === "loaded" || (state.state === "unloaded" && !state.reason?.trim())) return null;
   if (state.restoreState) return state.restoreState;
   if (state.autoRestart) {
     return { kind: "recovering", attempt: state.autoRestart.attempt, limit: state.autoRestart.limit };
@@ -305,12 +305,12 @@ export function runtimeStateFromSnapshot(
       next = { ...next, history: current.history, historyPages: current.historyPages, historyError: undefined };
     }
   }
-  if (next.state === "loaded" || next.state === "loginPending") {
-    const loaded = { ...next };
-    delete loaded.reason;
-    delete loaded.restoreState;
-    delete loaded.storeMismatch;
-    return loaded;
+  if (next.state === "loaded" || next.state === "loginPending" || (next.state === "unloaded" && !next.reason?.trim())) {
+    const clean = { ...next };
+    delete clean.reason;
+    delete clean.restoreState;
+    delete clean.storeMismatch;
+    return clean;
   }
   if (next.state === "loading") return { ...next, reason: next.reason ?? current?.reason };
   return { ...next, reason: next.reason?.trim() || "Agent runtime unavailable" };
@@ -369,7 +369,7 @@ export function runtimeStatusPresentation(state: AgentRuntimeState | null, start
     return { severity:"action_needed" as const, label:"Chat history incomplete",
       reason:describeError(details,{operation:"loading older messages"}).title, details, canRetry:true };
   }
-  if (!state || state.state === "loaded") return null;
+  if (!state || state.state === "loaded" || (state.state === "unloaded" && !state.reason?.trim())) return null;
   if (startupOwned && state.state === "loading") return null;
   const loading = state.state === "loading";
   return {

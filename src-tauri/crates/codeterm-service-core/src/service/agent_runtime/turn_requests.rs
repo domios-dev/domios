@@ -1121,6 +1121,7 @@ fn reply_failure_detail(reason: &RuntimeFailure) -> RuntimeTurnDetail {
         | RuntimeFailure::PipeEof
         | RuntimeFailure::PipeFailure { .. }
         | RuntimeFailure::SseEventTooLarge { .. }
+        | RuntimeFailure::StoppedByPerson
         | RuntimeFailure::Superseded => RuntimeTurnDetail::Interrupted,
         _ => RuntimeTurnDetail::Failed,
     }
