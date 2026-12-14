@@ -9,6 +9,7 @@ test("approval docking orders allow, always allow, then reject without changing 
   assert.equal(approvalHotkey(prompt, "Digit1"), "reject");
   assert.equal(approvalHotkey(prompt, "Digit9"), undefined);
   assert.equal(approvalHotkey(prompt, "Numpad1"), undefined);
+  assert.equal(approvalHotkey({ ...prompt, options: [{ label: "A", value: "once:deliberate" }] }, "Digit1"), undefined);
   assert.equal(approvalHotkey({ ...prompt, multi_select: true }, "Digit1"), undefined);
   assert.equal(approvalHotkey({ ...prompt, elicitation: { mode: "url", message: "opaque", url: "https://example.com", host: "example.com" } }, "Digit1"), undefined);
 });

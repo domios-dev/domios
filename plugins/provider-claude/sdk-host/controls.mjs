@@ -1,4 +1,4 @@
-import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
+import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, grantsFullAccess, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
@@ -129,84 +129,6 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
   }
 
   return null;
-}
-
-export function buildPermissionRequestParams({
-  threadId,
-  turnId,
-  requestId,
-  toolName,
-  input,
-  options,
-  secrets = [],
-}) {
-  const { permissionAction, toolArgs } = summarizeToolCall(toolName, input);
-  const fileDiffs = computeToolDiffs(toolName, input, null);
-  const suggestions = Array.isArray(options?.suggestions) ? options.suggestions : [];
-  const redactedArgs = toolArgs ? redactText(toolArgs, secrets) : "";
-  const summary = redactedArgs ? `${toolName}: ${redactedArgs}` : `Allow ${toolName}?`;
-  return {
-    threadId,
-    turnId,
-    requestId,
-    ...(typeof options?.toolUseID === "string" ? { toolUseId: options.toolUseID } : {}),
-    toolName,
-    action: permissionAction,
-    summary: summary.slice(0, 2000),
-    allowAlways: suggestions.length > 0,
-    ...(fileDiffs?.length ? { fileDiffs } : {}),
-    input: input && typeof input === "object" ? input : {},
-  };
-}
-
-export function parsePermissionReply(result, error, { input, toolUseID, suggestions, toolName, session }) {
-  if (error || !result || typeof result !== "object") {
-    return {
-      behavior: "deny",
-      message: "Permission request was cancelled or refused.",
-      ...(toolUseID ? { toolUseID } : {}),
-    };
-  }
-  const decision = typeof result.decision === "string" ? result.decision : "";
-  const updatedInput = input && typeof input === "object" ? input : {};
-  const denyMessage = typeof result.message === "string" && result.message.trim()
-    ? result.message.trim().slice(0, 512)
-    : "Denied by owner.";
-
-  switch (decision) {
-    case "allow_once":
-      return {
-        behavior: "allow",
-        updatedInput,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-    case "allow_always":
-      if (session && Array.isArray(session.allowedTools) && (!suggestions || !suggestions.length)) {
-        if (!session.allowedTools.includes(toolName)) session.allowedTools.push(toolName);
-      }
-      return {
-        behavior: "allow",
-        updatedInput,
-        ...(toolUseID ? { toolUseID } : {}),
-        ...(Array.isArray(suggestions) && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}),
-      };
-    case "reject_always":
-      if (session && Array.isArray(session.disallowedTools) && !session.disallowedTools.includes(toolName)) {
-        session.disallowedTools.push(toolName);
-      }
-      return {
-        behavior: "deny",
-        message: denyMessage,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-    case "reject_once":
-    default:
-      return {
-        behavior: "deny",
-        message: denyMessage,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-  }
 }
 
 export function normalizeAskUserQuestions(input) {
@@ -373,6 +295,7 @@ export function createCanUseToolHandler({
           toolName,
           input,
           options,
+          session: getSession(),
           secrets,
         });
 
@@ -441,15 +364,10 @@ export function createCanUseToolHandler({
                 questions: requestParams.questions,
                 toolUseID,
               })
-            : parsePermissionReply(result, error, {
-                input,
-                toolUseID,
-                suggestions: options?.suggestions,
-                toolName,
-                session: getSession(),
-              });
+            : parsePermissionReply(result, error, { input, toolUseID, options });
           finish(decision);
-          if (isPlan && decision.behavior === "allow") onModeChosen(decision.updatedPermissions[0].mode);
+          const chosen = decision.updatedPermissions?.find((update) => update.type === "setMode");
+          if (chosen) onModeChosen(chosen.mode);
         },
         cancel: (reason) => {
           finish({

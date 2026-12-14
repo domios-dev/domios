@@ -1,3 +1,4 @@
+import { DELIBERATE_ANSWER_SUFFIX } from "../../../packages/plugin-sdk/src/promptAnswers";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
@@ -10,7 +11,8 @@ export function approvalHotkey(prompt: PendingPrompt, code: string): string | un
   ) {
     return undefined;
   }
-  return prompt.options[Number(code.slice(5)) - 1]?.value;
+  const value = prompt.options[Number(code.slice(5)) - 1]?.value;
+  return value?.endsWith(DELIBERATE_ANSWER_SUFFIX) ? undefined : value;
 }
 
 export function rememberPrompt(history: readonly string[], text: string): string[] {
