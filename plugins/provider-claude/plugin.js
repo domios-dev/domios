@@ -2129,7 +2129,6 @@ function projectClaudeRecords(sessionId, records) {
 
 // plugins/provider-claude/src/runtimeReduce.ts
 var STREAM_ITEM_CAP = 256;
-var SETTLED_ROW_CAP = 128;
 var TURN_MARKER_CAP = 128;
 var ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 var ASCII_ONLY = /^[\x00-\x7f]*$/;
@@ -2143,17 +2142,6 @@ function utf8ByteLength(value) {
     bytes2 += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
   }
   return bytes2;
-}
-function textDigest(value) {
-  let a = 2166136261;
-  let b = 2135587861;
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    a = Math.imul(a ^ unit, 16777619) >>> 0;
-    const mixed = Math.imul(b ^ unit, 2654435761) >>> 0;
-    b = (mixed ^ mixed >>> 15) >>> 0;
-  }
-  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 function boundStreamItems(map) {
   const keys = Object.keys(map);
@@ -2174,29 +2162,13 @@ function boundStreamItems(map) {
     }
   }
 }
-function rowDigest(row) {
-  return textDigest(JSON.stringify([
-    row.type,
-    row.content,
-    row.toolStatus ?? null,
-    row.toolResult ?? null,
-    row.toolError ?? null,
-    row.fileDiffs ?? null
-  ]));
-}
 function isTerminalActivity(row) {
   const input = asObject4(row.toolInput);
   const status = input.background_status ?? input.agent_state;
   return status !== "running";
 }
 function boundItems(state) {
-  const settled = [];
-  const activity = [];
-  for (const [id, row] of Object.entries(state.items)) {
-    if (row.settledDigest !== void 0) settled.push(id);
-    else activity.push({ id, bytes: utf8ByteLength(JSON.stringify(row)) });
-  }
-  for (const id of settled.slice(0, Math.max(0, settled.length - SETTLED_ROW_CAP))) delete state.items[id];
+  const activity = Object.entries(state.items).map(([id, row]) => ({ id, bytes: utf8ByteLength(JSON.stringify(row)) }));
   let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
   for (const { id, bytes: bytes2 } of activity) {
     if (excess <= 0) return;
@@ -2255,8 +2227,7 @@ function initState(ctx, raw) {
           type: kind,
           ...typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {},
           bytes: s.bytes,
-          finalized: s.finalized === true,
-          ...typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}
+          finalized: s.finalized === true
         };
       }
     }
@@ -2278,7 +2249,6 @@ function initState(ctx, raw) {
       items,
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
-      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...prev.suggestedTurns] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
       children
     };
@@ -2292,7 +2262,6 @@ function initState(ctx, raw) {
     items: /* @__PURE__ */ Object.create(null),
     streamItems: /* @__PURE__ */ Object.create(null),
     completedTurns: [],
-    suggestedTurns: [],
     evidencedSends: [],
     children: /* @__PURE__ */ Object.create(null)
   };
@@ -2309,15 +2278,13 @@ function stamp(state, row, turnId) {
 }
 function stampSettled(state, row, turnId) {
   const stamped = stamp(state, row, turnId);
-  state.items[row.id] = {
-    id: stamped.id,
-    seq: stamped.seq,
-    type: stamped.type,
-    content: "",
-    ...stamped.toolFlowId ? { toolFlowId: stamped.toolFlowId } : {},
-    settledDigest: rowDigest(stamped)
-  };
+  delete state.items[row.id];
   return stamped;
+}
+function forgetTurnText(state, turnId) {
+  for (const [id, stream] of Object.entries(state.streamItems)) {
+    if (stream.turnId === turnId && stream.finalized) delete state.streamItems[id];
+  }
 }
 function normalizeCommands(raw) {
   if (!Array.isArray(raw)) return void 0;
@@ -2584,6 +2551,7 @@ function runtimeReduce(ctx, raw, frames) {
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         rememberMarker(state.completedTurns, turnId);
+        forgetTurnText(state, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
@@ -2616,13 +2584,10 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "prompt/suggestion": {
         const suggestion = asText4(params.suggestion)?.trim();
-        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId || state.suggestedTurns.includes(turnId)) {
+        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId) {
           break;
         }
-        state.suggestedTurns.push(turnId);
-        if (state.suggestedTurns.length > 64) {
-          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
-        }
+        delete state.lastSuccessfulTurnId;
         events.push({
           kind: "promptSuggestion",
           threadId,
@@ -2665,10 +2630,6 @@ function runtimeReduce(ctx, raw, frames) {
             events.push({ kind: "chatItem", threadId, item: row3 });
             break;
           }
-          const digest = textDigest(parsed.content);
-          if (stream?.finalized && stream.type === parsed.type && stream.bytes === bytes2 && stream.finalDigest === digest) {
-            break;
-          }
           const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
           const ownerTurn = stream?.turnId ?? turnId;
           state.streamItems[parsed.id] = {
@@ -2676,9 +2637,9 @@ function runtimeReduce(ctx, raw, frames) {
             type: parsed.type,
             ...ownerTurn ? { turnId: ownerTurn } : {},
             bytes: bytes2,
-            finalized: true,
-            finalDigest: digest
+            finalized: true
           };
+          if (ownerTurn && state.completedTurns.includes(ownerTurn)) delete state.streamItems[parsed.id];
           boundStreamItems(state.streamItems);
           const row2 = {
             ...parsed,
@@ -2688,7 +2649,6 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: row2 });
           break;
         }
-        if (state.items[parsed.id]?.settledDigest === rowDigest(parsed)) break;
         const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;

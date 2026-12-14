@@ -19,12 +19,9 @@ interface StreamItemState {
   type: "assistant" | "thinking";
   turnId?: string;
   bytes: number;
+  // Late text without an offset would otherwise start the finished message again.
   finalized: boolean;
-  finalDigest?: string;
 }
-
-// A settled row is kept only for its order and duplicate check; its payload lives in the emitted event.
-type RetainedRow = ChatMsg & { settledDigest?: string };
 
 interface ClaudeReduceState {
   epoch: number;
@@ -33,17 +30,16 @@ interface ClaudeReduceState {
   seq: number;
   activeTurnId?: string;
   lastSuccessfulTurnId?: string;
-  items: Record<string, RetainedRow>;
+  // Background work and agents: their updates build on the previous row and can resume after an end.
+  items: Record<string, ChatMsg>;
   streamItems: Record<string, StreamItemState>;
   completedTurns: string[];
-  suggestedTurns: string[];
   evidencedSends: string[];
   children: Record<string, { parentThreadId: string; ordinal: number }>;
 }
 
 // The host rejects a reducer state above 256 KiB, so every retained collection has a bound.
 const STREAM_ITEM_CAP = 256;
-const SETTLED_ROW_CAP = 128;
 const TURN_MARKER_CAP = 128;
 const ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
@@ -61,18 +57,6 @@ export function utf8ByteLength(value: string): number {
       : match[0].length * 2;
   }
   return bytes;
-}
-
-function textDigest(value: string): string {
-  let a = 0x811c9dc5;
-  let b = 0x7f4a7c15;
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    a = Math.imul(a ^ unit, 0x01000193) >>> 0;
-    const mixed = Math.imul(b ^ unit, 0x9e3779b1) >>> 0;
-    b = (mixed ^ (mixed >>> 15)) >>> 0;
-  }
-  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 
 function boundStreamItems(map: Record<string, StreamItemState>): void {
@@ -95,32 +79,14 @@ function boundStreamItems(map: Record<string, StreamItemState>): void {
   }
 }
 
-function rowDigest(row: ChatMsg): string {
-  return textDigest(JSON.stringify([
-    row.type,
-    row.content,
-    row.toolStatus ?? null,
-    row.toolResult ?? null,
-    row.toolError ?? null,
-    row.fileDiffs ?? null,
-  ]));
-}
-
-function isTerminalActivity(row: RetainedRow): boolean {
+function isTerminalActivity(row: ChatMsg): boolean {
   const input = asObject(row.toolInput);
   const status = input.background_status ?? input.agent_state;
   return status !== "running";
 }
 
 function boundItems(state: ClaudeReduceState): void {
-  const settled: string[] = [];
-  const activity: Array<{ id: string; bytes: number }> = [];
-  for (const [id, row] of Object.entries(state.items)) {
-    if (row.settledDigest !== undefined) settled.push(id);
-    else activity.push({ id, bytes: utf8ByteLength(JSON.stringify(row)) });
-  }
-  for (const id of settled.slice(0, Math.max(0, settled.length - SETTLED_ROW_CAP))) delete state.items[id];
-
+  const activity = Object.entries(state.items).map(([id, row]) => ({ id, bytes: utf8ByteLength(JSON.stringify(row)) }));
   let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
   for (const { id, bytes } of activity) {
     if (excess <= 0) return;
@@ -178,7 +144,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     && prev.bindingNonce === ctx.bindingNonce
     && prev.threadId === ctx.threadId
   ) {
-    const items: Record<string, RetainedRow> = Object.create(null);
+    const items: Record<string, ChatMsg> = Object.create(null);
     const prevItems = asObject(prev.items);
     for (const [id, item] of Object.entries(prevItems)) {
       items[id] = { ...(item as ChatMsg) };
@@ -202,7 +168,6 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
           ...(typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {}),
           bytes: s.bytes,
           finalized: s.finalized === true,
-          ...(typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}),
         };
       }
     }
@@ -224,7 +189,6 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       items,
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
-      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...(prev.suggestedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
       children,
     };
@@ -238,7 +202,6 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     items: Object.create(null),
     streamItems: Object.create(null),
     completedTurns: [],
-    suggestedTurns: [],
     evidencedSends: [],
     children: Object.create(null),
   };
@@ -255,17 +218,18 @@ function stamp(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg
   return stamped;
 }
 
+/** A row nothing later extends: the host keeps it, its place and its repeats. */
 function stampSettled(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg {
   const stamped = stamp(state, row, turnId);
-  state.items[row.id] = {
-    id: stamped.id,
-    seq: stamped.seq,
-    type: stamped.type,
-    content: "",
-    ...(stamped.toolFlowId ? { toolFlowId: stamped.toolFlowId } : {}),
-    settledDigest: rowDigest(stamped),
-  };
+  delete state.items[row.id];
   return stamped;
+}
+
+/** Ended turns refuse late text by turn id, so their finished messages need no mark of their own. */
+function forgetTurnText(state: ClaudeReduceState, turnId: string): void {
+  for (const [id, stream] of Object.entries(state.streamItems)) {
+    if (stream.turnId === turnId && stream.finalized) delete state.streamItems[id];
+  }
 }
 
 function normalizeCommands(raw: unknown): RuntimeCommand[] | undefined {
@@ -597,6 +561,7 @@ export function runtimeReduce(
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         rememberMarker(state.completedTurns, turnId);
+        forgetTurnText(state, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
@@ -634,14 +599,10 @@ export function runtimeReduce(
           || !suggestion
           || state.activeTurnId
           || state.lastSuccessfulTurnId !== turnId
-          || state.suggestedTurns.includes(turnId)
         ) {
           break;
         }
-        state.suggestedTurns.push(turnId);
-        if (state.suggestedTurns.length > 64) {
-          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
-        }
+        delete state.lastSuccessfulTurnId;
         events.push({
           kind: "promptSuggestion",
           threadId,
@@ -684,16 +645,6 @@ export function runtimeReduce(
             events.push({ kind: "chatItem", threadId, item: row });
             break;
           }
-          const digest = textDigest(parsed.content);
-          // Emit the first authoritative final even when local deltas matched length so Rust repairs any missed append.
-          if (
-            stream?.finalized
-            && stream.type === parsed.type
-            && stream.bytes === bytes
-            && stream.finalDigest === digest
-          ) {
-            break;
-          }
           const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
           const ownerTurn = stream?.turnId ?? turnId;
           state.streamItems[parsed.id] = {
@@ -702,8 +653,8 @@ export function runtimeReduce(
             ...(ownerTurn ? { turnId: ownerTurn } : {}),
             bytes,
             finalized: true,
-            finalDigest: digest,
           };
+          if (ownerTurn && state.completedTurns.includes(ownerTurn)) delete state.streamItems[parsed.id];
           boundStreamItems(state.streamItems);
           const row: ChatMsg = {
             ...parsed,
@@ -713,7 +664,6 @@ export function runtimeReduce(
           events.push({ kind: "chatItem", threadId, item: row });
           break;
         }
-        if (state.items[parsed.id]?.settledDigest === rowDigest(parsed)) break;
         const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;
