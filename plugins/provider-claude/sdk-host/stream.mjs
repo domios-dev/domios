@@ -34,48 +34,19 @@ export function extractMsgSessionId(msg) {
     : null;
 }
 
-// Pin root session identity strictly from guarded initial init/deferred-fork proof,
+// Pin root session identity strictly from the guarded initial init,
 // and reject any foreign-session frame before it can mutate state or consume acceptance.
-export function validateAndBindRootSession(session, msg, {
-  allowFreshInitBind = false,
-  allowDeferredForkBind = false,
-  forkSourceId = null,
-  expectedUserUuid = null,
-  onSessionUpdated = () => {},
-} = {}) {
+export function validateAndBindRootSession(session, msg, { onSessionUpdated = () => {} } = {}) {
   if (!session) return { accepted: false, threadId: "", msgSessionId: null };
   const msgSessionId = extractMsgSessionId(msg);
-
-  if (!session.identityPinned && msgSessionId && UUID_RE.test(msgSessionId)) {
-    const isSystemInit = msg?.type === "system" && msg?.subtype === "init";
-    const isOwnUserEcho = msg?.type === "user"
-      && msg?.parent_tool_use_id == null
-      && typeof msg?.uuid === "string"
-      && Boolean(expectedUserUuid)
-      && msg.uuid.trim() === expectedUserUuid
-      && !isLocalCommandEcho(msg);
-
-    if (allowFreshInitBind && isSystemInit) {
-      const changed = session.sessionId !== msgSessionId;
-      session.sessionId = msgSessionId;
-      session.identityPinned = true;
-      if (changed) onSessionUpdated();
-      return { accepted: true, threadId: session.sessionId, msgSessionId };
-    }
-
-    if (
-      allowDeferredForkBind
-      && msgSessionId !== forkSourceId
-      && (isSystemInit || isOwnUserEcho)
-    ) {
-      const changed = session.sessionId !== msgSessionId;
-      session.sessionId = msgSessionId;
-      session.identityPinned = true;
-      if (changed) onSessionUpdated();
-      return { accepted: true, threadId: session.sessionId, msgSessionId };
-    }
+  const isSystemInit = msg?.type === "system" && msg?.subtype === "init";
+  if (!session.identityPinned && isSystemInit && msgSessionId && UUID_RE.test(msgSessionId)) {
+    const changed = session.sessionId !== msgSessionId;
+    session.sessionId = msgSessionId;
+    session.identityPinned = true;
+    if (changed) onSessionUpdated();
+    return { accepted: true, threadId: session.sessionId, msgSessionId };
   }
-
   if (msgSessionId !== null && msgSessionId !== session.sessionId) {
     return { accepted: false, threadId: session.sessionId, msgSessionId };
   }
@@ -633,13 +604,12 @@ export function createSessionRecord(launchScope, {
   sessionId, cwd, model = null, effort = null, permissionMode = "default",
   allowDangerouslySkipPermissions = false, allowedTools = [], disallowedTools = [],
   systemPrompt = "", persisted = false, identityPinned = false,
-  forkedFrom = null, forkConsumed = false,
 }) {
   return {
     sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-    systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed,
+    systemPrompt, persisted, identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
     lastContextWindow: 0, lastAutoCompactWindow: null, promptCache: null, scope: { ...launchScope },
   };

@@ -30,7 +30,7 @@ async function isFile(file) {
 }
 
 /** Path of exactly this session's transcript, or of one of its sub-agents; null when the store has none. */
-async function findTranscript(env, { cwd, sessionId, agentId = null }) {
+export async function findTranscript(env, { cwd, sessionId, agentId = null }) {
   if (!SESSION_ID.test(sessionId) || (agentId !== null && !SESSION_ID.test(agentId))) return null;
   const configDir = (env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude")).normalize("NFC");
   const projects = path.join(configDir, "projects");
@@ -53,7 +53,7 @@ async function findTranscript(env, { cwd, sessionId, agentId = null }) {
   return null;
 }
 
-async function readRange(handle, start, end) {
+export async function readRange(handle, start, end) {
   const buffer = Buffer.allocUnsafe(end - start);
   let filled = 0;
   while (filled < buffer.length) {
@@ -65,7 +65,7 @@ async function readRange(handle, start, end) {
 }
 
 /** Start of the line that contains the byte before `end`, or `end` itself when a newline is right before it. */
-async function lineStart(handle, end) {
+export async function lineStart(handle, end) {
   let position = end;
   while (position > 0) {
     const from = Math.max(0, position - SCAN_BYTES);
@@ -76,7 +76,7 @@ async function lineStart(handle, end) {
   return 0;
 }
 
-function parse(line) {
+export function parse(line) {
   try {
     const value = JSON.parse(line);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -100,7 +100,7 @@ async function readIdentity(handle, start, end) {
 }
 
 /** One window of complete records that ends at `before`, or at the newest complete record. */
-async function readWindow(handle, before) {
+export async function readWindow(handle, before) {
   const end = before ?? await lineStart(handle, (await handle.stat()).size);
   const from = Math.max(0, end - WINDOW_BYTES);
   const buffer = await readRange(handle, from, end);

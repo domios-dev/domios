@@ -315,8 +315,7 @@ export class ClaudeSdkSessionManager {
         compact: true,
         compactCommand: "compact",
         fork: true,
-        assistantCursorFork: typeof this.sdk.getSessionMessages === "function"
-          && typeof this.sdk.forkSession === "function",
+        assistantCursorFork: true,
         list: true,
         close: true,
       },
@@ -530,7 +529,7 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.BACKPRESSURE, "Cannot fork while a turn is active");
     }
     return executeForkSession({
-      sdk: this.sdk,
+      env: this.env,
       launchScope: this.launchScope,
       currentSession: this.session,
       params,
@@ -658,8 +657,6 @@ export class ClaudeSdkSessionManager {
       effectiveBillingMethod: auth.billingMode,
       preserveTabIdentity: true,
     });
-    const isDeferredForkTurn = Boolean(this.session.forkedFrom && !this.session.forkConsumed);
-    const forkSourceId = isDeferredForkTurn ? this.session.forkedFrom : null;
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const requestedPromptSuggestions = params.promptSuggestions === true && isDirectLocalOwner;
@@ -679,11 +676,9 @@ export class ClaudeSdkSessionManager {
 
     const reuseCheck = !retainLiveQuery
       ? { ok: false, reason: "disabled" }
-      : isDeferredForkTurn
-        ? { ok: false, reason: "deferred_fork" }
-        : !this.reusableQuery
-          ? { ok: false, reason: "no_query" }
-          : this.reusableQuery.checkReuse(fingerprint);
+      : !this.reusableQuery
+        ? { ok: false, reason: "no_query" }
+        : this.reusableQuery.checkReuse(fingerprint);
     let reusable = null;
     let queryReused = false;
     if (reuseCheck.ok) {
@@ -692,12 +687,7 @@ export class ClaudeSdkSessionManager {
     } else {
       await this.#cancelSuggestionTail();
       const sessionBindingOptions = {};
-      if (isDeferredForkTurn) {
-        sessionBindingOptions.resume = forkSourceId;
-        sessionBindingOptions.forkSession = true;
-        this.session.forkConsumed = true;
-        this.session.forkedFrom = null;
-      } else if (this.session.persisted) {
+      if (this.session.persisted) {
         sessionBindingOptions.resume = this.session.sessionId;
       } else {
         sessionBindingOptions.sessionId = this.session.sessionId;
@@ -762,7 +752,7 @@ export class ClaudeSdkSessionManager {
       retainLiveQuery, promptSuggestionsEnabled,
       requestedPromptSuggestions,
       suggestionDiagnosticsEnabled, resumedHistory, queryReused,
-      reuseReject: reuseCheck.reason, isDeferredForkTurn, forkSourceId,
+      reuseReject: reuseCheck.reason,
     });
 
     if (!outcome.userAccepted) {
@@ -876,7 +866,7 @@ export class ClaudeSdkSessionManager {
     userMessage = null, expectedUserUuid = null, sendId = "", userText = "", attachments = [], controller,
     cliStarted = false, retainLiveQuery = false, promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
     suggestionDiagnosticsEnabled = false, resumedHistory = false, queryReused = false,
-    reuseReject = "none", isDeferredForkTurn = false, forkSourceId = null,
+    reuseReject = "none",
   }) {
     let emittedTurnStarted = false;
     let streamEndOutcome = null;
@@ -934,9 +924,6 @@ export class ClaudeSdkSessionManager {
               return;
             }
             const guard = validateAndBindRootSession(this.session, msg, {
-              allowFreshInitBind: !isDeferredForkTurn,
-              allowDeferredForkBind: isDeferredForkTurn,
-              forkSourceId, expectedUserUuid,
               onSessionUpdated: () => this.#emitSessionUpdated(),
             });
             if (!guard.accepted) return;
