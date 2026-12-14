@@ -7,6 +7,21 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.6]
+
+### Fixed
+
+- Claude chats signed in with a Claude subscription work in every tab: Team, project, Worker and scheduled tabs as well as the General Agent. In 1.24.5 they were refused outside the General Agent's tab.
+- Tabs that 1.24.5 refused to start continue after the update. Their conversation is kept and a waiting task is sent once.
+- A provider you are already signed in to is recognized without opening Settings or restarting Domios. If you are signed out, the tab opens and offers sign-in there.
+- Claude usage refreshes after a reply and no longer keeps showing a limit that has already reset. Weekly limits for individual models appear separately.
+- You can switch a tab to or from Claude before its first message.
+
+### Known issues
+
+- After switching a tab from Claude to some other agents, wait for the switch to finish before sending a message. A message sent too early can leave the new agent without the earlier conversation.
+- If 1.24.5 refused to switch a tab from Codex to Claude, choose **Start new session** in that tab. The earlier messages stay visible, but Claude does not receive them.
+
 ## [1.24.5]
 
 ### Highlights
