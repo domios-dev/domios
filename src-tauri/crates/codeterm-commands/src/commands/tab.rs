@@ -197,43 +197,40 @@ fn chat_start_inner(
                 }
             }
         }
-        let attached =
-            match codeterm_service_core::service::agent_runtime::transport::attach_transcript(
-                svc, &tab_id,
-            ) {
-                Ok(attached) => attached,
-                Err(runtime_error) => {
-                    let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                        tab.agent_runtime_state.as_ref().is_some_and(|state| {
-                            state["failureCode"] == "session_store_unavailable"
-                        })
-                    });
-                    if store_unavailable {
-                        return Err(runtime_error);
-                    }
-                    return Err(stored_failure.unwrap_or(runtime_error));
+        let page = match codeterm_service_core::service::agent_runtime::transport::transcript_page(
+            svc, &tab_id, None,
+        ) {
+            Ok(page) => page,
+            Err(runtime_error) => {
+                let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
+                    tab.agent_runtime_state
+                        .as_ref()
+                        .is_some_and(|state| state["failureCode"] == "session_store_unavailable")
+                });
+                if store_unavailable {
+                    return Err(runtime_error);
                 }
-            };
-        let first = attached.first_offset(svc, &tab_id);
-        let total = attached.messages.len();
-        let start = total.saturating_sub(200);
+                return Err(stored_failure.unwrap_or(runtime_error));
+            }
+        };
         log::debug!(
-            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} rows={total}",
-            attached_at.elapsed().as_millis()
+            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} rows={}",
+            attached_at.elapsed().as_millis(),
+            page.messages.len()
         );
         return Ok(ChatStartResult {
             kind: Default::default(),
             file_length: None,
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
-            start_offset: first + start as u64,
-            offset: first + total as u64,
+            start_offset: page.start,
+            offset: page.end,
             pending: false,
-            messages: Some(attached.messages.into_iter().skip(start).collect()),
+            messages: Some(page.messages),
             archived_messages: None,
             cursor: None,
-            source_session_id: attached.thread_id,
-            session_binding_nonce: attached.binding_nonce,
+            source_session_id: page.thread_id,
+            session_binding_nonce: page.binding_nonce,
             subscription_id: Some(subscription_id),
             source_missing: false,
         });
@@ -815,58 +812,20 @@ pub fn chat_backfill_core(
         }
     }
     if codeterm_service_core::service::agent_runtime::requested_for_tab(svc, &tab_id) {
-        let agent_holds_older =
-            codeterm_service_core::service::agent_runtime::transport::load_older(
-                svc,
-                &tab_id,
-                before_offset,
-            )?;
-        let attached = codeterm_service_core::service::agent_runtime::transport::attach_transcript(
-            svc, &tab_id,
+        let page = codeterm_service_core::service::agent_runtime::transport::transcript_page(
+            svc,
+            &tab_id,
+            Some(before_offset),
         )?;
-        let first = attached.first_offset(svc, &tab_id);
-        if agent_holds_older.is_none() && before_offset <= first && first > 0 {
-            let skip = usize::try_from(first - before_offset).unwrap_or(usize::MAX);
-            let page = codeterm_service_core::service::agent_runtime::transport::older_transcript(
-                svc, &tab_id, &attached, skip,
-            )?;
-            return Ok(ChatBackfillResult {
-                text: String::new(),
-                offset_kind: ChatOffsetKind::Items,
-                start_offset: if page.more {
-                    before_offset.saturating_sub(page.messages.len() as u64)
-                } else {
-                    0
-                },
-                end_offset: before_offset,
-                messages: page.messages,
-                source_session_id: attached.thread_id,
-                session_binding_nonce: attached.binding_nonce,
-                older_lost: page.lost,
-            });
-        }
-        let end = usize::try_from(before_offset.saturating_sub(first))
-            .unwrap_or(usize::MAX)
-            .min(attached.messages.len());
-        let start = end.saturating_sub(200);
         return Ok(ChatBackfillResult {
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
-            start_offset: if start == 0 && agent_holds_older == Some(false) {
-                0
-            } else {
-                first + start as u64
-            },
-            end_offset: first + end as u64,
-            messages: attached
-                .messages
-                .into_iter()
-                .skip(start)
-                .take(end - start)
-                .collect(),
-            source_session_id: attached.thread_id,
-            session_binding_nonce: attached.binding_nonce,
-            older_lost: false,
+            start_offset: page.start,
+            end_offset: page.end,
+            messages: page.messages,
+            source_session_id: page.thread_id,
+            session_binding_nonce: page.binding_nonce,
+            older_lost: page.older_lost,
         });
     }
     let (provider_id, cwd, session_id, session_binding_nonce) = {

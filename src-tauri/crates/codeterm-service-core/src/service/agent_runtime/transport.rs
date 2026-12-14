@@ -790,10 +790,7 @@ pub(crate) fn launch_with_context(
     result
 }
 
-pub fn snapshot(
-    svc: &ServiceContext,
-    tab: &str,
-) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+fn loaded_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
     let started = std::time::Instant::now();
     let cached = engine::for_tab(tab).filter(|session| {
         (session
@@ -811,9 +808,16 @@ pub fn snapshot(
         started.elapsed().as_millis(),
         ensured.is_ok()
     );
-    let session = ensured
+    ensured
         .or_else(|error| engine::login_pending_session(svc, tab, error))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+pub fn snapshot(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+    let session = loaded_session(svc, tab)?;
     let reading = std::time::Instant::now();
     let items = session.cache.lock().snapshot();
     log::debug!(
@@ -824,179 +828,8 @@ pub fn snapshot(
     Ok((session, items))
 }
 
-/// What a tab's chat shows on attach, and the binding those rows belong to.
-pub struct AttachedTranscript {
-    pub messages: Vec<crate::agent::chat_types::ChatMsg>,
-    pub thread_id: Option<String>,
-    pub binding_nonce: Option<String>,
-}
-
-/// Item offset of the first loaded row when older ones lie in this host's session log. Log rows
-/// count down from here, newest first, so neither a rotated log nor a new row moves an offset.
-const LOGGED_ROWS_END: u64 = 1 << 40;
-
-impl AttachedTranscript {
-    pub fn first_offset(&self, svc: &ServiceContext, tab: &str) -> u64 {
-        let agent_kept = engine::for_tab(tab)
-            .zip(self.messages.first())
-            .and_then(|(session, row)| session.older_history.offset_of(&session, &row.id));
-        if let Some(offset) = agent_kept {
-            return offset;
-        }
-        let host_kept = || {
-            let provider = svc.mux.read().get_tab(tab)?.agent_type.clone()?;
-            svc.agent_registry
-                .with_provider(&provider, |adapter| adapter.agent_runtime())
-                .flatten()
-        };
-        // Rows are numbered from zero, so a higher first number means older ones existed.
-        if self.messages.first().is_some_and(|row| row.seq > 0)
-            && host_kept().is_some_and(|capability| super::transcript::enabled(&capability))
-        {
-            LOGGED_ROWS_END
-        } else {
-            0
-        }
-    }
-}
-
-/// Brings rows above `before` into memory when only the agent can read them back. Answers whether
-/// it still holds older ones, or `None` when this chat is paged another way.
-pub fn load_older(svc: &ServiceContext, tab: &str, before: u64) -> Result<Option<bool>, String> {
-    let Some(session) = engine::for_tab(tab) else {
-        return Ok(None);
-    };
-    if session.older_history.front(&session).is_none() {
-        // This offset was given out before a restart, and the new replay has not counted its rows yet.
-        let start = engine::backfill::older::STARTUP_ROWS_START;
-        let counted_before = (start / 2..=start).contains(&before);
-        let loading = session.cache.lock().backfill() == super::model::HistoryBackfill::Loading;
-        return if counted_before && loading {
-            Err("Older messages are still loading".into())
-        } else {
-            Ok(None)
-        };
-    }
-    crate::async_runtime::block_on(engine::backfill::older::load(svc, tab, &session, before))
-        .map_err(|reason| match reason {
-            RuntimeFailure::Superseded => {
-                "Older messages can be loaded once the agent is running again".to_string()
-            }
-            reason => format!("Older messages could not be loaded: {reason}"),
-        })?;
-    Ok(session.older_history.front(&session).map(|(_, more)| more))
-}
-
-/// The page of logged rows ending `skip` rows above what `attached` holds.
-pub fn older_transcript(
-    svc: &ServiceContext,
-    tab: &str,
-    attached: &AttachedTranscript,
-    skip: usize,
-) -> Result<super::transcript::OlderRows, String> {
-    let target = || {
-        let mux = svc.mux.read();
-        let target = mux.get_tab(tab)?;
-        Some((
-            target.agent_type.clone()?,
-            target.agent_session_id.clone()?,
-            target.session_binding_nonce.clone(),
-            target.cwd.clone().unwrap_or_default(),
-        ))
-    };
-    let bound = target().ok_or("Tab has no transcript")?;
-    let (provider, thread, nonce, cwd) = &bound;
-    if attached.thread_id.as_ref() != Some(thread) || &attached.binding_nonce != nonce {
-        return Err("Transcript binding changed during history read".into());
-    }
-    let mut page = super::transcript::older_thread_rows(provider, thread, &attached.messages, skip)
-        .map_err(|error| format!("Session log unreadable: {error}"))?;
-    crate::service::tab_chat::runtime_stored::bootstrap_origin::restore(
-        tab,
-        provider,
-        thread,
-        cwd,
-        &mut page.messages,
-    );
-    if target().as_ref() != Some(&bound) {
-        return Err("Transcript binding changed during history read".into());
-    }
-    Ok(page)
-}
-
-/// Reading history never needs a live runtime: when this tab's runtime cannot
-/// load, the rows come from what this host kept for the tab's bound session.
-pub fn attach_transcript(svc: &ServiceContext, tab: &str) -> Result<AttachedTranscript, String> {
-    match snapshot(svc, tab) {
-        Ok((session, messages)) => {
-            let context = session.context.lock().clone();
-            Ok(AttachedTranscript {
-                messages,
-                thread_id: context.thread_id,
-                binding_nonce: Some(context.binding_nonce),
-            })
-        }
-        Err(error) => kept_transcript(svc, tab).ok_or(error),
-    }
-}
-
-fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript> {
-    let (provider, thread, nonce) = {
-        let mux = svc.mux.read();
-        let target = mux.get_tab(tab)?;
-        (
-            target.agent_type.clone()?,
-            target
-                .agent_session_id
-                .clone()
-                .filter(|thread| !thread.is_empty())?,
-            target.session_binding_nonce.clone(),
-        )
-    };
-    let cached = engine::for_tab(tab)
-        .filter(|session| {
-            session.provider == provider
-                && session.context.lock().thread_id.as_deref() == Some(thread.as_str())
-        })
-        .map(|session| session.cache.lock().snapshot())
-        .filter(|rows| !rows.is_empty());
-    let messages = match cached {
-        Some(rows) => rows,
-        None => {
-            let capability = svc
-                .agent_registry
-                .with_provider(&provider, |adapter| adapter.agent_runtime())
-                .flatten()?;
-            match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(Some(rows)) => rows,
-                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
-                    Ok(Some(rows)) => rows,
-                    Ok(None) => return None,
-                    Err(error) => {
-                        log::warn!(
-                            "[chat-attach] tab={tab} fallback transcript unreadable: {error}"
-                        );
-                        return None;
-                    }
-                },
-                Err(error) => {
-                    log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
-                    return None;
-                }
-            }
-        }
-    };
-    let current = svc.mux.read().get_tab(tab).is_some_and(|target| {
-        target.agent_type.as_deref() == Some(provider.as_str())
-            && target.agent_session_id.as_deref() == Some(thread.as_str())
-            && target.session_binding_nonce == nonce
-    });
-    current.then_some(AttachedTranscript {
-        messages,
-        thread_id: Some(thread),
-        binding_nonce: nonce,
-    })
-}
+mod pages;
+pub use pages::{transcript_page, TranscriptPage};
 
 #[cfg(test)]
 mod tests;

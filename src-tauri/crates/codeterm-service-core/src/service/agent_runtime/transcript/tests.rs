@@ -136,7 +136,7 @@ fn rows_older_than_the_restart_snapshot_page_back_to_the_first_one() {
         .lock()
         .reconcile(row("row-10", 0, "assistant", "newest version"));
     append(&io, &cache, root.path(), u64::MAX);
-    let loaded = cache.lock().tail(REREADABLE_CACHE_ROWS);
+    let loaded = LoadedRows::of(&cache.lock().tail(REREADABLE_CACHE_ROWS));
     let paths = log_paths(root.path());
     let mut older = Vec::new();
     loop {
@@ -165,15 +165,15 @@ fn rows_of_a_crashed_turn_never_land_above_the_loaded_ones() {
             row("crashed-b", 3, "assistant", "crashed"),
         ])
         .unwrap();
-    let loaded = [
+    let loaded = LoadedRows::of(&[
         row("kept", 1, "assistant", "kept"),
         row("new-a", 2, "user", "new"),
-    ];
+    ]);
     let page = older_rows(&paths, &loaded, 0).unwrap();
     assert_eq!(ids(&page.messages), ["old"]);
     assert!(!page.more && !page.lost);
 
-    let unsaved = older_rows(&paths, &[], 0).unwrap();
+    let unsaved = older_rows(&paths, &LoadedRows::default(), 0).unwrap();
     assert_eq!(
         ids(&unsaved.messages),
         ["old", "kept", "crashed-a", "crashed-b"]
@@ -187,16 +187,26 @@ fn a_withdrawn_row_stays_withdrawn_in_every_log() {
     ChatBackendHistory::open_at(paths[1].clone())
         .snapshot(vec![row("refused", 0, "user", "refused")])
         .unwrap();
-    let mut log = ChatBackendHistory::open_at(paths[2].clone());
-    log.try_upsert(&[
-        row("refused", 0, "user", "refused"),
-        row("sent", 1, "user", "sent"),
-    ])
-    .unwrap();
-    assert!(log.remove("refused"));
-    let page = older_rows(&paths, &[row("later", 2, "user", "later")], 0).unwrap();
+    ChatBackendHistory::open_at(paths[0].clone())
+        .try_upsert(&[row("refused", 0, "user", "refused")])
+        .unwrap();
+    // A new runtime whose writer still holds the log of the thread before /clear.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (io, cache) = (TranscriptIo::default(), tracking_cache());
+    cache.lock().reconcile(row("other", 0, "user", "other"));
+    append(&io, &cache, elsewhere.path(), u64::MAX);
+
+    let refused = row("refused", 0, "user", "refused");
+    io.withdraw(&paths, Some(refused), "refused").unwrap();
+    ChatBackendHistory::open_at(paths[2].clone())
+        .try_upsert(&[row("sent", 1, "user", "sent")])
+        .unwrap();
+    let loaded = LoadedRows::of(&[row("later", 2, "user", "later")]);
+    let page = older_rows(&paths, &loaded, 0).unwrap();
     assert_eq!(ids(&page.messages), ["sent"]);
     assert!(!page.lost, "a withdrawn first message is not lost history");
+    let other = chatbackend_history::read_log(&elsewhere.path().join("archive.jsonl")).unwrap();
+    assert_eq!(ids(&other), ["other"]);
 }
 
 #[test]
@@ -206,17 +216,20 @@ fn a_rotated_log_says_when_the_beginning_is_gone() {
     ChatBackendHistory::open_at(paths[0].clone())
         .try_upsert(&[row("survivor", 700, "assistant", "body")])
         .unwrap();
-    let loaded = [row("loaded", 900, "assistant", "body")];
+    let loaded = LoadedRows::of(&[row("loaded", 900, "assistant", "body")]);
     let page = older_rows(&paths, &loaded, 0).unwrap();
     assert_eq!(ids(&page.messages), ["survivor"]);
     assert!(page.lost && !page.more);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let page = older_rows(&log_paths(elsewhere.path()), &loaded, 0).unwrap();
+    assert!(page.lost, "a missing log is not the beginning of the chat");
 }
 
 #[test]
 fn a_page_after_new_rows_or_a_rotation_reads_the_logs_as_they_are_now() {
     let root = tempfile::tempdir().unwrap();
     let paths = log_paths(root.path());
-    let loaded = [row("loaded", 9, "assistant", "body")];
+    let loaded = LoadedRows::of(&[row("loaded", 9, "assistant", "body")]);
     let page = || older_rows(&paths, &loaded, 0).unwrap().messages;
     let mut log = ChatBackendHistory::open_at(paths[2].clone());
     log.try_upsert(&[row("a", 0, "user", "first"), row("b", 1, "assistant", "b")])

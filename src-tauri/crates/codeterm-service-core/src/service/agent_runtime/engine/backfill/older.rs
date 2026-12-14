@@ -1,145 +1,192 @@
-use super::super::super::model::ItemCache;
-use super::{HistoryPort, Replay, RpcPort, Session};
-use crate::service::{agent_runtime::model::RuntimeFailure, ServiceContext};
+use super::{is_current, prepared, HistoryPort, Replay, RpcPort, Session};
+use crate::service::{
+    agent_runtime::model::{HistoryBackfill, RuntimeFailure},
+    tab_chat::fork_history::sanitize_row_fork_cursor,
+    ServiceContext,
+};
+use codeterm_plugin::agent_runtime::{HistoryOrder, RuntimeResult};
+use codeterm_types::agent::chat_types::ChatMsg;
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-/// Item offset of the oldest row in memory when the startup replay stops short of the first
-/// message. Older rows count down from it, so a new row never moves an offset.
-pub(in crate::service::agent_runtime) const STARTUP_ROWS_START: u64 = 1 << 40;
+/// Item offset of the first row in memory when older ones lie with the agent or in this host's
+/// session log. Older rows count down from it, so a new row never moves an offset.
+pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
 
+#[derive(Clone)]
 struct Place {
-    replay: Replay,
-    /// The oldest row in memory when `offset` was counted.
-    front: String,
-    offset: u64,
+    epoch: u64,
+    generation: u64,
+    thread: String,
+    /// Order number of the first row in memory; older ones are numbered down from it.
+    first_seq: i64,
+    /// The agent's cursor for each page, by the offset where that page ends.
+    cursors: HashMap<u64, String>,
 }
 
-impl Place {
-    /// Rows join only above the oldest one, so its position tells how many did.
-    fn settle(&mut self, cache: &ItemCache) {
-        let Some(first) = cache.rows().next().filter(|row| row.id != self.front) else {
-            return;
-        };
-        self.offset = cache
-            .rows()
-            .position(|row| row.id == self.front)
-            .map_or(STARTUP_ROWS_START, |joined| {
-                self.offset.saturating_sub(joined as u64)
-            });
-        self.front = first.id.clone();
-    }
+pub(in crate::service::agent_runtime) struct OlderPage {
+    pub messages: Vec<ChatMsg>,
+    /// Offset of the first row; zero when nothing older exists.
+    pub start: u64,
 }
 
-/// Where the startup replay stopped in a chat only its agent can read back, and what a reader
-/// scrolling up has loaded since. A new replay or another thread makes it stale.
+/// Where a chat only its agent can read back goes on above the rows in memory. Pages pass
+/// through to their reader; only their cursors stay here.
 #[derive(Default)]
-pub(in crate::service::agent_runtime) struct OlderHistory {
-    reading: tokio::sync::Mutex<()>,
-    place: Mutex<Option<Place>>,
-}
+pub(in crate::service::agent_runtime) struct OlderHistory(Mutex<Option<Place>>);
 
 impl OlderHistory {
     pub(super) fn keep(&self, session: &Session, replay: &Replay) {
-        let mut place = self.place.lock();
-        let front = session.cache.lock().rows().next().map(|row| row.id.clone());
-        *place = front.map(|front| Place {
-            replay: Replay {
-                on_demand: true,
-                ..replay.clone()
-            },
-            front,
-            offset: STARTUP_ROWS_START,
-        });
+        let mut place = self.0.lock();
+        let first_seq = session.cache.lock().rows().next().map(|row| row.seq);
+        *place = first_seq
+            .zip(replay.cursor.clone())
+            .map(|(first_seq, cursor)| Place {
+                epoch: replay.epoch,
+                generation: replay.generation,
+                thread: replay.thread.clone(),
+                first_seq,
+                cursors: HashMap::from([(LOADED_ROWS_START, cursor)]),
+            });
     }
 
     pub(in crate::service::agent_runtime) fn clear(&self) {
-        *self.place.lock() = None;
+        *self.0.lock() = None;
     }
 
-    /// Reads the settled place and the rows it counts from under one lock, so they always agree.
-    fn settled<T>(
-        &self,
-        session: &Session,
-        read: impl FnOnce(&Place, &ItemCache) -> Option<T>,
-    ) -> Option<T> {
-        let mut place = self.place.lock();
-        let cache = session.cache.lock();
-        let place = place
-            .as_mut()
-            .filter(|place| cache.backfill_current(place.replay.generation))?;
-        place.settle(&cache);
-        read(place, &cache)
+    fn place(&self, session: &Session) -> Option<Place> {
+        let place = self.0.lock();
+        place
+            .as_ref()
+            .filter(|place| session.cache.lock().backfill_current(place.generation))
+            .cloned()
     }
 
-    /// Offset of the oldest row in memory, and whether the agent still holds older ones.
-    pub(in crate::service::agent_runtime) fn front(
-        &self,
-        session: &Session,
-    ) -> Option<(u64, bool)> {
-        self.settled(session, |place, _| Some((place.offset, !place.replay.done)))
+    /// Whether the agent holds rows above the ones in memory.
+    pub(in crate::service::agent_runtime) fn available(&self, session: &Session) -> bool {
+        self.place(session).is_some()
     }
 
-    pub(in crate::service::agent_runtime) fn offset_of(
-        &self,
-        session: &Session,
-        id: &str,
-    ) -> Option<u64> {
-        self.settled(session, |place, cache| {
-            let position = cache.rows().position(|row| row.id == id)?;
-            Some(place.offset + position as u64)
-        })
-    }
-
-    /// Reads pages until a row above `before` is in memory. Each page is read with a copy of the
-    /// replay, so a failed read leaves the place where it was.
+    /// Reads the one page ending at `before`. An offset from before a restart starts again above
+    /// the rows in memory: its reader may see a row twice, and never misses one.
     pub(super) async fn read<P: HistoryPort>(
         &self,
         session: &Session,
         port: &mut P,
         before: u64,
-    ) -> Result<(), RuntimeFailure> {
-        let _reading = self.reading.lock().await;
-        while self
-            .front(session)
-            .is_some_and(|(front, more)| more && front >= before)
+    ) -> Result<OlderPage, RuntimeFailure> {
+        let place = self.place(session).ok_or(RuntimeFailure::Superseded)?;
+        let current = || is_current(session, place.epoch, place.generation, &place.thread, true);
+        let cursor = place
+            .cursors
+            .get(&before)
+            .or_else(|| place.cursors.get(&LOADED_ROWS_START))
+            .filter(|_| current())
+            .ok_or(RuntimeFailure::Superseded)?;
+        let RuntimeResult::HistoryPage {
+            thread_id,
+            items,
+            next_cursor,
+            order: Some(HistoryOrder::Desc),
+            ..
+        } = port.read(Some(cursor.clone())).await?
+        else {
+            return Err(RuntimeFailure::HookFailed(
+                "History result is invalid".into(),
+            ));
+        };
+        if next_cursor.as_ref() == Some(cursor) {
+            return Err(RuntimeFailure::HookFailed(
+                "History cursor did not advance".into(),
+            ));
+        }
+        if thread_id != place.thread || !current() {
+            return Err(RuntimeFailure::Superseded);
+        }
+        let mut messages = prepared(session, &place.thread, items).await?;
         {
-            let replay = self.place.lock().as_ref().map(|place| place.replay.clone());
-            let Some(mut replay) = replay else {
-                break;
-            };
-            replay.page(session, port, true).await?;
-            let mut place = self.place.lock();
-            if let Some(place) = place
+            let cache = session.cache.lock();
+            messages.retain(|row| cache.get(&row.id).is_none());
+        }
+        let from = before.saturating_sub(messages.len().max(1) as u64);
+        let first_seq = place.first_seq + from as i64 - LOADED_ROWS_START as i64;
+        for (seq, row) in (first_seq..).zip(&mut messages) {
+            row.seq = seq;
+            row.runtime_source_item_id = None;
+            sanitize_row_fork_cursor(row);
+        }
+        let start = if next_cursor.is_some() { from } else { 0 };
+        if let Some(next) = next_cursor {
+            if let Some(place) = self
+                .0
+                .lock()
                 .as_mut()
-                .filter(|place| place.replay.generation == replay.generation)
+                .filter(|kept| kept.generation == place.generation)
             {
-                place.replay = replay;
+                place.cursors.insert(start, next);
             }
         }
-        Ok(())
+        Ok(OlderPage {
+            messages: messages.into_iter().map(ChatMsg::with_segments).collect(),
+            start,
+        })
+    }
+
+    /// Makes `page` the newest rows in memory, after the agent took back every later one.
+    pub(in crate::service::agent_runtime) fn become_newest(
+        &self,
+        session: &Session,
+        page: OlderPage,
+    ) {
+        let mut place = self.0.lock();
+        let mut cache = session.cache.lock();
+        cache.replace_thread();
+        let generation = cache.begin_cached_backfill();
+        cache.reconcile_backfill(page.messages);
+        cache.finish_backfill(generation, HistoryBackfill::Complete);
+        let first_seq = cache.rows().next().map_or(0, |row| row.seq);
+        *place = place.take().and_then(|mut place| {
+            let cursor = place.cursors.remove(&page.start)?;
+            Some(Place {
+                generation,
+                first_seq,
+                cursors: HashMap::from([(LOADED_ROWS_START, cursor)]),
+                ..place
+            })
+        });
     }
 }
 
-/// Makes the rows above `before` readable from memory; rows already there need no agent.
+/// Reads the page ending at `before` from the agent.
 pub(in crate::service::agent_runtime) async fn load(
     svc: &ServiceContext,
     tab: &str,
     session: &Arc<Session>,
     before: u64,
-) -> Result<(), RuntimeFailure> {
-    if session
-        .older_history
-        .front(session)
-        .is_none_or(|(front, more)| !more || front < before)
-    {
-        return Ok(());
-    }
+) -> Result<OlderPage, RuntimeFailure> {
     let process = session.process.lock().clone();
     let thread = session.context.lock().thread_id.clone();
     let (Some(process), Some(thread)) = (process, thread) else {
         return Err(RuntimeFailure::Superseded);
     };
-    let mut port = RpcPort::new(svc, session, &process, tab, &thread);
+    let mut port = RpcPort::for_reader(svc, session, &process, tab, &thread);
     session.older_history.read(session, &mut port, before).await
+}
+
+/// The newest page above the rows in memory that `wanted` accepts. Pages it refuses are dropped.
+pub(in crate::service::agent_runtime) async fn find(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    wanted: impl Fn(&[ChatMsg]) -> bool,
+) -> Result<Option<OlderPage>, RuntimeFailure> {
+    let mut before = LOADED_ROWS_START;
+    while before > 0 && session.older_history.available(session) {
+        let page = load(svc, tab, session, before).await?;
+        if wanted(&page.messages) {
+            return Ok(Some(page));
+        }
+        before = page.start;
+    }
+    Ok(None)
 }

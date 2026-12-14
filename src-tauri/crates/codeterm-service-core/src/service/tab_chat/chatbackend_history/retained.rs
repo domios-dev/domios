@@ -11,124 +11,150 @@ use parking_lot::Mutex;
 
 use super::{removed_id, versions, ChatMsg, META_PREFIX, REMOVED_PREFIX};
 
-#[derive(Clone, Copy)]
-struct Place {
-    seq: i64,
-    file: usize,
-    at: u64,
-}
-
 #[derive(Default)]
-struct Index {
-    places: HashMap<String, Place>,
-    /// Size and time of each file when it was indexed; `None` for a missing one.
-    stamps: Vec<Option<(u64, SystemTime)>>,
-    /// Where the newest file, the only one that grows, was read to.
+struct FileIndex {
+    /// Order number and position of the newest record of each row.
+    places: HashMap<String, (i64, u64)>,
+    /// Rows taken back, with their order number when this file also recorded them.
+    removed: HashMap<String, Option<i64>>,
+    /// Size and time of the file when it was indexed; `None` for a missing one.
+    stamp: Option<(u64, SystemTime)>,
     read_to: u64,
 }
 
-/// The chat being scrolled: its next page reads only what its log gained meanwhile.
-static LAST: Mutex<Option<(Vec<PathBuf>, Index)>> = Mutex::new(None);
+struct Index {
+    paths: Vec<PathBuf>,
+    files: Vec<FileIndex>,
+}
+
+/// Chats being scrolled, newest last: the next page of one reads only what its logs gained.
+static RECENT: Mutex<Vec<Index>> = Mutex::new(Vec::new());
+const INDEXED_CHATS: usize = 4;
+
+/// What memory already shows of a chat, as far as finding the rows above it needs.
+#[derive(Default)]
+pub struct LoadedRows {
+    first: Option<(i64, String)>,
+    ids: HashSet<String>,
+}
+
+impl LoadedRows {
+    pub fn of<'a>(rows: impl IntoIterator<Item = &'a ChatMsg>) -> Self {
+        let mut loaded = Self::default();
+        for row in rows {
+            loaded
+                .first
+                .get_or_insert_with(|| (row.seq, row.id.clone()));
+            loaded.ids.insert(row.id.clone());
+        }
+        loaded
+    }
+}
 
 pub struct RetainedPage {
     pub messages: Vec<ChatMsg>,
     /// Older rows remain below this page.
     pub more: bool,
-    /// Order number of the oldest retained row.
-    pub oldest_seq: Option<i64>,
+    /// The page ends at the oldest row still kept, and rows before that one existed.
+    pub lost: bool,
 }
 
 /// Every row of `paths`, oldest file first; the newest record of a row wins. `None` when no file exists.
 pub fn all(paths: &[PathBuf]) -> io::Result<Option<Vec<ChatMsg>>> {
-    let Some((mut files, index)) = open(paths, Index::default())? else {
+    let Some((mut files, index)) = open(paths, None)? else {
         return Ok(None);
     };
-    page_of(&mut files, &index, &[], 0, usize::MAX, u64::MAX).map(|page| Some(page.messages))
+    let nothing = LoadedRows::default();
+    page_of(&mut files, &index, &nothing, 0, usize::MAX, u64::MAX).map(|page| Some(page.messages))
 }
 
 /// Up to `limit` rows or about `budget` bytes, ending `skip` rows above the first `loaded` row.
 pub fn page_before(
     paths: &[PathBuf],
-    loaded: &[ChatMsg],
+    loaded: &LoadedRows,
     skip: usize,
     limit: usize,
     budget: u64,
 ) -> io::Result<Option<RetainedPage>> {
-    let known = LAST
-        .lock()
-        .take()
-        .filter(|(indexed, _)| indexed == paths)
-        .map(|(_, index)| index)
-        .unwrap_or_default();
+    let known = {
+        let mut recent = RECENT.lock();
+        let at = recent.iter().position(|index| index.paths == paths);
+        at.map(|at| recent.remove(at))
+    };
     let Some((mut files, index)) = open(paths, known)? else {
         return Ok(None);
     };
     let page = page_of(&mut files, &index, loaded, skip, limit, budget)?;
-    *LAST.lock() = Some((paths.to_vec(), index));
+    let mut recent = RECENT.lock();
+    recent.retain(|other| other.paths != index.paths);
+    recent.push(index);
+    if recent.len() > INDEXED_CHATS {
+        recent.remove(0);
+    }
     Ok(Some(page))
 }
 
 /// Opens `paths` and brings `known` up to date with them.
-fn open(paths: &[PathBuf], known: Index) -> io::Result<Option<(Vec<Option<File>>, Index)>> {
+fn open(paths: &[PathBuf], known: Option<Index>) -> io::Result<Option<(Vec<Option<File>>, Index)>> {
     let mut files = Vec::new();
-    let mut stamps = Vec::new();
     for path in paths {
-        let file = match File::open(path) {
+        files.push(match File::open(path) {
             Ok(file) => Some(file),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
-        };
-        stamps.push(match &file {
+        });
+    }
+    if files.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let mut index = known.unwrap_or_else(|| Index {
+        paths: paths.to_vec(),
+        files: paths.iter().map(|_| FileIndex::default()).collect(),
+    });
+    let newest = files.len() - 1;
+    let mut rotated = false;
+    for (number, (file, indexed)) in files.iter().zip(&mut index.files).enumerate() {
+        let stamp = match file {
             Some(file) => {
                 let metadata = file.metadata()?;
                 Some((metadata.len(), metadata.modified()?))
             }
             None => None,
-        });
-        files.push(file);
-    }
-    if files.iter().all(Option::is_none) {
-        return Ok(None);
-    }
-    let newest = files.len() - 1;
-    let length = stamps[newest].map_or(0, |(length, _)| length);
-    let current = known.stamps.len() == stamps.len()
-        && known.stamps[..newest] == stamps[..newest]
-        && length >= known.read_to;
-    let mut index = if current { known } else { Index::default() };
-    for (number, file) in files.iter().enumerate() {
-        let Some(file) = file.as_ref().filter(|_| !current || number == newest) else {
-            continue;
         };
-        let from = if number == newest { index.read_to } else { 0 };
-        let end = scan(&mut index.places, file, number, from)?;
-        if number == newest {
-            index.read_to = end;
+        if number == 0 {
+            rotated = stamp != indexed.stamp;
         }
+        if stamp == indexed.stamp && !(rotated && number == newest) {
+            continue;
+        }
+        // Only the newest file grows by appending, until it moves to the oldest place.
+        let grew = number == newest
+            && !rotated
+            && stamp.is_some_and(|(length, _)| length >= indexed.read_to);
+        if !grew {
+            *indexed = FileIndex::default();
+        }
+        if let Some(file) = file {
+            scan(indexed, file)?;
+        }
+        indexed.stamp = stamp;
     }
-    index.stamps = stamps;
     Ok(Some((files, index)))
 }
 
-/// Indexes the complete records of `file` from `from` on; answers where they end.
-fn scan(
-    places: &mut HashMap<String, Place>,
-    mut file: &File,
-    number: usize,
-    from: u64,
-) -> io::Result<u64> {
-    file.seek(SeekFrom::Start(from))?;
+/// Indexes the complete records `file` gained since it was last read.
+fn scan(index: &mut FileIndex, mut file: &File) -> io::Result<()> {
+    file.seek(SeekFrom::Start(index.read_to))?;
     let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
-    let mut end = from;
     loop {
         raw.clear();
         let count = reader.read_until(b'\n', &mut raw)?;
         if count == 0 || raw.last() != Some(&b'\n') {
-            return Ok(end);
+            return Ok(());
         }
-        let at = end;
-        end += count as u64;
+        let at = index.read_to;
+        index.read_to += count as u64;
         let Ok(line) = std::str::from_utf8(&raw) else {
             continue;
         };
@@ -138,20 +164,15 @@ fn scan(
         }
         if line.starts_with(REMOVED_PREFIX) {
             if let Some(id) = removed_id(line) {
-                places.remove(&id);
+                let seq = index.places.remove(&id).map(|(seq, _)| seq);
+                index.removed.insert(id, seq);
             }
         } else if let Ok((id, seq)) = versions::placement(line) {
             let seq = seq
-                .or_else(|| places.get(&id).map(|place| place.seq))
+                .or_else(|| index.places.get(&id).map(|(seq, _)| *seq))
                 .unwrap_or_default();
-            places.insert(
-                id,
-                Place {
-                    seq,
-                    file: number,
-                    at,
-                },
-            );
+            index.removed.remove(&id);
+            index.places.insert(id, (seq, at));
         }
     }
 }
@@ -159,32 +180,44 @@ fn scan(
 fn page_of(
     files: &mut [Option<File>],
     index: &Index,
-    loaded: &[ChatMsg],
+    loaded: &LoadedRows,
     skip: usize,
     limit: usize,
     budget: u64,
 ) -> io::Result<RetainedPage> {
-    let first = loaded.first().map(|row| (row.seq, row.id.as_str()));
-    let loaded: HashSet<&str> = loaded.iter().map(|row| row.id.as_str()).collect();
-    let mut older: Vec<(i64, &str, Place)> = index
-        .places
-        .iter()
-        .map(|(id, place)| (place.seq, id.as_str(), *place))
-        .filter(|(seq, id, _)| {
-            !loaded.contains(id) && first.is_none_or(|first| (*seq, *id) < first)
+    let mut rows: HashMap<&str, (i64, usize, u64)> = HashMap::new();
+    let mut withdrawn: HashMap<&str, i64> = HashMap::new();
+    for (number, file) in index.files.iter().enumerate() {
+        for (id, seq) in &file.removed {
+            let placed = rows.remove(id.as_str()).map(|(seq, ..)| seq);
+            if let Some(seq) = seq.or(placed) {
+                withdrawn.insert(id, seq);
+            }
+        }
+        for (id, (seq, at)) in &file.places {
+            withdrawn.remove(id.as_str());
+            rows.insert(id, (*seq, number, *at));
+        }
+    }
+    let first = loaded.first.as_ref().map(|(seq, id)| (*seq, id.as_str()));
+    let mut older: Vec<(i64, &str, usize, u64)> = rows
+        .into_iter()
+        .map(|(id, (seq, file, at))| (seq, id, file, at))
+        .filter(|(seq, id, ..)| {
+            !loaded.ids.contains(*id) && first.is_none_or(|first| (*seq, *id) < first)
         })
         .collect();
-    older.sort_unstable_by_key(|(seq, id, _)| (*seq, *id));
+    older.sort_unstable();
     let mut start = older.len().saturating_sub(skip);
     let mut bytes = 0;
     let mut messages = Vec::new();
     while start > 0 && messages.len() < limit && bytes < budget {
         start -= 1;
-        let (_, id, place) = older[start];
-        let file = files[place.file]
+        let (_, id, file, at) = older[start];
+        let file = files[file]
             .as_mut()
             .ok_or_else(|| io::Error::other("history file is gone"))?;
-        let line = versions::resolve(file, place.at, id)?;
+        let line = versions::resolve(file, at, id)?;
         bytes += line.len() as u64;
         messages.push(
             serde_json::from_str::<ChatMsg>(&line)
@@ -193,9 +226,16 @@ fn page_of(
         );
     }
     messages.reverse();
+    // Rows are numbered from zero: a lower number than the oldest row's that nobody took back was dropped.
+    let oldest = older
+        .first()
+        .map(|(seq, ..)| *seq)
+        .or(first.map(|(seq, _)| seq))
+        .unwrap_or_default();
+    let withdrawn: HashSet<i64> = withdrawn.into_values().collect();
     Ok(RetainedPage {
         messages,
         more: start > 0,
-        oldest_seq: older.first().map(|(seq, _, _)| *seq),
+        lost: start == 0 && (0..oldest).any(|seq| !withdrawn.contains(&seq)),
     })
 }
