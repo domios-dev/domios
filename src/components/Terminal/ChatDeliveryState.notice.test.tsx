@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, test } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "@codeterm/chat-ui";
-import { ChatDeliveryState, WithdrawnMessageNotice } from "./ChatDeliveryState";
+import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
 import type { DeliveryState } from "./chatDeliveryModel";
 
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
@@ -136,13 +136,35 @@ test("a message Stop took back unread is sent again by one click, and no other f
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   let resent = 0;
-  const render = (error: string) => act(async () => root.render(<WithdrawnMessageNotice error={error} onResend={() => { resent += 1; }} />));
+  const render = (error: string) => act(async () => root.render(<UnreadMessageNotice state="failed" error={error} onResend={() => { resent += 1; }} />));
   await render("withdrawn_unread");
   assert.equal(resent, 0);
   await act(async () => host.querySelector("button")!.click());
   assert.equal(resent, 1);
   await render("launch_ended_before_write");
   assert.equal(host.querySelector("button"), null);
+  await act(async () => root.unmount());
+});
+
+test("a message that may be unread says so in view and only goes back to the composer", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  let resent = 0, edited = 0;
+  const texts = new Set<string>();
+  for (const error of ["agent_turn_unanswered: opaque", "agent_kept_unread: opaque", "agent_refused_while_busy: opaque"]) {
+    await act(async () => root.render(<UnreadMessageNotice state="uncertain" error={error} onResend={() => { resent += 1; }} onEdit={() => { edited += 1; }} />));
+    texts.add(host.querySelector("span")!.textContent!);
+    assert.equal(host.querySelectorAll("button").length, 1);
+    await act(async () => host.querySelector("button")!.click());
+  }
+  assert.equal(texts.size, 3);
+  assert.equal(resent, 0); assert.equal(edited, 3);
+  for (const state of ["sending", "written", "queued", "delivered"] as const) {
+    await act(async () => root.render(<UnreadMessageNotice state={state} error="opaque" onEdit={() => {}} />));
+    assert.equal(host.textContent, "");
+  }
+  await act(async () => root.render(<UnreadMessageNotice state="uncertain" onEdit={() => {}} />));
+  assert.equal(host.textContent, "", "a message waiting for the agent's next step is not a problem yet");
   await act(async () => root.unmount());
 });
 
