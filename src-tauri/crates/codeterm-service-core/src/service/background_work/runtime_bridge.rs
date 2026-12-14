@@ -38,20 +38,20 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256
 }
 
-fn parse_status(raw: &str) -> LiveBackgroundStatus {
+fn parse_status(raw: &str) -> Option<LiveBackgroundStatus> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "running" | "started" | "pending" | "pendinginit" | "in_progress" | "inprogress" => {
-            LiveBackgroundStatus::Running
-        }
-        "completed" | "finished" | "done" => LiveBackgroundStatus::Completed,
-        "failed" | "error" | "errored" => LiveBackgroundStatus::Failed,
+        "running" | "started" | "pending" | "pending_init" | "pendinginit" | "in_progress"
+        | "inprogress" => Some(LiveBackgroundStatus::Running),
+        "completed" | "finished" | "done" => Some(LiveBackgroundStatus::Completed),
+        "failed" | "error" | "errored" => Some(LiveBackgroundStatus::Failed),
         "stopped" | "killed" | "cancelled" | "canceled" | "interrupted" | "shutdown" | "closed" => {
-            LiveBackgroundStatus::Killed
+            Some(LiveBackgroundStatus::Killed)
         }
-        "unknown" | "notfound" | "not_found" | "not found" => LiveBackgroundStatus::Unknown,
-        // Unrecognized state words clear a running mark to Unknown instead of
-        // ignoring the update and stranding the tab busy forever.
-        _ => LiveBackgroundStatus::Unknown,
+        "unknown" | "notfound" | "not_found" | "not found" => Some(LiveBackgroundStatus::Unknown),
+        // Unrecognized or non-terminal state words (e.g. Codex "interacted",
+        // "paused", or future states) change nothing; running marks end on a
+        // known terminal/unknown state or at the latest when the process exits.
+        _ => None,
     }
 }
 
@@ -108,7 +108,7 @@ fn extract_runtime_update(
                     .filter(|text| !text.is_empty())
             })
             .filter(|id| valid_id(id))?;
-        let status = parse_status(str_field(input, "background_status")?);
+        let status = parse_status(str_field(input, "background_status")?)?;
         if status == LiveBackgroundStatus::Running
             && input
                 .get("background_is_backgrounded")
@@ -169,7 +169,7 @@ fn extract_runtime_update(
             .or_else(|| str_field(input, "agent_id"))
             .or_else(|| str_field(input, "agent_call_id"))
             .filter(|id| valid_id(id))?;
-        let status = parse_status(str_field(input, "agent_state")?);
+        let status = parse_status(str_field(input, "agent_state")?)?;
         let mut alias_ids = Vec::new();
         for key in ["agent_id", "agent_call_id"] {
             if let Some(alias) = str_field(input, key).filter(|alias| valid_id(alias) && *alias != id)

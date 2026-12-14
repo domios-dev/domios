@@ -621,7 +621,7 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
 }
 
 #[tokio::test]
-async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_and_alias() {
+async fn codex_agent_activity_keeps_interacted_and_unknown_words_and_clears_on_known_end() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
@@ -653,10 +653,44 @@ async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_an
     .await
     .unwrap();
     assert!(background_work::has_active(svc, &tab));
-    assert_eq!(
-        svc.sleep_tab_async(&tab).await.unwrap_err().reason_code(),
-        Some("tab_busy_background_work")
-    );
+
+    // Real Codex "interacted" kind and unrecognized words ("paused") change nothing:
+    // running work stays visible and sleep remains refused.
+    for non_terminal in ["interacted", "paused"] {
+        super::publish_live_events(
+            svc,
+            &s.session,
+            epoch,
+            vec![AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: "agent:call-1".into(),
+                    kind: "tool_call".into(),
+                    tool_kind: Some("agent".into()),
+                    tool_name: Some("agent_activity".into()),
+                    tool_input: Some(json!({
+                        "agent_id": "sub-1",
+                        "agent_call_id": "call-1",
+                        "agent_state": non_terminal,
+                        "agent_description": "Inspect diff",
+                        "agent_parent_thread_id": "thread",
+                        "agent_binding_nonce": "nonce",
+                        "agent_runtime_epoch": epoch,
+                    })),
+                    ..Default::default()
+                },
+            }],
+            1_797_285_302_000,
+        )
+        .await
+        .unwrap();
+        assert!(background_work::has_active(svc, &tab), "{non_terminal}");
+        assert_eq!(
+            svc.sleep_tab_async(&tab).await.unwrap_err().reason_code(),
+            Some("tab_busy_background_work"),
+            "{non_terminal}"
+        );
+    }
 
     // Codex shutdown -> "closed" with agent_id + agent_call_id clears the running entry and its alias.
     super::publish_live_events(
@@ -689,11 +723,14 @@ async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_an
     assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 
-    // Codex "not found" / "notFound" and any unrecognized state word clear running via Unknown.
-    for (sub_id, end_state) in [
-        ("sub-2", "notFound"),
-        ("sub-3", "not found"),
-        ("sub-4", "detached_unrecognized"),
+    // Known Codex terminal states ("completed", "failed", "interrupted") and explicit
+    // "notFound" / "not found" clear running marks.
+    for (sub_id, start_state, end_state) in [
+        ("sub-2", "pending_init", "interrupted"),
+        ("sub-3", "running", "completed"),
+        ("sub-4", "running", "failed"),
+        ("sub-5", "running", "notFound"),
+        ("sub-6", "running", "not found"),
     ] {
         super::publish_live_events(
             svc,
@@ -708,7 +745,7 @@ async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_an
                     tool_name: Some("agent_activity".into()),
                     tool_input: Some(json!({
                         "agent_id": sub_id,
-                        "agent_state": "running",
+                        "agent_state": start_state,
                         "agent_description": "Background worker",
                         "agent_parent_thread_id": "thread",
                         "agent_binding_nonce": "nonce",
@@ -721,7 +758,10 @@ async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_an
         )
         .await
         .unwrap();
-        assert!(background_work::has_active(svc, &tab), "{sub_id}");
+        assert!(
+            background_work::has_active(svc, &tab),
+            "{sub_id} ({start_state})"
+        );
 
         super::publish_live_events(
             svc,
