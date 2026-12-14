@@ -1,4 +1,4 @@
-import type { HostOwnedCapabilities, JsonValue, RuntimeSettings, RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentEvent, HostOwnedCapabilities, JsonValue, RuntimeSettings, RuntimeContext } from "@codeterm/plugin-sdk";
 import { object, text } from "./runtimeProtocol";
 
 const windowsSandboxFeatures = ["prefer_mxc", "experimental_windows_sandbox", "enable_experimental_windows_sandbox", "elevated_windows_sandbox"];
@@ -176,13 +176,20 @@ export function codexReportedSettings(raw: unknown, requested?: RuntimeSettings)
     : approval === "never" && sandbox === "readOnly" ? "read-only"
     : approval === "never" && sandbox === "workspaceWrite" ? "workspace-write"
     : approval === "on-request" && reviewer === "auto_review" ? "auto"
-    : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : undefined);
+    : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits"
+    // A chat that did not get Full access must never be shown with it.
+    : requested?.mode === "full-access" && approval !== undefined && sandbox !== undefined ? "approval-required" : undefined);
   const effectiveMode = requested?.mode === "read-only-with-writable-roots" && mode === "workspace-write" ? requested.mode : mode;
   return {...(serviceTier !== undefined ? {serviceTier} : {}),...(model ? {model} : {}),...(effort ? {effort} : {}),...(effectiveMode ? {mode:effectiveMode} : {})};
 }
 export function codexEffectiveSettings(requested: RuntimeSettings, reply: unknown): RuntimeSettings {
   const {serviceTier: _requestedTier,...other} = requested;
   return {...other,...codexReportedSettings(reply,requested)};
+}
+/** Codex opens the chat with less access than asked for when the rules of this computer forbid Full access. */
+export function codexAccessNotice(threadId: string, requested: RuntimeSettings, loaded: RuntimeSettings): AgentEvent[] {
+  return requested.mode !== "full-access" || loaded.mode === "full-access" ? [] : [{kind:"notice",threadId,
+    message:"Codex does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which."}];
 }
 
 export function codexWorkspaceWriteConfirmed(raw: unknown): boolean {

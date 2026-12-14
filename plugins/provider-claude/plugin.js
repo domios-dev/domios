@@ -2833,22 +2833,19 @@ function runtimeReduce(ctx, raw, frames) {
     }
     const threadId = ctx.threadId;
     const turnId = asText4(params.turnId);
-    const moves = frame.kind === "request" && frame.method === "session/replaced";
-    const newThreadId = moves ? asText4(params.newThreadId) : void 0;
-    if (frame.kind === "request" && !newThreadId) {
+    if (frame.kind === "request") {
       const build = PROMPT_EVENTS[frame.method];
       const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
       events.push(...params.outlivesTurn === true ? besideTurn(prompt) : prompt);
       continue;
     }
-    const method = newThreadId ? "turn/completed" : frame.method;
-    if (state.retryRow && ANSWER_FRAMES.has(method)) {
+    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
       delete state.retryRow;
       const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
       events.push({ kind: "chatItem", threadId, item: row });
     }
-    switch (method) {
+    switch (frame.method) {
       case "session/updated": {
         const model = asText4(params.model);
         const effort = asText4(params.effort);
@@ -3353,11 +3350,11 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "session/notice": {
-        const message = asText4(params.message)?.slice(0, 1365);
+        const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
         events.push({ kind: "notice", threadId, message });
         const row = stampSettled(state, {
-          id: `notice:${ctx.epoch}:${state.seq + 1}`,
+          id: `notice:${asText4(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
           seq: state.seq + 1,
           type: "system",
           systemSubtype: "runtime_warning",
@@ -3383,9 +3380,6 @@ function runtimeReduce(ctx, raw, frames) {
       }
       default:
         break;
-    }
-    if (frame.kind === "request" && newThreadId && newThreadId !== threadId) {
-      events.push({ kind: "threadReplaced", threadId, newThreadId, requestId: frame.requestId });
     }
   }
   boundItems(state);

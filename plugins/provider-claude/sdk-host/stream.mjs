@@ -22,7 +22,8 @@ import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./cla
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
-import { followMode } from "./planMode.mjs";
+import { notify } from "./liveSettings.mjs";
+import { followMode, FULL_ACCESS } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -554,8 +555,12 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
     }
+    const hadFullAccess = session?.permissionMode === FULL_ACCESS;
     followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
+    if (hadFullAccess && session.permissionMode === "default") {
+      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.");
+    }
     return;
   }
 
