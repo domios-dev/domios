@@ -652,7 +652,7 @@ function isImageDisplayMetadata(entry) {
   return entry.type === "user" && entry.isMeta === true && typeof entry.message?.content === "string" && IMAGE_GEOMETRY.test(entry.message.content.trim());
 }
 
-// plugins/provider-claude/src/syntheticReply.ts
+// plugins/provider-claude/sdk-host/transcriptRecords.mjs
 var COMMAND_TEXT = /^\s*<(?:local-command-|command-)/;
 function object2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -678,6 +678,19 @@ function unansweredTurnReplies() {
     const message = object2(record3.message);
     const usage2 = object2(message?.usage);
     return record3.type === "assistant" && message?.model === "<synthetic>" && record3.isApiErrorMessage === false && record3.error == null && usage2?.input_tokens === 0 && usage2.output_tokens === 0 && !(typeof record3.parentUuid === "string" && commands.has(record3.parentUuid));
+  };
+}
+function withQueuedPrompt(entry) {
+  const attachment = object2(entry)?.type === "attachment" ? object2(entry.attachment) : null;
+  if (attachment?.type !== "queued_command" || (attachment.commandMode ?? "prompt") !== "prompt") return entry;
+  const { prompt } = attachment;
+  if (!(typeof prompt === "string" ? prompt : Array.isArray(prompt) && prompt.length)) return entry;
+  const { attachment: _, ...record3 } = entry;
+  return {
+    ...record3,
+    type: "user",
+    uuid: typeof attachment.source_uuid === "string" && attachment.source_uuid ? attachment.source_uuid : entry.uuid,
+    message: { role: "user", content: prompt }
   };
 }
 
@@ -1743,10 +1756,7 @@ function runtimeStoredRecords(sessionId, records) {
     if (record3.oversized) {
       normalized.push({
         row: record3.row,
-        value: {
-          type: "oversized_record",
-          uuid: `oversized-${record3.row}`
-        }
+        value: { uuid: `oversized-${record3.offset}`, ...asObject3(record3.value), type: "oversized_record" }
       });
     } else {
       normalized.push({ row: record3.row, value: record3.value });
@@ -1901,7 +1911,7 @@ function projectClaudeRecords(sessionId, records) {
   const isUnansweredTurnReply = unansweredTurnReplies();
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
-    const raw = asObject3(value);
+    const raw = withQueuedPrompt(asObject3(value));
     if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw) || isUnansweredTurnReply(raw)) continue;
     const baseId = asText3(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText3(raw.timestamp);
@@ -1910,7 +1920,8 @@ function projectClaudeRecords(sessionId, records) {
         id: baseId,
         seq: ++seq,
         type: "system",
-        content: "[content truncated: history item exceeds display budget]"
+        content: "[content truncated: history item exceeds display budget]",
+        ...timestamp2 ? { timestamp: timestamp2 } : {}
       });
       continue;
     }
@@ -2560,6 +2571,14 @@ function runtimeReduce(ctx, raw, frames) {
           { kind: "chatItem", threadId, item: userRow },
           { kind: "sendEvidence", threadId, sendId, turnId, itemId }
         );
+        break;
+      }
+      case "user/withdrawn": {
+        const sendId = asText4(params.sendId);
+        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
+        rememberMarker(state.evidencedSends, sendId);
+        events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
         break;
       }
       case "turn/completed": {
@@ -3316,13 +3335,26 @@ function runtimePlan(ctx, op) {
         "session/history",
         {
           threadId: op.threadId,
-          cursor: op.cursor ?? null,
-          order: op.order ?? "asc"
+          cursor: op.cursor ?? null
         },
         { stage: "readHistory", threadId: op.threadId },
         { threadId: op.threadId }
       );
     case "submitTurn": {
+      if (op.activeTurnId) {
+        return rpcRequest(
+          "turn/steer",
+          {
+            threadId: op.threadId,
+            turnId: op.activeTurnId,
+            sendId: op.sendId,
+            prompt: op.input.text,
+            attachments: op.input.attachments
+          },
+          { stage: "turn/steer" },
+          { threadId: op.threadId, turnId: op.activeTurnId }
+        );
+      }
       const turnId = `${op.threadId}:turn:${op.sendId}`;
       return rpcRequest(
         "turn/start",
@@ -3506,6 +3538,7 @@ function runtimeResponse(ctx, op, rawState, reply) {
           ...asText5(value.binaryVersion) ? { binaryVersion: asText5(value.binaryVersion) } : {},
           ...asText5(value.agentName) ? { agentName: asText5(value.agentName) } : {},
           midTurnInput: value.midTurnInput === true,
+          ...value.midTurnInput === true ? { midTurnReply: "queued" } : {},
           sessionCapabilities: {
             compact: caps.compact === true,
             ...asText5(caps.compactCommand) ? { compactCommand: asText5(caps.compactCommand) } : {},
@@ -3584,11 +3617,17 @@ function runtimeResponse(ctx, op, rawState, reply) {
           items,
           openItems: [],
           ...nextCursor ? { nextCursor } : {},
-          ...op.order ? { order: op.order } : {}
+          order: "desc"
         }
       };
     }
     case "submitTurn": {
+      if (state.stage === "turn/steer") {
+        if (value.queued !== true || value.threadId !== op.threadId || value.sendId !== op.sendId) {
+          return refused("Claude did not confirm it queued this message", "protocol_error", false);
+        }
+        return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
+      }
       const turnId = asText5(value.turnId) ?? asText5(state.turnId);
       return {
         kind: "complete",
