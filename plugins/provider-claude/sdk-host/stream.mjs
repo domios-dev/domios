@@ -666,8 +666,10 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   if (msg?.type === "stream_event") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
     streamState.sawSubstantiveOutput = true;
+    // A sub-agent has its own model, context and text; its work reaches the chat through its task card.
+    if (msg.parent_tool_use_id) return;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
-    if (msg.event?.type === "message_start" && !msg.parent_tool_use_id) reportPromptCache(ctx, threadId, msg);
+    if (msg.event?.type === "message_start") reportPromptCache(ctx, threadId, msg);
     return;
   }
   if (msg?.type === "assistant") {
