@@ -444,6 +444,7 @@ export function buildTurnQueryOptions({
   canUseTool,
   onElicitation = null,
   onStderr = null,
+  keepsQuery = false,
 }) {
   return {
     ...(onStderr ? { stderr: onStderr } : {}),
@@ -457,7 +458,8 @@ export function buildTurnQueryOptions({
     systemPrompt: session.systemPrompt || undefined,
     ...sessionBindingOptions,
     // Background work has its own stop button, so Stop ends the turn only, as in the terminal.
-    perTaskStopAffordance: true,
+    // Where the process ends with the turn, Claude has to end that work itself.
+    perTaskStopAffordance: keepsQuery,
     persistSession: true,
     replayUserMessages: true,
     extraArgs: { "replay-user-messages": null },

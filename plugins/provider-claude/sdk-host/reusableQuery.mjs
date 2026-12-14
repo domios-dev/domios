@@ -97,6 +97,7 @@ export function createReusableQuerySession({
   handleGeneration = 0,
   onIdleTaskMessage = null,
   onCliTurn = null,
+  onStoppedInput = null,
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
   onDead = () => {},
@@ -114,6 +115,8 @@ export function createReusableQuerySession({
   let distrusted = false;
   let changingSettings = false;
   let sendCount = 0;
+  // Messages the person stopped that Claude may still start.
+  const stoppedInputs = new Set();
   let currentTurn = null;
   let streamEndOutcome = null;
   let hostCloseReason = null;
@@ -256,6 +259,8 @@ export function createReusableQuerySession({
   };
 
   const receive = (msg) => {
+    const stopped = msg?.type === "user" && stoppedInputs.delete(msg.uuid);
+    if (stopped && !currentTurn && bufferedPostResultSuggestion === null) onCliTurn?.();
     if (!currentTurn) {
       const settling = bufferedPostResultSuggestion !== null;
       if (settling && msg?.type === "prompt_suggestion") {
@@ -273,6 +278,7 @@ export function createReusableQuerySession({
     }
     if (currentTurn) currentTurn.onMessage(msg);
     else handleIdleMessage(msg);
+    if (stopped) onStoppedInput?.();
   };
 
   const armIdleTimer = () => {
@@ -328,6 +334,7 @@ export function createReusableQuerySession({
     /** Set while the host decides about a move: a question asked meanwhile belongs to the new thread. */
     moving: null,
     isDead: () => dead,
+    stopInputs: (uuids) => { for (const uuid of uuids) stoppedInputs.add(uuid); },
     /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */
     distrust: () => { distrusted = true; },
     isDistrusted: () => distrusted,
@@ -370,7 +377,11 @@ export function createReusableQuerySession({
       lastSuggestionDiag = null;
       bufferedPostResultSuggestion = [];
       postResultStats = emptyPostResultStats();
-      if (sendsPrompt) sendCount = Math.min(65535, sendCount + 1);
+      if (sendsPrompt) {
+        sendCount = Math.min(65535, sendCount + 1);
+        // Claude may join an old message with this one, and stopping it would stop both.
+        stoppedInputs.clear();
+      }
       currentTurn = { onMessage, onEnded };
       return sendCount;
     },

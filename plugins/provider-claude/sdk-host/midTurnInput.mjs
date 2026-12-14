@@ -87,6 +87,9 @@ export function createMidTurnInput({ capability = createMidTurnCapability() } = 
     abandoned,
     abandon: () => signalAbandoned(),
     hasUnread,
+    unread: () => [...inputs].filter(([, input]) => input.state === "unread").map(([uuid]) => uuid),
+    /** True when Claude's answer is over and the turn only waits for messages Claude has not read. */
+    waitsForUnread: () => heldForUnread,
     owns: (uuid) => inputs.has(uuid),
     /** The own-uuid echo: the only proof of delivery, accepted once. */
     read: (uuid) => {

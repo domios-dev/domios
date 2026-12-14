@@ -669,6 +669,7 @@ export class ClaudeSdkSessionManager {
         executablePath: this.executablePath,
         scopedEnv: queryEnv,
         abortController: queryController,
+        keepsQuery: retainLiveQuery,
         ...liveAnswerHandlers(() => reusable),
       });
       let queryHandle;
@@ -699,6 +700,10 @@ export class ClaudeSdkSessionManager {
         handleGeneration,
         onIdleTaskMessage: (msg, idleThreadId, idleGen) => handleIdleMessage(this.#streamContext(reusable, idleGen), ownerSession, idleThreadId, msg, idleGen),
         onCliTurn: () => this.#startCliTurn(reusable),
+        onStoppedInput: () => {
+          if (this.activeTurn && !this.activeTurn.stopping) void this.interruptTurn().catch(() => {});
+          else void Promise.resolve(queryHandle.interrupt?.({ cancelQueued: true })).catch(() => {});
+        },
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
@@ -1028,6 +1033,7 @@ export class ClaudeSdkSessionManager {
       settleTimeoutMs: this.interruptSettleTimeoutMs,
       isClosed: () => this.closed,
       isActive: () => this.activeTurn === active,
+      keepsQuery: () => this.reusableQuery === active.reusable,
       closeQuery: () => { this.#cancelSuggestionTail(); active.releasePrompt(); },
     });
     await active.stopping;
