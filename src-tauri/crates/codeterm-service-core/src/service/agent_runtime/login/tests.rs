@@ -41,6 +41,43 @@ fn account_mismatch_rejects_the_old_runtime_with_an_unchanged_nonce() {
 }
 
 #[test]
+fn login_binding_waits_for_mux_without_holding_a_session_lock() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let service = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    let (reached, at_mux) = std::sync::mpsc::channel::<()>();
+    let (report, result) = std::sync::mpsc::channel();
+    assert!(service
+        .set_ext(engine::ExpectedLaunchCommit {
+            stage: "login_binding",
+            callback: Mutex::new(Some(Box::new(move |_| {
+                reached.send(()).unwrap();
+                let free: bool = result.recv().unwrap();
+                assert!(free, "a session lock is held while waiting for mux");
+            }))),
+        })
+        .is_ok());
+    let (live, target) = (&session, tab.as_str());
+    std::thread::scope(|scope| {
+        let restore = scope.spawn(move || {
+            at_mux.recv().unwrap();
+            let mux = service.mux.write();
+            let free = live.context.try_lock().is_some()
+                && live.account.try_lock().is_some()
+                && live.state.try_lock().is_some();
+            if free {
+                engine::has_live_bound_session(mux.get_tab(target).unwrap());
+            }
+            drop(mux);
+            report.send(free).unwrap();
+        });
+        let binding = session_login_binding(service, &tab, &session);
+        assert_eq!(binding.nonce, session.context.lock().binding_nonce);
+        restore.join().unwrap();
+    });
+}
+
+#[test]
 fn completion_requires_exact_pending_login_and_canceled_cannot_resume() {
     let pending = RuntimeLoginState {
         instructions: None,
