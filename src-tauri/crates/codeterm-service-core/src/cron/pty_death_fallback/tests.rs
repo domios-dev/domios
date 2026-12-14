@@ -45,7 +45,6 @@ fn owned_run() -> Owned {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
-            check: None,
         })
         .unwrap()
         .id;

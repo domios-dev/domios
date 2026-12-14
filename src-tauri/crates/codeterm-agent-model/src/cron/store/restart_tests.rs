@@ -25,7 +25,6 @@ fn make_params(name: &str, ws: &str, schedule: &str) -> CronCreateParams {
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
-        check: None,
     }
 }
 

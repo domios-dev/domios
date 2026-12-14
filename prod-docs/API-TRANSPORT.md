@@ -195,8 +195,8 @@ Missing `protocol_version` is refused, including relayed reports. Update peer CL
 | `plan.task.respawn` | `{plan_id, task_id, attempt_id, provider?, model?, parent_tab_id?, workspace_id?, title?}` | Spawn a new Worker from one prior task attempt, inheriting its recorded execution intent, provider, resolved model, and lane unless provider/model are explicitly overridden. Returns `state: "awaiting_dispatch_ready"` and `readiness.awaiting_event: "dispatch_ready"`; runtime readiness precedes the Worker-ACK phase. Respawning a blocked task atomically reopens it, recording its previous block reason; a held review task may be respawned via the review-hold recovery path. |
 | `cron.list` | `{workspace_id?}` | List cron jobs |
 | `cron.get` | `{id}` | Get cron job by ID |
-| `cron.create` | `{name, schedule, task, workspace_id, check?, agent?, model?, cwd?, description?, oneshot?, jitter_max_ms?}` | Create cron job |
-| `cron.update` | `{id, name?, schedule?, task?, check?, cwd?, description?, enabled?, agent?, model?, jitter_max_ms?}` | Update cron job |
+| `cron.create` | `{name, schedule, task, workspace_id, agent?, model?, cwd?, description?, oneshot?, jitter_max_ms?}` | Create cron job |
+| `cron.update` | `{id, name?, schedule?, task?, cwd?, description?, enabled?, agent?, model?, jitter_max_ms?}` | Update cron job |
 | `cron.delete` | `{id}` | Delete cron job |
 | `cron.enable` | `{id}` | Enable cron job |
 | `cron.disable` | `{id}` | Disable cron job |
@@ -223,4 +223,4 @@ For `team.rename`, the host credential without selected tab context uses the tru
 
 Plan writes require the live bound session of the Plan owner or Planner. They, and a Planner-authored `plan.create` from a live launch presenting its own nonce, wait on the binding event through the startup deadline without blocking the HTTP runtime. On expiry HTTP returns `503` with `{ "type": "session_binding_pending", "retryable": true }`; the socket error carries the same type and retryability in `data`. A settled launch without a registered session remains the distinct `plan_binding_session_unregistered` error on both transports. Pending status never authorizes the mutation.
 
-<!-- revision: 68 -->
+<!-- revision: 67 -->

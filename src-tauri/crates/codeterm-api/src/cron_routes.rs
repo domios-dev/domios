@@ -5,8 +5,6 @@ use axum::{
 };
 
 use crate::routes::AppState;
-use codeterm_service_core::api_support::access_policy::{allows_full_dispatch, request_path};
-use codeterm_service_core::mesh::types::AccessLevel;
 use codeterm_service_core::service::ServiceContext;
 use codeterm_service_core::{CronState, CronWake};
 
@@ -62,71 +60,11 @@ pub async fn cron_get(
     Ok(Json(serde_json::to_value(job).unwrap()))
 }
 
-/// A check is a host shell command, so managing schedules alone does not grant it; neither
-/// does moving a checked job to another directory. `id` is absent on create.
-fn check_edit_allowed(
-    state: &AppState,
-    access: &AccessLevel,
-    id: Option<&str>,
-    sets_check: bool,
-    sets_cwd: bool,
-) -> bool {
-    if allows_full_dispatch(access) {
-        return true;
-    }
-    let Some(id) = id.filter(|_| sets_cwd) else {
-        return !sets_check;
-    };
-    let store = state.cron.lock();
-    let mut named = store
-        .list()
-        .iter()
-        .filter(|job| job.id == id || job.name == id)
-        .peekable();
-    !sets_check && named.peek().is_some() && named.all(|job| job.check.is_none())
-}
-
-/// Relayed peers lose their access level before the handler, so the relay asks here.
-pub(crate) fn relayed_check_edit_allowed(
-    state: &AppState,
-    access: &AccessLevel,
-    path: &str,
-    body: &serde_json::Value,
-) -> bool {
-    let Some(target) = request_path(path).strip_prefix("/api/crons") else {
-        return true;
-    };
-    let sets = |field: &str| body.get(field).is_some_and(|value| !value.is_null());
-    let id = Some(target.trim_start_matches('/')).filter(|id| !id.is_empty());
-    check_edit_allowed(state, access, id, sets("check"), sets("cwd"))
-}
-
-fn require_check_authority(
-    state: &AppState,
-    headers: &HeaderMap,
-    id: Option<&str>,
-    sets_check: bool,
-    sets_cwd: bool,
-) -> Result<(), (StatusCode, String)> {
-    if crate::auth::caller_peer_id(state, headers).is_none() {
-        return Ok(());
-    }
-    let access = crate::auth::caller_access_level(state, headers)?;
-    if check_edit_allowed(state, &access, id, sets_check, sets_cwd) {
-        return Ok(());
-    }
-    Err((
-        StatusCode::FORBIDDEN,
-        "A schedule check command requires full access".into(),
-    ))
-}
-
 pub async fn cron_create(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
     Json(mut body): Json<codeterm_service_core::cron::store::CronCreateParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    require_check_authority(&state, &headers, None, body.check.is_some(), false)?;
     body.creator_tab_id =
         crate::auth::caller_claim(&state, &headers, body.creator_tab_id.as_deref())?;
     let job = off_runtime(&state, move |svc, cron, wake| {
@@ -140,17 +78,10 @@ pub async fn cron_create(
 
 pub async fn cron_update(
     AxumState(state): AxumState<AppState>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<codeterm_service_core::cron::store::CronUpdateParams>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    require_check_authority(
-        &state,
-        &headers,
-        Some(&id),
-        body.check.is_some(),
-        body.cwd.is_some(),
-    )?;
     let job = off_runtime(&state, move |svc, cron, wake| {
         svc.cron_update(cron, wake, &id, body)
     })

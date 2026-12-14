@@ -11,7 +11,6 @@
 //! (and friends) unchanged.
 
 mod accounting;
-mod check;
 #[cfg(test)]
 mod corruption_tests;
 mod crud;
@@ -37,7 +36,6 @@ pub use codeterm_cron::schedule::{
 };
 
 pub use crate::storage::CronCancelReason;
-pub use check::CheckRefusal;
 pub use crud::{CronChange, CronScope};
 pub use crud::{Prepared, RunSession};
 pub use storage::commit;
@@ -169,10 +167,6 @@ pub struct CronJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u64>,
-    /// Shell command a timed run must pass (exit 0) before its agent starts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub check: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub consecutive_failures: u32,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -374,8 +368,6 @@ pub struct CronCreateParams {
     pub tz: Option<String>,
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
-    #[serde(default)]
-    pub check: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -415,9 +407,6 @@ pub struct CronUpdateParams {
     /// `Some(0)` clears the override (back to global). `Some(non-zero)` sets it. `None` leaves unchanged.
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
-    /// `Some("")` clears the check. `Some(non-empty)` sets it. `None` leaves unchanged.
-    #[serde(default)]
-    pub check: Option<String>,
 }
 
 #[cfg(any(test, feature = "test-support"))]

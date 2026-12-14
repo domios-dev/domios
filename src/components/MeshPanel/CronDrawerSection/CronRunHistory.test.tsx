@@ -41,20 +41,6 @@ it("shows summaries for successful and failed runs and exposes the full truncate
   expect(success.textContent).toContain("Added two records");
 });
 
-it("tells a skipped check, a failed check, a missed run and a failed agent apart", () => {
-  const unfired = { scheduled_occurrence_at: scheduled, started_at: scheduled, finished_at: scheduled, tab_id: null };
-  const rows = render([
-    { ...unfired, run_id: "skipped", status: "Cancelled", cancel_reason: "check_skipped" },
-    { ...unfired, run_id: "error", status: "Failed", summary: "opaque timeout" },
-    { ...unfired, run_id: "missed", status: "Cancelled" },
-    { ...unfired, run_id: "agent", status: "Failed", fired_at: scheduled },
-  ]);
-  const labels = rows.map((row) => row.querySelector(".truncate")?.textContent);
-  expect(new Set(labels).size).toBe(4);
-  expect(rows[1].textContent).toContain("opaque timeout");
-  expect(rows[0].textContent).toContain("Recorded");
-});
-
 it("shows the missed occurrence without a fire time and keeps manual and historical times readable", () => {
   const [missed, manual, prior] = render([
     { run_id: "missed", status: "Cancelled", scheduled_occurrence_at: scheduled, started_at: scheduled + 601_000, finished_at: scheduled + 601_000, tab_id: null },

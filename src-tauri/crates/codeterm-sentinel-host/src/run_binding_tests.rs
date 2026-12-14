@@ -345,7 +345,6 @@ fn cron_job(run: CronRunInfo) -> CronJob {
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
-        check: None,
         consecutive_failures: 0,
         protected: false,
     }

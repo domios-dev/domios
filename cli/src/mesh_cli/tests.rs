@@ -539,7 +539,6 @@ fn mesh_cron_create_forwards_all_advanced_fields() {
             name: "Nightly".into(),
             schedule: "0 3 * * *".into(),
             task: "do x".into(),
-            check: Some("test -s queue".into()),
             workspace: Some("ws_1".into()),
             team: None,
             no_team: false,
@@ -566,7 +565,6 @@ fn mesh_cron_create_forwards_all_advanced_fields() {
     assert_eq!(body["tz"], "Europe/Riga");
     assert_eq!(body["timeout_seconds"], 1800);
     assert_eq!(body["report_target_tab_id"], "tab_9");
-    assert_eq!(body["check"], "test -s queue");
     assert_eq!(body["reasoning_effort"], "high");
 }
 

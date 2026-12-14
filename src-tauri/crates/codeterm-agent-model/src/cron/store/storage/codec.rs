@@ -112,7 +112,6 @@ pub(super) fn job_record(job: &CronJob) -> Result<CronJobRecord, StorageError> {
         jitter_max_ms: job.jitter_max_ms,
         tz: job.tz.clone(),
         timeout_seconds: job.timeout_seconds,
-        check: job.check.clone(),
         consecutive_failures: job.consecutive_failures,
         protected: job.protected,
     })
@@ -150,7 +149,6 @@ pub(super) fn job_info(stored: StoredCronJob) -> Result<CronJob, String> {
         jitter_max_ms: record.jitter_max_ms,
         tz: record.tz,
         timeout_seconds: record.timeout_seconds,
-        check: record.check,
         consecutive_failures: record.consecutive_failures,
         protected: record.protected,
     })

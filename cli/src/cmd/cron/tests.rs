@@ -1,26 +1,6 @@
 use super::cron_completion_params;
 
 #[test]
-fn history_tells_skips_check_errors_and_missed_runs_apart() {
-    let unfired = |status: &str, reason: Option<&str>| {
-        super::run_outcome(&serde_json::json!({
-            "status": status, "cancel_reason": reason, "summary": "line 1\nline 2",
-            "scheduled_occurrence_at": 1,
-        }))
-    };
-    assert_eq!(
-        unfired("Cancelled", Some("check_skipped")),
-        "Skipped (line 1 line 2)"
-    );
-    assert_eq!(unfired("Failed", None), "CheckError (line 1 line 2)");
-    assert_eq!(unfired("Cancelled", None), "Missed");
-    let fired = serde_json::json!({
-        "status": "Failed", "scheduled_occurrence_at": 1, "fired_at": 2, "late_by_ms": 9
-    });
-    assert_eq!(super::run_outcome(&fired), "Failed late_by_ms=9");
-}
-
-#[test]
 fn cron_complete_carries_the_current_tab_binding() {
     assert_eq!(
         cron_completion_params(

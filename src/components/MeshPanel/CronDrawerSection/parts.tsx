@@ -40,23 +40,16 @@ export function runStatusLabel(status: string): string {
 
 const CANCEL_REASON_LABEL: Record<CronCancelReason, string> = {
   user_cancel: "Cancelled by you", superseded: "Superseded by a newer run", restart_reconcile: "Cancelled on restart",
-  timeout: "Timed out", owner_closed: "Owner closed", check_skipped: "Skipped: no work found",
+  timeout: "Timed out", owner_closed: "Owner closed",
 };
 
-type RunOutcome = Pick<CronRunInfo, "status" | "cancel_reason" | "scheduled_occurrence_at" | "fired_at">;
-
-/** Why a due occurrence never started an agent, or null for a run that fired. */
-export function unfiredLabel(run: RunOutcome): string | null {
-  if (run.scheduled_occurrence_at == null || run.fired_at != null) return null;
-  if (run.status === "Failed") return "Check failed";
-  if (run.status !== "Cancelled") return null;
-  return run.cancel_reason === "check_skipped" ? CANCEL_REASON_LABEL.check_skipped : "Missed";
+/** A run's outcome in words; a cancelled run says why when its record knows. */
+export function missedOccurrence(run: Pick<CronRunInfo, "scheduled_occurrence_at" | "fired_at" | "status">): boolean {
+  return run.status === "Cancelled" && run.scheduled_occurrence_at != null && run.fired_at == null;
 }
 
-/** A run's outcome in words; a cancelled run says why when its record knows. */
-export function runOutcomeLabel(run: RunOutcome): string {
-  const unfired = unfiredLabel(run);
-  if (unfired) return unfired;
+export function runOutcomeLabel(run: Pick<CronRunInfo, "status" | "cancel_reason" | "scheduled_occurrence_at" | "fired_at">): string {
+  if (missedOccurrence(run)) return "Missed";
   return run.status === "Cancelled" && run.cancel_reason ? CANCEL_REASON_LABEL[run.cancel_reason] : runStatusLabel(run.status);
 }
 

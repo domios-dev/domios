@@ -98,42 +98,6 @@ async fn storage_cutover_unavailable_desk_rest_reads_return_503_with_the_preserv
     assert_eq!(tab_error.1, STORAGE_UNAVAILABLE_MESSAGE);
 }
 
-#[test]
-fn a_peer_that_only_manages_schedules_cannot_author_or_move_a_check() {
-    use codeterm_service_core::cron::store::commit;
-    use codeterm_service_core::mesh::types::{AccessLevel, Permission};
-
-    let fixture = ServiceFixture::new(MultiplexerState::empty());
-    let storage_cron = StorageCron::open();
-    let plain = storage_cron.create("plain job", "ws").id;
-    let checked = storage_cron.create("checked job", "ws").id;
-    commit(&storage_cron.cron, |store| {
-        store.prepare_update(
-            &checked,
-            serde_json::from_value(serde_json::json!({"check": "opaque"})).unwrap(),
-        )
-    })
-    .expect("set check");
-    let state = app_state(&fixture, &storage_cron);
-    let manager = AccessLevel::Custom(vec![Permission::ManageCrons]);
-    let allowed = |access: &AccessLevel, id: &str, body: serde_json::Value| {
-        super::relayed_check_edit_allowed(&state, access, &format!("/api/crons{id}"), &body)
-    };
-    let check = serde_json::json!({"check": "x"});
-    let cwd = serde_json::json!({"cwd": "/x"});
-    let task = serde_json::json!({"task": "x"});
-    let (plain, checked) = (format!("/{plain}"), format!("/{checked}"));
-
-    for id in ["", plain.as_str(), checked.as_str()] {
-        assert!(!allowed(&manager, id, check.clone()), "{id}");
-        assert!(allowed(&AccessLevel::Full, id, check.clone()), "{id}");
-        assert!(allowed(&manager, id, task.clone()), "{id}");
-    }
-    assert!(allowed(&manager, &plain, cwd.clone()));
-    assert!(!allowed(&manager, &checked, cwd.clone()));
-    assert!(!allowed(&manager, "/%63hecked", cwd));
-}
-
 /// One runtime thread: the parked disable may hold it only if the route blocks inline.
 #[tokio::test]
 async fn cron_entry_off_runtime_route_disable_parks_commit_while_unrelated_routes_complete() {

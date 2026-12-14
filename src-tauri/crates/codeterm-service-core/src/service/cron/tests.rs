@@ -122,7 +122,6 @@ fn create_params(name: &str, effort: Option<&str>) -> CronCreateParams {
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
-        check: None,
     }
 }
 
@@ -144,7 +143,6 @@ fn effort_patch(effort: &str) -> CronUpdateParams {
         jitter_max_ms: None,
         tz: None,
         timeout_seconds: None,
-        check: None,
     }
 }
 
@@ -166,7 +164,6 @@ fn empty_patch() -> CronUpdateParams {
         jitter_max_ms: None,
         tz: None,
         timeout_seconds: None,
-        check: None,
     }
 }
 

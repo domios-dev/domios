@@ -100,7 +100,6 @@ fn cron_settle_cron_complete_closes_after_response_flush() {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
-                check: None,
             })
             .unwrap()
             .id;

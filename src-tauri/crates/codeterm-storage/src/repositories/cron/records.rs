@@ -95,7 +95,6 @@ pub enum CronCancelReason {
     RestartReconcile,
     Timeout,
     OwnerClosed,
-    CheckSkipped,
 }
 
 impl CronCancelReason {
@@ -106,7 +105,6 @@ impl CronCancelReason {
             Self::RestartReconcile => "restart_reconcile",
             Self::Timeout => "timeout",
             Self::OwnerClosed => "owner_closed",
-            Self::CheckSkipped => "check_skipped",
         }
     }
 
@@ -117,7 +115,6 @@ impl CronCancelReason {
             "restart_reconcile" => Ok(Self::RestartReconcile),
             "timeout" => Ok(Self::Timeout),
             "owner_closed" => Ok(Self::OwnerClosed),
-            "check_skipped" => Ok(Self::CheckSkipped),
             _ => Err(StorageError::invalid(
                 "cron cancel reason",
                 "unknown reason",
@@ -222,7 +219,6 @@ pub struct CronJobRecord {
     pub jitter_max_ms: Option<u64>,
     pub tz: Option<String>,
     pub timeout_seconds: Option<u64>,
-    pub check: Option<String>,
     pub consecutive_failures: u32,
     pub protected: bool,
 }
@@ -249,7 +245,6 @@ impl CronJobRecord {
             ("cron creator tab", &self.creator_tab_id),
             ("cron report target", &self.report_target_tab_id),
             ("cron timezone", &self.tz),
-            ("cron check", &self.check),
         ] {
             optional(field, value, MAX_LABEL_BYTES)?;
         }
@@ -285,7 +280,6 @@ impl CronJobRecord {
             &self.creator_tab_id,
             &self.report_target_tab_id,
             &self.tz,
-            &self.check,
         ]
         .into_iter()
         .map(text_len)

@@ -16,8 +16,7 @@ export interface MeshResourceActionAdapter {
   trigger(service: Service): Promise<unknown>;
   setEnabled(service: Service, enabled: boolean): Promise<unknown>;
   cancel(service: Service): Promise<unknown>;
-  /** Leaves the check command unchanged when `check` is omitted; an empty one clears it. */
-  updateSchedule(service: Service, schedule: string, check?: string): Promise<unknown>;
+  updateSchedule(service: Service, schedule: string): Promise<unknown>;
   remove(service: Service): Promise<unknown>;
   regenerateToken(service: Service): Promise<string>;
 }
@@ -83,7 +82,7 @@ export function createMeshResourceActionAdapter(transportForPeer = daemonTranspo
     trigger: async (service) => client(service).json("POST", `${cronPath(service)}/trigger`),
     setEnabled: async (service, enabled) => client(service).json("POST", `${cronPath(service)}/${enabled ? "enable" : "disable"}`),
     cancel: async (service) => client(service).json("POST", `${cronPath(service)}/cancel`),
-    updateSchedule: async (service, schedule, check) => client(service).json(service.source_peer_id ? "PUT" : "PATCH", cronPath(service), check === undefined ? { schedule } : { schedule, check }),
+    updateSchedule: async (service, schedule) => client(service).json(service.source_peer_id ? "PUT" : "PATCH", cronPath(service), { schedule }),
     remove: async (service) => client(service).json("DELETE", service.kind === "cron" ? cronPath(service) : servicePath(service)),
     regenerateToken: async (service) => {
       if (resourceTarget(service, "").remote) throw new Error("Push tokens can only be rotated locally");

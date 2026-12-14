@@ -321,7 +321,6 @@ async fn workspace_close_preview_reports_complete_facts_warnings_and_never_loads
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
-        check: None,
     };
     state.cron.lock().create(mk_cron("WS Cron", None)).unwrap();
     state

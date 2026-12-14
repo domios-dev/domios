@@ -110,7 +110,7 @@ impl<'a> JobValues<'a> {
         })
     }
 
-    fn scalars(&self) -> [&dyn ToSql; 27] {
+    fn scalars(&self) -> [&dyn ToSql; 26] {
         let job = self.job;
         [
             &job.name,
@@ -139,7 +139,6 @@ impl<'a> JobValues<'a> {
             &self.consecutive_failures,
             &job.protected,
             &self.next_occurrence_at,
-            &job.check,
         ]
     }
 }
@@ -152,7 +151,7 @@ fn insert_job_row(
     let values = JobValues::of(job)?;
     let mut bound: Vec<&dyn ToSql> = vec![&job.id.0 as &dyn ToSql, &ordinal];
     bound.extend(values.scalars());
-    let placeholders: Vec<String> = (3..=29).map(|index| format!("?{index}")).collect();
+    let placeholders: Vec<String> = (3..=28).map(|index| format!("?{index}")).collect();
     let columns = JOB_COLUMNS.replacen("id, ", "id, ordinal, ", 1);
     cx.write(
         &format!(

@@ -65,7 +65,6 @@ const MIGRATIONS: &[&str] = &[
     desk::WORKSPACE_APPS_SCHEMA,
     team_startup::SCHEMA,
     team_reap_fence::SCHEMA,
-    cron::CHECK_SCHEMA,
 ];
 pub(crate) const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 

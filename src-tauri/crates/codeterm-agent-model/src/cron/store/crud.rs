@@ -9,7 +9,6 @@ use codeterm_cron::schedule::{next_occurrence_at, restore_occurrence_at};
 use super::accounting::{
     apply_failure_accounting, next_recurring_occurrence, oneshot_occurrence, rearm_if_stale,
 };
-use super::check::normalize_check;
 use super::{
     cap_jitter_max_ms_at, default_max_history, parse_oneshot_schedule_at, validate_tz,
     CronCreateParams, CronJob, CronRunInfo, CronRunStatus, CronStore, CronUpdateParams,
@@ -448,7 +447,6 @@ impl CronStore {
         }
         let timeout_seconds = params.timeout_seconds.filter(|n| *n > 0);
         let reasoning_effort = normalize_reasoning_effort(params.reasoning_effort);
-        let check = normalize_check(params.check)?;
 
         let now_ms = self.now_ms();
         let enabled = params.enabled.unwrap_or(true);
@@ -490,7 +488,6 @@ impl CronStore {
             jitter_max_ms: jitter,
             tz,
             timeout_seconds,
-            check,
             consecutive_failures: 0,
             protected: false,
         })
@@ -514,11 +511,9 @@ impl CronStore {
         if job.is_plan_control_loop() {
             return Err("Manage Curator scheduling from the Team dashboard settings".into());
         }
-        if job.protected
-            && (patch.schedule.is_some() || patch.task.is_some() || patch.check.is_some())
-        {
+        if job.protected && (patch.schedule.is_some() || patch.task.is_some()) {
             return Err(format!(
-                "System cron job '{}' cannot edit schedule, task or check. Use enable/disable instead.",
+                "System cron job '{}' cannot edit schedule or task. Use enable/disable instead.",
                 job.name
             ));
         }
@@ -585,9 +580,6 @@ impl CronStore {
         }
         if let Some(ts) = patch.timeout_seconds {
             job.timeout_seconds = if ts == 0 { None } else { Some(ts) };
-        }
-        if patch.check.is_some() {
-            job.check = normalize_check(patch.check)?;
         }
 
         if timing_changed || enabling {
@@ -1089,13 +1081,13 @@ impl CronStore {
     }
 }
 
-pub(super) fn start_run(mut job: CronJob, run: CronRunInfo) -> CronChange {
+fn start_run(mut job: CronJob, run: CronRunInfo) -> CronChange {
     job.last_run = Some(run.clone());
     CronChange::StartRun { job, run }
 }
 
 impl CronJob {
-    pub(super) fn advance_occurrence(&mut self, now: u64) -> Result<(), String> {
+    fn advance_occurrence(&mut self, now: u64) -> Result<(), String> {
         if self.oneshot {
             self.set_occurrence(None);
             if !self.is_plan_control_loop() {

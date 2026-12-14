@@ -39,10 +39,6 @@ pub const CRON_REPORT_HINT: &str = include_str!("../../../prompts/cron_report_hi
 /// Appended to every cron task — completion instruction. `{}` is replaced with run_id.
 pub const CRON_COMPLETE_SUFFIX: &str = include_str!("../../../prompts/cron_complete_suffix.md");
 
-/// Appended to a timed cron task whose check passed and printed output.
-/// Placeholders: `{run_id}`, `{output}`.
-pub const CRON_CHECK_OUTPUT: &str = include_str!("../../../prompts/cron_check_output.md");
-
 /// Appended to a cron task when the job declares `--skill <slug>` and the
 /// skill folder was found. Placeholders: `{skill_slug}`, `{skill_path}`.
 pub const CRON_SKILL_HINT: &str = include_str!("../../../prompts/cron_skill_hint.md");

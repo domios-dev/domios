@@ -196,15 +196,15 @@ export type SpawnWorkerReq = Omit<import("../../gen/WorkerSpawnBody").WorkerSpaw
 
 export type CronRunStatus = import("../../gen/CronRunStatus").CronRunStatus;
 
-export type CronCancelReason = import("../../gen/CronCancelReason").CronCancelReason | "check_skipped";
+export type CronCancelReason = import("../../gen/CronCancelReason").CronCancelReason;
 
 type WireCronRunInfo = import("../../gen/CronRunInfo").CronRunInfo;
-type LocalCronRunInfo = { [K in keyof WireCronRunInfo]: K extends "cancel_reason" ? CronCancelReason | null : K extends "finished_at" | "tab_id" | "session_id" | "cwd" | "summary" ? WireCronRunInfo[K] | null : WireCronRunInfo[K] };
+type LocalCronRunInfo = { [K in keyof WireCronRunInfo]: K extends "cancel_reason" | "finished_at" | "tab_id" | "session_id" | "cwd" | "summary" ? WireCronRunInfo[K] | null : WireCronRunInfo[K] };
 export type CronRunInfo = Required<Pick<LocalCronRunInfo, "run_id" | "started_at" | "finished_at" | "status" | "tab_id"> > & Partial<Omit<LocalCronRunInfo, never>>;
 
 type WireCronJob = import("../../gen/CronJob").CronJob;
 type LocalCronJob = { [K in keyof WireCronJob]: K extends "description" | "team_id" | "model" | "reasoning_effort" | "cwd" | "role" | "creator_tab_id" | "report_target_tab_id" | "last_run" | "next_run" | "jitter_max_ms" ? WireCronJob[K] | null : WireCronJob[K] };
-export type CronJob = Required<Pick<LocalCronJob, "id" | "name" | "description" | "workspace_id" | "schedule" | "enabled" | "agent" | "model" | "reasoning_effort" | "task" | "cwd" | "role" | "oneshot" | "max_history" | "created_at" | "next_run" | "jitter_max_ms"> > & Partial<Omit<LocalCronJob, "last_run">> & { check?: string; last_run: CronRunInfo | null; curator_team_name?: string | null; curator_plan_name?: string | null };
+export type CronJob = Required<Pick<LocalCronJob, "id" | "name" | "description" | "workspace_id" | "schedule" | "enabled" | "agent" | "model" | "reasoning_effort" | "task" | "cwd" | "role" | "oneshot" | "max_history" | "created_at" | "next_run" | "jitter_max_ms"> > & Partial<Omit<LocalCronJob, "last_run">> & { last_run: CronRunInfo | null; curator_team_name?: string | null; curator_plan_name?: string | null };
 
 export type ShellProfile = import("../../gen/ShellProfile").ShellProfile;
 

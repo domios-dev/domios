@@ -575,7 +575,6 @@ impl CuratorSchedulingExt for ServiceContext {
                     jitter_max_ms: Some(0),
                     tz: None,
                     timeout_seconds: Some(CURATOR_TIMEOUT_SECS),
-                    check: None,
                 };
                 let job = commit(cron, |store| {
                     if let Some(mut job) = existing.clone() {

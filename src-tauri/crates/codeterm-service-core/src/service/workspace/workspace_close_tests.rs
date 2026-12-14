@@ -345,7 +345,6 @@ async fn workspace_close_handles_crons() {
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
-        check: None,
     };
     let removed_job = cron
         .lock()

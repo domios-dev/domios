@@ -107,23 +107,6 @@ ALTER TABLE cron_last_run_mirrors ADD COLUMN fired_at INTEGER CHECK (fired_at >=
 ALTER TABLE cron_last_run_mirrors ADD COLUMN late_by_ms INTEGER CHECK (late_by_ms >= 0);
 "#;
 
-/// SQLite cannot alter a CHECK, so the reason column is replaced to admit `check_skipped`.
-pub(crate) const CHECK_SCHEMA: &str = r#"
-ALTER TABLE cron_jobs ADD COLUMN check_command TEXT;
-ALTER TABLE cron_runs RENAME COLUMN cancel_reason TO former_cancel_reason;
-ALTER TABLE cron_runs ADD COLUMN cancel_reason TEXT
-    CHECK (cancel_reason IS NULL OR (status = 'cancelled' AND cancel_reason IN
-        ('user_cancel', 'superseded', 'restart_reconcile', 'timeout', 'owner_closed', 'check_skipped')));
-UPDATE cron_runs SET cancel_reason = former_cancel_reason WHERE former_cancel_reason IS NOT NULL;
-ALTER TABLE cron_runs DROP COLUMN former_cancel_reason;
-ALTER TABLE cron_last_run_mirrors RENAME COLUMN cancel_reason TO former_cancel_reason;
-ALTER TABLE cron_last_run_mirrors ADD COLUMN cancel_reason TEXT
-    CHECK (cancel_reason IS NULL OR (status = 'cancelled' AND cancel_reason IN
-        ('user_cancel', 'superseded', 'restart_reconcile', 'timeout', 'owner_closed', 'check_skipped')));
-UPDATE cron_last_run_mirrors SET cancel_reason = former_cancel_reason WHERE former_cancel_reason IS NOT NULL;
-ALTER TABLE cron_last_run_mirrors DROP COLUMN former_cancel_reason;
-"#;
-
 #[cfg(feature = "test-support")]
 pub(crate) use seed::seed_before_cron;
 

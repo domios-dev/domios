@@ -574,7 +574,6 @@ fn dead_cron_run_is_reaped_on_process_exit() {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
-                check: None,
             })
             .unwrap();
         store

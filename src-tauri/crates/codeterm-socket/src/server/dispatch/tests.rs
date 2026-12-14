@@ -34,7 +34,6 @@ fn cron_settle_service_rpc_closes_completed_tab() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
-            check: None,
         })
         .unwrap()
         .id;
