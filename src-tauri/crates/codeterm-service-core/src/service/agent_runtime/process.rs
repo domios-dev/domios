@@ -289,7 +289,7 @@ pub(super) fn spawn_with_env_removals(
         });
     }
     let (binary, cap) = (launch.binary.as_path(), &launch.capability);
-    let binary_fingerprint = codeterm_plugin::model_catalog::fingerprint_path(binary);
+    let binary_fingerprint = codeterm_plugin::model_catalog::fingerprint_path(&launch.cli);
     let cwd = launch.process_cwd(tab_cwd);
     #[cfg(any(test, feature = "test-support"))]
     if let Some(factory) = test_ports::factory(_tab) {

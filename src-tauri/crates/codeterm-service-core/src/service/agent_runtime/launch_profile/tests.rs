@@ -54,6 +54,7 @@ fn nonce_mismatch_refuses() {
 fn sandbox_environment_overrides_profile_collision() {
     let launch = ResolvedLaunch {
         binary: PathBuf::from("fixed-engine"),
+        cli: PathBuf::from("fixed-engine"),
         capability: capability(),
         env: BTreeMap::from([
             ("SANDBOX_POLICY".into(), "profile-override".into()),

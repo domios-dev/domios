@@ -21,6 +21,8 @@ pub fn of_tab(tab: &crate::multiplexer::types::Tab) -> Option<String> {
 
 pub(super) struct ResolvedLaunch {
     pub binary: PathBuf,
+    /// The provider CLI that answers: `binary`, or the one its SDK host starts.
+    pub cli: PathBuf,
     pub capability: AgentRuntimeCapability,
     pub env: BTreeMap<String, String>,
     pub extra_bin_dirs: Vec<PathBuf>,
@@ -35,6 +37,7 @@ impl ResolvedLaunch {
     pub(super) fn unprofiled(binary: &str, capability: AgentRuntimeCapability) -> Self {
         Self {
             binary: PathBuf::from(binary),
+            cli: PathBuf::from(binary),
             capability,
             env: BTreeMap::new(),
             extra_bin_dirs: Vec::new(),
@@ -196,10 +199,11 @@ fn resolve_sdk_runtime(
     adapter: &dyn AgentProvider,
     binary: &std::path::Path,
     selected: &mut SelectedLaunch,
-) -> Result<(), RuntimeFailure> {
+) -> Result<Option<PathBuf>, RuntimeFailure> {
     let Some(sdk) = selected.capability.sdk_runtime.clone() else {
-        return Ok(());
+        return Ok(None);
     };
+    let mut cli = None;
     super::sdk_runtime_preflight::verify_plugin_trust(adapter)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let bundle_dir = adapter
@@ -274,6 +278,7 @@ fn resolve_sdk_runtime(
             sdk.executable_env.clone(),
             codeterm_paths::strip_verbatim_prefix(&resolved_cli.to_string_lossy()),
         );
+        cli = Some(resolved_cli);
     }
     selected
         .env
@@ -406,7 +411,8 @@ pub(super) fn resolve(
                 )
             })?
     };
-    resolve_sdk_runtime(svc, tab, adapter, &binary, &mut selected)?;
+    let cli = resolve_sdk_runtime(svc, tab, adapter, &binary, &mut selected)?
+        .unwrap_or_else(|| binary.clone());
     let working_directory = match (selected.profile.as_deref(), profile) {
         (Some(name), Some(profile)) => {
             super::working_directory::resolve(&authority.binding().provider_id, name, profile)?
@@ -430,6 +436,7 @@ pub(super) fn resolve(
     let extra_bin_dirs = adapter.cli_install_dirs(crate::agent::provider::current_platform_tag());
     Ok(ResolvedLaunch {
         binary,
+        cli,
         capability: selected.capability,
         env: selected.env,
         extra_bin_dirs,
