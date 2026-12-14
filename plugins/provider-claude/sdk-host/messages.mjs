@@ -217,6 +217,21 @@ export function createTurnPromptChannel({ signal = null } = {}) {
   return { prompt, push, close, isClosed: () => closed };
 }
 
+const STDERR_BUFFER_CHARS = 8_192;
+const STDERR_DETAIL_CHARS = 600;
+
+// Redaction runs on the larger buffer, so a secret cut at its edge never reaches the shown tail.
+export function createStderrTail() {
+  let buffer = "";
+  return {
+    push: (chunk) => { buffer = (buffer + String(chunk ?? "")).slice(-STDERR_BUFFER_CHARS); },
+    describe: (message, secrets = []) => {
+      const detail = redactText(buffer, secrets).trim().slice(-STDERR_DETAIL_CHARS);
+      return detail ? `${message}\nClaude CLI stderr: ${detail}` : message;
+    },
+  };
+}
+
 export function paginateHistoryItems(mapped, params = {}, pageLimit = 100) {
   const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > mapped.length) {

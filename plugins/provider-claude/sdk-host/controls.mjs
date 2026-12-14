@@ -588,8 +588,10 @@ export function buildTurnQueryOptions({
   scopedEnv,
   abortController,
   canUseTool,
+  onStderr = null,
 }) {
   return {
+    ...(onStderr ? { stderr: onStderr } : {}),
     cwd: session.cwd,
     model: session.model || undefined,
     effort: session.effort || undefined,

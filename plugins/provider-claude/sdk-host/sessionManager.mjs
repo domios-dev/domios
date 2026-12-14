@@ -32,6 +32,7 @@ import {
 } from "./protocol.mjs";
 import {
   buildTurnUserMessage,
+  createStderrTail,
   createTurnPromptChannel,
   mapHistoryMessages,
   paginateHistoryItems,
@@ -708,7 +709,9 @@ export class ClaudeSdkSessionManager {
       }
       const queryController = new AbortController();
       const channel = createTurnPromptChannel({ signal: queryController.signal });
+      const stderrTail = createStderrTail();
       const queryOptions = buildTurnQueryOptions({
+        onStderr: stderrTail.push,
         session: this.session,
         sessionBindingOptions,
         promptSuggestionsEnabled,
@@ -753,6 +756,7 @@ export class ClaudeSdkSessionManager {
           if (this.reusableQuery === reusable) { this.reusableQuery = null; this.sessionGeneration += 1; }
         },
       });
+      reusable.stderrTail = stderrTail;
       if (retainLiveQuery) this.reusableQuery = reusable;
     }
 
@@ -917,10 +921,14 @@ export class ClaudeSdkSessionManager {
         }
       }
 
-      const { status, error } = resolveTurnOutcome(
+      const hostCloseReason = reusable.getHostCloseReason();
+      const { status, error: outcomeError } = resolveTurnOutcome(
         streamState,
         Boolean(this.activeTurn?.controller.signal.aborted),
+        hostCloseReason,
       );
+      const cliEnded = status === "failed" && !streamState.sawResult && !hostCloseReason;
+      const error = cliEnded ? reusable.stderrTail.describe(outcomeError, this.secrets) : outcomeError;
 
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
@@ -947,7 +955,8 @@ export class ClaudeSdkSessionManager {
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
       const status = controller.signal.aborted ? "interrupted" : "failed";
-      const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
+      const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
+      const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",

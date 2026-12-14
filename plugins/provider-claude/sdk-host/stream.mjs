@@ -623,7 +623,7 @@ export function createSessionRecord(launchScope, {
   };
 }
 
-export function resolveTurnOutcome(streamState, aborted) {
+export function resolveTurnOutcome(streamState, aborted, hostCloseReason = null) {
   if (aborted) {
     return { status: "interrupted", error: null };
   }
@@ -636,7 +636,12 @@ export function resolveTurnOutcome(streamState, aborted) {
     }
     return { status: "failed", error: "Claude SDK finished without confirming user message delivery" };
   }
-  return { status: "failed", error: "Claude SDK stream ended without a terminal result" };
+  return {
+    status: "failed",
+    error: hostCloseReason
+      ? `Domios closed the Claude session before its turn finished (${hostCloseReason})`
+      : "Claude SDK stream ended without a terminal result",
+  };
 }
 
 export function emptyPromptStream(signal) {
@@ -767,6 +772,7 @@ export function createReusableQuerySession({
   let sendCount = 0;
   let currentTurn = null;
   let streamEndOutcome = null;
+  let hostCloseReason = null;
   let suggestionWindow = null;
   let lastSuggestionDiag = null;
   let bufferedPostResultSuggestion = null;
@@ -953,6 +959,7 @@ export function createReusableQuerySession({
     getSendCount: () => sendCount,
     promptSuggestionsPassed: () => Boolean(optionPassed),
     getInitAck: () => initAck,
+    getHostCloseReason: () => hostCloseReason,
     checkReuse,
     canReuse: (nextFingerprint) => checkReuse(nextFingerprint).ok,
     noteObservedState: ({ model, permissionMode } = {}) => {
@@ -1044,6 +1051,7 @@ export function createReusableQuerySession({
     },
     close: (reason = "cancelled") => {
       sessionObj.activeToolHandler = null;
+      if (!dead) hostCloseReason = reason;
       finishTurnStream(null);
       return closeInternal(reason);
     },
@@ -1064,6 +1072,15 @@ function reportPromptCache({ emit, session }, threadId, msg) {
     ageMs: Math.max(0, Math.round(Number(msg.ttft_ms) || 0)),
     ...(ttlMs === null ? {} : { ttlMs }),
   }));
+}
+
+// On resume the CLI first settles its own queued prompts (orphaned task notifications), each with a result.
+function resultBelongsToTurn(msg, { expectedUserUuid }) {
+  const answered = [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])]
+    .filter((uuid) => typeof uuid === "string" && uuid);
+  if (expectedUserUuid && answered.length > 0) return answered.includes(expectedUserUuid);
+  const origin = msg.origin?.kind;
+  return !origin || origin === "human";
 }
 
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
@@ -1114,7 +1131,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   if (msg?.type === "result") {
     const resultSessionId = extractMsgSessionId(msg);
     // Foreign or sessionless result frames can never finish the owned turn.
-    if (!threadId || resultSessionId !== threadId) {
+    if (!threadId || resultSessionId !== threadId || !resultBelongsToTurn(msg, streamState)) {
       return;
     }
     streamState.sawResult = true;
