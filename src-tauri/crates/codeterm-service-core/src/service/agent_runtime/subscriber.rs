@@ -432,14 +432,26 @@ fn unload_retaining_degradation(
     epoch: u64,
     reason: &RuntimeFailure,
 ) -> bool {
-    let degraded = matches!(state.phase, RuntimePhase::Degraded { .. })
-        .then(|| (state.phase.clone(), state.failure_code));
+    let retained = matches!(
+        state.phase,
+        RuntimePhase::Degraded { .. } | RuntimePhase::LoginPending
+    )
+    .then(|| {
+        (
+            state.phase.clone(),
+            state.failure_code,
+            state.store_mismatch.clone(),
+            state.restore_state.clone(),
+        )
+    });
     if !state.unload(epoch, reason) {
         return false;
     }
-    if let Some((phase, failure_code)) = degraded {
+    if let Some((phase, failure_code, store_mismatch, restore_state)) = retained {
         state.phase = phase;
         state.failure_code = failure_code;
+        state.store_mismatch = store_mismatch;
+        state.restore_state = restore_state;
     }
     true
 }

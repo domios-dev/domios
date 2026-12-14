@@ -345,3 +345,156 @@ fn requested_stop_never_unloads_as_error_even_with_nonzero_exit_or_early_eof() {
     assert_eq!(snapshot.reason, None);
     assert_eq!(snapshot.failure_code, None);
 }
+
+#[tokio::test]
+async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_both_orders() {
+    use codeterm_plugin::agent_runtime::RuntimeFailureCode;
+    use codeterm_types::pty::BootStage;
+
+    let requested_exit = RuntimeFailure::ProcessExited {
+        code: Some(1),
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+
+    for finish_failure_first in [true, false] {
+        // 1. Refused unbound start after process is up: keeps degraded state, reason, code, SpawnFailed.
+        {
+            let s = super::fixtures::scene();
+            let tab = s.session.context.lock().tab_id.clone();
+            let epoch = {
+                let mut state = s.session.state.lock();
+                state.thread_id = None;
+                state.begin()
+            };
+            s.session.context.lock().epoch = epoch;
+            s.session.context.lock().thread_id = None;
+            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
+                Some(BootStage::AgentLaunching);
+
+            let reason = RuntimeFailure::Refused("account policy refused".into());
+            let run_unload = || {
+                if unload_retaining_degradation(&mut s.session.state.lock(), epoch, &requested_exit)
+                {
+                    engine::publish(&s.fixture.service, &tab, &s.session);
+                }
+            };
+            if finish_failure_first {
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                run_unload();
+            } else {
+                run_unload();
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+            }
+
+            let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+            let published = target.agent_runtime_state.expect("published runtime state");
+            assert_eq!(published["state"], "degraded", "order={finish_failure_first}");
+            assert_eq!(
+                published["failureCode"],
+                serde_json::json!(RuntimeFailureCode::RuntimeStartUnbound),
+                "order={finish_failure_first}"
+            );
+            assert!(
+                published["reason"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("account policy refused")),
+                "order={finish_failure_first} published={published}"
+            );
+            assert_eq!(
+                target.boot_stage,
+                Some(BootStage::SpawnFailed),
+                "order={finish_failure_first}"
+            );
+        }
+
+        // 2. Timed-out start with exhausted recovery budget: keeps Deadline code, BudgetExhausted restoreState, SpawnFailed.
+        {
+            let s = super::fixtures::scene();
+            let tab = s.session.context.lock().tab_id.clone();
+            let epoch = s.session.state.lock().begin();
+            s.session.context.lock().epoch = epoch;
+            s.session.recovery.set_exhausted_for_test(3, 3);
+            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
+                Some(BootStage::AgentLaunching);
+
+            let reason = RuntimeFailure::Deadline;
+            let run_unload = || {
+                if unload_retaining_degradation(&mut s.session.state.lock(), epoch, &requested_exit)
+                {
+                    engine::publish(&s.fixture.service, &tab, &s.session);
+                }
+            };
+            if finish_failure_first {
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                run_unload();
+            } else {
+                run_unload();
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+            }
+
+            let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+            let published = target.agent_runtime_state.expect("published runtime state");
+            assert_eq!(published["state"], "degraded", "order={finish_failure_first}");
+            assert_eq!(
+                published["failureCode"],
+                serde_json::json!(RuntimeFailureCode::Deadline),
+                "order={finish_failure_first}"
+            );
+            assert_eq!(
+                published["restoreState"]["kind"], "budget_exhausted",
+                "order={finish_failure_first} published={published}"
+            );
+            assert_eq!(published["restoreState"]["attempts"], 3);
+            assert_eq!(published["restoreState"]["limit"], 3);
+            assert_eq!(
+                target.boot_stage,
+                Some(BootStage::SpawnFailed),
+                "order={finish_failure_first}"
+            );
+        }
+
+        // 3. Sign-in required after process is up: keeps LoginPending and AuthenticationRequired code.
+        {
+            let s = super::fixtures::scene();
+            let tab = s.session.context.lock().tab_id.clone();
+            let epoch = s.session.state.lock().begin();
+            s.session.context.lock().epoch = epoch;
+            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
+                Some(BootStage::AgentLaunching);
+
+            let reason = RuntimeFailure::SignInRequired;
+            let run_unload = || {
+                if unload_retaining_degradation(&mut s.session.state.lock(), epoch, &requested_exit)
+                {
+                    engine::publish(&s.fixture.service, &tab, &s.session);
+                }
+            };
+            if finish_failure_first {
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                run_unload();
+            } else {
+                run_unload();
+                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+            }
+
+            let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+            let published = target.agent_runtime_state.expect("published runtime state");
+            assert_eq!(
+                published["state"], "loginPending",
+                "order={finish_failure_first} published={published}"
+            );
+            assert_eq!(
+                s.session.state.lock().failure_code,
+                Some(RuntimeFailureCode::AuthenticationRequired),
+                "order={finish_failure_first}"
+            );
+            assert_ne!(
+                target.boot_stage,
+                Some(BootStage::SpawnFailed),
+                "order={finish_failure_first}"
+            );
+        }
+    }
+}

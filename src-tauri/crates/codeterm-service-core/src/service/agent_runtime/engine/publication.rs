@@ -233,7 +233,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
                 target.set_boot_stage(None, None);
             }
         } else if lifecycle && value["state"] == "degraded" {
-            if target.boot_stage.is_some_and(|stage| {
+            if target.boot_stage.is_none_or(|stage| {
                 !matches!(
                     stage,
                     codeterm_types::pty::BootStage::AgentReady

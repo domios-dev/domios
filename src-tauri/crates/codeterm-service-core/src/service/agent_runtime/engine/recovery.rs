@@ -214,6 +214,15 @@ impl Control {
         *self.exhausted.lock()
     }
 
+    #[cfg(test)]
+    pub(in crate::service::agent_runtime) fn set_exhausted_for_test(
+        &self,
+        attempts: u32,
+        limit: u32,
+    ) {
+        *self.exhausted.lock() = Some((attempts, limit));
+    }
+
     pub(super) fn recovering_state(&self) -> Option<model::RuntimeRestoreState> {
         self.recovering.lock().clone()
     }
@@ -357,7 +366,7 @@ pub(super) fn apply_stopped_by_person(session: &Session, epoch: u64) {
     state.phase = RuntimePhase::Unloaded { reason: None };
 }
 
-pub(super) fn finish_failure(
+pub(in crate::service::agent_runtime) fn finish_failure(
     svc: &ServiceContext,
     tab: &str,
     session: &Session,
@@ -371,6 +380,7 @@ pub(super) fn finish_failure(
     } else {
         apply_degraded(session, epoch, reason);
         publish(svc, tab, session);
+        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
     }
 }
 
