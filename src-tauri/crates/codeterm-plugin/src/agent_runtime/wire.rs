@@ -314,7 +314,7 @@ impl RuntimeFailure {
 
 impl std::fmt::Display for RuntimeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for RuntimeFailure {}

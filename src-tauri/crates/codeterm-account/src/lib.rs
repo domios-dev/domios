@@ -113,7 +113,25 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Account sign-in failed: {self:?}")
+        f.write_str(match self {
+            Self::Configuration => "Account sign-in is not set up in this build.",
+            Self::InvalidCallback | Self::WrongState => {
+                "The browser returned an invalid sign-in. Start the sign-in again."
+            }
+            Self::Consumed => "This sign-in was already used. Start the sign-in again.",
+            Self::Timeout => "The sign-in took too long. Start the sign-in again.",
+            Self::Cancelled => "The sign-in was cancelled.",
+            Self::Pending => "A sign-in is already open in the browser. Finish it there.",
+            Self::Transport => {
+                "The account service did not answer. Check the internet connection and try again."
+            }
+            Self::Provider => "The account service refused the sign-in. Try again.",
+            Self::Credentials => "The saved sign-in could not be used. Sign in again.",
+            Self::Browser => "The browser did not open. Try again.",
+            Self::TargetMismatch => {
+                "This sign-in was started for another machine. Start it again on this one."
+            }
+        })
     }
 }
 impl std::error::Error for Error {}

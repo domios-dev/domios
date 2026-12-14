@@ -14,7 +14,7 @@ pub(super) struct UpdateCommandFailure {
 impl UpdateCommandFailure {
     fn before_spawn(stage: FailureStage, reason: String) -> Self {
         Self {
-            reason: format!("{stage:?}: {reason}"),
+            reason: format!("{stage}: {reason}"),
             child_stopped: true,
         }
     }
@@ -117,6 +117,26 @@ enum FailureStage {
     CaptureDeadline,
 }
 
+impl std::fmt::Display for FailureStage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Resolve => "The update command was not found",
+            Self::Prepare | Self::Spawn | Self::SpawnOwnership | Self::CaptureSetup => {
+                "The updater could not start"
+            }
+            Self::Attach | Self::ParentWait => "The updater could not be watched",
+            Self::ParentExit => "The updater failed",
+            Self::ExecutionDeadline => "The updater took too long",
+            Self::Terminate | Self::CleanupWait | Self::Boundary => {
+                "The updater may still be running"
+            }
+            Self::CaptureRead | Self::CaptureDisconnect | Self::CaptureDeadline => {
+                "The updater's output could not be read"
+            }
+        })
+    }
+}
+
 #[derive(Debug)]
 struct ExecutionError {
     stage: FailureStage,
@@ -179,7 +199,7 @@ impl Completion {
         let reasons = self
             .errors
             .iter()
-            .map(|error| format!("{:?}: {}", error.stage, error.detail))
+            .map(|error| format!("{}: {}", error.stage, error.detail))
             .collect::<Vec<_>>()
             .join("\n");
         Err(UpdateCommandFailure {

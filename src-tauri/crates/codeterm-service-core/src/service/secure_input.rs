@@ -847,10 +847,9 @@ impl SecureInputRegistry {
             ));
         }
         if entry.view.status != SecureInputStatus::Pending {
-            return Err(SecureInputError::Conflict(format!(
-                "Secure input request is already {:?}",
-                entry.view.status
-            )));
+            return Err(SecureInputError::Conflict(
+                "This secure input request is already closed".into(),
+            ));
         }
         entry.view.status = SecureInputStatus::Refused;
         entry.view.browser_action = None;

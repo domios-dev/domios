@@ -7,7 +7,7 @@ pub(super) fn permit(svc: &crate::ServiceState, mux: &crate::MuxState, force: bo
     };
     let running = crate::service::background_work::running(svc, &tab);
     if let Err(error) = crate::service::background_work::restart_guard(running.clone(), force) {
-        let reason = format!("restart refused: {error:?}");
+        let reason = format!("The agent was not restarted: {error}");
         crate::service::provider_signals::warn(svc, &tab, reason.clone());
         svc.emit_boot_stage(&tab, BootStage::SpawnFailed, Some(&reason));
         return false;

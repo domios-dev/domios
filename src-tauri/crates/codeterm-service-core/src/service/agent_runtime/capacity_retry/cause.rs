@@ -39,7 +39,8 @@ impl StopCause {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::Payment => "there is a payment problem with the account",
-            Self::SignIn => "the account's sign-in was refused",
+            // A disabled organization reports the same class as a lost sign-in.
+            Self::SignIn => "the model service refused the account",
             Self::Limit => "the account reached its usage limit",
             Self::Overload => "the model service is overloaded",
             Self::NoAnswer => "the model service did not answer",
@@ -53,7 +54,9 @@ impl StopCause {
     pub(crate) fn next_step(self) -> &'static str {
         match self {
             Self::Payment => "Check the payment, then press Retry.",
-            Self::SignIn => "Sign in again, then press Retry.",
+            Self::SignIn => {
+                "Sign in again or check that the account still has access, then press Retry."
+            }
             Self::Limit => "Press Retry after the limit resets.",
             Self::Overload => "Press Retry in a few minutes.",
             Self::NoAnswer => "Check the internet connection, then press Retry.",

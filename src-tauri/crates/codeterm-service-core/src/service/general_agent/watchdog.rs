@@ -248,7 +248,7 @@ impl ServiceContext {
                             &service,
                             &tab.id,
                             "crashed_to_shell",
-                            &format!("Confirmed exit recovery failed: {error:?}"),
+                            &format!("Confirmed exit recovery failed: {error}"),
                         ),
                     }
                     return;
