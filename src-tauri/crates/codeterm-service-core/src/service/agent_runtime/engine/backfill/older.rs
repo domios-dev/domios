@@ -144,7 +144,7 @@ impl OlderHistory {
     ) {
         let mut place = self.0.lock();
         let mut cache = session.cache.lock();
-        cache.replace_thread();
+        cache.reset();
         let generation = cache.begin_cached_backfill();
         cache.reconcile_backfill(page.messages);
         cache.finish_backfill(generation, HistoryBackfill::Complete);

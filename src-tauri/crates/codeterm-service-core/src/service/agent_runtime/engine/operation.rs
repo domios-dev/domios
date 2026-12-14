@@ -328,11 +328,7 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(
-                svc,
-                session,
-                origin.may_use_subscription(),
-            )?;
+            super::super::login::verify_send_auth_authority_sync(svc, session, origin)?;
         }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
@@ -390,9 +386,7 @@ async fn run_inner(
                             ));
                         }
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
-                            svc,
-                            session,
-                            origin.may_use_subscription(),
+                            svc, session, origin,
                         )?;
                         obj.insert("hostControlOrigin".into(), Value::from(origin.wire()));
                         if let Some(scope) = expected_scope {
@@ -404,9 +398,7 @@ async fn run_inner(
                             if matches!(action.as_str(), "stopTask" | "taskOutput" | "compact")
                     ) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
-                            svc,
-                            session,
-                            origin.may_use_subscription(),
+                            svc, session, origin,
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostControlOrigin".into(), origin.into());
@@ -416,9 +408,7 @@ async fn run_inner(
                         }
                     } else if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
-                            svc,
-                            session,
-                            origin.may_use_subscription(),
+                            svc, session, origin,
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostTurnOrigin".into(), origin.into());
@@ -572,17 +562,13 @@ async fn run_inner(
                         }
                         if captured_mcp {
                             super::super::login::verify_send_auth_authority_sync(
-                                &owner,
-                                &runtime,
-                                origin.may_use_subscription(),
+                                &owner, &runtime, origin,
                             )
                             .map(|_| ())?;
                         }
                         if let Some((nonce, thread, expected_process)) = &captured_bg_control {
                             super::super::login::verify_send_auth_authority_sync(
-                                &owner,
-                                &runtime,
-                                origin.may_use_subscription(),
+                                &owner, &runtime, origin,
                             )
                             .map(|_| ())?;
                             if cli_context.binding_nonce != *nonce
@@ -608,9 +594,7 @@ async fn run_inner(
                             capture::validate_if_present(&owner, &tab, send)?;
                             if submit_guard.is_none() {
                                 super::super::login::verify_send_auth_authority_sync(
-                                    &owner,
-                                    &runtime,
-                                    origin.may_use_subscription(),
+                                    &owner, &runtime, origin,
                                 )?;
                             }
                         }
@@ -832,11 +816,7 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(
-                svc,
-                session,
-                origin.may_use_subscription(),
-            )?;
+            super::super::login::verify_send_auth_authority_sync(svc, session, origin)?;
         }
         match step {
             RuntimeStep::Continue {

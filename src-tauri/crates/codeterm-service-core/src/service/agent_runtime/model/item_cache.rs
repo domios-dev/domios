@@ -57,6 +57,15 @@ impl ItemCache {
         self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
         self.evict();
     }
+    /// Drops cached rows while keeping cache configuration and advancing the backfill generation.
+    pub(in crate::service::agent_runtime) fn reset(&mut self) {
+        *self = Self {
+            rereadable: self.rereadable,
+            archive_tracking: self.archive_tracking,
+            backfill_generation: self.backfill_generation + 1,
+            ..Self::default()
+        };
+    }
     pub fn retained(&self) -> (usize, usize) {
         (self.items.len(), self.cached_bytes)
     }

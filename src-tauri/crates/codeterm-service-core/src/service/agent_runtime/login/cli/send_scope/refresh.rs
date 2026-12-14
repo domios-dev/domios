@@ -13,6 +13,7 @@ use crate::service::{
         process::Process,
         rpc::PrewriteGuard,
     },
+    messenger::WorkOrigin,
     ServiceContext,
 };
 use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeAuthState, RuntimeContext};
@@ -92,12 +93,12 @@ pub(in crate::service::agent_runtime) fn probe_reply_authority(
 struct SendAuthority {
     scope: Value,
     account: Option<Value>,
-    owner_work: bool,
+    origin: WorkOrigin,
 }
 
 impl SendAuthority {
     fn validate(&self, svc: &ServiceContext, session: &Session) -> Result<(), RuntimeFailure> {
-        let scope = verify_send_auth_scope(svc, session, self.owner_work, None)?;
+        let scope = verify_send_auth_scope(svc, session, self.origin, None)?;
         if let Some(changed) = account_changed(session) {
             return Err(changed);
         }
@@ -169,7 +170,7 @@ async fn observe(stamp: CredentialStamp) -> Result<CredentialStamp, RuntimeFailu
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
     Send {
-        owner_work: bool,
+        origin: WorkOrigin,
     },
     Retry,
     /// The owner is choosing an account, so only a check started now counts.
@@ -182,9 +183,9 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
     session: &Arc<Session>,
     process: &Arc<Process>,
     context: &RuntimeContext,
-    owner_work: bool,
+    origin: WorkOrigin,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
-    prepare_send_authority(svc, session, process, context, Check::Send { owner_work })
+    prepare_send_authority(svc, session, process, context, Check::Send { origin })
         .await
         .map_err(|error| match error {
             RuntimeFailure::Superseded => refusal(
@@ -202,7 +203,11 @@ async fn prepare_send_authority(
     check: Check,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
     let finishing_login = check == Check::Login;
-    let owner_work = check != (Check::Send { owner_work: false });
+    let origin = match check {
+        Check::Send { origin } => origin,
+        Check::Retry | Check::Choice | Check::Login => WorkOrigin::Owner,
+    };
+    let owner_work = origin.may_use_subscription();
     let idle = context.active_turn_id.is_none() && session.turn_requests.lock().is_empty();
     let (accepted, current, unsettled) = {
         let login = session.login.lock();
@@ -241,7 +246,7 @@ async fn prepare_send_authority(
         verify_probe_target(svc, session, process, context, finishing_login)?;
     }
     if !refresh || !owner_work {
-        let scope = verify_send_auth_authority_sync(svc, session, owner_work)?;
+        let scope = verify_send_auth_authority_sync(svc, session, origin)?;
         let (Some(scope), Some(observed)) = (scope, observed) else {
             return Ok(None);
         };
@@ -253,7 +258,7 @@ async fn prepare_send_authority(
         let authority = SendAuthority {
             scope,
             account: session.login.lock().auth_authority.clone(),
-            owner_work,
+            origin,
         };
         return Ok(Some(guard(svc, session, authority, observed, None)));
     }
@@ -265,7 +270,7 @@ async fn prepare_send_authority(
     let scope = if first_check {
         unchecked_owner_scope(svc, session)?
     } else {
-        verify_send_auth_scope(svc, session, true, basis)?
+        verify_send_auth_scope(svc, session, origin, basis)?
     };
     let Some(scope) = scope else {
         return Ok(None);
@@ -311,11 +316,12 @@ async fn prepare_send_authority(
         Err(RuntimeFailure::Superseded) => return Err(RuntimeFailure::Superseded),
         _ => return Err(temporary(session, &scope)),
     };
-    let scope = verify_send_auth_scope(svc, session, true, None)?.ok_or_else(settings_required)?;
+    let scope =
+        verify_send_auth_scope(svc, session, origin, None)?.ok_or_else(settings_required)?;
     let authority = SendAuthority {
         scope,
         account: Some(fresh),
-        owner_work,
+        origin,
     };
     authority.validate(svc, session)?;
     {
@@ -478,8 +484,8 @@ fn original_scope(svc: &ServiceContext, session: &Session) -> Result<Value, Runt
         .as_ref()
         .filter(|auth| identity::usable(auth))
         .ok_or_else(settings_required)?;
-    let scope =
-        verify_send_auth_scope(svc, session, true, Some(initial))?.ok_or_else(settings_required)?;
+    let scope = verify_send_auth_scope(svc, session, WorkOrigin::Owner, Some(initial))?
+        .ok_or_else(settings_required)?;
     if lost_scope.as_ref() != Some(&scope) {
         return Err(settings_required());
     }
@@ -521,8 +527,9 @@ pub(in crate::service::agent_runtime) fn credential_login_start(
     if signed_out {
         let original = session.login.lock().initial_auth_authority.clone();
         if let Some(initial) = original.as_ref().filter(|auth| identity::usable(auth)) {
-            if let Some(scope) = verify_send_auth_scope(svc, &session, true, Some(initial))
-                .map_err(|_| "This tab's account changed. Check the account again.")?
+            if let Some(scope) =
+                verify_send_auth_scope(svc, &session, WorkOrigin::Owner, Some(initial))
+                    .map_err(|_| "This tab's account changed. Check the account again.")?
             {
                 require_login(&session, &scope);
             }

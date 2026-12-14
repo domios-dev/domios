@@ -420,21 +420,16 @@ pub(crate) async fn submit_loaded(
         }
     }
     let origin = classified.work_origin();
-    let auth_guard = super::login::verify_send_auth_authority(
-        svc,
-        session,
-        process,
-        &context,
-        origin.may_use_subscription(),
-    )
-    .await
-    .map_err(|reason| match reason {
-        RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
-            tab: tab.into(),
-            detail,
-        },
-        other => before_write(tab, other),
-    })?;
+    let auth_guard =
+        super::login::verify_send_auth_authority(svc, session, process, &context, origin)
+            .await
+            .map_err(|reason| match reason {
+                RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
+                    tab: tab.into(),
+                    detail,
+                },
+                other => before_write(tab, other),
+            })?;
     if !svc.chat_send_ledger.bind_rpc_send(
         &pending.send_id,
         SendLiveBinding {

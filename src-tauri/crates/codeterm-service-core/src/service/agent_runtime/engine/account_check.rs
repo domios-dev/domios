@@ -133,6 +133,15 @@ fn running(session: &Session) -> bool {
     })
 }
 
+/// Acquires this tab's own start gate without joining the shared account check.
+pub(super) async fn gate(session: &Arc<Session>) -> Result<SemaphorePermit<'_>, RuntimeFailure> {
+    session
+        .recovery
+        .within_opening(session.gate.acquire())
+        .await?
+        .map_err(|_| RuntimeFailure::Superseded)
+}
+
 /// The tab's turn to start, with the check its agent starts from. Waiting for another tab holds
 /// nothing of this one, and only a tab whose turn it is makes the others wait. `stopped` also
 /// knows a Stop from before this wait.
@@ -159,11 +168,7 @@ pub(super) async fn admit<'a>(
             },
             None => None,
         };
-        let permit = session
-            .recovery
-            .within_opening(session.gate.acquire())
-            .await?
-            .map_err(|_| RuntimeFailure::Superseded)?;
+        let permit = gate(session).await?;
         if !starts(svc, session) {
             return Ok((permit, None));
         }

@@ -58,13 +58,13 @@ fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
     assert!(!limited_peer.is_owner() && !limited_peer.is_direct_owner());
 
     for origin in [owner, limited_peer] {
-        let scope = verify_send_auth_authority_sync(svc, &session, origin.may_use_subscription())
+        let scope = verify_send_auth_authority_sync(svc, &session, origin)
             .unwrap()
             .unwrap();
         assert_eq!(scope["subscriptionScope"], OWNER_SUBSCRIPTION_SCOPE);
     }
     assert!(matches!(
-        verify_send_auth_authority_sync(svc, &session, foreign.may_use_subscription()),
+        verify_send_auth_authority_sync(svc, &session, foreign),
         Err(RuntimeFailure::PrewriteRefused(_))
     ));
     svc.mux
@@ -73,7 +73,7 @@ fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
         .unwrap()
         .neighbor_authority = Some(neighbor());
     assert!(matches!(
-        verify_send_auth_authority_sync(svc, &session, true),
+        verify_send_auth_authority_sync(svc, &session, WorkOrigin::Owner),
         Err(RuntimeFailure::PrewriteRefused(_))
     ));
 }
@@ -382,6 +382,73 @@ async fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_
         let refused = refuse_unconfirmed_paid_access(svc, &tab).await.unwrap_err();
         assert!(refused.contains("access_temporary:"), "{refused}");
     }
+}
+
+#[tokio::test]
+async fn limited_peer_send_on_owner_tab_rechecks_unconfirmed_paid_access() {
+    let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
+    let svc = &fixture.service;
+    assert!(!started_by_limited_peer(svc, &tab));
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let context = session.context.lock().clone();
+    let inst = local_installation_id(svc);
+    let paid = |confirmed: Option<&str>| {
+        json!({
+            "targetInstallationId": inst.as_deref(),
+            "targetAccount": "default",
+            "billingMode": "api",
+            "confirmedBillingMethod": confirmed,
+            "cliAuth": "authenticated",
+            "sdkAuth": "authorized",
+            "allowedForInference": true,
+        })
+    };
+    session.login.lock().auth_authority = Some(paid(None));
+
+    assert!(verify_send_auth_authority_sync(svc, &session, WorkOrigin::Owner).is_ok());
+    assert!(
+        verify_send_auth_authority(svc, &session, &process, &context, WorkOrigin::Owner)
+            .await
+            .is_ok()
+    );
+
+    let sync_err =
+        verify_send_auth_authority_sync(svc, &session, WorkOrigin::LimitedPeer).unwrap_err();
+    assert!(
+        matches!(sync_err, RuntimeFailure::PrewriteRefused(ref detail) if detail.contains(UNCONFIRMED_PAID)),
+        "{sync_err:?}"
+    );
+    let async_res =
+        verify_send_auth_authority(svc, &session, &process, &context, WorkOrigin::LimitedPeer)
+            .await;
+    assert!(
+        matches!(async_res, Err(RuntimeFailure::PrewriteRefused(ref detail)) if detail.contains(UNCONFIRMED_PAID)),
+        "expected unconfirmed paid refusal"
+    );
+
+    confirm_billing_selection(
+        svc,
+        BillingConfirmationRequest {
+            installation_id: inst.as_deref(),
+            provider: &session.provider,
+            account: "default",
+            profile: None,
+            selected_method: "api",
+            observed_mode: "api",
+            expected_generation: 0,
+        },
+    )
+    .expect("confirm api billing");
+    session.login.lock().auth_authority = Some(paid(Some("api")));
+    assert!(verify_send_auth_authority_sync(svc, &session, WorkOrigin::LimitedPeer).is_ok());
+    assert!(
+        verify_send_auth_authority(svc, &session, &process, &context, WorkOrigin::LimitedPeer)
+            .await
+            .is_ok()
+    );
 }
 
 #[test]

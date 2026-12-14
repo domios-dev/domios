@@ -481,7 +481,11 @@ async fn ensure_scoped(
     let cancellation = session.recovery.observe();
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
-    let (permit, check) = account_check::admit(svc, &session, cancellation.clone()).await?;
+    let (permit, check) = if prepared.is_ok() {
+        account_check::admit(svc, &session, cancellation.clone()).await?
+    } else {
+        (account_check::gate(&session).await?, None)
+    };
     check_expected_nonce(svc, tab, Some(&nonce))?;
     let result = match prepared {
         Ok(()) => {

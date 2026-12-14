@@ -148,10 +148,16 @@ async fn refreshed_subscription_sends_once_on_the_same_thread() {
         .lock()
         .as_ref()
         .is_some_and(|p| Arc::ptr_eq(p, &process)));
-    let guard = verify_send_auth_authority(&fixture.service, &session, &process, &context, true)
-        .await
-        .unwrap()
-        .unwrap();
+    let guard = verify_send_auth_authority(
+        &fixture.service,
+        &session,
+        &process,
+        &context,
+        WorkOrigin::Owner,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     crate::async_runtime::spawn(async move { guard() })
         .await
         .unwrap()
@@ -199,7 +205,7 @@ async fn changed_or_unproven_subscription_refuses_before_prompt_write() {
                 &session,
                 &process,
                 &context,
-                true
+                WorkOrigin::Owner
             )
             .await
             .is_err());
@@ -277,7 +283,14 @@ async fn every_sign_in_kind_serves_the_owner_and_never_moves_to_another_account_
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         sign_in(&fixture, &session, first.clone()).await;
-        let allowed = |owner| verify_send_auth_authority_sync(svc, &session, owner).is_ok();
+        let allowed = |owner: bool| {
+            let origin = if owner {
+                WorkOrigin::Owner
+            } else {
+                WorkOrigin::Foreign
+            };
+            verify_send_auth_authority_sync(svc, &session, origin).is_ok()
+        };
         assert!(allowed(true), "{first}");
         assert!(!allowed(false), "{first}");
 
@@ -350,7 +363,13 @@ async fn a_sign_in_file_written_during_the_check_is_not_a_sign_out() {
     std::fs::write(&path, "half").unwrap();
     let context = session.context.lock().clone();
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         async {
             let request = read(&mut peer).await;
             std::fs::write(&path, "the complete synthetic login").unwrap();
@@ -368,7 +387,13 @@ async fn a_sign_in_file_written_during_the_check_is_not_a_sign_out() {
     assert!(matches!(result, Err(error) if access_result(&error) == "temporary"));
     assert!(session.login.lock().lost_subscription_scope.is_none());
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         answer_probe(&mut peer, Some(OWNER)),
     );
     assert!(result.unwrap().is_some());
@@ -385,7 +410,13 @@ async fn trying_again_leaves_a_working_account_alone_until_something_points_to_a
     let path = prepare(&fixture, &session).await;
     let context = session.context.lock().clone();
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         answer_probe(&mut peer, Some(OWNER)),
     );
     assert!(result.unwrap().is_some());
@@ -416,7 +447,13 @@ async fn a_failed_check_stays_temporary_and_the_next_one_continues() {
         "detail":access_detail(json!({"cliAuth":"unknown","sdkAuth":"missing","allowedForInference":false})),
     }]});
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         async {
             let request = read(&mut peer).await;
             reply(&mut peer, &request, unknown).await;
@@ -424,7 +461,13 @@ async fn a_failed_check_stays_temporary_and_the_next_one_continues() {
     );
     assert!(matches!(result, Err(error) if access_result(&error) == "temporary"));
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         answer_probe(&mut peer, Some(OWNER)),
     );
     assert!(result.unwrap().is_some());
@@ -442,7 +485,13 @@ async fn rotation_after_refresh_refuses_at_the_runtime_writer() {
     let path = prepare(&fixture, &session).await;
     let context = session.context.lock().clone();
     let (guard, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         answer_probe(&mut peer, Some(OWNER)),
     );
     let guard = guard.unwrap().unwrap();
@@ -475,7 +524,13 @@ async fn authoritative_signed_out_probe_requires_login_without_a_prompt() {
     prepare(&fixture, &session).await;
     let context = session.context.lock().clone();
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         async {
             let request = read(&mut peer).await;
             assert_eq!(request["method"], "fixture/control");
@@ -495,7 +550,13 @@ async fn authoritative_signed_out_probe_requires_login_without_a_prompt() {
 
     // Signing in again elsewhere brings the same account back without a second sign-in here.
     let (result, ()) = tokio::join!(
-        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        verify_send_auth_authority(
+            &fixture.service,
+            &session,
+            &process,
+            &context,
+            WorkOrigin::Owner,
+        ),
         answer_probe(&mut peer, Some(OWNER)),
     );
     assert!(result.unwrap().is_some());

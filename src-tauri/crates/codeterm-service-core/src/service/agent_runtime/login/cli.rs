@@ -25,6 +25,7 @@ mod authority;
 mod completion;
 mod process;
 pub(super) mod send_scope;
+pub(in crate::service::agent_runtime) use authority::shareable_check;
 #[cfg(test)]
 use authority::{auth_authority_blocks_inference, classify_auth_authority};
 use authority::{
@@ -35,7 +36,6 @@ use authority::{
 };
 pub(super) use authority::{
     classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
-    shareable_check,
 };
 #[cfg(test)]
 pub(in crate::service::agent_runtime) use authority::{
