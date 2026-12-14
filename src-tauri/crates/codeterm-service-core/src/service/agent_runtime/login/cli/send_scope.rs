@@ -8,6 +8,7 @@ use crate::{
             login::local_installation_id,
             model::RuntimeFailure,
         },
+        messenger::WorkOrigin,
         provider_accounts::{billing_answer, selected_account},
         ServiceContext,
     },
@@ -313,12 +314,12 @@ pub fn preflight_chat_send_auth_authority(
 pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
     svc: &ServiceContext,
     session: &Session,
-    owner_work: bool,
+    origin: WorkOrigin,
 ) -> Result<Option<Value>, RuntimeFailure> {
     if session.login.lock().lost_subscription_scope.is_some() {
         return Err(refresh::subscription_login_required());
     }
-    let scope = verify_send_auth_scope(svc, session, owner_work, None)?;
+    let scope = verify_send_auth_scope(svc, session, origin, None)?;
     match refresh::account_changed(session) {
         Some(changed) if scope.is_some() => Err(changed),
         _ => Ok(scope),
@@ -328,7 +329,7 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
 fn verify_send_auth_scope(
     svc: &ServiceContext,
     session: &Session,
-    owner_work: bool,
+    origin: WorkOrigin,
     original: Option<&Value>,
 ) -> Result<Option<Value>, RuntimeFailure> {
     if !provider_uses_sdk_runtime(svc, &session.provider) {
@@ -369,12 +370,13 @@ fn verify_send_auth_scope(
     let not_owner = if !eligible {
         Some(NOT_OWNER_TAB)
     } else {
-        (!owner_work).then_some(NOT_OWNER_WORK)
+        (!origin.may_use_subscription()).then_some(NOT_OWNER_WORK)
     };
     if let Some(auth) = authority.as_ref() {
         let limited = || {
             (unconfirmed_paid(auth, confirmed.as_deref())
-                && started_by_limited_peer(svc, &context.tab_id))
+                && (origin == WorkOrigin::LimitedPeer
+                    || started_by_limited_peer(svc, &context.tab_id)))
             .then(|| UNCONFIRMED_PAID.to_owned())
         };
         if let Some(reason) = account_refusal(

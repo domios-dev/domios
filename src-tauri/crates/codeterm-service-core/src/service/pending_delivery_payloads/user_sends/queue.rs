@@ -230,7 +230,12 @@ impl UserSendStore {
         Ok(true)
     }
 
-    fn cancel_queued(&self, tab_id: &str, key: &QueuedSendKey) -> Result<bool, String> {
+    fn cancel_queued(
+        &self,
+        tab_id: &str,
+        key: &QueuedSendKey,
+        origin: WorkOrigin,
+    ) -> Result<bool, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
@@ -253,6 +258,7 @@ impl UserSendStore {
                         == key.version
             }));
         };
+        check_queue_origin(&record, origin)?;
         let mut next = loaded.index.clone();
         next.records
             .retain(|current| current.send_id != record.send_id);
@@ -307,6 +313,16 @@ fn append_suffix(previous: &str, next: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn check_queue_origin(record: &UserSendRecord, origin: WorkOrigin) -> Result<(), String> {
+    if record.input_provenance.is_local() && !origin.is_owner() {
+        return Err("Only the owner of this computer can change their queued message.".into());
+    }
+    if record.direct_local_owner && !origin.is_direct_owner() {
+        return Err("Only the person at this computer can change their queued message.".into());
+    }
+    Ok(())
+}
+
 impl crate::service::ServiceContext {
     pub(crate) fn user_send_follow_up(&self, provider_id: &str, text: &str) -> Option<String> {
         self.agent_registry
@@ -347,7 +363,7 @@ impl crate::service::ServiceContext {
         let store = &self.pending_delivery_payloads.user_sends;
         match action {
             QueuedSendAction::Cancel { key } => {
-                if !store.cancel_queued(tab_id, &key)? {
+                if !store.cancel_queued(tab_id, &key, origin)? {
                     return Ok(QueuedSendOutcome::Unavailable);
                 }
                 drop(self.chat_send_ledger.take_user_submit_claim(&key.send_id));
@@ -367,15 +383,7 @@ impl crate::service::ServiceContext {
                 let Some(record) = store.queue_edit_target(tab_id, &key)? else {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
-                if record.input_provenance.is_local() && !origin.is_owner() {
-                    return Err("Only the owner of this computer can add to their message.".into());
-                }
-                if record.direct_local_owner && !origin.is_direct_owner() {
-                    return Err(
-                        "Queued direct local owner sends can only be edited by the direct local owner."
-                            .into(),
-                    );
-                }
+                check_queue_origin(&record, origin)?;
                 if self
                     .chat_send_ledger
                     .status(&key.send_id)

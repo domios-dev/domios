@@ -192,3 +192,86 @@ async fn stop_ends_a_start_that_waits_for_another_tabs_check() {
     ));
     assert_eq!(session.gate.available_permits(), 1);
 }
+
+#[tokio::test]
+async fn failed_host_runtime_prepare_does_not_wait_for_another_tabs_account_check() {
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+
+    let (fixture, tab, _peer, _cleanup) =
+        super::super::sync_fixture::sdk_subscription_general_fixture(
+            super::super::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+        );
+    let svc = &fixture.service;
+    let session = super::super::for_tab(&tab).unwrap();
+    session.process.lock().take();
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_runtime_config = Some(json!({ "systemPrompt": "test" }));
+    let manifest = json!({
+        "id": session.provider,
+        "version": "1.0.0",
+        "displayName": "SDK Subscription Fixture",
+        "capabilities": {
+            "agentProvider": true,
+            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": true },
+            "agentRuntime": {
+                "runtime": "stdio-jsonrpc",
+                "storedHistory": false,
+                "command": { "binary": "node", "args": [] },
+                "sdkRuntime": {
+                    "bundleScript": "sdk-host/index.mjs",
+                    "sdkPackage": "@fixture/runtime-sdk",
+                    "sdkVersion": "0.3.321",
+                    "minHostRuntimeVersion": "999.0.0",
+                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+                    "nativeLocalOwnerSubscription": true
+                },
+                "login": { "methods": ["browser", "device", "apiKey"] },
+                "requestMethods": {
+                    "control": ["fixture/control"],
+                    "initialize": ["fixture/initialize"],
+                    "openThread": ["fixture/open"],
+                    "resumeThread": ["fixture/resume"],
+                    "readHistory": ["fixture/history"],
+                    "submitTurn": ["fixture/submit"]
+                },
+                "notificationMethods": []
+            }
+        },
+        "permissions": { "subprocess": { "allow": ["node"] } }
+    });
+    let manifest = PluginManifest::from_json_str(&manifest.to_string()).unwrap();
+    svc.agent_registry
+        .register_provider(Box::new(JsProvider::new(
+            manifest,
+            Arc::new(
+                PluginVm::from_source(
+                    &session.provider,
+                    super::super::sync_fixture::RUNTIME_FIXTURE_SOURCE.into(),
+                )
+                .unwrap(),
+            ),
+        )));
+
+    let _other_tab = Check::of(svc, &session).await.unwrap().claim().unwrap();
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        super::super::ensure_with_invocation(svc, &tab, None),
+    )
+    .await
+    .expect("Node.js failure must not wait for another tab's account check");
+    let reason = match result {
+        Err(RuntimeFailure::SpawnFailed { reason }) => reason,
+        Err(other) => panic!("expected Node.js SpawnFailed, got {other:?}"),
+        Ok(_) => panic!("expected Node.js SpawnFailed, got Ok(session)"),
+    };
+    assert!(reason.contains("Node.js"), "{reason}");
+    assert!(matches!(
+        session.state.lock().phase,
+        crate::service::agent_runtime::model::RuntimePhase::Degraded { .. }
+    ));
+    assert_eq!(session.gate.available_permits(), 1);
+}

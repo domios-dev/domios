@@ -309,6 +309,7 @@ fn ask_with(
             },
             prompt: Some(shown.clone()),
             permission: None,
+            outlives_turn: false,
         },
     );
     publish_with_detail(
@@ -490,6 +491,7 @@ fn an_answer_is_bound_to_a_request_and_a_permission_must_name_it() {
                 },
                 prompt: Some(prompt()),
                 permission: None,
+                outlives_turn: false,
             },
         );
         publish(svc, &session, permission, prompt(), PromptKind::Permission);
