@@ -452,6 +452,12 @@ export function readHostChatSendStatuses(tabId: string): ReadonlyMap<string, Cha
   return hostStatusesByTab.get(tabId) ?? EMPTY_HOST_STATUSES;
 }
 
+/** Messages of this chat that went out or still may, from any window; a refused one is neither. */
+export function chatSendIds(tabId: string): Set<string> {
+  const host = [...readHostChatSendStatuses(tabId).values()].filter(status => status.state !== "failed");
+  return new Set([...readChatSends(tabId).map(send => send.id), ...host.map(status => status.correlationId ?? status.send_id)]);
+}
+
 export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): void {
   if (!sameComposerQueue(queuesByTab.get(tabId) ?? EMPTY_QUEUE, queue)) queuesByTab.set(tabId, queue);
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));

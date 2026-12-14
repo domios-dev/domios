@@ -9,7 +9,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
-import { addChatSend, readChatSends } from "./chatSendStore";
+import { addChatSend, readChatSends, removeChatSend } from "./chatSendStore";
 import type { AccountAccessIssue } from "./prewriteAuthRefusal";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { replyInComposer } from "./composerReply";
@@ -495,21 +495,26 @@ it("gives a refused message back with its attachment and quote, and sends all of
     expect(readChatSends("refused")).toHaveLength(0);
 
     await act(async () => setHeld(["/opaque/photo.png", "/opaque/added.png"]));
-    await act(async () => issues.at(-1)!.resume!());
+    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(false); });
     expect(sent).toHaveLength(1);
 
     await act(async () => setHeld(["/opaque/photo.png"]));
     await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
-    await act(async () => issues.at(-1)!.resume!());
-    expect(sent).toHaveLength(3);
-    expect(sent[2]).toBe(sent[0]);
+    addChatSend("refused", { id: "another", correlationId: "another", content: "another", sentAtMs: 99 });
+    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(false); });
+    expect(sent).toHaveLength(2);
+    removeChatSend("refused", "another");
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(true); });
+    expect(sent).toHaveLength(4);
+    expect(sent[3]).toBe(sent[0]);
     // Refused again after going out by itself: it stays whole, and the next try is the person's.
-    expect(issues.at(-1)!.resume).toBeUndefined();
+    expect(issues[issues.length - 1]!.resume).toBeUndefined();
     expect(held).toEqual(["/opaque/photo.png"]);
 
     refusing = false;
     await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
-    expect(sent.slice(1)).toEqual([sent[0], sent[0], sent[0]]);
+    expect(sent.slice(1)).toEqual(Array(4).fill(sent[0]));
     expect(held).toEqual([]);
   } finally { await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]); }
 });

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { authoredCause } from "../../lib/describeError";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
-import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
+import { chatSendIds, removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
 import { sameComposerReply, type ComposerReply } from "./composerReply";
 import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue } from "./prewriteAuthRefusal";
 
@@ -159,13 +159,13 @@ function onlyHolds(held: Omit<DraftExtras, "voice">, sent: DraftExtras): boolean
 }
 
 /** One chance to send a restored draft, spent only while the composer still holds exactly that draft. */
-export function resumeRestoredDraft(state: PrewriteDraftTrackerState, sendKey: string, resend: () => void): () => void {
+export function resumeRestoredDraft(state: PrewriteDraftTrackerState, sendKey: string, resend: () => boolean): () => boolean {
   const { input, editSeq } = state;
   let spent = false;
   return () => {
-    if (spent || state.pendingClear || state.latestSend !== sendKey || state.input !== input || state.editSeq !== editSeq) return;
+    if (spent || state.pendingClear || state.latestSend !== sendKey || state.input !== input || state.editSeq !== editSeq) return false;
     spent = true;
-    resend();
+    return resend();
   };
 }
 
@@ -212,12 +212,15 @@ export function useComposerPrewriteRefusal({
   }, [tabId]);
 
   const resendingRef = useRef(false);
-  const sendAgain = useLatestCallback((extras: DraftExtras) => {
+  const sendAgain = useLatestCallback((extras: DraftExtras, seen: ReadonlySet<string>) => {
     const now = held();
-    if (now.attachments.length === extras.attachments.length && onlyHolds(now, extras) && sameComposerReply(now.reply, extras.reply)) {
-      resendingRef.current = true;
-      try { resend(extras.voice); } finally { resendingRef.current = false; }
-    }
+    const alone = [...chatSendIds(tabId)].every(id => seen.has(id));
+    const untouched = alone && now.attachments.length === extras.attachments.length && onlyHolds(now, extras) && sameComposerReply(now.reply, extras.reply);
+    if (!untouched) return false;
+    const before = trackerRef.current!.latestSend;
+    resendingRef.current = true;
+    try { resend(extras.voice); } finally { resendingRef.current = false; }
+    return trackerRef.current!.latestSend !== before;
   }, []);
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
@@ -225,13 +228,14 @@ export function useComposerPrewriteRefusal({
     const { resolvedKey } = refusal;
     const extras = refusal.entry?.extras ?? NO_EXTRAS;
     const restorePortable = onlyHolds(held(), extras) ? refusal.restorePortable : null;
-    let resume: (() => void) | undefined;
+    let resume: (() => boolean) | undefined;
     if (restorePortable !== null) {
       const restored = restoreDraft(restorePortable, extras);
       markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
-      if (!refusal.entry?.automatic) resume = resumeRestoredDraft(tracker, resolvedKey, () => sendAgain(extras));
       removeChatSend(tabId, resolvedKey);
       if (serverSendId && serverSendId !== resolvedKey) removeChatSend(tabId, serverSendId);
+      const seen = chatSendIds(tabId);
+      if (!refusal.entry?.automatic) resume = resumeRestoredDraft(tracker, resolvedKey, () => sendAgain(extras, seen));
     }
     const kind = accountAccessKind(reason);
     if (!kind || !refusal.entry?.accountRecheckKey) {

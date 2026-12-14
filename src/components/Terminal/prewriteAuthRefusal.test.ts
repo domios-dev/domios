@@ -93,7 +93,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("renders quiet transient access, then keeps trying by itself, also in a hidden tab, and sends the waiting message once", async () => {
+  it("renders quiet transient access, then keeps trying by itself and offers one way to try at once", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,14 +109,14 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       expect(request.action).toBe("recheck_send_access");
       expect(request.binding).toEqual(binding);
       calls.push(command);
-      return { access: response } as T;
+      return { access: response, established: true } as T;
     });
     const onDismissError = vi.fn();
-    const resume = vi.fn();
-    const render = (key: string, active = true) => act(async () => root.render(createElement(ChatTabRecovery, {
+    const resume = vi.fn(() => true);
+    const render = (key: string) => act(async () => root.render(createElement(ChatTabRecovery, {
       tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError,
       composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now(), resume } },
-      accountRecovery: { active, providerId: "fixture", state },
+      accountRecovery: { active: true, providerId: "fixture", state },
       bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [], providerName: "Fixture",
     })));
     try {
@@ -140,17 +140,9 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       response = "ready";
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       expect(calls).toHaveLength(16);
-      expect(onDismissError).toHaveBeenCalledTimes(2);
-      expect(resume).toHaveBeenCalledTimes(2);
-      response = "temporary";
-
-      await render("hidden", false);
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(calls).toHaveLength(30);
-      response = "ready";
-      await act(async () => vi.advanceTimersByTimeAsync(30_000));
-      expect(calls).toHaveLength(31);
-      expect(resume).toHaveBeenCalledTimes(3);
+      expect(host.textContent).toContain("Fixture is available again");
+      expect(onDismissError).toHaveBeenCalledTimes(1);
+      expect(resume).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => root.unmount());
       __setInvokeForTest(null);
@@ -247,11 +239,11 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       resolvePrewriteRefusalDraft(tracker, "first");
       markPrewriteDraftRestored(tracker, "hello");
       syncPrewriteDraftInput(tracker, "hello");
-      const resend = vi.fn();
+      const resend = vi.fn(() => true);
       return { tracker, resend, resume: resumeRestoredDraft(tracker, "first", resend) };
     };
     const untouched = restored();
-    untouched.resume(); untouched.resume();
+    expect([untouched.resume(), untouched.resume()]).toEqual([true, false]);
     expect(untouched.resend).toHaveBeenCalledTimes(1);
 
     const edited = restored();
