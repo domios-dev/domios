@@ -12,6 +12,7 @@ import type {
 import { accountAuthEvent } from "./runtimeAuth";
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { buildElicitationPromptEvent } from "./runtimeElicitation";
 import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
@@ -498,6 +499,8 @@ export function runtimeReduce(
         events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
       } else if (frame.method === "question/request") {
         events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
+      } else if (frame.method === "elicitation/request") {
+        events.push(...buildElicitationPromptEvent(threadId, frame.requestId, params, turnId));
       }
       continue;
     }

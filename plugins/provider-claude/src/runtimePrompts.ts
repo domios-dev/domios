@@ -9,6 +9,7 @@ import type {
   RuntimePermissionAction,
 } from "@codeterm/plugin-sdk";
 import { DELIBERATE_ANSWER_SUFFIX } from "@codeterm/plugin-sdk";
+import { elicitationReply } from "./runtimeElicitation";
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -196,6 +197,8 @@ export function buildRuntimeAnswerReply(
   answer: PromptAnswer,
 ): JsonValue {
   const data = asObject(params);
+
+  if (method === "elicitation/request") return elicitationReply(data, answer);
 
   if (method === "permission/request") {
     if (answer.kind === "cancel") {

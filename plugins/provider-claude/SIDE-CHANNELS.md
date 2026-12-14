@@ -26,6 +26,11 @@ scraping or terminal screen parsing:
   anything typed denies the tool with that text, so planning continues. No allow
   rule or mode answers it. The reply sets the mode inside the running process and
   `session/updated` reports it at once.
+- **MCP forms and links (`elicitation/request`)**: `onElicitation` passes an MCP
+  server's form or link to the same docks Codex uses. The answer is checked
+  against the form before it goes back. A form or link that cannot be shown
+  safely offers only Decline and Cancel, with the reason. Stop, close and the
+  limit of an unattended run answer `cancel`.
 - **Context, usage, and rate limits (`context/updated`, `usage/updated`, `rateLimits/updated`)**:
   Context usage counts `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`
   from root assistant turns (excluding output tokens), resets on

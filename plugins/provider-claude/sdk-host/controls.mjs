@@ -1,10 +1,9 @@
+import { askPerson, newRequestId } from "./askPerson.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, grantsFullAccess, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
-  makeRpcNotification,
-  makeRpcRequest,
   redactText,
 } from "./protocol.mjs";
 
@@ -248,17 +247,8 @@ export function parseQuestionReply(result, error, { input, questions, toolUseID 
   };
 }
 
-export function createCanUseToolHandler({
-  turnId,
-  controller,
-  getSession,
-  isClosed,
-  pendingControls,
-  secrets,
-  controlTimeoutMs,
-  emit,
-  onModeChosen = () => {},
-}) {
+export function createCanUseToolHandler(ports) {
+  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {} } = ports;
   return async (toolName, input, options) => {
     const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
     if (toolName !== "AskUserQuestion") {
@@ -281,7 +271,7 @@ export function createCanUseToolHandler({
 
     const isPlan = isPlanApproval(toolName);
     const isQuestion = isPlan || toolName === "AskUserQuestion";
-    const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const requestId = newRequestId(isQuestion ? "q" : "perm");
     const threadId = getSession()?.sessionId || "";
 
     const requestParams = isPlan
@@ -307,83 +297,41 @@ export function createCanUseToolHandler({
       };
     }
 
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (decision) => {
-        if (settled) return;
-        settled = true;
-        controller.signal.removeEventListener("abort", onAbort);
-        options?.signal?.removeEventListener("abort", onAbort);
-        clearTimeout(timer);
-        pendingControls.delete(requestId);
-        resolve(decision);
-      };
-
-      const emitResolved = (reason) => {
-        const session = getSession();
-        if (!isClosed() && session) {
-          emit(makeRpcNotification("request/resolved", {
-            threadId: session.sessionId,
-            requestId,
-            reason,
-          }));
-        }
-      };
-
-      const onAbort = () => {
-        emitResolved("aborted");
-        finish({
-          behavior: "deny",
-          message: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
-          ...(toolUseID ? { toolUseID } : {}),
-        });
-      };
-
-      // A person may take any time to answer; only a run with nobody to ask carries a limit.
-      const timer = controlTimeoutMs == null ? undefined : setTimeout(() => {
-        emitResolved("expired");
-        finish({
-          behavior: "deny",
-          message: isQuestion ? "Nobody was there to answer this question." : "Permission request expired.",
-          ...(toolUseID ? { toolUseID } : {}),
-        });
-      }, controlTimeoutMs);
-
-      controller.signal.addEventListener("abort", onAbort, { once: true });
-      options?.signal?.addEventListener("abort", onAbort, { once: true });
-
-      pendingControls.set(requestId, {
-        kind: isQuestion ? "question" : "permission",
-        timer,
-        settleFromClient: (result, error) => {
-          const decision = isPlan
-            ? parsePlanReply(result, error, { input, toolUseID, session: getSession() })
-            : isQuestion
-            ? parseQuestionReply(result, error, {
-                input,
-                questions: requestParams.questions,
-                toolUseID,
-              })
-            : parsePermissionReply(result, error, { input, toolUseID, options });
-          finish(decision);
-          const chosen = decision.updatedPermissions?.find((update) => update.type === "setMode");
-          if (chosen) onModeChosen(chosen.mode);
-        },
-        cancel: (reason) => {
-          finish({
-            behavior: "deny",
-            message: reason,
-            ...(toolUseID ? { toolUseID } : {}),
-          });
-        },
-      });
-
-      emit(makeRpcRequest(
-        requestId,
-        isQuestion ? "question/request" : "permission/request",
-        requestParams,
-      ));
+    const words = {
+      aborted: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
+      expired: isQuestion ? "Nobody was there to answer this question." : "Permission request expired.",
+    };
+    return askPerson({
+      ...ports,
+      requestId,
+      kind: isQuestion ? "question" : "permission",
+      method: isQuestion ? "question/request" : "permission/request",
+      params: requestParams,
+      signal: options?.signal,
+      parseReply: (result, error) => {
+        if (isPlan) return parsePlanReply(result, error, { input, toolUseID, session: getSession() });
+        if (isQuestion) return parseQuestionReply(result, error, { input, questions: requestParams.questions, toolUseID });
+        return parsePermissionReply(result, error, { input, toolUseID, options });
+      },
+      refused: (cause, reason) => ({
+        behavior: "deny",
+        message: reason ?? words[cause],
+        ...(toolUseID ? { toolUseID } : {}),
+      }),
+      onAnswered: (decision) => {
+        const chosen = decision.updatedPermissions?.find((update) => update.type === "setMode");
+        if (chosen) onModeChosen(chosen.mode);
+      },
     });
+  };
+}
+
+/** The live query's callbacks, answered by whichever turn runs when Claude asks. */
+export function liveAnswerHandlers(getQuery) {
+  return {
+    canUseTool: async (...request) => getQuery()?.activeToolHandler?.(...request)
+      ?? { behavior: "deny", message: "No active turn for tool approval" },
+    onElicitation: async (...request) => getQuery()?.activeElicitationHandler?.(...request) ?? { action: "cancel" },
   };
 }
 
@@ -514,6 +462,7 @@ export function buildTurnQueryOptions({
   scopedEnv,
   abortController,
   canUseTool,
+  onElicitation = null,
   onStderr = null,
 }) {
   return {
@@ -538,6 +487,7 @@ export function buildTurnQueryOptions({
     env: scopedEnv,
     abortController,
     canUseTool,
+    ...(onElicitation ? { onElicitation } : {}),
   };
 }
 

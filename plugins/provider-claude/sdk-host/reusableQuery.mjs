@@ -319,6 +319,7 @@ export function createReusableQuerySession({
     queryHandle,
     channel,
     activeToolHandler: null,
+    activeElicitationHandler: null,
     isDead: () => dead,
     getSendCount: () => sendCount,
     promptSuggestionsPassed: () => Boolean(optionPassed),
@@ -367,6 +368,7 @@ export function createReusableQuerySession({
     finishTurn: ({ keepAlive, armSuggestion = null }) => {
       currentTurn = null;
       sessionObj.activeToolHandler = null;
+      sessionObj.activeElicitationHandler = null;
       const buffered = bufferedPostResultSuggestion || [];
       bufferedPostResultSuggestion = null;
       const stats = postResultStats;
@@ -410,6 +412,7 @@ export function createReusableQuerySession({
     },
     close: (reason = "cancelled") => {
       sessionObj.activeToolHandler = null;
+      sessionObj.activeElicitationHandler = null;
       if (!dead) hostCloseReason = reason;
       finishTurnStream(null);
       return closeInternal(reason);

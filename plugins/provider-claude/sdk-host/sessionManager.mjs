@@ -41,6 +41,7 @@ import {
   buildQueryCompatibilityFingerprint,
   buildTurnQueryOptions,
   createCanUseToolHandler,
+  liveAnswerHandlers,
   executeLiveMcpControl,
   normalizeRuntimeModeToSdk,
   normalizeSdkModeToRuntime,
@@ -65,6 +66,7 @@ import {
   resolveTurnOutcome,
   validateAndBindRootSession,
 } from "./stream.mjs";
+import { createElicitationHandler } from "./elicitation.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
 import { adoptMode, setSessionMode } from "./planMode.mjs";
@@ -579,8 +581,8 @@ export class ClaudeSdkSessionManager {
     return { threadId, items, nextCursor: page.nextCursor };
   }
 
-  #buildCanUseTool(turnId, controller) {
-    return createCanUseToolHandler({
+  #answerPorts(turnId, controller) {
+    return {
       turnId,
       controller,
       getSession: () => this.session,
@@ -590,7 +592,7 @@ export class ClaudeSdkSessionManager {
       controlTimeoutMs: this.unattended ? this.controlTimeoutMs : null,
       emit: this.emit,
       onModeChosen: (mode) => adoptMode(mode, this.session, this.reusableQuery, () => this.#emitSessionUpdated()),
-    });
+    };
   }
 
   #assertTurnScopeAndAuthority(params, auth, fallbackReason) {
@@ -705,11 +707,7 @@ export class ClaudeSdkSessionManager {
         executablePath: this.executablePath,
         scopedEnv: queryEnv,
         abortController: queryController,
-        canUseTool: (toolName, input, opts) => (
-          reusable?.activeToolHandler
-            ? reusable.activeToolHandler(toolName, input, opts)
-            : Promise.resolve({ behavior: "deny", message: "No active turn for tool approval" })
-        ),
+        ...liveAnswerHandlers(() => reusable),
       });
       let queryHandle;
       try {
@@ -793,7 +791,9 @@ export class ClaudeSdkSessionManager {
   }
 
   #runTurn(turnId, reusable, options) {
-    reusable.activeToolHandler = this.#buildCanUseTool(turnId, options.controller);
+    const ports = this.#answerPorts(turnId, options.controller);
+    reusable.activeToolHandler = createCanUseToolHandler(ports);
+    reusable.activeElicitationHandler = createElicitationHandler(ports);
     reusable.midTurnCapability ??= createMidTurnCapability();
     const turn = {
       turnId, controller: options.controller, query: reusable.queryHandle,
