@@ -54,7 +54,13 @@ test("composer text reaches a secret question only as a hidden answer, after the
     assert.ok("hidden" in result && result.hidden);
   }
   const both = typed([secret, color], color1, "hunter2");
-  assert.equal(questionAnswerPayload([secret, color], typed([secret, color], both, "Blue")), payload({ key: "hunter2", color: "Blue" }));
+  assert.equal(questionAnswerPayload([secret, color], both), payload({ key: "hunter2", color: "Green" }));
+});
+
+test("more text never replaces an answer that is already there", () => {
+  const chosen = toggleAnswer(toggleAnswer({}, color, "Blue"), sizes, "S");
+  const result = answerWithText([color, sizes], chosen, "Green");
+  assert.ok("refusal" in result && result.refusal);
 });
 
 test("a lone number means the option with that number, when there is one", () => {

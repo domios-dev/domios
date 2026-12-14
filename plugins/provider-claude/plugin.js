@@ -1565,7 +1565,8 @@ function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
   const elicitation = toJson({
     mode: "questions",
     message: headline,
-    questions
+    questions,
+    canSkip: true
   });
   return [
     {

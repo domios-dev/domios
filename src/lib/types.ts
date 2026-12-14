@@ -40,7 +40,8 @@ export interface PromptQuestionItem {
 export type PromptElicitation =
   | { mode: "form"; message: string; fields: readonly PromptElicitationField[]; required?: readonly string[] }
   | { mode: "url"; message: string; url: string; host: string }
-  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[] };
+  /** `canSkip`: the agent goes on when the person declines to answer. */
+  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[]; canSkip?: boolean };
 
 export type PendingPrompt = import("../../gen/PendingPrompt").PendingPrompt & {
   file_diffs?: readonly import("@codeterm/chat-core").FileDiff[];

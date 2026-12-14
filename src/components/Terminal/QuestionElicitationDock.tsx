@@ -3,7 +3,9 @@ import { X } from "lucide-react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { isPromptClosed } from "../../lib/promptAnswers";
 import type { PromptElicitation, PromptQuestionItem } from "../../lib/types";
+import { useSecretDraft } from "../../lib/usePersistentDraft";
 import { Button } from "../shared/Button";
+import { cardDigit } from "./cardDigitKey";
 import { OpenQuestionContext } from "./openQuestionContext";
 import {
   answersOnClick, answerWithText, isAnswered, nextQuestion, numberedOption, optionDetail, questionAnswerPayload, questionDraft, questionPlaceholder,
@@ -15,15 +17,7 @@ export type RespondPrompt = (value: string, options?: { typed?: boolean }) => Pr
 
 const STILL_OPEN = "Your message was sent. This question is still open.";
 
-/** The digit pressed in this tab's empty composer or on its dock; elsewhere a digit is only text. */
-function digitKey(event: KeyboardEvent, tabId: string): string {
-  const { target } = event;
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat || event.isComposing) return "";
-  if (!(target instanceof HTMLElement) || target instanceof HTMLInputElement) return "";
-  const emptyComposer = target instanceof HTMLTextAreaElement && target.dataset.tabId === tabId && !target.value;
-  if (!emptyComposer && !target.closest(`[data-approval-tab="${tabId}"]`)) return "";
-  return /^Digit([1-9])$/.exec(event.code)?.[1] ?? "";
-}
+const USE_HIDDEN_FIELD = "This question asks for a secret. Type only the secret in the hidden field above; nothing was sent.";
 
 /** Mounted once per request: the parent keys it by request id, so drafts never cross to another question. */
 export function QuestionElicitationDock({ elicitation, tabId, active, onRespond }: {
@@ -32,7 +26,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
   active: boolean;
   onRespond: RespondPrompt;
 }) {
-  const { questions } = elicitation;
+  const { questions, canSkip } = elicitation;
   const [drafts, setDrafts] = useState<QuestionDrafts>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -40,9 +34,10 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
   const setOpenQuestion = useContext(OpenQuestionContext);
   const oneClick = answersOnClick(questions);
   const ready = questions.every((question) => isAnswered(drafts, question));
+  const secret = questions.some((question) => question.secret);
+  useSecretDraft(tabId, secret);
 
-  const send = async (next: QuestionDrafts, typed: boolean) => {
-    const payload = questionAnswerPayload(questions, next);
+  const send = async (payload: string | null, typed: boolean) => {
     if (payload === null || phase.current !== "open") return;
     phase.current = "sending";
     setBusy(true);
@@ -57,7 +52,8 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
     }
   };
   // The chat reports a failed answer; the question stays answerable here.
-  const sendChosen = (next: QuestionDrafts) => { void send(next, false).catch(() => {}); };
+  const sendChosen = (next: QuestionDrafts) => { void send(questionAnswerPayload(questions, next), false).catch(() => {}); };
+  const skip = () => { void send(JSON.stringify({ action: "cancel" }), false).catch(() => {}); };
 
   const choose = (question: PromptQuestionItem, label: string) => {
     if (phase.current !== "open") return;
@@ -85,7 +81,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
       return "kept";
     }
     try {
-      await send(answered.drafts, true);
+      await send(questionAnswerPayload(questions, answered.drafts), true);
       return "sent";
     } catch (error) {
       return isPromptClosed(error) ? "closed" : "refused";
@@ -95,8 +91,13 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
   const passedBy = useLatestCallback(() => {
     if (phase.current === "open") setNotice(STILL_OPEN);
   }, []);
-  const open = useMemo<OpenQuestion>(() => ({ placeholder: questionPlaceholder(questions), answerText, submit, passedBy }),
-    [questions, answerText, submit, passedBy]);
+  const keepsBack = useLatestCallback((plainText: boolean) => {
+    if (!secret || plainText || phase.current === "answered") return false;
+    setNotice(USE_HIDDEN_FIELD);
+    return true;
+  }, []);
+  const open = useMemo<OpenQuestion>(() => ({ placeholder: questionPlaceholder(questions), answerText, keepsBack, submit, passedBy }),
+    [questions, answerText, keepsBack, submit, passedBy]);
   useLayoutEffect(() => {
     setOpenQuestion(open);
     return () => setOpenQuestion(null);
@@ -104,7 +105,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
 
   const numbered = nextQuestion(questions, drafts);
   const chooseByNumber = useLatestCallback((event: KeyboardEvent) => {
-    const option = numbered && !numbered.secret ? numberedOption(numbered, digitKey(event, tabId)) : undefined;
+    const option = numbered && !numbered.secret ? numberedOption(numbered, String(cardDigit(event, tabId))) : undefined;
     if (!numbered || option === undefined) return;
     event.preventDefault();
     event.stopPropagation();
@@ -119,6 +120,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
   return (
     <section
       aria-label="Question"
+      tabIndex={-1}
       data-approval-tab={tabId}
       data-dock-mode="elicitation-questions"
       className="mb-2 flex max-h-[50vh] flex-col gap-3 overflow-y-auto rounded-lg border px-3.5 py-3"
@@ -173,7 +175,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
                   value={draft.custom[0] ?? ""}
                   onChange={(event) => { const { value } = event.target; setDrafts((previous) => setSecret(previous, question, value)); }}
                   onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
                     event.preventDefault();
                     if (ready) sendChosen(drafts);
                   }}
@@ -202,9 +204,10 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
       {notice === STILL_OPEN
         ? <p role="status" className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>{notice}</p>
         : notice && <p role="alert" className="text-xs" style={{ color: "var(--ct-red)" }}>{notice}</p>}
-      {!oneClick && (
-        <div>
-          <Button type="button" variant="primary" size="sm" disabled={busy || !ready} onClick={() => sendChosen(drafts)}>Answer</Button>
+      {(!oneClick || canSkip) && (
+        <div className="flex items-center gap-2">
+          {!oneClick && <Button type="button" variant="primary" size="sm" disabled={busy || !ready} onClick={() => sendChosen(drafts)}>Answer</Button>}
+          {canSkip && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={skip}>Skip</Button>}
         </div>
       )}
     </section>

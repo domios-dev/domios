@@ -12,6 +12,8 @@ export interface OpenQuestion {
   placeholder: string;
   /** "sent" and "kept" consumed the text, "hidden" as a secret; "closed" proves it was not an answer; "refused" leaves it to the person. */
   answerText: (text: string) => Promise<"sent" | "kept" | "hidden" | "closed" | "refused">;
+  /** A secret is asked for: true when the draft stays in the composer, because sending it would show it. */
+  keepsBack: (plainText: boolean) => boolean;
   /** Enter in an empty composer: sends the answers once every question has one. */
   submit: () => void;
   /** Something other than an answer was sent from the composer. */
@@ -48,11 +50,11 @@ export function isAnswered(drafts: QuestionDrafts, question: PromptQuestionItem)
   return draft.selected.length > 0 || draft.custom.some((text) => text.length > 0);
 }
 
-/** Typed text and number keys go to the first question without an answer, or to the last one when all have an answer; a secret one comes last. */
+/** Typed text and number keys go to the first question without an answer, a secret one last; an answer is never replaced, only a list grows. */
 export function nextQuestion(questions: readonly PromptQuestionItem[], drafts: QuestionDrafts): PromptQuestionItem | undefined {
   const open = questions.filter((item) => !isAnswered(drafts, item));
-  const visible = questions.filter((item) => !item.secret);
-  return open.find((item) => !item.secret) ?? open[0] ?? visible[visible.length - 1] ?? questions[questions.length - 1];
+  const grows = questions.length === 1 && questions[0].multiSelect ? questions[0] : undefined;
+  return open.find((item) => !item.secret) ?? open[0] ?? grows;
 }
 
 /** The option a typed number or a digit key names, counted from 1 as in a terminal. */
@@ -67,7 +69,8 @@ export function answerWithText(
 ): { drafts: QuestionDrafts; hidden?: true } | { refusal: string } {
   const answer = text.trim();
   const question = nextQuestion(questions, drafts);
-  if (!question || !answer) return { refusal: "Type an answer first." };
+  if (!answer) return { refusal: "Type an answer first." };
+  if (!question) return { refusal: "Every question has an answer. Press Answer to send them, or change one above." };
   if (question.secret) return { drafts: setSecret(drafts, question, text), hidden: true };
   const option = question.options.find((item) => item.label.toLowerCase() === answer.toLowerCase())?.label
     ?? numberedOption(question, answer);

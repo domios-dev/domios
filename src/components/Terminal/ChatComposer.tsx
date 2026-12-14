@@ -439,7 +439,7 @@ function ChatComposerImpl({
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
-  const openQuestion = useComposerQuestion({ tabId, input, commands, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
+  const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, resend: (text) => void send([], text) });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -620,9 +620,9 @@ function ChatComposerImpl({
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
       hasReply: quoted !== null,
     });
-    if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, compactAction.kind !== "none")) {
-      setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer();
-      return; }
+    const routed = openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, compactAction.kind !== "none");
+    if (routed === "taken") { setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer(); }
+    if (routed !== "message") return;
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");

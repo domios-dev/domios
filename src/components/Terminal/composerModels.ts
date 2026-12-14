@@ -1,17 +1,10 @@
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
-export function approvalHotkey(prompt: PendingPrompt, code: string): string | undefined {
-  if (
-    prompt.multi_select
-    || prompt.sections?.length
-    || prompt.elicitation?.mode === "form"
-    || prompt.elicitation?.mode === "questions"
-    || !/^Digit[1-9]$/.test(code)
-  ) {
-    return undefined;
-  }
-  return prompt.options[Number(code.slice(5)) - 1]?.value;
+/** The answer behind the button that shows this number; `all` when the rarer answers are unfolded too. */
+export function approvalHotkey(prompt: PendingPrompt, digit: number, all: boolean): string | undefined {
+  if (prompt.multi_select || prompt.sections?.length || prompt.elicitation) return undefined;
+  return approvalActions(prompt).find((option) => option.hotkey === digit && (all || !option.rare))?.value;
 }
 
 export function rememberPrompt(history: readonly string[], text: string): string[] {
@@ -49,8 +42,8 @@ export function approvalActions(prompt: PendingPrompt) {
     const label = match && option.label.trim().toLowerCase() === option.value.toLowerCase()
       ? match.label
       : option.label.trim() || match?.label || option.value;
-    return { ...option, label, rank: inferredRank, tone: inferredTone, hotkey: index + 1 };
-  }).sort((a, b) => a.rank - b.rank);
+    return { ...option, label, rank: inferredRank, rare: inferredRank > 2, tone: inferredTone };
+  }).sort((a, b) => a.rank - b.rank).map((option, index) => ({ ...option, hotkey: index + 1 }));
 }
 
 export function mergeRuntimePromptDetail(

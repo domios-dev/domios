@@ -158,6 +158,7 @@ export function buildQuestionPromptEvent(
     mode: "questions",
     message: headline,
     questions,
+    canSkip: true,
   });
 
   return [

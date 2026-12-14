@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { isPromptClosed } from "../../lib/promptAnswers";
 import type { PendingPrompt } from "../../lib/types";
+import { cardDigit } from "./cardDigitKey";
 import { approvalHotkey, createApprovalLatch } from "./composerModels";
 
-export function useApprovalAnswer(prompt: PendingPrompt, tabId: string, active: boolean, onRespond: (value: string) => Promise<unknown>) {
+export function useApprovalAnswer(prompt: PendingPrompt, tabId: string, active: boolean, allShown: boolean, onRespond: (value: string) => Promise<unknown>) {
   const pending = useRef(createApprovalLatch());
   const [busy, setBusy] = useState(false);
   const answer = async (value: string) => {
@@ -21,13 +22,7 @@ export function useApprovalAnswer(prompt: PendingPrompt, tabId: string, active: 
   useEffect(() => {
     if (!active) return;
     const handle = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      const inDock = target.closest(`[data-approval-tab="${tabId}"]`);
-      const inEmptyComposer = target instanceof HTMLTextAreaElement && target.dataset.tabId === tabId && !target.value;
-      if (!inDock && !inEmptyComposer) return;
-      const value = approvalHotkey(prompt, event.code);
+      const value = approvalHotkey(prompt, cardDigit(event, tabId), allShown);
       if (value === undefined) return;
       event.preventDefault();
       event.stopPropagation();
@@ -35,6 +30,6 @@ export function useApprovalAnswer(prompt: PendingPrompt, tabId: string, active: 
     };
     document.addEventListener("keydown", handle, true);
     return () => document.removeEventListener("keydown", handle, true);
-  }, [active, answerLatest, prompt, tabId]);
+  }, [active, allShown, answerLatest, prompt, tabId]);
   return { answer, busy };
 }

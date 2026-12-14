@@ -26,6 +26,7 @@
   },
   "elicitation": {
     "mode": "questions",
+    "canSkip": true,
     "message": "Where to deploy?",
     "questions": [
       {
