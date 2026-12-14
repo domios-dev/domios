@@ -502,7 +502,9 @@ export function runtimeReduce(
       continue;
     }
 
-    switch (frame.method) {
+    // Claude left this thread by its own command: the turn that asked for it ends here, then the thread does.
+    const newThreadId = frame.method === "session/replaced" ? asText(params.newThreadId) : undefined;
+    switch (newThreadId ? "turn/completed" : frame.method) {
       case "session/updated": {
         const model = asText(params.model);
         const effort = asText(params.effort);
@@ -1001,6 +1003,7 @@ export function runtimeReduce(
       default:
         break;
     }
+    if (newThreadId && newThreadId !== threadId) events.push({ kind: "threadReplaced", threadId, newThreadId });
   }
 
   boundItems(state);

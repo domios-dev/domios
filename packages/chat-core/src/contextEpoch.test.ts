@@ -72,3 +72,17 @@ for (let index = 0; index < beforeAppend.length; index += 1) {
 }
 
 console.log("contextEpoch tests passed");
+
+const followed = projectContextEpochs([
+  { id: "old", type: "user", content: "old question" },
+  { id: "line", type: "system", content: "boundary", systemSubtype: "context_epoch_boundary" },
+  { id: "caveat", type: "system", content: "caveat" },
+  { id: "clear", type: "user", content: "<command-name>/clear</command-name><command-message>clear</command-message><command-args>fresh name</command-args>" },
+  { id: "new", type: "user", content: "new question" },
+  { id: "again", type: "user", content: "/reset" },
+]);
+assert(
+  followed.filter((message) => message.systemSubtype === "context_epoch_boundary").length === 2,
+  "the command recorded under its own boundary adds no second line, and a later reset still does",
+);
+assert(followed.find((message) => message.id === "new")?.contextEpoch === 1, "one reset opens one epoch");

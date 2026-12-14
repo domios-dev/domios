@@ -44,6 +44,66 @@ impl ServiceContext {
         )
     }
 
+    /// An open task attempt follows its agent to the conversation that replaced the bound one.
+    pub(crate) fn carry_replaced_runtime_thread(
+        &self,
+        tab_id: &str,
+        previous: &str,
+        thread: &str,
+        nonce: &str,
+    ) -> Result<(), PlanBindingFailure> {
+        let Some((binding, Some(provider))) = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .and_then(|tab| Some((tab.task_binding.clone()?, tab.agent_type.clone())))
+        else {
+            return Ok(());
+        };
+        let (Some(plan_id), Some(task_id), Some(attempt_id)) =
+            (binding.plan_id, binding.task_id, binding.attempt_id)
+        else {
+            return Ok(());
+        };
+        let detail = match self.plan_store.task_runtime_session_projection(
+            &task_id,
+            &attempt_id,
+            tab_id,
+            false,
+        ) {
+            Ok(detail) => detail,
+            Err(PlanError::TaskNotFound) => return Ok(()),
+            Err(error) => return Err(PlanBindingFailure::from_plan_error(error)),
+        };
+        let follows = detail.attempt.as_ref().is_some_and(|attempt| {
+            attempt.closed_at.is_none()
+                && attempt.retired_at.is_none()
+                && attempt.session_id.as_deref() == Some(previous)
+        });
+        if !follows {
+            return Ok(());
+        }
+        self.plan_store
+            .rebind_runtime_restart(
+                crate::service::plan::task_attempts::RuntimeRestartBinding {
+                    plan_id,
+                    task_id,
+                    attempt_id,
+                    executor_tab_id: tab_id.into(),
+                    provider,
+                    target_provider: None,
+                    old_thread: previous.into(),
+                    old_nonce: nonce.into(),
+                    new_thread: thread.into(),
+                    new_nonce: nonce.into(),
+                    owner_epoch: detail.owner_epoch,
+                    mode: crate::service::plan::task_attempts::RuntimeRestartMode::ThreadReplaced,
+                },
+                epoch_ms(),
+            )
+            .map_err(PlanBindingFailure::from_plan_error)
+    }
+
     fn try_finalize_runtime_worker_session(
         &self,
         tab_id: &str,

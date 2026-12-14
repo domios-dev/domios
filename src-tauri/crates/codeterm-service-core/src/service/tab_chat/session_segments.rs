@@ -957,7 +957,7 @@ fn boundary_message(
 ) -> ChatMsg {
     let (content, subtype) = match boundary {
         ContextEpochBoundary::ContextReset => (
-            "Context reset. Earlier turns are archived here and are not sent to the provider.",
+            "Context cleared. The messages above stay here, but the agent no longer sees them.",
             "context_epoch_boundary",
         ),
         ContextEpochBoundary::ProviderHandoff => (

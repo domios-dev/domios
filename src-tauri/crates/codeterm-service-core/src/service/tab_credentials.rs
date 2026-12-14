@@ -212,6 +212,18 @@ impl TabCredentials {
         }
     }
 
+    fn continue_in(&self, tab_id: &str, nonce: &str, next: &str) {
+        if let Some(credential) = self
+            .0
+            .lock()
+            .get_mut(tab_id)
+            .filter(|credential| credential.caller.binding_nonce == nonce)
+        {
+            credential.unused_runtime_thread = None;
+            credential.session = Some(next.to_owned());
+        }
+    }
+
     fn revoke_token(&self, token: &str) {
         let mut retired = Vec::new();
         self.0.lock().retain(|tab, credential| {
@@ -663,6 +675,11 @@ impl super::ServiceContext {
 
     pub(crate) fn tab_credential_session_changed(&self, tab_id: &str, next: Option<&str>) {
         self.tab_credentials.session_changed(tab_id, next);
+    }
+
+    /// The same process went on in a new conversation, so its credential keeps working there.
+    pub(crate) fn continue_tab_credential(&self, tab_id: &str, nonce: &str, next: &str) {
+        self.tab_credentials.continue_in(tab_id, nonce, next);
     }
 
     pub fn revoke_tab_credential(&self, tab_id: &str) {

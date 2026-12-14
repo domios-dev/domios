@@ -948,6 +948,22 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::SessionTitle { thread_id, .. }
             | AgentRuntimeEvent::PromptCache { thread_id, .. }
             | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,
+            AgentRuntimeEvent::ThreadReplaced {
+                thread_id,
+                new_thread_id,
+            } => {
+                if !identifier(new_thread_id) || new_thread_id == thread_id {
+                    return Err(mismatch("replacement names no new thread"));
+                }
+                if reduction
+                    .events
+                    .last()
+                    .is_none_or(|last| !std::ptr::eq(last, event))
+                {
+                    return Err(mismatch("events follow the replaced thread"));
+                }
+                thread_id
+            }
             AgentRuntimeEvent::SendEvidence {
                 item_id,
                 thread_id,
