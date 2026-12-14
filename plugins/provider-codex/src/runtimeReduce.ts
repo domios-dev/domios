@@ -9,7 +9,9 @@ import {outputLimit} from "../../provider-shared/outputLimit";
 import { loginCompleted } from "./runtimeLogin";
 import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
-import { runtimePrompt } from "./runtimePrompts";
+import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
+import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
+import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
@@ -37,6 +39,7 @@ interface ReduceState {
   agents?:RuntimeAgents;
   compacting?:string;
   open?:string[];
+  childEdits?:Record<string,EditedFiles>;
 }
 function copyReducerState(state: ReduceState): ReduceState {
   const items: Record<string,RuntimeItem> = Object.create(null);
@@ -47,6 +50,7 @@ function copyReducerState(state: ReduceState): ReduceState {
     if (values) copy[key] = [...values];
   }
   if (state.parents) copy.parents = Object.assign(Object.create(null),state.parents);
+  if (state.childEdits) copy.childEdits = {...state.childEdits};
   if (state.childActive) copy.childActive = {...state.childActive};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning)
@@ -186,8 +190,20 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (id && parent && (parent === ctx.threadId || Object.prototype.hasOwnProperty.call(state.parents,parent))) state.parents[id]=parent;
       continue;
     }
+    if (frame.kind === "notification" && frame.method === AUTO_REVIEW && ctx.threadId && (params.threadId === ctx.threadId
+      || typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId))) {
+      const row = autoReviewRow(params,state.seq+1);
+      if (row) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,row,params.threadId === ctx.threadId ? params : {completedAtMs:params.completedAtMs,turnId:state.activeTurnId})});
+      continue;
+    }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
+        const edit = object(params.item), editId = text(edit.id);
+        if (edit.type === "fileChange" && editId) {
+          const edited = frame.method === "item/started" ? runtimeItem(edit,0) : undefined;
+          if (edited) state.childEdits = rememberChildEdit(state.childEdits,editId,edited);
+          else if (state.childEdits) delete state.childEdits[editId];
+        }
         state.agents ??= {rows:Object.create(null),ordinal:0};
         const agents = reduceRuntimeAgents(state.agents,state.items,state.parents,params.threadId,params.item,state.seq+1);
         if (agents) for (const activity of agents) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,activity,params)});
@@ -221,12 +237,16 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     const descendant = typeof params.threadId === "string" && ctx.threadParents.some(parent => parent.threadId === params.threadId);
     if (ctx.threadId && (params.threadId === ctx.threadId || descendant) && frame.kind === "request") {
       if (!(serverRequestMethods as readonly string[]).includes(frame.method)) continue;
-      const prompt = runtimePrompt(frame.method,params,frame.requestId);
+      const itemId = frame.method === "item/fileChange/requestApproval" ? text(params.itemId) : undefined;
+      const edited = itemId ? state.items[itemId] ?? state.childEdits?.[itemId] : undefined;
+      const prompt = runtimePrompt(frame.method,params,frame.requestId,edited);
       const turnId = descendant ? ctx.activeTurnId : text(params.turnId);
       const detail = requestDetail(frame.method);
+      const elicitation = runtimeElicitation(frame.method,params);
       if (prompt) {
         events.push({
-          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,
+          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,...(elicitation ? {elicitation} : {}),
+          ...(list(edited?.fileDiffs).length ? {fileDiffs:list(json(edited!.fileDiffs)) as JsonValue[]} : {}),
           ...(detail === "awaitingApproval" ? {permission:{action:"other",options:[]}} : {}),
         },{kind:"turnState",threadId:ctx.threadId,state:"needs_input",detail,...(turnId ? {turnId} : {})});
       }
@@ -326,6 +346,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         }
         break;
       }
+      case AUTO_WARNING: {
+        const warned = turnId ?? state.activeTurnId;
+        const row = autoWarningRow(params,warned,state.seq+1);
+        if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,{...params,turnId:warned})});
+        break;
+      }
       case "error": {
         if (turnId) events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,params.error,params.willRetry === true,ctx.settings.model),params)});
         break;
@@ -351,6 +377,9 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.questions ??= [];
           if (itemId && !state.questions.includes(itemId)) {
             state.questions.push(itemId);
+            const said = text(rawItem.text)?.trim() ? mapItem(state,frame.method,{...params,item:{...rawItem,questions:[]}}) : undefined;
+            if (said) events.push({kind:"chatItem",threadId,item:said});
+            markClosed(state,itemId);
             events.push({kind:"question",threadId,itemId,questions:runtimeQuestions(rawItem.questions),response:"message"});
           }
           continue;

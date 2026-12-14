@@ -101,7 +101,7 @@ async fn monitor(
                 }
                 if current && failed {
                     let reason = failure.unwrap_or_else(|| RuntimeFailure::Refused(
-                        format!("Runtime failed after provider update to {version}; automatic recovery exhausted (reported version: {:?})", session.state.lock().binary_version)));
+                        format!("Runtime failed after provider update to {version}; automatic recovery exhausted (reported version: {})", session.state.lock().binary_version.as_deref().unwrap_or("unknown"))));
                     let epoch = session.state.lock().epoch;
                     session.state.lock().degrade(epoch, &reason);
                     engine::publish_degraded(&svc, &tab, &session);

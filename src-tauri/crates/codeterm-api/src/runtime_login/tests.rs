@@ -129,6 +129,17 @@ async fn agents_cannot_change_a_mode_or_host_approvals_and_the_owner_can() {
             "id":"opaque-control","value":"opaque-approve-all","mode":mode})
     };
     let allow = serde_json::json!({"allowAll":true});
+    let approve = serde_json::json!({"action":"approveDenied","threadId":"own-thread","bindingNonce":"own-nonce",
+        "epoch":1,"approval":{"threadId":"own-thread","event":{}}});
+    assert_eq!(
+        status(agent.clone(), controls.clone(), approve.clone()).await,
+        StatusCode::FORBIDDEN,
+        "an agent must not approve what its own review blocked"
+    );
+    assert_eq!(
+        status("owner-token".into(), controls.clone(), approve).await,
+        StatusCode::CONFLICT
+    );
 
     assert_eq!(
         status(agent.clone(), controls.clone(), selection(true)).await,

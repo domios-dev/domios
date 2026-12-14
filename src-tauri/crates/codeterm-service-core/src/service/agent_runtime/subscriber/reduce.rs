@@ -17,6 +17,8 @@ pub(super) enum Outcome {
         reason: Reason,
         forged_native_prompt: bool,
     },
+    /// The thread changes inside this group, so the frames around it need their own reduction.
+    Split,
     Superseded,
 }
 
@@ -130,6 +132,11 @@ impl Host<'_> {
             || validate_host_runtime_events(&context, &stamped).is_err()
         {
             return Outcome::rejected(Reason::Limit);
+        }
+        let replaces_thread =
+            |event: &AgentRuntimeEvent| matches!(event, AgentRuntimeEvent::ThreadReplaced { .. });
+        if frames.len() > 1 && reduced.events.iter().any(replaces_thread) {
+            return Outcome::Split;
         }
         let unsurfaced = self
             .refuse_unmapped(&context, frames, &reduced.events)

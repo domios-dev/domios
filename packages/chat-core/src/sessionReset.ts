@@ -1,12 +1,13 @@
 import { normalizeChatText } from "./normalize";
 import type { NormalizedChatMessage } from "./types";
 
-const SESSION_RESET_COMMANDS = new Set(["/clear", "/new"]);
+/** `/clear` may name the conversation it starts. */
+const SESSION_RESET_COMMAND = /^\/(?:clear(?: .*)?|new|reset)$/;
 // Local command messages may contain bare tag content such as "new".
-const SESSION_RESET_BARE = new Set(["clear", "new"]);
+const SESSION_RESET_BARE = new Set(["clear", "new", "reset"]);
 
 function resetCommand(content: string): boolean {
-  return SESSION_RESET_COMMANDS.has(normalizeChatText(content).toLowerCase());
+  return SESSION_RESET_COMMAND.test(normalizeChatText(content).toLowerCase());
 }
 
 function isLocalCommandReset(content: string): boolean {

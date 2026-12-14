@@ -545,8 +545,8 @@ try {
     disallowedTools: ["Bash(rm *)"],
   });
   assert.equal(iStart.commands.length, 2);
-  // Switch model/effort/mode before first send on bound empty session; reject unsupported model without mutating.
-  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "not-a-claude-model" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+  // Switch model/effort/mode before first send on bound empty session; reject an unusable model id without mutating.
+  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "two words" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
   const switched = await fullMgr.handle("session/setSettings", { model: "haiku", effort: "high", mode: "auto-accept-edits" });
   assert.equal(switched.model, "haiku");
   assert.equal(switched.effort, "high");

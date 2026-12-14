@@ -11,8 +11,9 @@ export function SecureInputRequestHost() {
     refuse,
     refreshBrowserAction,
     authorizeProviderLoginStart,
+    retry,
     dismiss,
-  } = useSecureInputContext();
+  } =useSecureInputContext();
   const dockedTabIds = useSecureInputDockedTabIds();
 
   const visible = useMemo(
@@ -40,6 +41,7 @@ export function SecureInputRequestHost() {
           onRefuse={refuse}
           onRefreshBrowserAction={refreshBrowserAction}
           onAuthorizeProviderLoginStart={authorizeProviderLoginStart}
+          onRetry={retry}
           onDismiss={dismiss}
         />
       ))}

@@ -419,7 +419,9 @@ async fn run_probe_for(inner: Arc<UsagePollerInner>, key: AccountKey) -> Result<
                 on_success(&inner, &key);
                 emit_event(&inner.svc, &key, 0);
             }
-            other => on_failure(&inner, &key, &format!("group usage unavailable: {other:?}")),
+            Ok(Ok(None)) => on_failure(&inner, &key, "the provider reported no usage"),
+            Ok(Err(reason)) => on_failure(&inner, &key, &reason),
+            Err(error) => on_failure(&inner, &key, &format!("the usage check failed: {error}")),
         }
         if let Some(state) = inner.accounts.lock().get_mut(&key) {
             state.in_flight = false;

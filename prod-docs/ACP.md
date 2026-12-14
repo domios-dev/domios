@@ -364,6 +364,9 @@ until later output proves the model had it, or the turn ends normally on that me
 If the turn stops first, the message becomes `submit_unconfirmed` with an
 `agent_kept_unread` reason: it stays in the agent's session and may be read in the next
 turn. Domios does not resend it; sending it again yourself may deliver it twice.
+The next turn's first complete reply in the same agent process proves it was read. A
+turn that ends without that proof, or the agent stopping, changes the reason to
+`agent_may_have_read`: nobody knows whether the agent read it.
 Messages not yet written when you press Stop wait for the next turn. Commands always
 wait for the turn to end.
 
@@ -417,4 +420,4 @@ an agent cannot change its own or another tab's mode this way.
   the current index and refuses unsupported distributions; neither proves agent
   authentication or compatibility.
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->

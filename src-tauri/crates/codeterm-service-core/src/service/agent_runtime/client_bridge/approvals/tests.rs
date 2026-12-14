@@ -131,6 +131,7 @@ fn exact_approved_write_is_consumed_once_and_persisted_without_another_prompt() 
                 request: pending.clone(),
                 prompt: Some(prompt.clone()),
                 permission: None,
+                outlives_turn: false,
             },
         );
         super::super::super::prompt_answers::publish(

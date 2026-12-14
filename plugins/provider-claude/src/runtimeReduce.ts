@@ -10,9 +10,11 @@ import type {
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { classifyAccessError, type AccessErrorClass } from "../../provider-shared/accessError";
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
-import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
+import { buildElicitationPromptEvent } from "./runtimeElicitation";
+import { besideTurn, buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
 interface StreamItemState {
@@ -37,6 +39,9 @@ interface ClaudeReduceState {
   completedTurns: string[];
   evidencedSends: string[];
   children: Record<string, { parentThreadId: string; ordinal: number }>;
+  // The line of the retry Claude makes by itself; it goes away with the next sign of the answer.
+  retryRow?: { id: string; turnId?: string };
+  turnErrors?: { turnId: string; shown: string[] };
 }
 
 // The host rejects a reducer state above 256 KiB, so every retained collection has a bound.
@@ -192,6 +197,8 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
       children,
+      ...(prev.retryRow ? { retryRow: prev.retryRow as ClaudeReduceState["retryRow"] } : {}),
+      ...(prev.turnErrors ? { turnErrors: prev.turnErrors as ClaudeReduceState["turnErrors"] } : {}),
     };
   }
   return {
@@ -224,6 +231,40 @@ function stampSettled(state: ClaudeReduceState, row: ChatMsg, turnId?: string): 
   const stamped = stamp(state, row, turnId);
   delete state.items[row.id];
   return stamped;
+}
+
+const TURN_ERROR_CAP = 8;
+const TURN_ERROR_TEXT = 300;
+
+/** A row id for a new error of the turn, or nothing when Chat already shows this error. */
+function turnErrorId(state: ClaudeReduceState, turnId: string, message: string): string | undefined {
+  if (state.turnErrors?.turnId !== turnId) state.turnErrors = { turnId, shown: [] };
+  const { shown } = state.turnErrors;
+  if (shown.some(text => message.includes(text))) return undefined;
+  if (shown.length < TURN_ERROR_CAP) shown.push(message.slice(0, TURN_ERROR_TEXT));
+  return shown.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown.length}`;
+}
+
+const ANSWER_FRAMES = new Set(["item/started", "item/completed", "item/delta", "error", "turn/started", "turn/completed"]);
+
+const RETRY_REASONS: Partial<Record<AccessErrorClass, string>> = {
+  authentication: "Claude did not accept the sign-in",
+  auth_expiry: "Claude did not accept the sign-in",
+  billing: "Claude reported a payment problem",
+  usage_limit: "Claude reached a usage limit",
+  rate_limit: "Claude is getting too many requests",
+};
+
+function retryReason(params: Record<string, unknown>, kind: AccessErrorClass): string {
+  if (params.error === "overloaded" || params.errorStatus === 529) return "Claude is overloaded";
+  return RETRY_REASONS[kind] ?? "Claude did not answer";
+}
+
+function retryText(reason: string, params: Record<string, unknown>): string {
+  const delay = asNonNegInt(params.retryDelayMs);
+  const attempt = asNonNegInt(params.attempt);
+  const max = asNonNegInt(params.maxRetries);
+  return `${reason}, trying again${delay ? ` in ${Math.ceil(delay / 1000)} s` : ""}${attempt && max ? `, ${attempt} of ${max}` : ""}`;
 }
 
 /** Ended turns refuse late text by turn id, so their finished messages need no mark of their own. */
@@ -470,6 +511,12 @@ function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduce
   return row;
 }
 
+const PROMPT_EVENTS: Record<string, typeof buildPermissionPromptEvent | undefined> = {
+  "permission/request": buildPermissionPromptEvent,
+  "question/request": buildQuestionPromptEvent,
+  "elicitation/request": buildElicitationPromptEvent,
+};
+
 export function runtimeReduce(
   ctx: RuntimeContext,
   raw: JsonValue,
@@ -493,16 +540,26 @@ export function runtimeReduce(
     const threadId = ctx.threadId;
     const turnId = asText(params.turnId);
 
-    if (frame.kind === "request") {
-      if (frame.method === "permission/request") {
-        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "question/request") {
-        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
-      }
+    // Claude wants to leave this thread: the turn that asked for it ends here, then the thread does.
+    const moves = frame.kind === "request" && frame.method === "session/replaced";
+    const newThreadId = moves ? asText(params.newThreadId) : undefined;
+    if (frame.kind === "request" && !newThreadId) {
+      const build = PROMPT_EVENTS[frame.method];
+      const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
+      events.push(...(params.outlivesTurn === true ? besideTurn(prompt) : prompt));
       continue;
     }
 
-    switch (frame.method) {
+    const method = newThreadId ? "turn/completed" : frame.method;
+    if (state.retryRow && ANSWER_FRAMES.has(method)) {
+      const { id, turnId: retriedTurn } = state.retryRow;
+      delete state.retryRow;
+      // Chat does not show a system row without text, so an empty one takes the line away.
+      const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
+      events.push({ kind: "chatItem", threadId, item: row });
+    }
+
+    switch (method) {
       case "session/updated": {
         const model = asText(params.model);
         const effort = asText(params.effort);
@@ -568,9 +625,10 @@ export function runtimeReduce(
         }
         const status = asText(params.status);
         const errorText = asText(params.error);
-        if (errorText) {
+        const errorId = errorText && turnErrorId(state, turnId, errorText);
+        if (errorText && errorId) {
           const row = stampSettled(state, {
-            id: `${turnId}:error`,
+            id: errorId,
             seq: state.seq + 1,
             type: "system",
             content: errorText,
@@ -974,6 +1032,22 @@ export function runtimeReduce(
         }
         break;
       }
+      case "action/denied": {
+        const itemId = asText(params.itemId);
+        const title = asText(params.title), subject = asText(params.subject), reason = asText(params.reason);
+        if (itemId && title && subject) {
+          const row = stampSettled(state, {
+            id: `${itemId}:denied`,
+            seq: state.seq + 1,
+            type: "system",
+            systemSubtype: "action_denied",
+            content: [title, subject, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+            toolInput: { title, subject, ...(reason ? { reason } : {}) },
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
       case "request/resolved": {
         const requestId = params.requestId;
         if (typeof requestId === "string" || typeof requestId === "number") {
@@ -984,22 +1058,73 @@ export function runtimeReduce(
       case "error": {
         delete state.lastSuccessfulTurnId;
         const message = asText(params.message) ?? asText(asObject(params.error).message);
-        if (message) {
-          const billing = billingRefusal({error:params.errorKind, message:{content:[{type:"text", text:message}]}});
+        const errorId = message && (turnId ? turnErrorId(state, turnId, message) : "runtime:error");
+        if (message && errorId) {
+          const refusal = {error:params.errorKind, message:{content:[{type:"text", text:message}]}};
+          const billing = billingRefusal(refusal);
+          const kind = classifyAccessError(refusal.error, refusal);
           const row = stampSettled(state, {
-            id: `${turnId ?? "runtime"}:error`,
+            id: errorId,
             seq: state.seq + 1,
             type: "system",
             content: message,
             systemSubtype: "api_error",
-            ...(billing ? {toolInput:{apiError:"billing", ...(billing.action_url ? {actionUrl:billing.action_url} : {})}} : {}),
+            toolInput: {
+              class: billing ? "billing" : kind,
+              ...(billing ? {
+                apiError: "billing",
+                ...(billing.action_url ? { actionUrl: billing.action_url } : {}),
+                remediation: {
+                  code: "billing",
+                  title: "There is a payment problem with your Claude account",
+                  message: "Check the payment to continue.",
+                  ...(billing.action_url ? { link: { url: billing.action_url, label: "Open billing" } } : {}),
+                  rawDetail: message.slice(0, 4096),
+                },
+              } : {}),
+            },
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }
         break;
       }
+      case "turn/compacting": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        events.push({ kind: "turnState", threadId, turnId, state: "working", ...(params.compacting === true ? { detail: "compacting" } : {}) });
+        break;
+      }
+      case "session/notice": {
+        // At most three bytes a character, and the host takes 4096 bytes.
+        const message = asText(params.message)?.slice(0, 1365);
+        if (!message) break;
+        events.push({ kind: "notice", threadId, message });
+        // The notice above is one slot that the next one takes; the row stays in the conversation.
+        const row = stampSettled(state, {
+          id: `notice:${ctx.epoch}:${state.seq + 1}`, seq: state.seq + 1, type: "system", systemSubtype: "runtime_warning", content: message,
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
+      case "api/retry": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        state.retryRow ??= { id: `${turnId}:retry:${state.seq + 1}`, turnId };
+        const kind = classifyAccessError(params.error, { status: params.errorStatus });
+        const row = stampSettled(state, {
+          id: state.retryRow.id,
+          seq: state.seq + 1,
+          type: "system",
+          content: retryText(retryReason(params, kind), params),
+          systemSubtype: "provider_retry",
+          toolInput: { class: kind },
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
       default:
         break;
+    }
+    if (frame.kind === "request" && newThreadId && newThreadId !== threadId) {
+      events.push({ kind: "threadReplaced", threadId, newThreadId, requestId: frame.requestId } as AgentEvent);
     }
   }
 

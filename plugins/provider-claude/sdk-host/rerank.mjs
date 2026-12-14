@@ -61,6 +61,7 @@ function isolatedSdkOptions({ cwd, executablePath, env, abortController, model =
     tools: [],
     permissionMode: "dontAsk",
     settings: { disableAllHooks: true },
+    settingsDelivery: "argv",
     strictMcpConfig: true,
     mcpServers: {},
     settingSources: [],

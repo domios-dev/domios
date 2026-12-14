@@ -646,12 +646,14 @@ export function runtimeResponse(
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
       const commands = normalizeCommands(value.commands);
+      const models = Array.isArray(value.models) ? value.models as RuntimeSettings["models"] : undefined;
       const effectiveSettings: RuntimeSettings = {
         ...op.settings,
         ...(asText(value.model) ? { model: asText(value.model) } : {}),
         ...(asText(value.effort) ? { effort: asText(value.effort) } : {}),
         ...(asText(value.mode) ? { mode: asText(value.mode) } : {}),
         ...(commands ? { commands } : {}),
+        ...(models ? { models } : {}),
       };
       return {
         kind: "complete",

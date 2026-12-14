@@ -254,11 +254,13 @@ fn claude_init_probe_model_merge_preserves_declared_effort_metadata() {
                 id: "alias".into(),
                 display_name: Some("Live".into()),
                 description: None,
+                effort_levels: None,
             },
             ProbeModel {
                 id: "new-alias".into(),
                 display_name: None,
                 description: None,
+                effort_levels: Some(vec!["low".into(), "max".into()]),
             },
         ],
     );
@@ -266,6 +268,11 @@ fn claude_init_probe_model_merge_preserves_declared_effort_metadata() {
     assert_eq!(models[0].display_name, "Live");
     assert_eq!(models[0].default_reasoning_effort.as_deref(), Some("high"));
     assert_eq!(models[1].id, "new-alias");
+    let levels = models[1].reasoning_efforts.iter().flatten();
+    assert_eq!(
+        levels.map(|level| level.id.as_str()).collect::<Vec<_>>(),
+        ["low", "max"]
+    );
 }
 
 struct HostFixture {

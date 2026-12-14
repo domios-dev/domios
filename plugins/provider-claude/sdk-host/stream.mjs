@@ -10,17 +10,22 @@ import {
   promptCacheTtlMs,
   summarizeToolCall,
   extractMsgSessionId,
+  UUID_RE,
 } from "./messages.mjs";
 import {
   createBackgroundTaskLedger,
   handleSdkTaskMessage,
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
+  routeIdleSdkTaskMessage,
 } from "./backgroundTasks.mjs";
+import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
+import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
+import { reportsEarlierWork } from "./conversationReset.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
+import { followMode } from "./planMode.mjs";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Pin root session identity strictly from the guarded initial init,
 // and reject any foreign-session frame before it can mutate state or consume acceptance.
@@ -35,7 +40,9 @@ export function validateAndBindRootSession(session, msg, { onSessionUpdated = ()
     if (changed) onSessionUpdated();
     return { accepted: true, threadId: session.sessionId, msgSessionId };
   }
-  if (msgSessionId !== null && msgSessionId !== session.sessionId) {
+  // While a move waits for the host, Claude already writes under the new id.
+  if (msgSessionId !== null && msgSessionId !== session.sessionId && msgSessionId !== session.nextSessionId
+    && !reportsEarlierWork(session, msg)) {
     return { accepted: false, threadId: session.sessionId, msgSessionId };
   }
   return { accepted: true, threadId: session.sessionId, msgSessionId };
@@ -545,15 +552,13 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
-    if (cmds.length > 0) setCommands(cmds);
+    if (cmds.length > 0) setCommands(withKnownDetails(cmds, ctx.knownCommands?.()));
+    reportFailedServers(ctx, threadId, msg.mcp_servers);
     if (typeof msg.model === "string" && msg.model) {
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
     }
-    if (typeof msg.permissionMode === "string" && msg.permissionMode) {
-      ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
-      if (session) session.permissionMode = msg.permissionMode;
-    }
+    followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
     return;
   }
@@ -574,7 +579,26 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     return;
   }
 
-  if (subtype === "api_retry" || subtype === "api_error") {
+  if (subtype === "api_retry") {
+    // Claude tries again by itself here, so this is progress and not a failed turn.
+    emit(makeRpcNotification("api/retry", {
+      threadId,
+      turnId,
+      error: typeof msg.error === "string" ? redactText(msg.error, secrets) : null,
+      errorStatus: msg.error_status ?? null,
+      attempt: msg.attempt ?? null,
+      maxRetries: msg.max_retries ?? null,
+      retryDelayMs: msg.retry_delay_ms ?? null,
+    }));
+    return;
+  }
+
+  if (subtype === "permission_denied") {
+    reportDeniedAction(ctx, threadId, turnId, msg, streamState?.toolsById);
+    return;
+  }
+
+  if (subtype === "api_error") {
     const rawErr = typeof msg.error === "string"
       ? msg.error
       : typeof msg.message === "string"
@@ -590,7 +614,15 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     return;
   }
 
+  if (handleClaudeNotice(ctx, threadId, turnId, msg, normalizeCommandsList)) return;
   handleSdkTaskMessage(ctx, threadId, turnId, msg, ctx.handleGeneration || 0);
+}
+
+/** Between turns only notices and background work are followed. */
+export function handleIdleMessage(ctx, session, threadId, msg, generation) {
+  if (!handleClaudeNotice(ctx, threadId, null, msg, normalizeCommandsList)) {
+    routeIdleSdkTaskMessage(ctx, session, threadId, msg, generation);
+  }
 }
 
 export function createSessionRecord(launchScope, {
@@ -665,14 +697,16 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const msgSessionId = extractMsgSessionId(msg);
   if (msg?.type === "stream_event") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
+    // A sub-agent has its own model, context and text; its work reaches the chat through its task card.
+    if (msg.parent_tool_use_id) return;
     streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
-    if (msg.event?.type === "message_start" && !msg.parent_tool_use_id) reportPromptCache(ctx, threadId, msg);
+    if (msg.event?.type === "message_start") reportPromptCache(ctx, threadId, msg);
     return;
   }
   if (msg?.type === "assistant") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
-    streamState.sawSubstantiveOutput = true;
+    if (!msg.parent_tool_use_id) streamState.sawSubstantiveOutput = true;
     handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }

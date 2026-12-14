@@ -1019,7 +1019,7 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
     let sdk = native_runtime.sdk_runtime.expect("pinned sdk_runtime");
     assert_eq!(sdk, expected_sdk);
     assert!(sdk.sdk_package.starts_with("@anthropic-ai/"));
-    assert_eq!(sdk.sdk_version, "0.3.321");
+    assert_eq!(sdk.sdk_version, "0.3.346");
     assert_eq!(sdk.min_host_runtime_version, "18.14.0");
     assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
     assert!(sdk.native_local_owner_subscription);

@@ -472,6 +472,7 @@ fn typed_login_refusal(code: &str, reason: &str) -> String {
 #[serde(untagged)]
 enum ControlRequest {
     Compact(codeterm_service_core::service::agent_runtime::compact::Request),
+    ApproveDenied(codeterm_service_core::service::agent_runtime::denied_action::Request),
     Selection(codeterm_service_core::service::agent_runtime::declared_controls::Selection),
 }
 
@@ -487,6 +488,15 @@ async fn controls(
     let request = match request {
         ControlRequest::Compact(request) => {
             return codeterm_service_core::service::agent_runtime::compact::operate(
+                &state.svc, &tab, request,
+            )
+            .await
+            .map(Json)
+            .map_err(|reason| (StatusCode::CONFLICT, reason));
+        }
+        ControlRequest::ApproveDenied(request) => {
+            require_permission_authority(&state, &headers)?;
+            return codeterm_service_core::service::agent_runtime::denied_action::operate(
                 &state.svc, &tab, request,
             )
             .await

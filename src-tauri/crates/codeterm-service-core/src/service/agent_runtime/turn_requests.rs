@@ -486,7 +486,7 @@ pub(super) async fn run(
                     );
                 }
                 let status = if joined_prompt {
-                    svc.chat_send_ledger.mark_rpc_queued_by_agent(&send_id)
+                    svc.chat_send_ledger.mark_rpc_awaiting_read(&send_id)
                 } else {
                     svc.chat_send_ledger.mark_owned_rpc_written(&send_id)
                 };
@@ -743,7 +743,11 @@ async fn await_reply(
     if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
         events.insert(0, read);
     }
+    let worked_on = !pending.input_only && joined::ended_normally(pending, &events);
     subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
+    if worked_on {
+        joined::note_worked_on(svc, session, pending).await;
+    }
     Ok(result)
 }
 
@@ -971,11 +975,21 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
     })
 }
 
+/// The thread these requests were written to is gone, so none of them keeps the next submit waiting.
+pub(super) fn retire_replaced_thread(session: &Session) {
+    for pending in session.turn_requests.lock().values() {
+        pending.settled.store(true, Ordering::Release);
+    }
+}
+
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
 /// A declared turn-scoped submit owns its turn until its reply, so another submit while a turn
 /// is outstanding would be a concurrent prompt the runtime never declared it accepts.
 pub(crate) fn holds_new_submit(session: &Session) -> bool {
+    if session.maps.lock().replacing_thread() {
+        return true;
+    }
     if !submit_owns_turn(session) {
         return false;
     }

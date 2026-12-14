@@ -1,3 +1,4 @@
+import { DELIBERATE_ANSWER_SUFFIX } from "../../../packages/plugin-sdk/src/promptAnswers";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
@@ -5,13 +6,13 @@ export function approvalHotkey(prompt: PendingPrompt, code: string): string | un
   if (
     prompt.multi_select
     || prompt.sections?.length
-    || prompt.elicitation?.mode === "form"
-    || prompt.elicitation?.mode === "questions"
+    || prompt.elicitation
     || !/^Digit[1-9]$/.test(code)
   ) {
     return undefined;
   }
-  return prompt.options[Number(code.slice(5)) - 1]?.value;
+  const value = prompt.options[Number(code.slice(5)) - 1]?.value;
+  return value?.endsWith(DELIBERATE_ANSWER_SUFFIX) ? undefined : value;
 }
 
 export function rememberPrompt(history: readonly string[], text: string): string[] {
@@ -37,6 +38,9 @@ export function approvalActions(prompt: PendingPrompt) {
     reject: { label: "Reject", rank: 2, tone: "danger" },
     decline: { label: "Decline", rank: 2, tone: "danger" },
     reject_always: { label: "Always reject", rank: 3, tone: "danger" },
+    turn: { label: "Allow for this turn", rank: 0, tone: "primary" },
+    session: { label: "Allow for this session", rank: 1, tone: "ghost" },
+    deny: { label: "Decline", rank: 2, tone: "danger" },
     cancel: { label: "Cancel", rank: 3, tone: "ghost" },
   };
   return prompt.options.map((option, index) => {
@@ -76,6 +80,14 @@ export function permissionHeaderTitle(prompt: PendingPrompt): string {
     return prompt.file_diffs?.length ? "Apply file edit" : "Permission requested";
   }
   return first;
+}
+
+/** The question under its title; next to a diff only the reason and notes remain, since the diff shows the rest. */
+export function permissionDetail(prompt: PendingPrompt): string {
+  const lines = prompt.question.split(/\r?\n/);
+  if (prompt.file_diffs?.length) return lines.filter((line) => /^(Reason|Note): /.test(line)).join("\n");
+  const rest = lines[0]?.trim() === permissionHeaderTitle(prompt) ? lines.slice(1) : lines;
+  return rest.join("\n").trim();
 }
 
 export interface RecallPosition { index: number; draft: string }

@@ -6,7 +6,7 @@ export type { PromptSection } from "../../gen/PromptSection";
 export type { AutoConfirmedPrompt } from "../../gen/AutoConfirmedPrompt";
 export interface PromptElicitationField {
   name: string;
-  type: "string" | "number" | "integer" | "boolean";
+  type: "string" | "number" | "integer" | "boolean" | "array";
   title?: string;
   description?: string;
   required?: boolean;
@@ -17,6 +17,8 @@ export interface PromptElicitationField {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  minItems?: number;
+  maxItems?: number;
   default?: unknown;
 }
 
@@ -31,12 +33,22 @@ export interface PromptQuestionItem {
   question: string;
   options: readonly PromptQuestionOption[];
   multiSelect?: boolean;
+  /** False when the asking tool accepts only the listed options. */
+  allowCustom?: boolean;
+  /** The answer is masked while typed and never repeated in the chat, a notification or a log. */
+  secret?: boolean;
 }
 
 export type PromptElicitation =
   | { mode: "form"; message: string; fields: readonly PromptElicitationField[]; required?: readonly string[] }
   | { mode: "url"; message: string; url: string; host: string }
-  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[] };
+  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[]; document?: PromptDocument };
+
+/** What the question is about, such as a finished plan: read first, then answered. */
+export interface PromptDocument {
+  title: string;
+  markdown: string;
+}
 
 export type PendingPrompt = import("../../gen/PendingPrompt").PendingPrompt & {
   file_diffs?: readonly import("@codeterm/chat-core").FileDiff[];

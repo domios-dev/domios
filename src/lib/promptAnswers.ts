@@ -1,3 +1,4 @@
+import { TransportError } from "./transportClient";
 import type { NotificationPromptIdentity, PendingPrompt, PromptOption, Tab } from "./types";
 
 export function manualPendingPrompt(tab: Pick<Tab, "pending_prompt" | "pending_prompt_kind" | "auto_approve" | "permission_auto_confirm" | "remote_peer_id"> | null | undefined): PendingPrompt | null {
@@ -31,6 +32,37 @@ export function promptMessagePart(
 
 export function isFreeTextPromptOption(option: PromptOption): boolean {
   return /^(?:\(?\s*)?(?:other|custom|none of (?:the above|these)|type (?:your own|something(?: else)?)|write your own|enter (?:your own|custom|text)|free[\s-]?text|something else)/i.test(option.label.trim());
+}
+
+function promptRefusal(error: unknown): string | null {
+  if (!(error instanceof TransportError)) return null;
+  try {
+    const reason = (JSON.parse(error.body) as { reason?: unknown } | null)?.reason;
+    return typeof reason === "string" ? reason : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The host proved that this exact question no longer takes an answer. */
+export function isPromptClosed(error: unknown): boolean {
+  return promptRefusal(error) === "stale_prompt";
+}
+
+const PROMPT_REFUSALS: Readonly<Record<string, string>> = {
+  stale_prompt: "This question is already closed, so your answer was not used. Send a message if you want to add something.",
+  prompt_not_on_screen: "The agent no longer shows this question. Open its terminal to see what it needs.",
+  no_pty: "This agent is not running, so it cannot take the answer. Start it again, then send a message.",
+  invalid_option: "The agent does not accept this answer. Choose one of the options.",
+};
+
+export function promptRefusalText(reason: string): string | null {
+  return PROMPT_REFUSALS[reason] ?? null;
+}
+
+export function promptAnswerError(error: unknown): string {
+  const known = promptRefusalText(promptRefusal(error) ?? "");
+  return known ?? (error instanceof Error ? error.message : String(error));
 }
 
 /** A typed answer is always fenced to the prompt the owner saw. */

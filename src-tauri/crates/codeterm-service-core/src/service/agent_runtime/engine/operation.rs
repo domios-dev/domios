@@ -21,6 +21,7 @@ fn policy_label(value: Option<&Value>) -> &'static str {
             "approval-required" => "approval-required",
             "auto-accept-edits" => "auto-accept-edits",
             "auto" => "auto",
+            "plan" => "plan",
             "never" => "never",
             "on-request" => "on-request",
             "untrusted" => "untrusted",
@@ -427,6 +428,7 @@ async fn run_inner(
                     obj.remove("expectedConfigDir");
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
+                    obj.remove("hostUnattended");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -489,6 +491,12 @@ async fn run_inner(
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostTurnOrigin".into(), origin.into());
+                        }
+                        if crate::service::tab_conditions::nobody_to_ask(
+                            &svc.mux.read(),
+                            &context.tab_id,
+                        ) {
+                            obj.insert("hostUnattended".into(), Value::Bool(true));
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);

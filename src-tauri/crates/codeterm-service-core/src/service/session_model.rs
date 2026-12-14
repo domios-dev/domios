@@ -984,7 +984,28 @@ fn apply_runtime_controls(
     if settings.modes.is_none() {
         if let Some(mode) = settings.mode.as_ref() {
             tab.structured_runtime_mode = Some(mode.clone());
+            leave_restorable_plan_mode(tab, mode);
         }
+    }
+}
+
+/// An approved plan ends planning inside the live session; a restart must not bring the tab back to planning.
+fn leave_restorable_plan_mode(tab: &mut crate::multiplexer::types::Tab, live: &str) {
+    const PLAN: &str = "plan";
+    let launch = &mut tab.restorable_launch;
+    if live == PLAN || launch.structured_runtime_mode.as_deref() != Some(PLAN) {
+        return;
+    }
+    launch.structured_runtime_mode = Some(live.to_owned());
+    if let Some(options) = launch.runtime_launch_options.as_mut() {
+        options.mode = live.to_owned();
+    }
+    if let Some(config) = tab
+        .agent_runtime_config
+        .as_mut()
+        .filter(|config| config["mode"] == PLAN)
+    {
+        config["mode"] = live.into();
     }
 }
 

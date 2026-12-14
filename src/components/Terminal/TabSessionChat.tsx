@@ -28,7 +28,7 @@ import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
 import { effectiveRestoreState, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
-import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
+import { liveRuntimePrompt, manualPendingPrompt, isPromptClosed, promptAnswerError, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
 import { ThreadRevertConfirmation } from "./ThreadRevertConfirmation";
 import { forkableTurnEnds, validateMessageForkRequest } from "./messageForkModel";
 import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
@@ -524,7 +524,7 @@ function TabSessionChatBody({
 
   const promptResponseInFlight = useRef(false);
   const handleRespondPrompt = useLatestCallback(
-    async (value: string) => {
+    async (value: string, options?: { typed?: boolean }) => {
       if (closedChatReadOnly || promptResponseInFlight.current) return;
       promptResponseInFlight.current = true;
       if (pendingPrompt && !structuredPrompts) setAnsweredPromptQuestion(pendingPrompt.question);
@@ -534,7 +534,7 @@ function TabSessionChatBody({
         composerErrorNotice.recover();
       } catch (error) {
         setAnsweredPromptQuestion(null);
-        showComposerError(error instanceof Error ? error.message : String(error));
+        if (!options?.typed || !isPromptClosed(error)) showComposerError(promptAnswerError(error));
         throw error;
       } finally {
         promptResponseInFlight.current = false;

@@ -45,10 +45,8 @@ function sameAuthority(a: BackgroundProcessAuthority, b: BackgroundProcessAuthor
 export function useComposerBackgroundWork(tabId: string, subagentsVisible: boolean, messages: readonly NormalizedChatMessage[]) {
   const { authority, rootThreadId, bindingNonce, agentName, terminals, providerWork } = useBackgroundProcessState(tabId);
   const [warning, setWarning] = useState<{ tabId: string; authority: BackgroundProcessAuthority; message: string }>();
-  const [dismissedUnknown, setDismissedUnknown] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
 
   const bindingKey = `${rootThreadId ?? ""}:${bindingNonce ?? ""}:${authority?.epoch ?? 0}`;
-  const scope = `${tabId}:${bindingKey}`;
   const dismissStopWarning = useCallback(() => setWarning(undefined), []);
 
   const stop = useCallback(async (item: ComposerBackgroundWorkItem) => {
@@ -125,17 +123,6 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
   const askStop = useCallback((item: ComposerBackgroundWorkItem) =>
     providerAction<BackgroundStopRequestStatus>("agent_provider_ask_stop_background_work", item), [providerAction]);
 
-  const dismissUnknown = useCallback((item: ComposerBackgroundWorkItem) => {
-    if (item.status !== "unknown") return;
-    setDismissedUnknown((prev) => {
-      const current = prev.scope === scope ? prev.ids : [];
-      if (current.includes(item.id)) return prev;
-      return { scope, ids: [...current, item.id] };
-    });
-  }, [scope]);
-
-  const dismissedIds = dismissedUnknown.scope === scope ? dismissedUnknown.ids : [];
-
   const computed = useMemo(() => {
     const base = withProviderBackgroundWork(
       composerBackgroundWorkItems(messages, terminals, Date.now(), {
@@ -143,8 +130,8 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
       }),
       providerWork, rootThreadId, messages,
     );
-    return base.filter((item) => !isTerminalWork(item) && !(item.status === "unknown" && dismissedIds.includes(item.id)));
-  }, [messages, terminals, subagentsVisible, rootThreadId, authority, providerWork, dismissedIds]);
+    return base.filter((item) => !isTerminalWork(item));
+  }, [messages, terminals, subagentsVisible, rootThreadId, authority, providerWork]);
 
   // The composer header consumes this through context; unchanged work must keep its identity across transcript renders.
   const itemsRef = useRef(computed);
@@ -159,9 +146,8 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
     stop,
     viewOutput,
     askStop,
-    dismissUnknown,
     agentName,
     stopWarning,
     dismissStopWarning,
-  }), [items, bindingKey, stop, viewOutput, askStop, dismissUnknown, agentName, stopWarning, dismissStopWarning]);
+  }), [items, bindingKey, stop, viewOutput, askStop, agentName, stopWarning, dismissStopWarning]);
 }

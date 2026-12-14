@@ -157,6 +157,36 @@ function decodeElicitationFields(schemaRaw:JsonValue|undefined):{fields:Elicitat
   return {fields,required:fields.filter(field=>field.required).map(field=>field.name)};
 }
 
+/** A form made only of choices or plain text reads as questions: one click or one typed line answers it. */
+function fieldQuestions(message:string, fields:readonly ElicitationField[]):JsonValue[]|undefined {
+  if (!fields.length || (fields.length > 1 && fields.some(field=>!field.required))) return undefined;
+  const plain=fields.every(field=>field.type === "boolean" || (field.type === "string"
+    && field.format === undefined && field.minLength === undefined && field.maxLength === undefined && field.default === undefined
+    && new Set(fieldOptions(field)).size === fieldOptions(field).length));
+  if (!plain) return undefined;
+  return fields.map(field=>{
+    const title=field.title ?? field.name;
+    return {id:field.name,header:title,question:fields.length === 1 ? message : field.description ?? title,multiSelect:false,
+      allowCustom:field.type === "string" && !field.enum,options:fieldOptions(field).map(label=>({label}))};
+  });
+}
+function fieldOptions(field:ElicitationField):string[] {
+  return field.type === "boolean" ? ["Yes","No"] : field.enumNames ?? field.enum ?? [];
+}
+function fieldAnswers(fields:readonly ElicitationField[], answers:Record<string,JsonValue>):Record<string,JsonValue> {
+  if (Object.keys(answers).some(name=>!fields.some(field=>field.name === name))) fail("Unknown question id");
+  return Object.fromEntries(fields.map(field=>{
+    const value=answers[field.name];
+    if (typeof value !== "string" || !value.trim()) fail(`Missing answer: ${field.title ?? field.name}`);
+    const index=fieldOptions(field).indexOf(value);
+    if (field.type === "boolean") {
+      if (index < 0) fail(`Field ${field.name} must be Yes or No`);
+      return [field.name,index === 0];
+    }
+    return [field.name,field.enum && index >= 0 ? field.enum[index] : value];
+  }));
+}
+
 function elicitationPrompt(data:Record<string,JsonValue>):PromptRequest|undefined {
   const mode=data.mode === "url" ? "url" : data.mode === undefined || data.mode === "form" ? "form" : undefined;
   if (!mode) return undefined;
@@ -178,7 +208,9 @@ function elicitationPrompt(data:Record<string,JsonValue>):PromptRequest|undefine
   const decoded=decodeElicitationFields(data.requestedSchema);
   if (!decoded) return undefined;
   const question=message || "Input requested";
-  const elicitation:JsonValue={mode:"form",message:question,fields:decoded.fields as unknown as JsonValue,required:decoded.required};
+  const questions=fieldQuestions(question,decoded.fields);
+  const elicitation:JsonValue=questions ? {mode:"questions",message:question,questions}
+    : {mode:"form",message:question,fields:decoded.fields as unknown as JsonValue,required:decoded.required};
   return {
     prompt:{
       question,
@@ -265,10 +297,11 @@ export function runtimeAnswer(ctx:RuntimeContext, method:string, params:JsonValu
     try { parsed=object(JSON.parse(answer.text)); } catch { fail("Form elicitation response must be valid JSON"); }
     const action=parsed.action;
     if (action === "decline" || action === "cancel") return {action};
-    if (action !== "accept") fail("Form elicitation action must be accept, decline, or cancel");
+    if (action !== "accept" && action !== "answer") fail("Form elicitation action must be accept, decline, or cancel");
     const decoded=decodeElicitationFields(data.requestedSchema);
     if (!decoded) fail("Elicitation schema is invalid");
-    return {action:"accept",content:validateElicitationContent(decoded.fields,object(parsed.content))};
+    const content=action === "answer" ? fieldAnswers(decoded.fields,object(parsed.answers)) : object(parsed.content);
+    return {action:"accept",content:validateElicitationContent(decoded.fields,content)};
   }
   const prompt=request.prompt;
   if (answer.kind === "cancel") return {outcome:{outcome:"cancelled"}};

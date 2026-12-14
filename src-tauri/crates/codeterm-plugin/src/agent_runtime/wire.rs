@@ -88,6 +88,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<Vec<RuntimeMode>>,
+    /// The models the CLI offers this account; they go to the catalogue, not to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<codeterm_types::agent::capability_probe::ProbeModel>>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -314,7 +318,7 @@ impl RuntimeFailure {
 
 impl std::fmt::Display for RuntimeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for RuntimeFailure {}
@@ -895,6 +899,10 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         #[ts(type = "unknown")]
         elicitation: Option<Value>,
+        /// Asked by background work, so it stays open when the turn ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        outlives_turn: Option<bool>,
     },
     PromptResolved {
         thread_id: String,
@@ -910,6 +918,12 @@ pub enum AgentRuntimeEvent {
     },
     ThreadReverted {
         thread_id: String,
+    },
+    /// The agent asks to go on in a new thread. Last in its batch; both move once the host accepts.
+    ThreadReplaced {
+        thread_id: String,
+        new_thread_id: String,
+        request_id: RpcId,
     },
     SessionTitle {
         thread_id: String,

@@ -362,6 +362,51 @@ describe("SecureInputRequestCard", () => {
     }
   });
 
+  it("tells a failed save from the person's own refusal and an uncertain one, and offers Try again only for the failure", async () => {
+    const onRetry = vi.fn(async (_requestId: string) => {});
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const show = async (overrides: Partial<SecureInputRequestView>) => {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={sampleRequest(overrides)}
+            onSubmit={vi.fn(async () => sampleRequest())}
+            onRefuse={vi.fn(async () => {})}
+            onRetry={onRetry}
+          />,
+        );
+      });
+      return {
+        line: host.querySelector('[role="status"]')?.textContent,
+        button: host.querySelector("button"),
+      };
+    };
+    try {
+      const failed = await show({ status: "refused", reasonDetail: "The vault needs a folder" });
+      expect(failed.line).toBe("Not saved. The vault needs a folder.");
+      expect(failed.button?.textContent).toBe("Try again");
+      await act(async () => failed.button!.click());
+      expect(onRetry).toHaveBeenCalledExactlyOnceWith("sir_ui_test_1");
+
+      const refused = await show({
+        status: "refused",
+        refusalCode: "owner_refused",
+        reasonDetail: "Refused by owner",
+      });
+      expect(refused.line).toBe("You refused this request.");
+      expect(refused.button).toBeNull();
+
+      const uncertain = await show({ status: "uncertain", reasonDetail: "Timed out" });
+      expect(uncertain.line).not.toMatch(/not saved|refused/i);
+      expect(uncertain.button).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it("renders one owner-only browser action for verified HTTPS destinations without exposing raw OAuth URL in DOM text", async () => {
     nativeBridgeMock.openUrl.mockReset();
     nativeBridgeMock.openUrl.mockResolvedValue(undefined);
