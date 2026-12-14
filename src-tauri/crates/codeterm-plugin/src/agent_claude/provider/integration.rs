@@ -418,10 +418,7 @@ pub fn install_integration_at(
 }
 
 /// `before_replace` lets a test save the settings at the worst moment.
-fn try_install_at(
-    path: &std::path::Path,
-    before_replace: impl FnOnce(),
-) -> Result<bool, String> {
+fn try_install_at(path: &std::path::Path, before_replace: impl FnOnce()) -> Result<bool, String> {
     let existed = path.exists();
     let original = if existed {
         std::fs::read_to_string(path).map_err(|e| e.to_string())?
@@ -1006,10 +1003,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(installed["model"], "theirs");
         assert!(installed.pointer("/hooks/Stop/0").is_some());
-        assert_eq!(
-            std::fs::read_to_string(backup_path(&path)).unwrap(),
-            theirs
-        );
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), theirs);
     }
 
     #[cfg(unix)]

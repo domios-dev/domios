@@ -519,8 +519,8 @@ async fn controls(
             })
             .await
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-                .map(|()| Json(serde_json::json!({"ok": true})))
-                .map_err(|reason| (StatusCode::CONFLICT, reason));
+            .map(|()| Json(serde_json::json!({"ok": true})))
+            .map_err(|reason| (StatusCode::CONFLICT, reason));
         }
         ControlRequest::ApproveDenied(request) => {
             require_permission_authority(&state, &headers)?;

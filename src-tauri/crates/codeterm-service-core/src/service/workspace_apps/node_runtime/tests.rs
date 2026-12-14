@@ -24,7 +24,10 @@ fn the_persons_own_recent_node_wins_over_a_private_copy() {
         preferred(own.cloned(), |_| recent, || private.cloned())
     };
     assert_eq!(pick(Some(&own), true, Some(&private)), Some(own.clone()));
-    assert_eq!(pick(Some(&own), false, Some(&private)), Some(private.clone()));
+    assert_eq!(
+        pick(Some(&own), false, Some(&private)),
+        Some(private.clone())
+    );
     assert_eq!(pick(None, false, Some(&private)), Some(private));
     // An old one is still reported, so the card can name its version.
     assert_eq!(pick(Some(&own), false, None), Some(own));
