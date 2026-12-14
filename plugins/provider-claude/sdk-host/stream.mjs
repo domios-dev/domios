@@ -19,6 +19,7 @@ import {
 } from "./backgroundTasks.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
+import { setSessionMode } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -552,7 +553,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     }
     if (typeof msg.permissionMode === "string" && msg.permissionMode) {
       ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
-      if (session) session.permissionMode = msg.permissionMode;
+      if (session) setSessionMode(session, msg.permissionMode);
     }
     onSessionUpdated();
     return;

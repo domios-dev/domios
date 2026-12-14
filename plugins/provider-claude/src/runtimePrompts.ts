@@ -154,10 +154,13 @@ export function buildQuestionPromptEvent(
     question: headline,
     options: [],
   };
+  const document = asObject(params.document);
+  const markdown = asText(document.markdown);
   const elicitation = toJson({
     mode: "questions",
     message: headline,
     questions,
+    ...(markdown ? { document: { title: asText(document.title) ?? "Document", markdown } } : {}),
   });
 
   return [

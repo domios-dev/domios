@@ -67,6 +67,7 @@ import {
 } from "./stream.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
+import { adoptMode, setSessionMode } from "./planMode.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 import {
@@ -587,6 +588,7 @@ export class ClaudeSdkSessionManager {
       secrets: this.secrets,
       controlTimeoutMs: this.controlTimeoutMs,
       emit: this.emit,
+      onModeChosen: (mode) => adoptMode(mode, this.session, this.reusableQuery, () => this.#emitSessionUpdated()),
     });
   }
 
@@ -637,8 +639,7 @@ export class ClaudeSdkSessionManager {
     if (!override.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, override.reason);
     this.session.model = override.nextModel;
     this.session.effort = override.nextEffort;
-    this.session.permissionMode = override.nextSdkMode;
-    this.session.allowDangerouslySkipPermissions = override.nextSdkMode === "bypassPermissions";
+    setSessionMode(this.session, override.nextSdkMode);
 
     const turnId = typeof params.turnId === "string" && params.turnId.trim()
       ? params.turnId.trim()

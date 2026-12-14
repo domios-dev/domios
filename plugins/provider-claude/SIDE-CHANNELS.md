@@ -11,8 +11,7 @@ scraping or terminal screen parsing:
 - **Permissions (`permission/request`)**: `canUseTool` emits a server-to-client
   JSON-RPC request with tool action, summary, scoped `allowAlways` availability,
   and edit `fileDiffs`. The host enforces deny precedence (`disallowedTools`
-  over allow rules and modes), rejects `ExitPlanMode` unless explicitly
-  approved, never invents a filesystem sandbox or new auto-allow, and publishes
+  over allow rules and modes), never invents a filesystem sandbox or new auto-allow, and publishes
   one request across Chat, bell, CLI, Telegram, and push (`PromptKind::Permission`).
   The first valid answer wins and spends the remaining surfaces. Timeout,
   interrupt, rebind, or close resolves the request and denies tool execution.
@@ -21,6 +20,12 @@ scraping or terminal screen parsing:
   `PromptKind::Structured` with `elicitation.mode = "questions"` (no permission
   policy or Domios permission notification). Multi-question, multi-select, and
   custom text answers reply in the same turn via `updatedInput.answers`.
+- **Plan approval (`question/request` with `document`)**: `ExitPlanMode` is
+  asked as one question that carries the finished plan. "Go on" returns to the
+  mode before planning, "Go on and accept edits" enters `acceptEdits`, and
+  anything typed denies the tool with that text, so planning continues. No allow
+  rule or mode answers it. The reply sets the mode inside the running process and
+  `session/updated` reports it at once.
 - **Context, usage, and rate limits (`context/updated`, `usage/updated`, `rateLimits/updated`)**:
   Context usage counts `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`
   from root assistant turns (excluding output tokens), resets on

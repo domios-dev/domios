@@ -38,7 +38,13 @@ export interface PromptQuestionItem {
 export type PromptElicitation =
   | { mode: "form"; message: string; fields: readonly PromptElicitationField[]; required?: readonly string[] }
   | { mode: "url"; message: string; url: string; host: string }
-  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[] };
+  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[]; document?: PromptDocument };
+
+/** What the question is about, such as a finished plan: read first, then answered. */
+export interface PromptDocument {
+  title: string;
+  markdown: string;
+}
 
 export type PendingPrompt = import("../../gen/PendingPrompt").PendingPrompt & {
   file_diffs?: readonly import("@codeterm/chat-core").FileDiff[];

@@ -177,6 +177,7 @@ export { releaseReadHistory, transcriptHole, trimReadingHistory, type Transcript
 export { attachToolResults, isRenderableChatMessage } from "./toolResults";
 export { countAddedLines, countRemovedLines, countAdded, countRemoved, type EditPair } from "./toolNormalize";
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
+export { proposedPlan, type ProposedPlan } from "./planCalls";
 export { aggregateCommandBatch } from "./commandBatches";
 export {
   agentActionStream,

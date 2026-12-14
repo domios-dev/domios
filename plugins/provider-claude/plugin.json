@@ -587,6 +587,10 @@
           "displayName": "Auto"
         },
         {
+          "id": "plan",
+          "displayName": "Plan"
+        },
+        {
           "id": "full-access",
           "displayName": "Full access"
         }

@@ -1,4 +1,5 @@
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
+import { buildPlanApprovalRequest, grantsFullAccess, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -13,6 +14,7 @@ const RUNTIME_TO_SDK_MODE = Object.freeze({
   "approval-required": "default",
   "auto-accept-edits": "acceptEdits",
   "auto": "auto",
+  "plan": "plan",
   "full-access": "bypassPermissions",
   "default": "default",
   "acceptEdits": "acceptEdits",
@@ -23,6 +25,7 @@ const SDK_TO_RUNTIME_MODE = Object.freeze({
   "default": "approval-required",
   "acceptEdits": "auto-accept-edits",
   "auto": "auto",
+  "plan": "plan",
   "bypassPermissions": "full-access",
 });
 
@@ -103,13 +106,8 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
     }
   }
 
-  if (toolName === "ExitPlanMode") {
-    return {
-      behavior: "deny",
-      message: "Plan exit requires explicit owner confirmation.",
-      ...(toolUseID ? { toolUseID } : {}),
-    };
-  }
+  // A plan is always put to a person, whatever the allow rules or the mode say.
+  if (isPlanApproval(toolName)) return null;
 
   const allowed = Array.isArray(session?.allowedTools) ? session.allowedTools : [];
   for (const rule of allowed) {
@@ -337,6 +335,7 @@ export function createCanUseToolHandler({
   secrets,
   controlTimeoutMs,
   emit,
+  onModeChosen = () => {},
 }) {
   return async (toolName, input, options) => {
     const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
@@ -358,11 +357,14 @@ export function createCanUseToolHandler({
       };
     }
 
-    const isQuestion = toolName === "AskUserQuestion";
+    const isPlan = isPlanApproval(toolName);
+    const isQuestion = isPlan || toolName === "AskUserQuestion";
     const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const threadId = getSession()?.sessionId || "";
 
-    const requestParams = isQuestion
+    const requestParams = isPlan
+      ? buildPlanApprovalRequest({ threadId, turnId, requestId, input, toolUseID, session: getSession() })
+      : isQuestion
       ? buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID })
       : buildPermissionRequestParams({
           threadId,
@@ -430,7 +432,9 @@ export function createCanUseToolHandler({
         kind: isQuestion ? "question" : "permission",
         timer,
         settleFromClient: (result, error) => {
-          const decision = isQuestion
+          const decision = isPlan
+            ? parsePlanReply(result, error, { input, toolUseID, session: getSession() })
+            : isQuestion
             ? parseQuestionReply(result, error, {
                 input,
                 questions: requestParams.questions,
@@ -444,6 +448,7 @@ export function createCanUseToolHandler({
                 session: getSession(),
               });
           finish(decision);
+          if (isPlan && decision.behavior === "allow") onModeChosen(decision.updatedPermissions[0].mode);
         },
         cancel: (reason) => {
           finish({
@@ -526,6 +531,8 @@ export function matchesReusablePermissionMode(
 ) {
   if (Boolean(candidateAllowBypass) !== Boolean(liveAllowBypass)) return false;
   const next = candidateMode || "default";
+  // Planning starts and ends inside a running process, so only the mode it is in now counts.
+  if (observedMode && [liveMode, observedMode, next].includes("plan")) return next === observedMode;
   if (next === (liveMode || "default")) return true;
   if (observedMode && next === observedMode) return true;
   return false;
@@ -565,7 +572,7 @@ export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
 
 export function isQuerySettingChange(session, reusable, { nextModel, nextEffort, nextSdkMode }) {
   if (!session) return true;
-  const nextAllowBypass = nextSdkMode === "bypassPermissions";
+  const nextAllowBypass = grantsFullAccess(session, nextSdkMode);
   if (reusable && typeof reusable.matchesSettings === "function") {
     return !reusable.matchesSettings({
       model: nextModel,
