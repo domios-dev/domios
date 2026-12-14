@@ -14,8 +14,8 @@ use super::{
     network_routes, notification_routes, output_stream, pasteboard_routes, plan_routes,
     plugin_host_action_routes, plugin_package_routes, plugin_tab_menu_routes, plugin_tray_routes,
     pty_routes, services_routes, session_routes, stream_mux, surface_routes, tab_agent_routes,
-    tab_routes, team_mission_control_routes, team_spend, theme_routes, updater_routes,
-    usage_routes, web_routes, webhook_routes, workspace_app_routes, workspace_routes,
+    tab_routes, team_mission_control_routes, team_spend, theme_routes, updater_routes, web_routes,
+    webhook_routes, workspace_app_routes, workspace_routes,
 };
 
 mod cors;
@@ -972,18 +972,6 @@ pub(super) fn create_router_with_preview_admission(
             "/api/secrets/auto-unlock",
             post(super::secrets_routes::auto_unlock),
         )
-        .route("/api/usage/latest", get(usage_routes::usage_latest))
-        .route("/api/usage/history", get(usage_routes::usage_history))
-        .route(
-            "/api/usage/rollup/daily",
-            get(usage_routes::usage_daily_rollup),
-        )
-        .route("/api/usage/projection", get(usage_routes::usage_projection))
-        .route("/api/usage/refresh", post(usage_routes::usage_refresh))
-        .route(
-            "/api/usage/ledger/rebuild",
-            post(usage_routes::usage_ledger_rebuild),
-        )
         .route(
             "/api/logs",
             get(blocking_json(logs_routes::list_logs)).delete(logs_routes::delete_logs),
@@ -1155,6 +1143,7 @@ pub(crate) fn bundled_frontend_routes<S: Clone + Send + Sync + 'static>(
 
 fn domain_transport_routes(router: Router<AppState>) -> Router<AppState> {
     router
+        .merge(super::usage_routes::router())
         .merge(super::transport_tabs::router())
         .merge(super::transport_capabilities::router())
         .merge(super::transport_orchestration::router())

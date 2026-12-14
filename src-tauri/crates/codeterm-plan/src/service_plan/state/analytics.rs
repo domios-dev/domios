@@ -1,6 +1,8 @@
 //! Machine-wide KPI analytics: the provider-neutral query a plugin sends, the
 //! snapshot it receives, and the pure fold from bounded ledger aggregates.
 
+mod compare;
+mod measurement;
 mod project;
 
 use std::collections::BTreeMap;
@@ -11,7 +13,19 @@ use serde::{Deserialize, Serialize};
 
 use super::mission_control::ProviderAllowance;
 
-pub use project::{project_snapshot, ProjectionInput};
+pub use compare::{
+    project_compare, validate_compare_report, CellSummary, CompareAttemptRow, CompareCellKey,
+    CompareFilters, CompareInput, CompareQuery, CompareRefusal, CompareRefusalKind,
+    CompareReportRequest, CompareSnapshot, CompareTaskMeta, CompareTokenRow, FairnessMode,
+    MetricStats, MoneyEmptyReason, MoneyMetric, ProviderCompareQuota, QuotaShareEmptyReason,
+    QuotaShareMetric, TaskCard, TaskCellMetrics, TaskCellRow, TaskClassKey,
+};
+pub use measurement::{
+    normalize_role, owner_message_role, role_label, roles_equal, turns_per_task_or_defect,
+};
+pub use project::{
+    jev_unit_splits, project_snapshot, work_kind_from_tags, ProjectionInput, TaskFoldInput,
+};
 
 pub const MAX_RANGE_DAYS: i64 = 92;
 pub const MAX_DAY_BUCKET_DAYS: i64 = 31;
@@ -30,6 +44,10 @@ pub struct AnalyticsQuery {
     pub group_by: AnalyticsGroupBy,
     #[serde(default)]
     pub scope: Option<AnalyticsScopeRequest>,
+    /// The caller's opt-in: split signal units by Jev judgment and judge quality beside agent hints.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub jev_split: bool,
 }
 
 /// Local calendar days, both ends inclusive, in the caller's IANA time zone.
@@ -63,6 +81,8 @@ pub struct AnalyticsFilters {
     pub teams: Option<Vec<Option<String>>>,
     #[serde(default)]
     pub plans: Option<Vec<Option<String>>>,
+    #[serde(default)]
+    pub roles: Option<Vec<Option<String>>>,
 }
 
 impl AnalyticsFilters {
@@ -72,6 +92,7 @@ impl AnalyticsFilters {
             || active(&self.models)
             || active(&self.teams)
             || active(&self.plans)
+            || active(&self.roles)
     }
 }
 
@@ -90,9 +111,12 @@ pub struct ModelKey {
 #[serde(rename_all = "snake_case")]
 pub enum AnalyticsGroupBy {
     ProviderModel,
+    Role,
     Workspace,
     Team,
     Plan,
+    /// The task's `work:<value>` tag; units without one group under `unset`.
+    TaskKind,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, ts_rs::TS)]
@@ -207,6 +231,7 @@ fn validate_filters(filters: &AnalyticsFilters) -> Result<(), AnalyticsRefusal> 
         (&filters.workspaces, "filters.workspaces"),
         (&filters.teams, "filters.teams"),
         (&filters.plans, "filters.plans"),
+        (&filters.roles, "filters.roles"),
     ] {
         if let Some(values) = values {
             check_len(values.len(), field)?;
@@ -218,7 +243,7 @@ fn validate_filters(filters: &AnalyticsFilters) -> Result<(), AnalyticsRefusal> 
     Ok(())
 }
 
-fn check_len(len: usize, field: &str) -> Result<(), AnalyticsRefusal> {
+pub(super) fn check_len(len: usize, field: &str) -> Result<(), AnalyticsRefusal> {
     if len > MAX_FILTER_KEYS {
         return Err(AnalyticsRefusal::invalid(format!(
             "{field} must not list more than {MAX_FILTER_KEYS} keys"
@@ -227,7 +252,7 @@ fn check_len(len: usize, field: &str) -> Result<(), AnalyticsRefusal> {
     Ok(())
 }
 
-fn check_id(value: &str, field: &str) -> Result<(), AnalyticsRefusal> {
+pub(super) fn check_id(value: &str, field: &str) -> Result<(), AnalyticsRefusal> {
     if value.trim().is_empty() || value != value.trim() {
         return Err(AnalyticsRefusal::invalid(format!(
             "{field} ids must be non-empty without surrounding whitespace"
@@ -300,18 +325,31 @@ impl TabCreatedKind {
     }
 }
 
-/// One grouped `token_usage` sum. Every `Option` is the ledger's own stored absence.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// One grouped `usage_fact` sum: a response is a turn and every identity column is the
+/// fact's own. `quota_stamped_turns` counts facts carrying a weekly stamp and
+/// `quota_pct_sum` adds those stamps; an unstamped fact is never read as zero.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TokenAggregateRow {
     pub bucket: usize,
     pub provider: String,
     pub model: Option<String>,
     pub workspace_id: Option<String>,
+    pub team_id: Option<String>,
     pub plan_id: Option<String>,
+    pub role: Option<String>,
+    pub effort: Option<String>,
+    pub work_unit_id: Option<String>,
+    pub quota_stamped_turns: u64,
+    pub quota_pct_sum: f64,
+    /// Input + output tokens on facts that carried a weekly stamp.
+    pub quota_stamped_tokens: u64,
+    pub duration_ms: u64,
     pub turns: u64,
     pub input_tokens: u64,
     pub uncached_input_tokens: u64,
     pub output_tokens: u64,
+    /// End time (ms) of each fact in the group, for wall-clock spans per unit.
+    pub fact_ts_ms: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,14 +370,14 @@ pub struct LedgerCoverage {
     pub tabs_counted_since: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LedgerAggregates {
     pub coverage: LedgerCoverage,
     pub tokens: Vec<TokenAggregateRow>,
     pub tabs: Vec<TabCreatedAggregateRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LedgerRead {
     /// The owner opted out with `kpi.enabled`; no ledger is open.
     Disabled,
@@ -413,6 +451,15 @@ pub struct Totals {
     pub turns: u64,
 }
 
+/// Per-task volume means for the normalized Overview tree (fractional, never truncated).
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, ts_rs::TS)]
+pub struct FractionalTotals {
+    pub new_input: f64,
+    pub generated: f64,
+    pub read_from_cache: f64,
+    pub turns: f64,
+}
+
 impl Totals {
     fn add_row(&mut self, row: &TokenAggregateRow) {
         self.new_input = self.new_input.saturating_add(row.uncached_input_tokens);
@@ -437,12 +484,16 @@ pub enum Coverage {
     NotRecorded,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
 pub struct TokenBlock {
     /// `None` when no bucket in range was recorded; a missing figure is never zero.
     pub totals: Option<Totals>,
     pub series: Vec<TokenBucket>,
     pub groups: Vec<GroupRow>,
+    /// Same Provider→Model→Effort hierarchy as `groups`, with each volume divided by
+    /// that row's task count as a fractional mean. Empty when no task units were folded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub normalized_groups: Vec<NormalizedGroupRow>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -461,7 +512,143 @@ pub struct GroupTotals {
     pub totals: Totals,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
+/// Overview Breakdown per-task medians and first-pass counts (v4).
+#[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
+pub struct TaskMetrics {
+    pub tasks: u64,
+    /// False when tasks is below 3; the row stays visible.
+    pub ranked: bool,
+    /// Sum of unit rounds for the row.
+    pub rounds_total: u64,
+    pub median_rounds_per_task: f64,
+    /// Median full input tokens per task (cached included).
+    pub median_tokens_in_per_task: f64,
+    pub median_tokens_out_per_task: f64,
+    /// Sum of stamped unit quota shares. Absent when no fact in the row is stamped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quota_total: Option<f64>,
+    /// Median quota-share percent over units that have a stamp. Absent when none do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub median_quota_per_task: Option<f64>,
+    /// Stamped turns divided by turns in the row. Zero means the quota cells are unknown.
+    pub quota_coverage: f64,
+    /// Sum of unit wall minutes for the row.
+    pub minutes_total: f64,
+    /// Mean model-response minutes per task (sum of response durations).
+    pub mean_minutes_per_task: f64,
+    /// Median active wall-clock minutes per task: first to last fact of a unit, gaps
+    /// above the idle cap not counted. Units with a single fact have no span and are
+    /// skipped; absent when no unit has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub median_wall_minutes_per_task: Option<f64>,
+    /// Token turns divided by task units. Absent when below 1 or turns are missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mean_turns_per_task: Option<f64>,
+    /// Units with no review bounce and no executor self-minus; a unit with both counts
+    /// once as a miss. Consumers derive any percent from this and `tasks`.
+    pub first_pass_ok: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
+pub struct NormalizedGroupRow {
+    pub key: GroupKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    pub totals: FractionalTotals,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<NormalizedGroupRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_metrics: Option<TaskMetrics>,
+}
+
+/// One KPI bounce event charged to a task, used for Overview bounce rate.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BounceTaskRow {
+    pub task_id: String,
+    pub role: Option<String>,
+    pub provider: String,
+    pub model: Option<String>,
+    pub workspace_id: Option<String>,
+    pub team_id: Option<String>,
+    pub plan_id: Option<String>,
+    pub effort: Option<String>,
+    pub work_unit_id: Option<String>,
+    pub quota_weekly_pct: Option<f64>,
+    pub duration_ms: Option<u64>,
+}
+
+/// One executor self-minus KPI event for Overview quality (never carries message text).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QualityMinusRow {
+    /// Event time in epoch seconds; places the minus before or after a Jev split.
+    pub ts: u64,
+    pub tab_id: String,
+    pub role: Option<String>,
+    pub provider: String,
+    pub model: Option<String>,
+    pub workspace_id: Option<String>,
+    pub team_id: Option<String>,
+    pub plan_id: Option<String>,
+    pub effort: Option<String>,
+    pub work_unit_id: Option<String>,
+    pub quota_weekly_pct: Option<f64>,
+    pub duration_ms: Option<u64>,
+    pub reason: String,
+}
+
+/// Read-time unit boundary from a Jev `New` judgment: facts of `tab_id` in agent unit
+/// `parent_unit` from `at_ms` on belong to the derived unit `key`. Never stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitSplit {
+    pub tab_id: String,
+    pub parent_unit: String,
+    pub at_ms: u64,
+    pub key: String,
+}
+/// New task vs continuation of the prior owner-message unit on the same tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskContinuity {
+    New,
+    Same,
+}
+
+/// Optional Jev answers for a non-Worker Overview unit. Absent when Use Jev is off
+/// or the adapter did not answer; never invent a value. Each part is judged on its own:
+/// `None` means Jev was not confident about that part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JevUnitJudgment {
+    pub bounce: Option<bool>,
+    pub continuity: Option<TaskContinuity>,
+}
+
+/// Owner message to Orchestrator or Main counted as one Overview task unit.
+/// Identity fields mirror the `kpi_events` row; Main with no team carries
+/// `team_id = Some("no_team")` rather than omitting the field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnerMessageUnit {
+    pub unit_id: String,
+    pub tab_id: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub role: Option<String>,
+    pub ts: u64,
+    pub workspace_id: Option<String>,
+    pub team_id: Option<String>,
+    pub plan_id: Option<String>,
+    pub effort: Option<String>,
+    pub work_unit_id: Option<String>,
+    pub jev_judgment: Option<JevUnitJudgment>,
+    /// `None` = not judged yet; `Some` = a judgment row exists (`judged`, or why there is no answer).
+    pub judgment_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
 pub struct GroupRow {
     pub key: GroupKey,
     /// The name the host holds for this id; `None` when it holds none.
@@ -470,6 +657,10 @@ pub struct GroupRow {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<GroupRow>>", optional)]
     pub children: Vec<GroupRow>,
+    /// Overview v4 per-task fold; omitted when the host has no task-grain rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_metrics: Option<TaskMetrics>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord, ts_rs::TS)]
@@ -477,9 +668,12 @@ pub struct GroupRow {
 pub enum Dimension {
     Provider,
     Model,
+    Effort,
+    Role,
     Workspace,
     Team,
     Plan,
+    TaskKind,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord, ts_rs::TS)]
@@ -487,6 +681,8 @@ pub enum Dimension {
 pub enum KeyReason {
     ProviderNotReported,
     ModelNotReported,
+    EffortNotReported,
+    NoRole,
     WorkspaceNotRecorded,
     WorkspaceDeleted,
     NoPlan,
@@ -499,10 +695,14 @@ pub enum KeyReason {
 pub struct GroupKey {
     pub dimension: Dimension,
     pub id: Option<String>,
-    /// Set on model keys only: a model id is scoped to the provider that reported it.
+    /// Set on model and effort keys: scoped to the provider that reported them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub provider: Option<String>,
+    /// Set on effort keys only: an effort id is scoped to the model under that provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// Why the id is null, or why a present id has no record behind it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -543,7 +743,7 @@ pub struct TabBucket {
 }
 
 /// Allowance is reported per provider account and is never split across models,
-/// workspaces, teams or plans.
+/// efforts, workspaces, teams or plans.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct AllowanceEntry {
     pub provider: String,
@@ -554,6 +754,7 @@ pub struct AllowanceEntry {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, ts_rs::TS)]
 pub struct AllowanceAttribution {
     pub model: &'static str,
+    pub effort: &'static str,
     pub workspace: &'static str,
     pub team: &'static str,
     pub plan: &'static str,
@@ -562,6 +763,7 @@ pub struct AllowanceAttribution {
 impl AllowanceAttribution {
     pub const UNAVAILABLE: Self = Self {
         model: "unavailable",
+        effort: "unavailable",
         workspace: "unavailable",
         team: "unavailable",
         plan: "unavailable",

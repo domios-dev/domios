@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::agent::kpi::attribution::now_epoch_secs;
 use crate::agent::kpi::KpiRecorder;
 use crate::agent::kpi_ledger::{
-    KpiEventInput, KpiEventKind, KpiLedger, TabCreatedKind, TokenCounts,
+    KpiEventInput, KpiEventKind, KpiLedger, TabCreatedKind, TokenCounts, UsageCandidate,
 };
 use crate::plan::{OrchestratorRef, Plan};
 use crate::service::test_fixture::ServiceFixture;
@@ -27,6 +27,7 @@ struct Scene {
     fixture: ServiceFixture,
 }
 
+/// A usage fact candidate; a missing workspace, plan or team is the ledger's own sentinel.
 fn token_row(
     timestamp: u64,
     workspace: Option<&str>,
@@ -34,10 +35,10 @@ fn token_row(
     uncached: u64,
 ) -> KpiEventInput {
     KpiEventInput {
-        plan_id: plan.map(str::to_string),
+        plan_id: Some(plan.unwrap_or("no_plan").to_string()),
         task_id: None,
         tab_id: "tab-analytics".into(),
-        role: None,
+        role: Some("worker".into()),
         provider: "prov-a".into(),
         model: Some("model-a".into()),
         timestamp,
@@ -48,8 +49,8 @@ fn token_row(
             uncached_input: uncached,
             output: 10,
         }),
-        dedup_key: Some(ulid::Ulid::new().to_string()),
-        workspace_id: workspace.map(str::to_string),
+        dedup_key: None,
+        workspace_id: Some(workspace.unwrap_or("workspace_not_recorded").to_string()),
         tab_kind: None,
         team_id: Some(plan.map_or("no_team", |_| "team_red").to_string()),
         effort: Some("high".into()),
@@ -57,6 +58,17 @@ fn token_row(
         work_unit_id: Some(ulid::Ulid::new().to_string()),
         duration_ms: Some(1_000),
     }
+}
+
+fn write_fact(ledger: &KpiLedger, event: KpiEventInput) {
+    let ended = event.timestamp * 1000;
+    let candidate = UsageCandidate {
+        event,
+        session_id: Some("session-analytics".into()),
+        response_id: Some(ulid::Ulid::new().to_string()),
+        ts_end_ms: Some(ended),
+    };
+    ledger.record_usage_candidate(&candidate).unwrap();
 }
 
 fn scene() -> Scene {
@@ -95,18 +107,12 @@ fn scene() -> Scene {
     plan.team_id = Some("team_red".into());
     fixture.service.plan_store.save(&mut plan, 1).unwrap();
     let now = now_epoch_secs();
-    ledger
-        .insert(&token_row(
-            now,
-            Some(alpha.as_str()),
-            Some(plan.id.as_str()),
-            400,
-        ))
-        .unwrap();
-    ledger
-        .insert(&token_row(now, Some(beta.as_str()), None, 250))
-        .unwrap();
-    ledger.insert(&token_row(now, None, None, 30)).unwrap();
+    write_fact(
+        &ledger,
+        token_row(now, Some(alpha.as_str()), Some(plan.id.as_str()), 400),
+    );
+    write_fact(&ledger, token_row(now, Some(beta.as_str()), None, 250));
+    write_fact(&ledger, token_row(now, None, None, 30));
     let today = chrono::Utc::now()
         .date_naive()
         .format("%Y-%m-%d")
@@ -146,11 +152,25 @@ fn js_reply(service: &ServiceContext, query: &str) -> Value {
     codeterm_plugin::js_runtime::call_json(&vm, "probe", &[parsed]).expect("probe call")
 }
 
+/// Native serializes whole floats as `100.0`, the JS bridge as `100`; parity compares numbers.
 fn without_clock(mut reply: Value) -> Value {
     if let Some(object) = reply.as_object_mut() {
         object.remove("as_of");
     }
     reply
+}
+
+fn number_values(value: Value) -> Value {
+    match value {
+        Value::Number(n) => json!(n.as_f64()),
+        Value::Array(items) => Value::Array(items.into_iter().map(number_values).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k, number_values(v)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 #[test]
@@ -170,8 +190,8 @@ fn analytics_host_native_and_js_paths_agree_on_shared_fixtures() {
     let assert_parity = |service: &ServiceContext| {
         for query in &queries {
             assert_eq!(
-                without_clock(js_reply(service, query)),
-                without_clock(native_reply(service, query)),
+                number_values(without_clock(js_reply(service, query))),
+                number_values(without_clock(native_reply(service, query))),
                 "native and JS disagree on {query}"
             );
         }
@@ -277,7 +297,10 @@ fn analytics_host_records_workspace_on_new_events_and_counts_created_tabs() {
         Some(scene.beta.as_str())
     );
     assert_eq!(created[0].tab_kind, Some(TabCreatedKind::Terminal));
-    assert_eq!(created[0].plan_id, None);
+    assert!(matches!(
+        created[0].plan_id.as_deref(),
+        None | Some("no_plan")
+    ));
     let send = rows
         .iter()
         .find(|row| row.kind == KpiEventKind::Send)
@@ -305,15 +328,10 @@ fn analytics_host_repeat_queries_reuse_the_cached_read_until_a_row_commits() {
         "a grouping or filter change folds the cached read"
     );
 
-    scene
-        .ledger
-        .insert(&token_row(
-            now_epoch_secs(),
-            Some(scene.alpha.as_str()),
-            None,
-            5,
-        ))
-        .unwrap();
+    write_fact(
+        &scene.ledger,
+        token_row(now_epoch_secs(), Some(scene.alpha.as_str()), None, 5),
+    );
     let after = native_reply(service, &query(&scene.today, "workspace", json!({})));
     assert_eq!(scene.ledger.analytics_reads(), before + 2);
     assert_eq!(after["tokens"]["totals"]["new_input"], 685);

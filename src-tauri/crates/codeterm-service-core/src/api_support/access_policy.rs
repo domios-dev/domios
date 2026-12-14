@@ -459,6 +459,7 @@ pub fn is_local_only_path(path: &str) -> bool {
         || path == "/api/mesh/debug/sign"
         || path == SUPPORTER_TOKEN_PATH
         || path == "/api/agents/reparent"
+        || path == "/api/usage/quality/record"
         || matches!(
             path,
             "/api/cli/rpc"

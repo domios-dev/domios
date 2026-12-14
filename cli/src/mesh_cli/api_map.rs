@@ -944,6 +944,12 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 "/api/usage/ledger/rebuild".into(),
                 Some("{}".into()),
             ),
+            crate::UsageAction::CleanHistory { since } => (
+                "POST".into(),
+                "/api/usage/ledger/clean-history".into(),
+                Some(serde_json::json!({ "since": since }).to_string()),
+            ),
+            crate::UsageAction::Audit => ("GET".into(), "/api/usage/audit".into(), None),
             crate::UsageAction::Refresh {
                 provider,
                 account_id,
@@ -958,6 +964,38 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                     Some(body.to_string()),
                 )
             }
+            crate::UsageAction::Compare { .. } => (
+                "POST".into(),
+                "/api/usage/compare".into(),
+                Some("{}".into()),
+            ),
+            crate::UsageAction::Overview { .. } => (
+                "POST".into(),
+                "/api/usage/overview".into(),
+                Some("{}".into()),
+            ),
+            crate::UsageAction::Quality { action } => match action {
+                crate::args::usage::QualityAction::Record { action } => match action {
+                    crate::args::usage::QualityRecordAction::Minus { reason } => (
+                        "POST".into(),
+                        "/api/usage/quality/record".into(),
+                        Some(
+                            serde_json::json!({
+                                "verb": "minus",
+                                "reason": reason.as_str(),
+                            })
+                            .to_string(),
+                        ),
+                    ),
+                },
+            },
+            crate::UsageAction::Unit { action } => match action {
+                crate::args::usage::UnitAction::New => (
+                    "POST".into(),
+                    "/api/usage/unit/new".into(),
+                    Some("{}".into()),
+                ),
+            },
         },
         Commands::Service { action } => service_to_api(action),
         Commands::Canvas {

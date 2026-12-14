@@ -118,9 +118,14 @@ fn model_row<'a>(providers: &'a [ProviderSpend], provider: &str) -> &'a [ModelSp
 fn mission_control_spend_records_the_verified_session_model_for_an_unfocused_tab() {
     let mut fixture = fixture();
     let session = fixture.temp.path().join("rollout.jsonl");
+    // The owner's request line anchors each response span; anchorless responses are rejects.
+    let request = r#"{"timestamp":"2026-05-21T06:48:29.000Z","type":"event_msg","payload":{"type":"user_message","message":"go"}}"#;
     std::fs::write(
         &session,
-        include_str!("../../agent/kpi/usage/fixtures/codex-rollout.jsonl"),
+        format!(
+            "{request}\n{}",
+            include_str!("../../agent/kpi/usage/fixtures/codex-rollout.jsonl")
+        ),
     )
     .unwrap();
     fixture.service.agent_registry.register_provider(Box::new(
@@ -163,8 +168,9 @@ fn mission_control_spend_records_the_verified_session_model_for_an_unfocused_tab
         .find(|row| row.tab_id == unknown)
         .expect("the second tab recorded its own event");
     assert_eq!(
-        unresolved.model, None,
-        "a session the provider has no record for stays unassigned instead of borrowing one"
+        unresolved.model.as_deref(),
+        Some(crate::agent::kpi_ledger::identity_missing::MODEL_NOT_REPORTED),
+        "a session the provider has no record for carries the not-reported sentinel instead of borrowing a model"
     );
 }
 
@@ -181,6 +187,8 @@ fn mission_control_spend_ingests_a_provider_declared_session_scoped_usage_log() 
         conn.execute_batch(
             "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, \
              time_updated INTEGER, data TEXT);
+             INSERT INTO message VALUES ('m0', 'ses_own', 1, 1,
+               '{\"role\":\"user\",\"time\":{\"created\":100}}');
              INSERT INTO message VALUES ('m1', 'ses_own', 1, 1,
                '{\"role\":\"assistant\",\"tokens\":{\"input\":279,\"output\":73,\"reasoning\":247,\"cache\":{\"read\":23296,\"write\":0}},\"time\":{\"created\":1000}}');
              INSERT INTO message VALUES ('m2', 'ses_sibling', 1, 1,
@@ -380,8 +388,9 @@ fn mission_control_spend_leaves_unbound_and_ambiguous_tabs_unassigned() {
 
     for row in ledger.list_all().unwrap() {
         assert_eq!(
-            row.plan_id, None,
-            "tab {} must stay unassigned, not be charged to a chosen plan",
+            row.plan_id.as_deref(),
+            Some(crate::agent::kpi_ledger::identity_missing::NO_PLAN),
+            "tab {} must carry the no-plan sentinel, not be charged to a chosen plan",
             row.tab_id
         );
         assert_eq!(row.task_id, None);
@@ -758,7 +767,12 @@ fn mission_control_spend_records_a_second_turn_in_the_same_session() {
     let session = fixture.temp.path().join("rollout-live.jsonl");
     std::fs::write(
         &session,
-        codex_usage_line("2026-09-12T10:00:00.000Z", 100, 40, 10),
+        format!(
+            "{}{}",
+            r#"{"timestamp":"2026-09-12T09:59:50.000Z","type":"event_msg","payload":{"type":"user_message"}}"#.to_owned() + "
+",
+            codex_usage_line("2026-09-12T10:00:00.000Z", 100, 40, 10)
+        ),
     )
     .unwrap();
     fixture.service.agent_registry.register_provider(Box::new(

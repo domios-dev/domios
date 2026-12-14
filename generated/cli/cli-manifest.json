@@ -6280,6 +6280,16 @@
               "aliases": []
             },
             {
+              "name": "summary-file",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Read the summary from a file; its bytes are the summary verbatim",
+              "aliases": []
+            },
+            {
               "name": "yes",
               "positional": false,
               "required": false,
@@ -24234,6 +24244,142 @@
       "args": [],
       "subcommands": [
         {
+          "name": "audit",
+          "about": "Read-only gate over the rebuilt usage facts: empty required fields, per-turn duration, parent = sum of children and anomalous units. Exits 1 on any violation",
+          "aliases": [],
+          "args": [],
+          "subcommands": []
+        },
+        {
+          "name": "clean-history",
+          "about": "Clean analytics history: snapshots the ledger, moves the cutoff forward (to now, or to --since) for the writers and rebuild to honor, then deletes older usage rows. Without --since a repeat changes nothing; --since must be later than the current cutoff",
+          "aliases": [],
+          "args": [
+            {
+              "name": "since",
+              "positional": false,
+              "required": false,
+              "value_name": "SINCE",
+              "possible_values": [],
+              "default": null,
+              "help": "New cutoff: RFC3339 instant or epoch seconds; not in the future",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compare",
+          "about": "Read-only per-task cell compare report from recorded attempts + KPI. Machine-local only; never spawns workers or invents dollar costs",
+          "aliases": [],
+          "args": [
+            {
+              "name": "fairness",
+              "positional": false,
+              "required": false,
+              "value_name": "FAIRNESS",
+              "possible_values": [
+                "same-task-id",
+                "same-task-class"
+              ],
+              "default": "same-task-id",
+              "help": "Fairness mode: same-task-id or same-task-class",
+              "aliases": []
+            },
+            {
+              "name": "from",
+              "positional": false,
+              "required": true,
+              "value_name": "FROM",
+              "possible_values": [],
+              "default": null,
+              "help": "Inclusive range start (YYYY-MM-DD) in `--tz`",
+              "aliases": []
+            },
+            {
+              "name": "plan",
+              "positional": false,
+              "required": false,
+              "value_name": "PLAN",
+              "possible_values": [],
+              "default": null,
+              "help": "Limit to one plan held on this machine",
+              "aliases": []
+            },
+            {
+              "name": "provider",
+              "positional": false,
+              "required": false,
+              "value_name": "PROVIDER",
+              "possible_values": [],
+              "default": null,
+              "help": "Provider filter. Omit to include every provider",
+              "aliases": []
+            },
+            {
+              "name": "role",
+              "positional": false,
+              "required": false,
+              "value_name": "ROLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Role filter. Omit to include every role. Pass empty string for the null role key",
+              "aliases": []
+            },
+            {
+              "name": "task-class-section",
+              "positional": false,
+              "required": false,
+              "value_name": "TASK_CLASS_SECTION",
+              "possible_values": [],
+              "default": null,
+              "help": "Task class section id (required with `--fairness same-task-class` unless `--task-class-tag`)",
+              "aliases": []
+            },
+            {
+              "name": "task-class-tag",
+              "positional": false,
+              "required": false,
+              "value_name": "TASK_CLASS_TAG",
+              "possible_values": [],
+              "default": null,
+              "help": "Task class tag (required with `--fairness same-task-class` unless `--task-class-section`)",
+              "aliases": []
+            },
+            {
+              "name": "task-id",
+              "positional": false,
+              "required": false,
+              "value_name": "TASK_IDS",
+              "possible_values": [],
+              "default": null,
+              "help": "Limit to these task ids (repeatable). Same-task-id fairness uses the listed units",
+              "aliases": []
+            },
+            {
+              "name": "to",
+              "positional": false,
+              "required": true,
+              "value_name": "TO",
+              "possible_values": [],
+              "default": null,
+              "help": "Inclusive range end (YYYY-MM-DD) in `--tz`",
+              "aliases": []
+            },
+            {
+              "name": "tz",
+              "positional": false,
+              "required": false,
+              "value_name": "TZ",
+              "possible_values": [],
+              "default": "UTC",
+              "help": "IANA time zone for the range (default UTC)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "latest",
           "about": "Latest usage snapshot (session + weekly %, reset times)",
           "aliases": [],
@@ -24256,6 +24402,94 @@
               "possible_values": [],
               "default": "claude",
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "overview",
+          "about": "Read-only Overview Provider→Model→Effort tables (totals + per-task normalized). Machine-local only; never invents dollar costs. Money stays empty under subscription",
+          "aliases": [],
+          "args": [
+            {
+              "name": "bucket",
+              "positional": false,
+              "required": false,
+              "value_name": "BUCKET",
+              "possible_values": [
+                "day",
+                "week"
+              ],
+              "default": null,
+              "help": "Bucket size. Omit to pick `day` for ≤31 days and `week` otherwise",
+              "aliases": []
+            },
+            {
+              "name": "from",
+              "positional": false,
+              "required": true,
+              "value_name": "FROM",
+              "possible_values": [],
+              "default": null,
+              "help": "Inclusive range start (YYYY-MM-DD) in `--tz`",
+              "aliases": []
+            },
+            {
+              "name": "group-by",
+              "positional": false,
+              "required": false,
+              "value_name": "GROUP_BY",
+              "possible_values": [
+                "provider-model",
+                "role",
+                "workspace",
+                "team",
+                "plan",
+                "task-kind"
+              ],
+              "default": "provider-model",
+              "help": "Breakdown group-by: provider-model (default), role, workspace, team, plan or task-kind (the task's work: tag; units without one fall under unset)",
+              "aliases": []
+            },
+            {
+              "name": "provider",
+              "positional": false,
+              "required": false,
+              "value_name": "PROVIDER",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional provider filter. Omit to include every provider",
+              "aliases": []
+            },
+            {
+              "name": "role",
+              "positional": false,
+              "required": false,
+              "value_name": "ROLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Role filter. Omit to include every role. Pass empty string for the null role key",
+              "aliases": []
+            },
+            {
+              "name": "to",
+              "positional": false,
+              "required": true,
+              "value_name": "TO",
+              "possible_values": [],
+              "default": null,
+              "help": "Inclusive range end (YYYY-MM-DD) in `--tz`",
+              "aliases": []
+            },
+            {
+              "name": "tz",
+              "positional": false,
+              "required": false,
+              "value_name": "TZ",
+              "possible_values": [],
+              "default": "UTC",
+              "help": "IANA time zone for the range (default UTC). Prefer Europe/Moscow for MSK windows",
               "aliases": []
             }
           ],
@@ -24288,6 +24522,43 @@
             }
           ],
           "subcommands": []
+        },
+        {
+          "name": "quality",
+          "about": "Record executor self-minus quality events (never stores message text)",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "record",
+              "about": "Persist a countable quality KPI event from the calling session",
+              "aliases": [],
+              "args": [],
+              "subcommands": [
+                {
+                  "name": "minus",
+                  "about": "Record one quality minus on this role×model×effort cell",
+                  "aliases": [],
+                  "args": [
+                    {
+                      "name": "reason",
+                      "positional": false,
+                      "required": true,
+                      "value_name": "REASON",
+                      "possible_values": [
+                        "correction",
+                        "scolding"
+                      ],
+                      "default": null,
+                      "help": "Why the inbound counted as a minus",
+                      "aliases": []
+                    }
+                  ],
+                  "subcommands": []
+                }
+              ]
+            }
+          ]
         },
         {
           "name": "rebuild-ledger",
@@ -24323,6 +24594,21 @@
             }
           ],
           "subcommands": []
+        },
+        {
+          "name": "unit",
+          "about": "Open a new Overview work unit on this tab when it has no plan task_id",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "new",
+              "about": "Start a new Orchestrator/Main work unit; correction/scolding stays on the current unit",
+              "aliases": [],
+              "args": [],
+              "subcommands": []
+            }
+          ]
         }
       ]
     },

@@ -216,15 +216,19 @@ pub async fn cron_run_transcript(
     let cwd = run.cwd.unwrap_or_default();
     let svc = state.svc.clone();
     let (messages, total) = tokio::task::spawn_blocking(move || {
-        let (provider, cwd) = if provider.is_empty() {
-            let session = svc
-                .agent_registry
-                .find_session(&session_id)
-                .ok_or_else(|| "Run session is unavailable".to_string())?;
-            (session.provider, session.project_path.unwrap_or(cwd))
-        } else {
-            (provider, cwd)
-        };
+        let (provider, cwd) = resolve_run_provider(
+            svc.agent_registry
+                .with_provider(&provider, |_| ())
+                .is_some()
+                || svc.chatbackend_registry.get(&provider).is_some(),
+            provider,
+            cwd,
+            || {
+                svc.agent_registry
+                    .find_session(&session_id)
+                    .map(|session| (session.provider, session.project_path))
+            },
+        )?;
         codeterm_service_core::service::tab_chat::session_chat_snapshot(
             &svc,
             &provider,
@@ -239,6 +243,22 @@ pub async fn cron_run_transcript(
     Ok(Json(
         serde_json::json!({ "messages": messages, "total": total }),
     ))
+}
+
+/// A recorded provider that is not registered (empty, or a launch alias stored by older
+/// runs) is replaced by the provider that owns the session on disk.
+fn resolve_run_provider(
+    registered: bool,
+    provider: String,
+    cwd: String,
+    owning_session: impl FnOnce() -> Option<(String, Option<String>)>,
+) -> Result<(String, String), String> {
+    if registered {
+        return Ok((provider, cwd));
+    }
+    let (provider, project_path) =
+        owning_session().ok_or_else(|| "Run session is unavailable".to_string())?;
+    Ok((provider, project_path.unwrap_or(cwd)))
 }
 
 fn cron_read_error(error: String) -> (StatusCode, String) {

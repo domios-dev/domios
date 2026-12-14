@@ -148,6 +148,14 @@ impl PlanStore {
         self.database.assigned_task_bindings(tab_id)
     }
 
+    /// Task tags, sections and attempts for Analytics Compare; no full plan document.
+    pub fn compare_plan_projection(
+        &self,
+        plan_id: &str,
+    ) -> Result<Vec<super::CompareTaskProjection>, PlanError> {
+        self.database.compare_plan_projection(plan_id)
+    }
+
     /// Built from SQL aggregates over the stored rows; no plan is loaded.
     pub fn list_index(&self) -> Result<Vec<IndexEntry>, PlanError> {
         self.database.plan_list_index(None, None, false, None)

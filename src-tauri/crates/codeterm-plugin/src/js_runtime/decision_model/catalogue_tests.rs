@@ -128,6 +128,9 @@ fn cached_decision_catalogue_reads_never_resolve_credentials() {
         fn analytics_query_json(&self, _query_json: &str) -> String {
             unreachable!()
         }
+        fn analytics_compare_json(&self, _query_json: &str) -> String {
+            unreachable!()
+        }
         fn workspace_ensure_json(&self, _opts_json: &str) -> String {
             unreachable!()
         }

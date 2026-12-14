@@ -4,9 +4,13 @@ import type { KeyReason } from "./KeyReason";
 
 export type GroupKey = { dimension: Dimension, id: string | null,
 /**
- * Set on model keys only: a model id is scoped to the provider that reported it.
+ * Set on model and effort keys: scoped to the provider that reported them.
  */
 provider?: string,
+/**
+ * Set on effort keys only: an effort id is scoped to the model under that provider.
+ */
+model?: string,
 /**
  * Why the id is null, or why a present id has no record behind it.
  */

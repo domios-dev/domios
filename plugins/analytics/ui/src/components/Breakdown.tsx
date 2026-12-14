@@ -9,17 +9,21 @@ import { formatCompact, formatCount, formatSharePct } from "../model/format";
 import { GROUP_BY_OPTIONS } from "../model/query";
 
 const HEADINGS: Record<AnalyticsGroupBy, string> = {
-  provider_model: "Harness and model",
+  provider_model: "Model",
+  role: "Role",
   workspace: "Workspace",
   team: "Team",
   plan: "Plan",
+  task_kind: "Task kind",
 };
 
 const UNNAMED_COPY: Record<AnalyticsGroupBy, string> = {
   provider_model: "didn't report a model",
+  role: "have no role",
   workspace: "were recorded without a workspace",
   team: "belong to no team",
   plan: "ran outside any plan",
+  task_kind: "carry no task kind",
 };
 
 export function Breakdown({

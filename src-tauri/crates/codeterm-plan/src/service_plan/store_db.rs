@@ -644,6 +644,8 @@ mod binding_queries;
 mod change_feed;
 mod charter_queries;
 mod chat_read_queries;
+mod compare_queries;
+pub use compare_queries::{CompareAttemptProjection, CompareTaskProjection};
 mod curator_digest_queries;
 pub(in crate::service_plan) mod curator_input_queries;
 mod curator_notice_queries;

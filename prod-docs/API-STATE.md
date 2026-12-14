@@ -85,7 +85,13 @@ Per-provider usage snapshots come from each provider plugin's quota-free `fetchU
 | GET | `/api/usage/rollup/daily` | `?provider=…&since=<ms>&account_id=…` | Per-day max-used aggregates for the history chart. |
 | GET | `/api/usage/projection` | `?provider=…&account_id=…` | Median-baseline projection: per-DOW shape + scale + overspend ETA. |
 | POST | `/api/usage/refresh` | `{provider, account_id?}` | Trigger an out-of-band probe immediately. Returns `{queued, probe_id}`; `503` if the poller is not running. |
-| POST | `/api/usage/ledger/rebuild` | — | Re-derive KPI `token_usage` rows from the transcript behind every recorded usage cursor: one row per provider response, charged to the tab and plan of the rows it replaces. Idempotent. Returns `{sources, missing_sources, responses, legacy_rows_removed, unattributed_responses}`; `503` when the KPI ledger is not recording. CLI: `domios usage rebuild-ledger`. |
+| POST | `/api/usage/ledger/rebuild` | — | Re-derive KPI `token_usage` rows from the transcript behind every recorded usage cursor: one row per provider response, charged to the tab and plan of the rows it replaces. Idempotent. It also regenerates `usage_fact` from the transcripts (duration and end stamp from the response's own stamps; no transcript or incomplete identity goes to `usage_reject`). Returns `{sources, missing_sources, responses, legacy_rows_removed, unattributed_responses, usage_facts, usage_rejects}`; `503` when the KPI ledger is not recording. CLI: `domios usage rebuild-ledger`. |
+| POST | `/api/usage/ledger/clean-history` | — | Analytics history clean: snapshots the ledger beside its file (`kpi_ledger.pre-clean-<unix>.db`), moves `clean_started_at` forward (body `{since: <epoch secs>}`, else now; a cutoff not later than the current one or in the future is a 400), then deletes `kpi_events`/`usage_fact`/`usage_reject`/orphan `unit` rows older than it. Writers and rebuild ignore any response ending before the cutoff; cursors and all other data stay. Without `since` a repeat call changes nothing. Returns `{clean_started_at, cleaned_now, snapshot, deleted_events, deleted_facts, deleted_rejects, deleted_units}`. CLI: `domios usage clean-history [--since RFC3339|epoch]`. |
+| POST | `/api/usage/overview` | Analytics query `{range{from,to,tz}, bucket, group_by, filters}` | Overview snapshot folded from `usage_fact` (volumes, time, per-task metrics). CLI: `domios usage overview`. |
+| POST | `/api/usage/compare` | Analytics compare query | Per-task × cell comparison for the Analytics Compare view. |
+| POST | `/api/usage/quality/record` | `{verb:"minus", reason:"correction"\|"scolding"}` | Records a quality minus on the calling tab's current work unit (`X-CodeTerm-Tab-Id` required). CLI: `domios usage quality record minus --reason …`. |
+| POST | `/api/usage/unit/new` | — | Starts a new work unit for the calling tab (`X-CodeTerm-Tab-Id` required). CLI: `domios usage unit new`. |
+| GET | `/api/usage/audit` | — | Read-only gate over `usage_fact`: `{passed, facts, rejects, reject_reasons, checks[{name, violations, examples}], unchecked[]}` covering empty required fields, per-turn duration, child-vs-parent consistency, anomalous units and per-session transcript parity; `unchecked` names bound sessions whose provider or transcript could not be read (non-fatal); `503` when the KPI ledger is not recording. CLI: `domios usage audit` (exit 1 when `passed` is false). |
 
 Usage refresh is quota-free, rebuild is idempotent, projections are estimates, and unsupported providers have no automatic usage probe.
 
@@ -223,4 +229,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 57 -->
+<!-- revision: 58 -->

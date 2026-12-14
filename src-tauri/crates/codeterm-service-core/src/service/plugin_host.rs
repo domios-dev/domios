@@ -196,6 +196,10 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
         self.analytics_snapshot_json(query_json)
     }
 
+    fn analytics_compare_json(&self, query_json: &str) -> String {
+        ServiceContext::analytics_compare_json(self, query_json)
+    }
+
     // ── Workspace / tab ─────────────────────────────────────────────────
 
     fn workspace_ensure_json(&self, opts_json: &str) -> String {

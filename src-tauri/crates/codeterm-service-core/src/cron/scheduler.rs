@@ -380,6 +380,7 @@ fn fire_job_with_spawn(
         &run_id,
         occurrence,
         Some(fired_at),
+        Some(agent),
         || !service.run_watcher.cron_job_finalizing(job_id),
     ) {
         FireStart::Recorded => {}
@@ -526,9 +527,18 @@ fn record_role_launch_failure(
     }
     service.emit_cron_changed();
 }
-fn run_to_record(store: &super::store::CronStore, job_id: &str, run_id: &str) -> CronRunInfo {
+/// `launched_provider` is the concrete provider a role launch resolved; the job's own
+/// `agent` may be a launch alias the provider registry does not know.
+fn run_to_record(
+    store: &super::store::CronStore,
+    job_id: &str,
+    run_id: &str,
+    launched_provider: Option<&str>,
+) -> CronRunInfo {
     CronRunInfo {
-        provider: store.get(job_id).map(|job| job.agent.clone()),
+        provider: launched_provider
+            .map(str::to_string)
+            .or_else(|| store.get(job_id).map(|job| job.agent.clone())),
         owner_instance_id: Some(crate::paths::codeterm_instance_id().to_string()),
         cancel_reason: None,
         run_id: run_id.to_string(),
@@ -553,7 +563,7 @@ fn record_scheduled_fire(
     occurrence: Occurrence,
     fired_at: Option<u64>,
 ) -> FireStart {
-    record_scheduled_fire_with_admission(cron, job_id, run_id, occurrence, fired_at, || true)
+    record_scheduled_fire_with_admission(cron, job_id, run_id, occurrence, fired_at, None, || true)
 }
 
 fn record_scheduled_fire_with_admission(
@@ -562,6 +572,7 @@ fn record_scheduled_fire_with_admission(
     run_id: &str,
     occurrence: Occurrence,
     fired_at: Option<u64>,
+    launched_provider: Option<&str>,
     admit: impl Fn() -> bool,
 ) -> FireStart {
     let mut decision = None;
@@ -569,7 +580,7 @@ fn record_scheduled_fire_with_admission(
         if !admit() {
             return Err("Cron terminal effects require settlement before another launch".into());
         }
-        let mut run = run_to_record(store, job_id, run_id);
+        let mut run = run_to_record(store, job_id, run_id, launched_provider);
         run.fired_at = fired_at;
         let prepared = store.prepare_scheduled_run(job_id, occurrence, run)?;
         decision = prepared.value;
@@ -612,7 +623,7 @@ fn refused_start(cron: &CronState, error: &CronCommitError) -> FireStart {
 #[cfg(test)]
 pub(crate) fn record_fire_start(cron: &CronState, job_id: &str, run_id: &str) -> FireStart {
     match commit(cron, |store| {
-        store.prepare_record_run(job_id, run_to_record(store, job_id, run_id))
+        store.prepare_record_run(job_id, run_to_record(store, job_id, run_id, None))
     }) {
         Ok(_) => FireStart::Recorded,
         Err(error) if error.applied() => FireStart::Recorded,
@@ -778,6 +789,40 @@ mod tests {
         assert_eq!(stored.scheduled_occurrence_at, slot);
         assert_eq!(stored.fired_at, slot.map(|at| at + 60_000));
         assert_eq!(stored.late_by_ms, Some(60_000));
+        fixture.storage.shutdown().wait(TEST_DEADLINE).unwrap();
+    }
+
+    #[test]
+    fn launched_provider_is_recorded_instead_of_the_job_agent() {
+        let fixture = storage_fixture();
+        let job_id = create_due_job(&fixture);
+        let slot = fixture
+            .cron
+            .lock()
+            .get(&job_id)
+            .and_then(|job| job.next_run)
+            .expect("due slot");
+        fixture.clock.set_ms(slot + 60_000);
+        super::tick_with(
+            &fixture.cron,
+            |spec| {
+                let fired_at = fixture.cron.lock().now_ms();
+                super::record_scheduled_fire_with_admission(
+                    &fixture.cron,
+                    &spec.job_id,
+                    "resolved-run",
+                    spec.occurrence.unwrap(),
+                    Some(fired_at),
+                    Some("resolved-provider"),
+                    || true,
+                )
+            },
+            || {},
+        );
+        let store = fixture.cron.lock();
+        let run = store.get_history(&job_id).into_iter().next().expect("run");
+        assert_eq!(run.provider.as_deref(), Some("resolved-provider"));
+        drop(store);
         fixture.storage.shutdown().wait(TEST_DEADLINE).unwrap();
     }
 

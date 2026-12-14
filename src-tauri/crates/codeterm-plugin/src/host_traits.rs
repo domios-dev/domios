@@ -47,6 +47,8 @@ pub trait PluginHostCtx: Send + Sync {
     // ── Analytics ───────────────────────────────────────────────────────
     /// Machine-wide KPI aggregates for one query; never a ledger handle or path.
     fn analytics_query_json(&self, query_json: &str) -> String;
+    /// Read-only per-task cell compare report; never spawns workers or invents $.
+    fn analytics_compare_json(&self, query_json: &str) -> String;
 
     // ── Workspace / tab ────────────────────────────────────────────────
     fn workspace_ensure_json(&self, opts_json: &str) -> String;

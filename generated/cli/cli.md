@@ -1319,6 +1319,7 @@ Mark a cron run as complete (called by agent at end of task)
 - `--run-id` — Run ID
 - `--status` — Completion status (defaults to success)
 - `--summary` — Summary of what happened
+- `--summary-file` — Read the summary from a file; its bytes are the summary verbatim
 - `--yes` — Confirm a human completion when this caller has no tab identity
 
 #### `domios cron create`
@@ -5194,6 +5195,31 @@ Install update (--auto for automatic download + install + restart)
 
 Agent usage tracking — current %, projection for end-of-today / end-of-cycle based on your historical rhythm scaled to today's pace
 
+#### `domios usage audit`
+
+Read-only gate over the rebuilt usage facts: empty required fields, per-turn duration, parent = sum of children and anomalous units. Exits 1 on any violation
+
+#### `domios usage clean-history`
+
+Clean analytics history: snapshots the ledger, moves the cutoff forward (to now, or to --since) for the writers and rebuild to honor, then deletes older usage rows. Without --since a repeat changes nothing; --since must be later than the current cutoff
+
+- `--since` — New cutoff: RFC3339 instant or epoch seconds; not in the future
+
+#### `domios usage compare`
+
+Read-only per-task cell compare report from recorded attempts + KPI. Machine-local only; never spawns workers or invents dollar costs
+
+- `--fairness` — Fairness mode: same-task-id or same-task-class
+- `--from` — Inclusive range start (YYYY-MM-DD) in `--tz`
+- `--plan` — Limit to one plan held on this machine
+- `--provider` — Provider filter. Omit to include every provider
+- `--role` — Role filter. Omit to include every role. Pass empty string for the null role key
+- `--task-class-section` — Task class section id (required with `--fairness same-task-class` unless `--task-class-tag`)
+- `--task-class-tag` — Task class tag (required with `--fairness same-task-class` unless `--task-class-section`)
+- `--task-id` — Limit to these task ids (repeatable). Same-task-id fairness uses the listed units
+- `--to` — Inclusive range end (YYYY-MM-DD) in `--tz`
+- `--tz` — IANA time zone for the range (default UTC)
+
 #### `domios usage latest`
 
 Latest usage snapshot (session + weekly %, reset times)
@@ -5201,12 +5227,38 @@ Latest usage snapshot (session + weekly %, reset times)
 - `--account-id`
 - `--provider`
 
+#### `domios usage overview`
+
+Read-only Overview Provider→Model→Effort tables (totals + per-task normalized). Machine-local only; never invents dollar costs. Money stays empty under subscription
+
+- `--bucket` — Bucket size. Omit to pick `day` for ≤31 days and `week` otherwise
+- `--from` — Inclusive range start (YYYY-MM-DD) in `--tz`
+- `--group-by` — Breakdown group-by: provider-model (default), role, workspace, team, plan or task-kind (the task's work: tag; units without one fall under unset)
+- `--provider` — Optional provider filter. Omit to include every provider
+- `--role` — Role filter. Omit to include every role. Pass empty string for the null role key
+- `--to` — Inclusive range end (YYYY-MM-DD) in `--tz`
+- `--tz` — IANA time zone for the range (default UTC). Prefer Europe/Moscow for MSK windows
+
 #### `domios usage projection`
 
 End-of-today and end-of-cycle projection based on your historical rhythm scaled by today's observed pace. Plan-independent (the rhythm is normalized; today's % anchors the absolute scale)
 
 - `--account-id`
 - `--provider`
+
+#### `domios usage quality`
+
+Record executor self-minus quality events (never stores message text)
+
+#### `domios usage quality record`
+
+Persist a countable quality KPI event from the calling session
+
+#### `domios usage quality record minus`
+
+Record one quality minus on this role×model×effort cell
+
+- `--reason` — Why the inbound counted as a minus
 
 #### `domios usage rebuild-ledger`
 
@@ -5218,6 +5270,14 @@ Re-read usage from the provider's own quota-free source (never spends quota)
 
 - `--account-id`
 - `--provider`
+
+#### `domios usage unit`
+
+Open a new Overview work unit on this tab when it has no plan task_id
+
+#### `domios usage unit new`
+
+Start a new Orchestrator/Main work unit; correction/scolding stays on the current unit
 
 #### `domios wallpaper`
 

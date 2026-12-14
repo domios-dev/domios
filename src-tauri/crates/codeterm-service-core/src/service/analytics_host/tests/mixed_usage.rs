@@ -4,6 +4,18 @@ use crate::multiplexer::types::AgentRole;
 use crate::plan::PlanMode;
 use crate::service::plan::NewTask;
 
+/// The JS path serialises whole numbers as floats; the figures are equal, the repr is not.
+fn as_floats(value: Value) -> Value {
+    match value {
+        Value::Number(n) => json!(n.as_f64()),
+        Value::Array(items) => Value::Array(items.into_iter().map(as_floats).collect()),
+        Value::Object(map) => {
+            Value::Object(map.into_iter().map(|(k, v)| (k, as_floats(v))).collect())
+        }
+        other => other,
+    }
+}
+
 #[test]
 fn analytics_mixed_provider_transcripts_keep_team_task_and_role_after_rebuild() {
     let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
@@ -55,6 +67,11 @@ fn analytics_mixed_provider_transcripts_keep_team_task_and_role_after_rebuild() 
             std::fs::copy(source_path, &path).unwrap();
             MockProvider::with_session_file(provider, path)
         };
+        // A usage fact needs a verified session model; a not-reported one is a documented reject.
+        let provider = provider.with_session_model(
+            session,
+            &format!("{}-model", case["provider"].as_str().unwrap()),
+        );
         svc.agent_registry.register_provider(Box::new(provider));
         let provider = case["provider"].as_str().unwrap();
         let tab = svc.mux.write().create_tab(&workspace).unwrap();
@@ -65,6 +82,8 @@ fn analytics_mixed_provider_transcripts_keep_team_task_and_role_after_rebuild() 
             target.agent_session_id = Some(session.into());
             target.cwd = Some(fixture.temp.path().display().to_string());
             target.role = Some(AgentRole::Worker);
+            // A usage fact needs a real effort; a not-reported one is a documented reject.
+            target.reasoning_effort_identity.requested = Some("high".into());
         }
         let task = svc
             .plan_store
@@ -120,7 +139,10 @@ fn analytics_mixed_provider_transcripts_keep_team_task_and_role_after_rebuild() 
             .unwrap();
         assert_eq!(group["totals"], case["totals"]);
     }
-    assert_eq!(without_clock(js_reply(svc, &query)), snapshot);
+    assert_eq!(
+        as_floats(without_clock(js_reply(svc, &query))),
+        as_floats(snapshot.clone())
+    );
     for _ in 0..2 {
         svc.kpi.rebuild_usage().unwrap();
         assert_eq!(ledger.list_all().unwrap(), recorded);
@@ -206,6 +228,7 @@ fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
             target.reported_session_binding_nonce = Some("nonce-acp".into());
             target.cwd = Some(fixture.temp.path().display().to_string());
             target.role = Some(AgentRole::Worker);
+            target.reasoning_effort_identity.requested = Some("high".into());
         }
         if let Some(model) = model {
             let ctx = RuntimeContext {
@@ -320,7 +343,10 @@ fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0]["key"]["id"], "acp");
     assert_eq!(groups[0]["children"][0]["key"]["id"], "grok-4.6-build");
-    assert_eq!(without_clock(js_reply(svc, &query)), snapshot);
+    assert_eq!(
+        as_floats(without_clock(js_reply(svc, &query))),
+        as_floats(snapshot.clone())
+    );
 
     let silent_ts = recorded
         .iter()

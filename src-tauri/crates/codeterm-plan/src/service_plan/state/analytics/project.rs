@@ -1,14 +1,34 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::mission_control::{ProviderAllowance, KPI_ENABLED_SETTING};
+use super::measurement::{
+    identity_id, identity_sentinel, normalize_group_tree, normalize_role, role_label, roles_equal,
+    team_from_row_id,
+};
 use super::{
     AllowanceAttribution, AllowanceEntry, AnalyticsFilters, AnalyticsGroupBy, AnalyticsQuery,
-    AnalyticsRefusal, AnalyticsScope, AnalyticsSnapshot, BucketBound, Coverage, Dimension,
-    GroupKey, GroupRow, GroupTotals, KeyReason, LedgerCoverage, LedgerRead, MoneyBlock,
-    RecordingBlock, RecordingState, ScopeDirectory, TabBucket, TabCreatedKind, TabKindCounts,
-    TabsCreatedBlock, TabsCreatedState, TokenAggregateRow, TokenBlock, TokenBucket, Totals,
-    MACHINE_SCOPE,
+    AnalyticsRefusal, AnalyticsScope, AnalyticsSnapshot, BounceTaskRow, BucketBound, Coverage,
+    Dimension, GroupKey, GroupRow, GroupTotals, KeyReason, LedgerCoverage, LedgerRead, MoneyBlock,
+    OwnerMessageUnit, QualityMinusRow, RecordingBlock, RecordingState, ScopeDirectory, TabBucket,
+    TabCreatedKind, TabKindCounts, TabsCreatedBlock, TabsCreatedState, TokenAggregateRow,
+    TokenBlock, TokenBucket, Totals, MACHINE_SCOPE,
 };
+
+const MIN_RANK_N: u64 = 3;
+
+/// Accuracy inputs for the Overview Breakdown. Volumes, time and quota come from the
+/// ledger rows alone; these only say which units missed.
+#[derive(Clone, Copy)]
+pub struct TaskFoldInput<'a> {
+    pub bounces: &'a [BounceTaskRow],
+    pub owner_units: &'a [OwnerMessageUnit],
+    /// Executor self-minus events for quality rate (never carry message text).
+    pub quality_minuses: &'a [QualityMinusRow],
+    /// Task id -> `work:<value>`; a unit absent here has kind `unset`.
+    pub task_kinds: &'a BTreeMap<String, String>,
+    /// When false, ignore any `jev_judgment` on owner units (no invented labels).
+    pub use_jev: bool,
+}
 
 pub struct ProjectionInput<'a> {
     pub query: &'a AnalyticsQuery,
@@ -17,6 +37,7 @@ pub struct ProjectionInput<'a> {
     pub ledger: &'a LedgerRead,
     pub allowance: &'a [(String, ProviderAllowance)],
     pub now: u64,
+    pub task_fold: Option<TaskFoldInput<'a>>,
 }
 
 pub fn project_snapshot(
@@ -57,6 +78,9 @@ fn refuse_foreign_scope(input: &ProjectionInput<'_>) -> Result<(), AnalyticsRefu
         for row in &aggregates.tokens {
             workspaces.extend(row.workspace_id.as_deref());
             plans.extend(row.plan_id.as_deref());
+            teams.extend(
+                identity_id(row.team_id.as_deref(), identity_sentinel::NO_TEAM).into_iter(),
+            );
         }
         for row in &aggregates.tabs {
             workspaces.extend(row.workspace_id.as_deref());
@@ -146,34 +170,25 @@ fn within<T>(values: &Option<Vec<T>>, hit: impl Fn(&T) -> bool) -> bool {
     }
 }
 
-fn row_matches(filters: &AnalyticsFilters, row: &TokenAggregateRow, team: Option<&str>) -> bool {
+pub(super) fn row_matches(filters: &AnalyticsFilters, row: &TokenAggregateRow) -> bool {
+    let workspace = identity_id(
+        row.workspace_id.as_deref(),
+        identity_sentinel::WORKSPACE_NOT_RECORDED,
+    );
+    let plan = identity_id(row.plan_id.as_deref(), identity_sentinel::NO_PLAN);
+    let team = identity_id(row.team_id.as_deref(), identity_sentinel::NO_TEAM);
     within(&filters.providers, |provider| provider == &row.provider)
         && within(&filters.models, |key| {
             key.provider == row.provider && key.model == row.model
         })
-        && within(&filters.workspaces, |workspace| {
-            workspace == &row.workspace_id
+        && within(&filters.workspaces, |selected| {
+            selected.as_deref() == workspace
         })
-        && within(&filters.plans, |plan| plan == &row.plan_id)
+        && within(&filters.plans, |selected| selected.as_deref() == plan)
         && within(&filters.teams, |selected| selected.as_deref() == team)
-}
-
-/// A team is read from the plan a row is charged to; nothing else names one.
-fn team_of(
-    directory: &ScopeDirectory,
-    plan_id: Option<&str>,
-) -> (Option<String>, Option<KeyReason>) {
-    let Some(plan_id) = plan_id else {
-        return (None, Some(KeyReason::NoTeam));
-    };
-    let Some(plan) = directory.plans.get(plan_id) else {
-        return (None, Some(KeyReason::PlanDeleted));
-    };
-    match plan.team_id.as_deref() {
-        None => (None, Some(KeyReason::NoTeam)),
-        Some(team) if directory.teams.contains_key(team) => (Some(team.to_string()), None),
-        Some(team) => (Some(team.to_string()), Some(KeyReason::TeamDeleted)),
-    }
+        && within(&filters.roles, |selected| {
+            roles_equal(selected, row.role.as_deref())
+        })
 }
 
 fn key(dimension: Dimension, id: Option<&str>, reason: Option<KeyReason>) -> GroupKey {
@@ -181,6 +196,7 @@ fn key(dimension: Dimension, id: Option<&str>, reason: Option<KeyReason>) -> Gro
         dimension,
         id: id.map(str::to_string),
         provider: None,
+        model: None,
         reason,
     }
 }
@@ -201,7 +217,23 @@ fn model_key(row: &TokenAggregateRow) -> GroupKey {
         dimension: Dimension::Model,
         id: row.model.clone(),
         provider: Some(row.provider.clone()),
+        model: None,
         reason: row.model.is_none().then_some(KeyReason::ModelNotReported),
+    }
+}
+
+fn effort_key(row: &TokenAggregateRow) -> GroupKey {
+    let effort = row
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    GroupKey {
+        dimension: Dimension::Effort,
+        id: effort.map(str::to_string),
+        provider: Some(row.provider.clone()),
+        model: row.model.clone(),
+        reason: None,
     }
 }
 
@@ -218,27 +250,40 @@ fn record_key(
     }
 }
 
-fn group_keys(
-    input: &ProjectionInput<'_>,
-    row: &TokenAggregateRow,
-    team: (Option<String>, Option<KeyReason>),
-) -> (GroupKey, Option<GroupKey>) {
+fn role_key(row: &TokenAggregateRow) -> GroupKey {
+    let role = normalize_role(row.role.as_deref());
+    let missing = role.is_none();
+    key(
+        Dimension::Role,
+        role.as_deref(),
+        missing.then_some(KeyReason::NoRole),
+    )
+}
+
+fn group_path(input: &ProjectionInput<'_>, row: &TokenAggregateRow) -> Vec<GroupKey> {
     let directory = input.directory;
     match input.query.group_by {
-        AnalyticsGroupBy::ProviderModel => (provider_key(&row.provider), Some(model_key(row))),
+        AnalyticsGroupBy::ProviderModel => {
+            vec![provider_key(&row.provider), model_key(row), effort_key(row)]
+        }
+        AnalyticsGroupBy::Role => vec![role_key(row), model_key(row), effort_key(row)],
         AnalyticsGroupBy::Workspace => {
-            let id = row.workspace_id.as_deref();
+            let id = identity_id(
+                row.workspace_id.as_deref(),
+                identity_sentinel::WORKSPACE_NOT_RECORDED,
+            );
             let held = id.is_some_and(|id| directory.workspaces.contains_key(id));
             let reasons = (KeyReason::WorkspaceNotRecorded, KeyReason::WorkspaceDeleted);
-            (
+            vec![
                 record_key(Dimension::Workspace, id, held, reasons.0, reasons.1),
-                None,
-            )
+                model_key(row),
+                effort_key(row),
+            ]
         }
         AnalyticsGroupBy::Plan => {
-            let id = row.plan_id.as_deref();
+            let id = identity_id(row.plan_id.as_deref(), identity_sentinel::NO_PLAN);
             let held = id.is_some_and(|id| directory.plans.contains_key(id));
-            (
+            vec![
                 record_key(
                     Dimension::Plan,
                     id,
@@ -246,18 +291,33 @@ fn group_keys(
                     KeyReason::NoPlan,
                     KeyReason::PlanDeleted,
                 ),
-                None,
-            )
+                model_key(row),
+                effort_key(row),
+            ]
         }
-        AnalyticsGroupBy::Team => (
-            GroupKey {
-                dimension: Dimension::Team,
-                id: team.0,
-                provider: None,
-                reason: team.1,
-            },
-            None,
-        ),
+        AnalyticsGroupBy::TaskKind => {
+            let kinds = input.task_fold.as_ref().map(|fold| fold.task_kinds);
+            let kind = unit_kind(kinds, unit_id(row));
+            vec![
+                key(Dimension::TaskKind, Some(kind), None),
+                model_key(row),
+                effort_key(row),
+            ]
+        }
+        AnalyticsGroupBy::Team => {
+            let (id, reason) = team_from_row_id(directory, row.team_id.as_deref());
+            vec![
+                GroupKey {
+                    dimension: Dimension::Team,
+                    id,
+                    provider: None,
+                    model: None,
+                    reason,
+                },
+                model_key(row),
+                effort_key(row),
+            ]
+        }
     }
 }
 
@@ -271,7 +331,8 @@ fn label_for(directory: &ScopeDirectory, key: &GroupKey) -> Option<String> {
                 .cloned()
                 .unwrap_or_else(|| id.to_string()),
         ),
-        Dimension::Model => Some(id.to_string()),
+        Dimension::Model | Dimension::Effort | Dimension::TaskKind => Some(id.to_string()),
+        Dimension::Role => Some(role_label(id)),
         Dimension::Workspace => directory.workspaces.get(id).cloned(),
         Dimension::Team => directory.teams.get(id).cloned().flatten(),
         Dimension::Plan => directory.plans.get(id).map(|plan| plan.title.clone()),
@@ -279,7 +340,7 @@ fn label_for(directory: &ScopeDirectory, key: &GroupKey) -> Option<String> {
 }
 
 /// Heaviest first; on a tie a resolved id sorts before a null one.
-fn rank(a: (&Totals, &GroupKey), b: (&Totals, &GroupKey)) -> std::cmp::Ordering {
+pub(super) fn rank(a: (&Totals, &GroupKey), b: (&Totals, &GroupKey)) -> std::cmp::Ordering {
     b.0.weight()
         .cmp(&a.0.weight())
         .then_with(|| (a.1.id.is_none(), a.1).cmp(&(b.1.id.is_none(), b.1)))
@@ -294,37 +355,106 @@ fn ranked_totals(groups: BTreeMap<GroupKey, Totals>) -> Vec<GroupTotals> {
     rows
 }
 
-fn ranked_rows(directory: &ScopeDirectory, groups: BTreeMap<GroupKey, GroupFold>) -> Vec<GroupRow> {
+fn ranked_rows(
+    directory: &ScopeDirectory,
+    groups: BTreeMap<GroupKey, GroupFold>,
+    inaccurate: &BTreeSet<String>,
+) -> Vec<GroupRow> {
     let mut rows: Vec<GroupRow> = groups
         .into_iter()
         .map(|(key, fold)| GroupRow {
             label: label_for(directory, &key),
             key,
+            task_metrics: (!fold.units.is_empty())
+                .then(|| metrics_from_units(&fold.units, fold.totals.turns, inaccurate)),
             totals: fold.totals,
-            children: fold
-                .children
-                .into_iter()
-                .map(|(key, totals)| GroupRow {
-                    label: label_for(directory, &key),
-                    key,
-                    totals,
-                    children: Vec::new(),
-                })
-                .collect(),
+            children: ranked_rows(directory, fold.children, inaccurate),
         })
         .collect();
-    for row in &mut rows {
-        row.children
-            .sort_by(|a, b| rank((&a.totals, &a.key), (&b.totals, &b.key)));
-    }
     rows.sort_by(|a, b| rank((&a.totals, &a.key), (&b.totals, &b.key)));
     rows
 }
 
+/// One node of the Breakdown tree: its volumes and the units that produced them.
 #[derive(Default)]
 struct GroupFold {
     totals: Totals,
-    children: BTreeMap<GroupKey, Totals>,
+    units: BTreeMap<String, UnitAcc>,
+    children: BTreeMap<GroupKey, GroupFold>,
+}
+
+/// Provider and model that carry most of each unit's rounds. A side response from another
+/// model adds tokens to the unit's rows but never opens a task there.
+struct UnitOwners(BTreeMap<String, ((String, Option<String>), u64)>);
+
+impl UnitOwners {
+    fn of<'a>(rows: impl Iterator<Item = &'a TokenAggregateRow>) -> Self {
+        let mut turns: BTreeMap<&str, BTreeMap<(&str, Option<&str>), u64>> = BTreeMap::new();
+        for row in rows {
+            if let Some(unit) = unit_id(row) {
+                let entry = turns
+                    .entry(unit)
+                    .or_default()
+                    .entry((row.provider.as_str(), row.model.as_deref()))
+                    .or_insert(0);
+                *entry = entry.saturating_add(row.turns);
+            }
+        }
+        Self(
+            turns
+                .into_iter()
+                .filter_map(|(unit, by_model)| {
+                    let ((provider, model), top) = by_model
+                        .into_iter()
+                        .max_by_key(|(key, turns)| (*turns, std::cmp::Reverse(*key)))?;
+                    Some((
+                        unit.to_string(),
+                        ((provider.to_string(), model.map(str::to_string)), top),
+                    ))
+                })
+                .collect(),
+        )
+    }
+
+    fn owner(&self, row: &TokenAggregateRow) -> Option<&(String, Option<String>)> {
+        self.0.get(unit_id(row)?).map(|(owner, _)| owner)
+    }
+
+    fn provider_counts(&self, row: &TokenAggregateRow) -> bool {
+        self.owner(row)
+            .is_none_or(|(provider, _)| *provider == row.provider)
+    }
+
+    fn model_counts(&self, row: &TokenAggregateRow) -> bool {
+        self.owner(row)
+            .is_none_or(|owner| owner.0 == row.provider && owner.1 == row.model)
+    }
+}
+
+fn absorb_path(
+    groups: &mut BTreeMap<GroupKey, GroupFold>,
+    path: &[GroupKey],
+    row: &TokenAggregateRow,
+    window: &BTreeMap<String, u64>,
+    owners: &UnitOwners,
+) {
+    let Some((head, rest)) = path.split_first() else {
+        return;
+    };
+    let fold = groups.entry(head.clone()).or_default();
+    fold.totals.add_row(row);
+    let counts = match head.dimension {
+        Dimension::Provider => owners.provider_counts(row),
+        Dimension::Model | Dimension::Effort => owners.model_counts(row),
+        _ => true,
+    };
+    if let Some(unit) = unit_id(row).filter(|_| counts) {
+        fold.units
+            .entry(unit.to_string())
+            .or_default()
+            .add_row(row, window);
+    }
+    absorb_path(&mut fold.children, rest, row, window, owners);
 }
 
 fn token_block(input: &ProjectionInput<'_>) -> TokenBlock {
@@ -344,6 +474,7 @@ fn token_block(input: &ProjectionInput<'_>) -> TokenBlock {
                 })
                 .collect(),
             groups: Vec::new(),
+            normalized_groups: Vec::new(),
         };
     };
     let len = input.buckets.len();
@@ -352,25 +483,30 @@ fn token_block(input: &ProjectionInput<'_>) -> TokenBlock {
     let mut bucket_groups: Vec<BTreeMap<GroupKey, Totals>> = vec![BTreeMap::new(); len];
     let mut groups: BTreeMap<GroupKey, GroupFold> = BTreeMap::new();
     let mut overall = Totals::default();
+    let window = provider_window_tokens(&aggregates.tokens);
+    let owners = UnitOwners::of(
+        aggregates
+            .tokens
+            .iter()
+            .filter(|row| row.bucket < len && row_matches(&input.query.filters, row)),
+    );
     for row in aggregates.tokens.iter().filter(|row| row.bucket < len) {
-        let team = team_of(input.directory, row.plan_id.as_deref());
-        if !row_matches(&input.query.filters, row, team.0.as_deref()) {
+        if !row_matches(&input.query.filters, row) {
             continue;
         }
-        let (top, child) = group_keys(input, row, team);
+        let path = group_path(input, row);
+        // Chart segments are the Breakdown tops for the active group-by.
+        let Some(root) = path.first().cloned() else {
+            continue;
+        };
         overall.add_row(row);
         bucket_totals[row.bucket].add_row(row);
         bucket_rows[row.bucket] = true;
-        let leaf = child.clone().unwrap_or_else(|| top.clone());
         bucket_groups[row.bucket]
-            .entry(leaf)
+            .entry(root)
             .or_default()
             .add_row(row);
-        let fold = groups.entry(top).or_default();
-        fold.totals.add_row(row);
-        if let Some(child) = child {
-            fold.children.entry(child).or_default().add_row(row);
-        }
+        absorb_path(&mut groups, &path, row, &window, &owners);
     }
     let since = recording_since(&aggregates.coverage);
     let series: Vec<TokenBucket> = input
@@ -394,10 +530,22 @@ fn token_block(input: &ProjectionInput<'_>) -> TokenBlock {
     let any_recorded = series
         .iter()
         .any(|bucket| bucket.coverage != Coverage::NotRecorded);
+    let inaccurate = input
+        .task_fold
+        .as_ref()
+        .map(inaccurate_units)
+        .unwrap_or_default();
+    let groups = ranked_rows(input.directory, groups, &inaccurate);
+    let normalized_groups = if groups.iter().any(|row| row.task_metrics.is_some()) {
+        normalize_group_tree(&groups)
+    } else {
+        Vec::new()
+    };
     TokenBlock {
         totals: any_recorded.then_some(overall),
         series,
-        groups: ranked_rows(input.directory, groups),
+        groups,
+        normalized_groups,
     }
 }
 
@@ -497,3 +645,10 @@ fn allowance_entries(input: &ProjectionInput<'_>) -> Vec<AllowanceEntry> {
         })
         .collect()
 }
+
+#[path = "overview_fold.rs"]
+pub(super) mod overview_fold;
+use overview_fold::{
+    inaccurate_units, metrics_from_units, provider_window_tokens, unit_id, unit_kind, UnitAcc,
+};
+pub use overview_fold::{jev_unit_splits, work_kind_from_tags};

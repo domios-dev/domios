@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 pub use codeterm_plan::service_plan::state::analytics::TabCreatedKind;
 
 mod analytics;
+pub use unit_judgments::{JudgingPass, UnitJudgmentCounts, JUDGMENT_REQUEST_VERSION};
 mod board_queries;
 mod runtime_usage;
 mod source_keys;
 pub use source_keys::normalize_usage_source_key;
+mod unit_judgments;
 mod usage_fact;
 pub use usage_fact::{
     CleanHistoryError, CleanHistoryOutcome, TranscriptCoverage, UsageAuditCheck, UsageAuditReport,
@@ -321,6 +323,8 @@ pub struct KpiLedger {
     token_usage_generation: AtomicU64,
     analytics_cache: Mutex<analytics::AggregateCache>,
     provider_model_cache: Mutex<ProviderModelCache>,
+    /// Single-flight flag of the background Jev judging pass.
+    judging: std::sync::atomic::AtomicBool,
 }
 
 impl KpiLedger {
@@ -352,6 +356,7 @@ impl KpiLedger {
             token_usage_generation: AtomicU64::new(0),
             analytics_cache: Mutex::default(),
             provider_model_cache: Mutex::default(),
+            judging: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -370,6 +375,7 @@ impl KpiLedger {
                 provider TEXT NOT NULL, session_id TEXT NOT NULL, source TEXT NOT NULL,
                 PRIMARY KEY (provider, session_id));")?;
         conn.execute_batch(usage_bindings::USAGE_BINDINGS_SCHEMA)?;
+        unit_judgments::init_schema(conn)?;
         Ok(())
     }
 

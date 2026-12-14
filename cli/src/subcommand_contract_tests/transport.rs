@@ -633,6 +633,58 @@ fn no_wildcard_arm_in_transport_match() {
 }
 
 #[test]
+fn usage_compare_is_machine_local_only() {
+    let compare = parse(&[
+        "codeterm",
+        "usage",
+        "compare",
+        "--from",
+        "2026-11-01",
+        "--to",
+        "2026-11-28",
+    ]);
+    let declared = transport_for(&compare);
+    assert_eq!(declared.local, Local::Socket);
+    assert_eq!(
+        declared.api_verdict,
+        ApiVerdict::Unsupported("usage compare is machine-local only; run on the owning machine")
+    );
+    let (method, reason, body) = cli_command_to_api(&compare);
+    assert_eq!(method, UNSUPPORTED_OVER_MESH);
+    assert_eq!(
+        reason.as_str(),
+        "usage compare is machine-local only; run on the owning machine"
+    );
+    assert!(body.is_none());
+}
+
+#[test]
+fn usage_overview_is_machine_local_only() {
+    let overview = parse(&[
+        "codeterm",
+        "usage",
+        "overview",
+        "--from",
+        "2026-11-01",
+        "--to",
+        "2026-11-28",
+    ]);
+    let declared = transport_for(&overview);
+    assert_eq!(declared.local, Local::Socket);
+    assert_eq!(
+        declared.api_verdict,
+        ApiVerdict::Unsupported("usage overview is machine-local only; run on the owning machine")
+    );
+    let (method, reason, body) = cli_command_to_api(&overview);
+    assert_eq!(method, UNSUPPORTED_OVER_MESH);
+    assert_eq!(
+        reason.as_str(),
+        "usage overview is machine-local only; run on the owning machine"
+    );
+    assert!(body.is_none());
+}
+
+#[test]
 fn team_check_runs_locally_before_socket_discovery() {
     let check = parse(&["codeterm", "team", "check", "research.team.yaml"]);
     let declared = transport_for(&check);

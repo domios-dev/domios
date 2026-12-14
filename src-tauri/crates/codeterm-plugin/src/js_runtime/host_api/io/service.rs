@@ -101,6 +101,12 @@ pub(super) fn execute(
             }
             parsed(service()?.analytics_query_json(&query.to_string()))
         }
+        AnalyticsCompare { query } => {
+            if !sandbox.analytics_allowed() {
+                return Err("analytics permission required".into());
+            }
+            parsed(service()?.analytics_compare_json(&query.to_string()))
+        }
         ScheduleRuns { schedule } => {
             if !sandbox.schedules_allowed() {
                 return Err("schedules permission required".into());

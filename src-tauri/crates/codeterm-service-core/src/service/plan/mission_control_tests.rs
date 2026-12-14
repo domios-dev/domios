@@ -500,6 +500,7 @@ fn enabled_kpi_hooks_produce_plan_token_and_turn_aggregate() {
         tab.cwd = Some(fixture.temp.path().display().to_string());
         tab.agent_session_id = Some("sess-kpi".into());
         tab.role = Some(AgentRole::Worker);
+        tab.agent_runtime_state = Some(serde_json::json!({"last_turn_duration_ms": 1_500}));
     }
 
     let plan = live_plan(&fixture);

@@ -4,6 +4,6 @@ import type { MissionControlProviderAllowance } from "./MissionControlProviderAl
 
 /**
  * Allowance is reported per provider account and is never split across models,
- * workspaces, teams or plans.
+ * efforts, workspaces, teams or plans.
  */
 export type AllowanceEntry = { provider: string, allowance: MissionControlProviderAllowance, attribution: AllowanceAttribution, };

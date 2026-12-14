@@ -4,6 +4,8 @@ import type { SpendChartTone } from "../../../../../src/components/Canvas/missio
 const REASON_COPY: Record<AnalyticsKeyReason, string> = {
   provider_not_reported: "Provider not reported",
   model_not_reported: "Model not reported",
+  effort_not_reported: "Effort not reported",
+  no_role: "No role",
   workspace_not_recorded: "Workspace not recorded",
   workspace_deleted: "Deleted workspace",
   no_plan: "No plan",

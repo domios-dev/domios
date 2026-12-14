@@ -49,3 +49,26 @@ fn curator_list_shows_team_and_plan() {
     assert_eq!(rows[1]["description"], "Plan Plan B");
     assert_eq!(rows[2]["description"], "unchanged");
 }
+
+#[test]
+fn summary_file_bytes_are_the_summary_and_a_missing_file_errors() {
+    let dir = std::env::temp_dir().join(format!("cron-summary-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("finding.md");
+    let text = "=== OWNER SUMMARY ===\nhi\n=== MAIN DETAILS ===\nmore\n";
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(
+        super::resolve_summary(None, Some(&path))
+            .unwrap()
+            .as_deref(),
+        Some(text)
+    );
+    assert_eq!(
+        super::resolve_summary(Some("inline".into()), None)
+            .unwrap()
+            .as_deref(),
+        Some("inline")
+    );
+    assert!(super::resolve_summary(None, Some(&dir.join("missing.md"))).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

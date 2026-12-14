@@ -97,6 +97,10 @@ impl PluginHostCtx for AnalyticsHost {
         let query: Value = serde_json::from_str(query_json).unwrap_or(Value::Null);
         json!({ "echo": query, "tokens": { "totals": null, "series": [] } }).to_string()
     }
+    fn analytics_compare_json(&self, query_json: &str) -> String {
+        let query: Value = serde_json::from_str(query_json).unwrap_or(Value::Null);
+        json!({ "echo": query, "task_cards": [], "cell_summaries": [] }).to_string()
+    }
     fn workspace_ensure_json(&self, _: &str) -> String {
         String::new()
     }
