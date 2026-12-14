@@ -13,7 +13,9 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+mod cold_start;
 mod handoff_wait;
+pub(super) mod joined;
 pub(super) mod late;
 mod refusal;
 
@@ -34,6 +36,7 @@ pub(super) struct PendingTurn {
     observed: AtomicBool,
     had_predecessor: bool,
     input_only: bool,
+    link: joined::Link,
     started_at: u64,
     order: u64,
     activity: tokio::sync::OnceCell<()>,
@@ -77,6 +80,7 @@ pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> Run
             after_sequence: request.witness.after_sequence(),
             written: request.witness.written(),
             handed_off: request.witness.handed_off(),
+            accepted_after_sequence: request.link.accepted_after(),
         })
         .collect();
     for witness in late::window(session, &context) {
@@ -402,6 +406,9 @@ pub(super) async fn run(
         .ok_or_else(|| {
             RuntimeFailure::PrewriteRefused("Turn-scoped request lacks turn identity".into())
         })?;
+    let joins = call_joins_turn(&operation, call);
+    let joined_prompt = joins && joined::replies_with_turn(session);
+    let input_only = joins && (joined_prompt || completes_with_events(session));
     let pending = Arc::new(PendingTurn {
         context: context.clone(),
         send_id: send_id.clone(),
@@ -409,7 +416,8 @@ pub(super) async fn run(
         refused: AtomicBool::new(false),
         observed: AtomicBool::new(false),
         had_predecessor: written_pending(session, &context),
-        input_only: call_joins_turn(&operation, call) && completes_with_events(session),
+        input_only,
+        link: joined::Link::new(joined_prompt),
         started_at: now(),
         order: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
         activity: tokio::sync::OnceCell::new(),
@@ -421,7 +429,9 @@ pub(super) async fn run(
     });
     {
         let mut requests = session.turn_requests.lock();
-        if requests.len() >= 32 || requests.contains_key(&send_id) {
+        // Joined prompts leave room for retained late inputs in one witness window.
+        let capacity = if joined_prompt { 24 } else { 32 };
+        if requests.len() >= capacity || requests.contains_key(&send_id) {
             return Err(RuntimeFailure::PrewriteRefused(
                 "Pending turn request capacity exceeded".into(),
             ));
@@ -434,59 +444,23 @@ pub(super) async fn run(
     let owner = svc.clone();
     let runtime = session.clone();
     let process = process.clone();
-    let send = send_id.clone();
     #[cfg(debug_assertions)]
     let dispatched = std::time::Instant::now();
-    tokio::spawn(explain_cold_start(
-        svc.clone(),
-        session.clone(),
-        process.clone(),
-        pending.clone(),
-    ));
-    tokio::spawn(async move {
-        let result = await_reply(
-            &owner, &runtime, &process, &pending, &operation, &plan, guard,
-        )
-        .await;
-        let await_completion = completes_with_events(&runtime)
-            && (result.is_ok()
-                || pending.input_only
-                    && (pending.witness.written() || pending.witness.handed_off()));
-        if let Err(reason) = &result {
-            if !*pending.cancelled.borrow() {
-                let _ = settle_failure(
-                    &owner,
-                    &runtime,
-                    &pending,
-                    reply_failure_detail(reason),
-                    runtime_failure_metadata(reason),
-                    super::capacity_retry::turn_reply_failure_message(reason),
-                )
-                .await;
-            }
-        }
-        if pending.outcome.borrow().is_none() {
-            pending.outcome.send_replace(Some(result));
-        }
-        runtime.control_changes.send_replace(());
-        if await_completion {
-            if let Err(reason) = wait_for_completion(&owner, &runtime, &process, &pending).await {
-                let _ = settle_failure(
-                    &owner,
-                    &runtime,
-                    &pending,
-                    reply_failure_detail(&reason),
-                    runtime_failure_metadata(&reason),
-                    format!("Turn completion stream failed: {reason}"),
-                )
-                .await;
-            }
-        }
-        runtime.turn_requests.lock().remove(&send);
-        runtime.control_changes.send_replace(());
-        crate::service::provider_accounts::runtime_boundary(&owner, &runtime);
-        owner.wake_user_owner_on_state_change(&pending.context.tab_id);
-    });
+    if joined_prompt {
+        let guard = joined::guard(session, &pending, guard);
+        let call = call.clone();
+        tokio::spawn(joined::drive(owner, runtime, process, pending, call, guard));
+    } else {
+        tokio::spawn(cold_start::explain(
+            svc.clone(),
+            session.clone(),
+            process.clone(),
+            pending.clone(),
+        ));
+        tokio::spawn(drive_turn(
+            owner, runtime, process, pending, operation, plan, guard,
+        ));
+    }
     loop {
         tokio::select! {
             biased;
@@ -508,7 +482,12 @@ pub(super) async fn run(
                         dispatched.elapsed().as_micros()
                     );
                 }
-                if let Some(status) = svc.chat_send_ledger.mark_owned_rpc_written(&send_id) {
+                let status = if joined_prompt {
+                    svc.chat_send_ledger.mark_rpc_queued_by_agent(&send_id)
+                } else {
+                    svc.chat_send_ledger.mark_owned_rpc_written(&send_id)
+                };
+                if let Some(status) = status {
                     svc.ui.emit("chat-send-status", serde_json::to_value(status).unwrap_or_default());
                     let owner = svc.clone();
                     let runtime = session.clone();
@@ -529,6 +508,53 @@ pub(super) async fn run(
             },
         }
     }
+}
+
+/// Owns one turn from its request to its settlement, whoever started waiting for it.
+async fn drive_turn(
+    svc: ServiceContext,
+    session: Arc<Session>,
+    process: Arc<Process>,
+    pending: Arc<PendingTurn>,
+    operation: RuntimeOperation,
+    plan: RuntimePlan,
+    guard: Option<rpc::PrewriteGuard>,
+) {
+    let result = await_reply(&svc, &session, &process, &pending, &operation, &plan, guard).await;
+    let await_completion = completes_with_events(&session)
+        && (result.is_ok()
+            || pending.input_only && (pending.witness.written() || pending.witness.handed_off()));
+    if let Err(reason) = &result {
+        if !*pending.cancelled.borrow() {
+            let _ = settle_failure(
+                &svc,
+                &session,
+                &pending,
+                reply_failure_detail(reason),
+                runtime_failure_metadata(reason),
+                super::capacity_retry::turn_reply_failure_message(reason),
+            )
+            .await;
+        }
+    }
+    if pending.outcome.borrow().is_none() {
+        pending.outcome.send_replace(Some(result));
+    }
+    session.control_changes.send_replace(());
+    if await_completion {
+        if let Err(reason) = wait_for_completion(&svc, &session, &process, &pending).await {
+            let _ = settle_failure(
+                &svc,
+                &session,
+                &pending,
+                reply_failure_detail(&reason),
+                runtime_failure_metadata(&reason),
+                format!("Turn completion stream failed: {reason}"),
+            )
+            .await;
+        }
+    }
+    joined::release(&svc, &session, &pending);
 }
 
 async fn await_reply(
@@ -592,6 +618,7 @@ async fn await_reply(
         }
     };
     pending.witness.wait().await?;
+    let (reply, last_prompt) = joined::final_reply(svc, session, pending, reply).await?;
     if completes_with_events(session) && pending.observed.load(Ordering::Acquire) {
         // Exact own-session evidence already accepted this turn; its late reply is a no-op.
         if let Some(Ok(result)) = pending.outcome.borrow().clone() {
@@ -691,99 +718,11 @@ async fn await_reply(
     if !completes_with_events(session) && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
+    if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
+        events.insert(0, read);
+    }
     subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
     Ok(result)
-}
-
-/// Explains a cold launch's first prompt while it is handed off without evidence; the admission
-/// bound stays the only failure deadline.
-async fn explain_cold_start(
-    svc: ServiceContext,
-    session: Arc<Session>,
-    process: Arc<Process>,
-    pending: Arc<PendingTurn>,
-) {
-    use rpc::admission::{cold_start_notice, Admission, ColdStartNotice};
-    let mut admission = pending.witness.admission();
-    let mut cancelled = pending.cancelled.subscribe();
-    let mut shown = false;
-    loop {
-        let current = admission.borrow_and_update().clone();
-        match cold_start_notice(&current, process.client.warm(), shown) {
-            ColdStartNotice::Show => {
-                if publish_cold_start(&svc, &session, &pending, true)
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                shown = true;
-            }
-            ColdStartNotice::Clear => {
-                let _ = publish_cold_start(&svc, &session, &pending, false).await;
-                return;
-            }
-            ColdStartNotice::Keep => {
-                if matches!(current, Admission::Written | Admission::Failed(_)) {
-                    return;
-                }
-            }
-        }
-        tokio::select! {
-            changed = admission.changed() => if changed.is_err() { return; },
-            _ = cancelled.changed() => {
-                if shown {
-                    let _ = publish_cold_start(&svc, &session, &pending, false).await;
-                }
-                return;
-            }
-        }
-    }
-}
-
-fn cold_start_text(agent: &str) -> String {
-    format!("{agent} is starting its first session…")
-}
-
-async fn publish_cold_start(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    pending: &PendingTurn,
-    show: bool,
-) -> Result<(), RuntimeFailure> {
-    validate(svc, session, &pending.context)?;
-    let thread_id = pending
-        .context
-        .thread_id
-        .clone()
-        .ok_or(RuntimeFailure::Superseded)?;
-    let agent = session
-        .adapter
-        .lock()
-        .clone()
-        .ok_or(RuntimeFailure::Superseded)?
-        .display_name()
-        .to_string();
-    subscriber::publish_events(
-        svc,
-        session,
-        pending.context.epoch,
-        vec![AgentRuntimeEvent::ChatItem {
-            item: codeterm_types::agent::chat_types::ChatMsg {
-                id: format!("{thread_id}:cold-start:{}", pending.send_id),
-                kind: "status".into(),
-                content: if show {
-                    cold_start_text(&agent)
-                } else {
-                    String::new()
-                },
-                ..Default::default()
-            },
-            thread_id,
-        }],
-        now(),
-    )
-    .await
 }
 
 async fn wait_for_completion(
@@ -1039,7 +978,8 @@ pub(crate) fn holds_new_submit(session: &Session) -> bool {
 /// A command starts its own turn, so it waits like any other submit.
 pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
     let declared = session.state.lock().mid_turn_input;
-    if text.starts_with('/') || !declared || !submit_owns_turn(session) {
+    if text.starts_with('/') || !declared || !submit_owns_turn(session) || joined::stopped(session)
+    {
         return false;
     }
     let (active, epoch) = {
@@ -1161,12 +1101,14 @@ fn reply_failure_detail(reason: &RuntimeFailure) -> RuntimeTurnDetail {
 }
 
 pub(super) async fn end_for_lifecycle(svc: &ServiceContext, session: &Arc<Session>, reason: &str) {
-    let pending = session
+    let mut pending = session
         .turn_requests
         .lock()
         .values()
         .cloned()
         .collect::<Vec<_>>();
+    // Joined input settles for itself before its turn's end could speak for it.
+    pending.sort_by_key(|request| !request.input_only);
     for turn in pending {
         let _ = settle_failure(
             svc,

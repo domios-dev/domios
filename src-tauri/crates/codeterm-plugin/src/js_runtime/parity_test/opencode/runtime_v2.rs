@@ -106,6 +106,7 @@ async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs
                 after_sequence: Some(100),
                 written: !successor,
                 handed_off: successor,
+                accepted_after_sequence: None,
             });
         }
         enqueued.insert(
@@ -376,6 +377,7 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
             after_sequence: Some(100),
             written: true,
             handed_off: false,
+            accepted_after_sequence: None,
         }],
     });
     let reduction = provider

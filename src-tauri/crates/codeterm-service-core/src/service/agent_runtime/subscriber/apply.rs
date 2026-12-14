@@ -583,12 +583,15 @@ fn apply(
                 &turn_id,
                 &session.provider,
             );
+            let row = item_id.or_else(|| {
+                super::super::turn_requests::joined::written_row(session, &thread_id, &send_id)
+            });
             if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
                 &context.tab_id,
                 &thread_id,
                 &context.binding_nonce,
                 &send_id,
-                item_id.as_deref(),
+                row.as_deref(),
             ) {
                 session
                     .context

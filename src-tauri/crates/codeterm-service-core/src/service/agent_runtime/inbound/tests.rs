@@ -10,6 +10,8 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+mod joined_input;
+
 const SOURCE: &str = r#"
 module.exports = {
   runtimePlan(ctx, op) {
