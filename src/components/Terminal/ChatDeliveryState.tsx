@@ -12,10 +12,23 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 const RESEND_WITH_CLI = "Resend with domios send.";
+/** Stop took the message back before the agent read it. */
+const WITHDRAWN_UNREAD = "withdrawn_unread";
+const NOT_READ = "Not read, stopped";
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
   chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
+  [WITHDRAWN_UNREAD]: NOT_READ,
 };
+
+/** Says it under the bubble and sends again in one click; it never goes out by itself. */
+export function WithdrawnMessageNotice({ error, onResend }: { error?: string | null; onResend?: () => void }) {
+  if (error?.trim() !== WITHDRAWN_UNREAD) return null;
+  return <div className="flex items-center gap-2 text-xs text-[var(--ct-muted-fg)]">
+    <span>{NOT_READ}</span>
+    {onResend && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onResend}>Resend</button>}
+  </div>;
+}
 
 export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false }: {
   state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean;
