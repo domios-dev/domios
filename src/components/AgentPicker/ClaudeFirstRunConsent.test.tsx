@@ -37,7 +37,6 @@ describe("ClaudeFirstRunConsent", () => {
             providerName="Claude Code"
             binding={binding}
             requiredSteps={[
-              "theme",
               "security_acknowledgement",
               "environment_setup",
             ]}
@@ -48,7 +47,6 @@ describe("ClaudeFirstRunConsent", () => {
         );
       });
 
-      await act(async () => clickButton(host, "Dark"));
       await act(async () => clickButton(host, "Not now"));
       expect(onComplete).not.toHaveBeenCalled();
 
@@ -60,7 +58,6 @@ describe("ClaudeFirstRunConsent", () => {
       expect(onComplete).toHaveBeenCalledTimes(1);
       expect(onComplete.mock.calls[0][0]).toEqual({
         binding,
-        theme: "dark",
         securityAcknowledged: true,
         environmentChoice: "configure",
         bypassAcknowledged: false,

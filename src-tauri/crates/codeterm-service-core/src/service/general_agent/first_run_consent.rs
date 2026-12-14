@@ -35,8 +35,6 @@ pub struct FirstRunConsentContext {
 pub struct FirstRunConsentDecision {
     pub binding: FirstRunConsentBinding,
     #[serde(default)]
-    pub theme: Option<String>,
-    #[serde(default)]
     pub security_acknowledged: bool,
     #[serde(default)]
     pub environment_choice: Option<String>,
@@ -126,9 +124,6 @@ fn compute_required_steps(
     let onboarding_done = provider
         .account_capability()
         .is_some_and(|acc| acc.is_default_onboarding_completed());
-    if cap.theme && !onboarding_done {
-        steps.push("theme".to_owned());
-    }
     if cap.security_acknowledgement && !onboarding_done {
         steps.push("security_acknowledgement".to_owned());
     }
@@ -205,10 +200,6 @@ fn validate_consent_decision(
     }
     for step in current_required {
         match step.as_str() {
-            "theme" => match decision.theme.as_deref() {
-                Some("dark" | "light" | "system") => {}
-                _ => return Err("First-run theme choice is required".into()),
-            },
             "security_acknowledgement" if !decision.security_acknowledged => {
                 return Err("Security notice acknowledgement is required before launch".into());
             }
@@ -312,14 +303,14 @@ pub fn apply_first_run_consent(
     if consumed_challenge
         .required_steps
         .iter()
-        .any(|s| s == "theme" || s == "security_acknowledgement")
+        .any(|s| s == "security_acknowledgement")
     {
         let account_cap = svc
             .agent_registry
             .with_provider(provider_id, |provider| provider.account_capability())
             .flatten();
         if let Some(cap) = account_cap {
-            if let Err(error) = cap.record_default_onboarding(decision.theme.as_deref()) {
+            if let Err(error) = cap.record_default_onboarding() {
                 log::warn!("[first-run] provider={provider_id} onboarding not recorded: {error}");
             }
         }

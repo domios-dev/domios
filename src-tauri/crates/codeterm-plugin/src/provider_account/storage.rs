@@ -221,7 +221,7 @@ impl AccountCapability {
         })
     }
 
-    pub fn record_default_onboarding(&self, theme: Option<&str>) -> Result<(), String> {
+    pub fn record_default_onboarding(&self) -> Result<(), String> {
         let Some(flag) = self.onboarding_flag.as_ref() else {
             return Ok(());
         };
@@ -247,9 +247,6 @@ impl AccountCapability {
             return Err("Provider onboarding configuration file is not a JSON object".into());
         };
         map.insert(flag.key.clone(), serde_json::Value::Bool(true));
-        if let Some(theme) = theme.map(str::trim).filter(|t| !t.is_empty()) {
-            map.insert("theme".into(), serde_json::Value::String(theme.to_owned()));
-        }
         let body = serde_json::to_string_pretty(&doc)
             .map_err(|err| format!("Failed to serialize onboarding config: {err}"))?;
         std::fs::write(&path, body)

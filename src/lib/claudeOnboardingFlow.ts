@@ -1,5 +1,4 @@
 export type ClaudeOnboardingStep =
-  | "theme"
   | "security_acknowledgement"
   | "environment_setup"
   | "bypass_warning";
@@ -19,7 +18,6 @@ export interface FirstRunConsentContext {
 
 export interface FirstRunConsentDecision {
   binding: OnboardingBinding;
-  theme?: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
   environmentChoice?: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
@@ -36,7 +34,6 @@ export interface ClaudeOnboardingState {
   offerWhenAbsent: boolean;
   requiredSteps: readonly ClaudeOnboardingStep[];
   requiresBypassWarning: boolean;
-  theme: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
   environmentChoice: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
@@ -52,7 +49,6 @@ export interface OnboardingStepResult {
 }
 
 const VALID_STEPS: ReadonlySet<string> = new Set([
-  "theme",
   "security_acknowledgement",
   "environment_setup",
   "bypass_warning",
@@ -76,7 +72,6 @@ export function createClaudeOnboardingState(params: {
   const requiredSteps: ClaudeOnboardingStep[] = params.requiredSteps
     ? params.requiredSteps.filter((step): step is ClaudeOnboardingStep => VALID_STEPS.has(step))
     : [
-        "theme",
         "security_acknowledgement",
         "environment_setup",
         ...(params.requiresBypassWarning ? (["bypass_warning"] as const) : []),
@@ -87,7 +82,6 @@ export function createClaudeOnboardingState(params: {
     offerWhenAbsent: true,
     requiredSteps,
     requiresBypassWarning: requiredSteps.includes("bypass_warning"),
-    theme: null,
     securityAcknowledged: false,
     environmentChoice: null,
     bypassAcknowledged: false,
@@ -98,8 +92,6 @@ export function createClaudeOnboardingState(params: {
 
 function isStepSatisfied(state: ClaudeOnboardingState, step: ClaudeOnboardingStep): boolean {
   switch (step) {
-    case "theme":
-      return state.theme !== null;
     case "security_acknowledgement":
       return state.securityAcknowledged;
     case "environment_setup":
@@ -131,7 +123,6 @@ export function toFirstRunConsentDecision(
 ): FirstRunConsentDecision {
   return {
     binding: { ...state.binding },
-    theme: state.theme,
     securityAcknowledged: state.securityAcknowledged,
     environmentChoice: state.environmentChoice,
     bypassAcknowledged: state.bypassAcknowledged,
@@ -180,17 +171,6 @@ export function applyOnboardingDecision(
   const next: ClaudeOnboardingState = { ...current, declined: false };
   let persistedConsent = false;
   switch (expectedStep) {
-    case "theme": {
-      if (
-        decision.selectedOptionId !== "dark"
-        && decision.selectedOptionId !== "light"
-        && decision.selectedOptionId !== "system"
-      ) {
-        return { ok: false, state: current, error: "Unsupported theme choice", persistedConsent: false };
-      }
-      next.theme = decision.selectedOptionId;
-      break;
-    }
     case "security_acknowledgement": {
       if (decision.selectedOptionId === "decline") {
         next.securityAcknowledged = false;

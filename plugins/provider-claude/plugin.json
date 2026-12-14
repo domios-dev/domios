@@ -46,7 +46,6 @@
   },
   "generalAgentOfferWhenAbsent": true,
   "firstRunOnboarding": {
-    "theme": true,
     "securityAcknowledgement": true,
     "directoryTrust": true,
     "environmentSetup": true,

@@ -24,16 +24,6 @@ interface StepCopy {
 
 function stepCopy(step: ClaudeOnboardingStep, providerName: string): StepCopy {
   switch (step) {
-    case "theme":
-      return {
-        title: `Which colors should ${providerName} use?`,
-        body: [`This sets the theme ${providerName} uses in a terminal. Domios keeps its own colors.`],
-        options: [
-          { id: "dark", label: "Dark" },
-          { id: "light", label: "Light" },
-          { id: "system", label: "Match system" },
-        ],
-      };
     case "security_acknowledgement":
       return {
         title: `What ${providerName} can do`,

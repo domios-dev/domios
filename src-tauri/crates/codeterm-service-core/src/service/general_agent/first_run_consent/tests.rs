@@ -118,7 +118,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         epoch: 7,
     };
     let required = vec![
-        "theme".to_owned(),
         "security_acknowledgement".to_owned(),
         "environment_setup".to_owned(),
     ];
@@ -133,7 +132,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
             epoch: 6,
             ..binding.clone()
         },
-        theme: Some("dark".into()),
         security_acknowledged: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
@@ -167,7 +165,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
 
     let declined_security = FirstRunConsentDecision {
         binding: binding.clone(),
-        theme: Some("dark".into()),
         security_acknowledged: false,
         environment_choice: Some("configure".into()),
         bypass_acknowledged: false,
@@ -184,7 +181,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
 
     let accepted = FirstRunConsentDecision {
         binding,
-        theme: Some("dark".into()),
         security_acknowledged: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
