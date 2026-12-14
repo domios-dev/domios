@@ -92,16 +92,28 @@ export function meetsMinVersion(actualRaw, minRaw) {
   return true;
 }
 
-const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|m?js))"/gi;
+// The SDK runs only .js and .mjs as scripts, so a .cjs target could not start.
+const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)[\\/]*([^"%:]+\.(?:exe|m?js))"/gi;
+const BATCH_COMMENT = /^[\s@]*(?:rem\b|::).*$/gim;
 
-// npm installs Claude on Windows as a .cmd launcher, which Node cannot start without a shell: use what it runs.
+function isShell(file) {
+  return DISALLOWED_SHELLS.has(path.basename(file).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, ""));
+}
+
+// npm installs Claude on Windows as a .cmd launcher, which Node cannot start without a shell: use what it
+// runs, but only a program that is really below the launcher's own folder.
 function launcherTarget(launcher, fsPort) {
-  const text = String(fsPort.readFileSync(launcher, "utf8")).slice(0, 8192);
+  const text = String(fsPort.readFileSync(launcher, "utf8")).slice(0, 8192).replace(BATCH_COMMENT, "");
   for (const [, relative] of text.matchAll(LAUNCHER_TARGET)) {
-    const target = path.resolve(path.dirname(launcher), relative);
-    if (path.basename(target).toLowerCase() === "node.exe") continue;
+    const parts = relative.split(/[\\/]+/);
+    if (parts.includes("..")) continue;
+    const target = path.join(path.dirname(launcher), ...parts);
+    if (path.basename(target).toLowerCase() === "node.exe" || isShell(target)) continue;
     try {
-      if (fsPort.statSync(target).isFile()) return target;
+      const real = fsPort.realpathSync(target);
+      const inside = path.relative(fsPort.realpathSync(path.dirname(launcher)), real);
+      if (inside.split(path.sep)[0] === ".." || path.isAbsolute(inside) || isShell(real)) continue;
+      if (fsPort.statSync(real).isFile()) return target;
     } catch {
       // Try the launcher's next candidate.
     }
@@ -122,8 +134,7 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
   if (!path.isAbsolute(normalized)) {
     return { ok: false, reason: "Claude executable path must be absolute" };
   }
-  const base = path.basename(normalized).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
-  if (DISALLOWED_SHELLS.has(base)) {
+  if (isShell(normalized)) {
     return { ok: false, reason: "Claude executable cannot be a shell wrapper" };
   }
   try {
@@ -141,12 +152,12 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
       const target = launcherTarget(normalized, fsPort);
       return target
         ? { ok: true, path: target }
-        : { ok: false, reason: `Domios can't start Claude Code from ${normalized}. Install Claude Code again, then retry.` };
+        : { ok: false, reason: `Domios can't start Claude Code from ${normalized}, because that file only points to another program. Install Claude Code with Anthropic's own installer or npm, then try again.` };
     }
     // npm links `claude` to a script whose first line looks for Node.js on PATH.
     if (platform !== "win32" && typeof fsPort.realpathSync === "function") {
       const target = fsPort.realpathSync(normalized);
-      if (/\.[cm]?js$/i.test(target)) return { ok: true, path: target };
+      if (/\.m?js$/i.test(target)) return { ok: true, path: target };
     }
   } catch {
     return { ok: false, reason: "Claude executable path does not exist or is unreadable" };
