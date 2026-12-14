@@ -360,6 +360,7 @@ pub(crate) enum RecoveryLine {
 }
 
 pub(crate) const RECOVERY_STOPPED_SUBTYPE: &str = "recovery_stopped";
+const UNREPORTED_FAILURE: &str = "turn failed";
 
 impl RecoveryLine {
     pub(crate) fn content(&self) -> String {
@@ -369,6 +370,15 @@ impl RecoveryLine {
             }
             Self::Stopped { reason } => format!("Automatic recovery stopped: {reason}."),
         }
+    }
+
+    /// The line for a runtime whose error row is already in Chat: that row keeps the reason.
+    fn chat_item_after_error_row(&self) -> codeterm_types::agent::chat_types::ChatMsg {
+        let mut item = self.chat_item();
+        if matches!(self, Self::Stopped { reason } if reason != UNREPORTED_FAILURE) {
+            item.content = "Automatic recovery stopped.".into();
+        }
+        item
     }
 
     pub(crate) fn stopped(&self) -> bool {
@@ -404,7 +414,7 @@ fn apply_decision(
         Decision::Stopped => {
             remove_pending(svc, tab, retry)?;
             Ok(Some(RecoveryLine::Stopped {
-                reason: retry.reason.as_deref().unwrap_or("turn failed").into(),
+                reason: retry.reason.as_deref().unwrap_or(UNREPORTED_FAILURE).into(),
             }))
         }
         Decision::Schedule { attempt, at } => {
@@ -425,7 +435,10 @@ fn apply_decision(
 
 fn publish_line(svc: &ServiceContext, session: &engine::Session, line: &RecoveryLine, at: u64) {
     let context = session.context.lock().clone();
-    let item = session.cache.lock().reconcile_live(line.chat_item(), at);
+    let item = session
+        .cache
+        .lock()
+        .reconcile_live(line.chat_item_after_error_row(), at);
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
