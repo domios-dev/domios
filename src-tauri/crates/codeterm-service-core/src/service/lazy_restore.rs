@@ -409,9 +409,16 @@ impl ServiceContext {
                 }
                 if self.tab_chat_backing(id).is_some() {
                     if super::agent_runtime::requested_for_tab(self, id) {
-                        return match crate::async_runtime::block_on(
-                            super::agent_runtime::engine::ensure(self, id),
-                        ) {
+                        let ensured = if matches!(intent, WakeIntent::Open) {
+                            crate::async_runtime::block_on(
+                                super::agent_runtime::engine::ensure_if_not_stopped(self, id),
+                            )
+                        } else {
+                            crate::async_runtime::block_on(super::agent_runtime::engine::ensure(
+                                self, id,
+                            ))
+                        };
+                        return match ensured {
                             Ok(_) => Ok(()),
                             Err(error) if super::agent_runtime::engine::is_person_stop(&error) => {
                                 if let Some(tab) = self.mux.write().get_tab_mut(id) {

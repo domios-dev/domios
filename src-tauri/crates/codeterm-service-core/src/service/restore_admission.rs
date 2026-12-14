@@ -199,6 +199,18 @@ pub fn admit_restored_chat(service: &ServiceContext, tab_id: &str) -> Result<(),
     }
     use super::provider_accounts::provisioning::{startup_tab_is_current, StartupScope};
     let _startup = StartupScope::enter(service, tab_id);
+    if super::agent_runtime::requested_for_tab(service, tab_id) {
+        return match crate::async_runtime::block_on(
+            super::agent_runtime::engine::ensure_if_not_stopped(service, tab_id),
+        ) {
+            Ok(_) => Ok(()),
+            Err(error) if super::agent_runtime::engine::is_person_stop(&error) => Ok(()),
+            Err(error) if startup_tab_is_current(service, &expected) => Err(
+                super::agent_runtime::lost_session::wake_failure(service, tab_id, &error),
+            ),
+            Err(_) => Ok(()),
+        };
+    }
     match service.chatbackend_reopen_if_restored(tab_id) {
         Err(reason) if startup_tab_is_current(service, &expected) => Err(reason),
         _ => Ok(()),

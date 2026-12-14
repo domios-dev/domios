@@ -109,12 +109,21 @@ impl Control {
         }
     }
 
-    pub(super) fn begin_start(&self) -> u64 {
+    pub(super) fn begin_start(
+        &self,
+        enter_waiting: bool,
+        respect_person_stop: bool,
+    ) -> Result<(u64, watch::Receiver<bool>, Option<WaitingStart<'_>>), RuntimeFailure> {
         let mut clock = self.stop_clock.lock();
+        if respect_person_stop && clock.quiet_stop {
+            return Err(RuntimeFailure::StoppedByPerson);
+        }
+        let waiting = enter_waiting.then(|| WaitingStart::enter(self));
         clock.seq += 1;
         clock.last_wake = clock.seq;
         clock.quiet_stop = false;
-        clock.seq
+        let cancellation = self.cancelled.subscribe();
+        Ok((clock.seq, cancellation, waiting))
     }
 
     pub(super) fn current_start_gen(&self) -> u64 {
@@ -126,15 +135,13 @@ impl Control {
     }
 
     pub(in crate::service::agent_runtime) fn cancel_for_stop(&self) -> bool {
+        let mut clock = self.stop_clock.lock();
         let active =
             self.starting.load(Ordering::Acquire) || self.waiting_start.load(Ordering::Acquire) > 0;
-        {
-            let mut clock = self.stop_clock.lock();
-            clock.seq += 1;
-            clock.last_stop = clock.seq;
-            if active {
-                clock.quiet_stop = true;
-            }
+        clock.seq += 1;
+        clock.last_stop = clock.seq;
+        if active {
+            clock.quiet_stop = true;
         }
         self.cancelled.send_replace(true);
         active
@@ -299,10 +306,10 @@ pub(crate) fn clear_person_stop(tab: &str) {
     }
 }
 
-pub(super) struct WaitingStart<'a>(&'a Control);
+pub(in crate::service::agent_runtime) struct WaitingStart<'a>(&'a Control);
 
 impl<'a> WaitingStart<'a> {
-    pub(super) fn enter(control: &'a Control) -> Self {
+    pub(in crate::service::agent_runtime) fn enter(control: &'a Control) -> Self {
         control.waiting_start.fetch_add(1, Ordering::AcqRel);
         Self(control)
     }
@@ -506,14 +513,10 @@ pub(super) async fn ensure(
     if session.recovery.stop_superseded(start_gen) {
         return Err(RuntimeFailure::Superseded);
     }
+    if session.recovery.stop_applies(start_gen) && !account_check::running(session) {
+        return Err(stopped_by_person(svc, session).await);
+    }
     if cancelled.has_changed().unwrap_or(true) {
-        if cancelled.has_changed().is_ok_and(|changed| changed)
-            && *cancelled.borrow_and_update()
-            && session.recovery.stop_applies(start_gen)
-            && !account_check::running(session)
-        {
-            return Err(stopped_by_person(svc, session).await);
-        }
         return Err(RuntimeFailure::Superseded);
     }
     if let Some(reason) = session.recovery.terminal.lock().clone() {

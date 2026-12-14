@@ -179,16 +179,13 @@ fn stale_waiter_after_stop_and_new_message_returns_superseded_and_tab_stays_star
         )))))
         .is_ok());
 
-    let gen_a = session.recovery.begin_start();
-    let _cancel_a = session.recovery.observe();
-    let gen_b = session.recovery.begin_start();
-    let cancel_b = session.recovery.observe();
+    let (gen_a, _cancel_a, _) = session.recovery.begin_start(false, false).unwrap();
+    let (gen_b, cancel_b, _) = session.recovery.begin_start(false, false).unwrap();
     assert!(gen_b > gen_a);
 
     // Person stops while A and B are in flight, then a new message begins start C.
     session.recovery.cancel_for_stop();
-    let gen_c = session.recovery.begin_start();
-    let cancel_c = session.recovery.observe();
+    let (gen_c, cancel_c, _) = session.recovery.begin_start(false, false).unwrap();
     assert!(!session.recovery.quiet_stop());
 
     crate::async_runtime::block_on(async {
@@ -353,4 +350,86 @@ fn new_message_during_stop_retirement_shows_no_error_loses_no_message_and_starts
         svc.chat_send_ledger.status(&m3_id).unwrap().state,
         ChatSendState::Pending
     );
+}
+
+#[test]
+fn stopped_tab_transcript_page_reads_kept_history_without_starting_runtime() {
+    use crate::agent::chat_types::ChatMsg;
+    use crate::service::tab_chat::chatbackend_history::{
+        runtime_fallback_path, ChatBackendHistory,
+    };
+
+    struct RemoveFallback(std::path::PathBuf);
+    impl Drop for RemoveFallback {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let thread = format!("wake-stop-kept-{}", uuid::Uuid::new_v4());
+    let provider = {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        let provider = target.agent_type.clone().unwrap();
+        target.agent_session_id = Some(thread.clone());
+        target.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id: provider.clone(),
+            session_id: thread.clone(),
+        };
+        provider
+    };
+    let _remove = RemoveFallback(runtime_fallback_path(&provider, &thread));
+    let mut kept = ChatMsg::default();
+    kept.id = "kept-row-1".into();
+    kept.kind = "assistant".into();
+    kept.content = "kept answer before stop".into();
+    ChatBackendHistory::runtime_fallback_shared(&provider, &thread)
+        .lock()
+        .snapshot(vec![kept])
+        .unwrap();
+
+    prepare_sleeping_runtime_tab(svc, &tab);
+    let (entered, resume_request) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Ok(serve_session_resume(entered.lock().take(), None, None))
+        })))
+        .is_ok());
+
+    crate::async_runtime::block_on(async {
+        let wake_svc = svc.clone();
+        let wake_tab = tab.clone();
+        let wake = tokio::task::spawn_blocking(move || wake_svc.wake_tab_on_open(&wake_tab));
+        tokio::time::timeout(Duration::from_secs(10), resume_request)
+            .await
+            .unwrap()
+            .unwrap();
+        let stopped = crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone())
+            .await
+            .unwrap();
+        assert_eq!(stopped["reason"], "recovery_cancelled");
+        wake.await.unwrap().unwrap();
+    });
+    assert_quiet_stopped(svc, &tab);
+    assert_eq!(for_tab(&tab).unwrap().cache.lock().rows().len(), 0);
+
+    let page = crate::service::agent_runtime::transport::transcript_page(svc, &tab, None).unwrap();
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(page.messages[0].content, "kept answer before stop");
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert!(person_stopped(&tab));
+
+    // A passive start racing Stop never clears quiet_stop or starts the runtime.
+    let passive = crate::async_runtime::block_on(
+        crate::service::agent_runtime::engine::ensure_if_not_stopped(svc, &tab),
+    );
+    assert!(matches!(passive, Err(RuntimeFailure::StoppedByPerson)));
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert!(person_stopped(&tab));
 }

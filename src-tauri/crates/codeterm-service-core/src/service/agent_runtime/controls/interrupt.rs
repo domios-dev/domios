@@ -225,7 +225,7 @@ fn interrupt_pressed(
     svc.clear_prompt_suggestion(tab);
     super::super::capacity_retry::cancel(svc, tab)?;
     if engine::for_tab(tab).is_some_and(|session| {
-        session.recovery.cancel_for_stop()
+        session.recovery.cancel_for_stop_session(&session)
             || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
     }) {
         return Ok(InterruptOutcome::NoTurn);

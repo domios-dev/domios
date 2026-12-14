@@ -84,10 +84,9 @@ fn start_runtime(svc: &ServiceContext, tab: &str, nonce: Option<&str>) {
             !tab.frozen && tab.session_binding_nonce.as_deref() == Some(&starting.key.1)
         });
         if current && !crate::service::agent_runtime::engine::person_stopped(&starting.key.0) {
-            match crate::async_runtime::block_on(crate::service::agent_runtime::engine::ensure(
-                &svc,
-                &starting.key.0,
-            )) {
+            match crate::async_runtime::block_on(
+                crate::service::agent_runtime::engine::ensure_if_not_stopped(&svc, &starting.key.0),
+            ) {
                 Ok(session) => {
                     if crate::service::agent_runtime::engine::validate_binding(&svc, &session)
                         .is_err()
