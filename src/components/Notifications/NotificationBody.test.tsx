@@ -27,8 +27,8 @@ test("notification and inline capsule bodies load images with their owning tab",
     expect([...host.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8=",
     ]);
-    expect(loader).toHaveBeenCalledWith("/work/notice.png", "image", "mesh:peer/owner");
-    expect(loader).toHaveBeenCalledWith("/work/capsule.png", "image", "local-owner");
+    expect(loader).toHaveBeenCalledWith("/work/notice.png", "image", "mesh:peer/owner", undefined, expect.any(AbortSignal));
+    expect(loader).toHaveBeenCalledWith("/work/capsule.png", "image", "local-owner", undefined, expect.any(AbortSignal));
     expect(host.querySelector('[data-attachment-path="/work/note.txt"]')).not.toBeNull();
     loader.mockClear();
     await act(async () => root.render(<NotificationBody text="<ds-image src='/work/unknown.png' />" tabId={null} />));

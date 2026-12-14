@@ -77,6 +77,11 @@ fn only_the_owner_and_the_tab_itself_open_own_files_without_a_reference() {
             OwnFiles::ReferencedOnly,
         ),
         (
+            peer(AccessLevel::Full),
+            AuthenticatedOrigin::Mesh,
+            OwnFiles::ReferencedOnly,
+        ),
+        (
             peer(AccessLevel::AgentIsolated),
             owner,
             OwnFiles::ReferencedOnly,

@@ -20,11 +20,12 @@ export function useLocalVideo(path: string | undefined, enabled: boolean): Local
   useEffect(() => {
     if (!path || !enabled) return;
     let current = true;
-    loadLocalArtifact(path, "video", tabId).then(
+    const controller = new AbortController();
+    loadLocalArtifact(path, "video", tabId, undefined, controller.signal).then(
       (file) => { if (current) setState(file.data.startsWith("data:video/") ? { path, src: file.data } : { path, failed: true }); },
       () => { if (current) setState({ path, failed: true }); },
     );
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [path, tabId, enabled]);
   const own = path !== undefined && state?.path === path ? state : null;
   return { src: own?.failed ? undefined : own?.src, failed: own?.failed === true };

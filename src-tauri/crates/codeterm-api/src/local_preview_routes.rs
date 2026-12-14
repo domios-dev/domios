@@ -86,6 +86,13 @@ impl Admission {
     async fn admit(&self, now: Instant) -> Result<OwnedSemaphorePermit, StatusCode> {
         self.admit_within(now, PERMIT_DEADLINE).await
     }
+
+    /// Admits one request now, or says how long the client should wait before the next try.
+    pub(super) async fn enter(&self) -> Result<OwnedSemaphorePermit, Duration> {
+        self.admit((self.clock)())
+            .await
+            .map_err(|_| self.retry_after())
+    }
 }
 
 #[derive(Deserialize)]
@@ -144,6 +151,7 @@ pub(super) async fn prepare(
     if admission.count((admission.clock)()).is_err() {
         return busy(admission.retry_after());
     }
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let prepared = tokio::task::spawn_blocking(move || {
         codeterm_service_core::service::local_preview::reference_inventory::prepare_waitable(
             &state.svc, &tab,
@@ -153,10 +161,10 @@ pub(super) async fn prepare(
     match prepared {
         Ok(Ok(prepared)) => match prepared.wait_bounded(PREPARE_WAIT_DEADLINE).await {
             Ok(state) => Json(state).into_response(),
-            Err(error) => refusal(&error),
+            Err(error) => refusal(&error, own_files),
         },
-        Ok(Err(error)) => refusal(&error),
-        Err(_) => refusal("worker_failed"),
+        Ok(Err(error)) => refusal(&error, own_files),
+        Err(_) => refusal("worker_failed", own_files),
     }
 }
 
@@ -171,8 +179,9 @@ pub(super) async fn read(
     if let Some(refusal) = remote_viewer_refusal(caller.as_deref(), origin.as_deref()) {
         return refusal;
     }
-    let Ok(permit) = admission.admit((admission.clock)()).await else {
-        return busy(admission.retry_after());
+    let permit = match admission.enter().await {
+        Ok(permit) => permit,
+        Err(retry_after) => return busy(retry_after),
     };
     let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let result = crate::blocking_json::prepare(permit, move || {
@@ -227,11 +236,11 @@ pub(super) async fn read(
                 "[local-preview] read refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal(&error)
+            refusal(&error, own_files)
         }
         Err(_) => {
             log::debug!("[local-preview] read refused: worker_failed");
-            refusal("worker_failed")
+            refusal("worker_failed", own_files)
         }
     }
 }
@@ -251,14 +260,14 @@ pub(super) async fn check(
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let started = Instant::now();
-    let permit = match admission.admit((admission.clock)()).await {
+    let permit = match admission.enter().await {
         Ok(permit) => permit,
-        Err(_) => {
+        Err(retry_after) => {
             log::debug!(
                 "[preview.check] phase=admission refused=true elapsed_us={}",
                 started.elapsed().as_micros()
             );
-            return busy(admission.retry_after());
+            return busy(retry_after);
         }
     };
     let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
@@ -296,11 +305,11 @@ pub(super) async fn check(
                 "[local-preview] batch refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal(&error)
+            refusal(&error, own_files)
         }
         Err(_) => {
             log::debug!("[local-preview] batch refused: worker_failed");
-            refusal("worker_failed")
+            refusal("worker_failed", own_files)
         }
     }
 }

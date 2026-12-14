@@ -45,7 +45,16 @@ const preparePreviews = createPreviewPreparation({
 
 export const recoverPreview = createPreviewRecovery({
   prepare: preparePreviews,
-  wait: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+  wait: (milliseconds, signal) => new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    signal?.addEventListener("abort", finish);
+  }),
 });
 
 export type UnlistenFn = () => void;
@@ -201,7 +210,8 @@ async function invokeTransport<T>(cmd: string, args?: Args): Promise<T> {
   return await invokeRaw<T>(cmd, args);
 }
 
-export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
+/** `signal` only stops the automatic retries of a preview read. */
+export async function invoke<T>(cmd: string, args?: Args, signal?: AbortSignal): Promise<T> {
   const t0 = performance.now();
   try {
     const target = classifyTabTarget(args?.tabId ?? args?.tab_id ?? args?.ptyId ?? args?.pty_id);
@@ -216,7 +226,7 @@ export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
       const tabId = String(args?.tabId ?? "");
       if (!tabId) throw new Error("Local previews require a tab identity");
       if (cmd !== "check_local_preview_files") {
-        return await recoverPreview(tabId, () => invokeTransport<T>(cmd, args));
+        return await recoverPreview(tabId, () => invokeTransport<T>(cmd, args), signal);
       }
       // A batch check omits refused paths silently, so it settles the index first when it can.
       await preparePreviews(tabId).catch(() => {});

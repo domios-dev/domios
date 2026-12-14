@@ -172,7 +172,7 @@ it("opens a historical file at its latest recorded rename destination", async ()
   await runFileAction("Open file");
   expect(invoke).toHaveBeenCalledWith("open_folder", { path: "/repo/src/moved.ts" });
   await act(async () => changeView("file").click());
-  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/src/moved.ts", "document", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/src/moved.ts", "document", "tab", undefined, expect.any(AbortSignal));
 });
 
 it("invalidates the cached summary when the tab adopts another session", () => {
@@ -225,7 +225,7 @@ it("switches from recorded diff to the full current file using its own tab", asy
   await act(async () => button("Show changes for src/a.ts").click());
   expect(loader).not.toHaveBeenCalled();
   await act(async () => changeView("file").click());
-  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/src/a.ts", "document", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/src/a.ts", "document", "tab", undefined, expect.any(AbortSignal));
   expect(host.querySelector("code")?.textContent).toContain(current);
   expect(button("Wrap lines").getAttribute("aria-pressed")).toBe("false");
   await act(async () => button("Wrap lines").click());
@@ -312,7 +312,7 @@ it("renders changed HTML through the scoped page renderer", async () => {
   const loader = vi.fn(async () => "<main>Current page</main>");
   configureHtmlFileLoader(loader);
   await render(<ChangeFileView tabId="tab" target="/repo/current.html" deleted={false} onDiff={() => {}} />);
-  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.html", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.html", "tab", undefined, expect.any(AbortSignal));
   expect(host.querySelector('iframe[title="HTML preview"]')?.getAttribute("srcdoc")).toContain("Current page");
 });
 
@@ -348,7 +348,7 @@ it("opens changed HTML directly once and retains its frame, view, file and loade
     expect(changeView("file").getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('nav[aria-label="Path"]')?.textContent).toContain("current.html");
   }
-  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.html", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.html", "tab", undefined, expect.any(AbortSignal));
   expect(onClose).not.toHaveBeenCalled();
   await act(async () => changeView("diff").click());
   await act(async () => changeView("file").click());
@@ -372,7 +372,7 @@ it.each(["md", "png"])("opens changed %s in its content viewer without another f
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(changeView("file").getAttribute("aria-selected")).toBe("true");
-  expect(loader).toHaveBeenCalledExactlyOnceWith(`/repo/current.${extension}`, extension === "md" ? "document" : "image", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith(`/repo/current.${extension}`, extension === "md" ? "document" : "image", "tab", undefined, expect.any(AbortSignal));
 });
 
 it("keeps unavailable current content honest in fullscreen and still offers the recorded diff after closing", async () => {
@@ -397,6 +397,6 @@ it("renders changed images through the scoped image renderer", async () => {
   const loader = vi.fn(async () => ({ data, media_type: "image/png" }));
   configureLocalArtifactLoader(loader);
   await render(<ChangeFileView tabId="tab" target="/repo/current.png" deleted={false} onDiff={() => {}} />);
-  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.png", "image", "tab");
+  expect(loader).toHaveBeenCalledExactlyOnceWith("/repo/current.png", "image", "tab", undefined, expect.any(AbortSignal));
   expect(host.querySelector('img[alt="current.png"]')?.getAttribute("src")).toBe(data);
 });

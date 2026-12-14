@@ -9,6 +9,8 @@ fn rejects_traversal_network_device_and_ads_paths() {
         "/tmp/./x.md",
         "//server/share/x.md",
         r"\\server\share\x.md",
+        r"/\server\share\x.md",
+        r"\/server/share/x.md",
         r"\\?\C:\x.md",
         r"\\.\C:\x.md",
         "/tmp/x.md:stream",
@@ -89,4 +91,18 @@ fn guard_refuses_before_canonicalization_or_file_access() {
     .err()
     .unwrap();
     assert_eq!(error, "reference refusal");
+}
+
+#[cfg(windows)]
+#[test]
+fn an_opened_handle_is_compared_with_the_path_that_was_checked() {
+    let temp = tempfile::tempdir().unwrap();
+    let checked = temp.path().join("checked.txt");
+    let swapped = temp.path().join("swapped.txt");
+    for path in [&checked, &swapped] {
+        std::fs::write(path, "opaque").unwrap();
+    }
+    let file = File::open(&checked).unwrap();
+    assert!(opened_at(&file, &checked.canonicalize().unwrap()).unwrap());
+    assert!(!opened_at(&file, &swapped.canonicalize().unwrap()).unwrap());
 }

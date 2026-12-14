@@ -70,6 +70,7 @@ impl AgentProvider for Provider {
                 break;
             }
             let content: String = serde_json::from_str(&line).ok()?;
+            assert_ne!(content, "reader panics here");
             messages.push(RichMessage {
                 role: "assistant".into(),
                 record_start: Some(offset),
@@ -493,4 +494,56 @@ fn own_files_open_in_every_index_state_while_outside_files_report_why_they_wait(
     state.error = Some("Preview reference index capacity exceeded".into());
     drop(state);
     assert_state("Preview reference index capacity exceeded");
+}
+
+#[test]
+fn a_panicking_transcript_reader_fails_the_index_instead_of_leaving_it_running() {
+    let (fixture, tab, _) = fixture();
+    let svc = &fixture.service;
+    let transcript = fixture.temp.path().join("own.jsonl");
+    append(&transcript, "no references yet");
+    let entry = index(svc, &tab);
+    append(&transcript, "reader panics here");
+    assert!(catch_up_if_grown(svc, &tab).is_err());
+    let state = entry.state.lock();
+    assert!(!state.running);
+    assert!(state.error.is_some());
+}
+
+#[test]
+fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
+    use super::super::OwnFiles::Open;
+    let (fixture, tab, _) = fixture();
+    let svc = &fixture.service;
+    append(&fixture.temp.path().join("own.jsonl"), "no references yet");
+    index(svc, &tab);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = codeterm_local_preview::html_preview::preview_test_root(elsewhere.path())
+        .join("outside.md");
+    std::fs::write(&outside, "opaque").unwrap();
+    let pad = svc.ensure_agent_pad(&tab).unwrap();
+    let pad = codeterm_local_preview::html_preview::preview_test_root(pad.path());
+    let own = pad.join("own.md");
+    std::fs::write(&own, "own").unwrap();
+    let board = pad.join("board.canvas.json");
+    let item = |id: &str, path: &Path| serde_json::json!({"id":id,"kind":"document","x":0,"y":0,"w":10,"h":10,"src":path});
+    std::fs::write(
+        &board,
+        serde_json::json!({"format":"domios.canvas/2","items":[item("a", &own), item("b", &outside)]})
+            .to_string(),
+    )
+    .unwrap();
+    let open = |path: &Path| {
+        super::super::read_canvas_item(
+            svc,
+            &tab,
+            Open,
+            &[],
+            board.to_str().unwrap(),
+            path.to_str().unwrap(),
+            "document",
+        )
+    };
+    open(&own).unwrap();
+    assert!(open(&outside).is_err());
 }

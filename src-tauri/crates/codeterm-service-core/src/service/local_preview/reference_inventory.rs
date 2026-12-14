@@ -305,7 +305,7 @@ pub fn prepare_waitable(svc: &ServiceContext, tab: &str) -> Result<Prepared, Str
     let tab = tab.to_owned();
     crate::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let result = build(&svc, &tab, &worker);
+        let result = build_or_fail(&svc, &tab, &worker);
         let mut state = worker.state.lock();
         state.running = false;
         state.error = result.as_ref().err().cloned();
@@ -364,7 +364,7 @@ pub fn catch_up_if_grown(
         state.running = true;
         state.index_id = uuid::Uuid::new_v4().to_string();
     }
-    let result = build(svc, tab, &entry);
+    let result = build_or_fail(svc, tab, &entry);
     let (references, index_id) = {
         let mut state = entry.state.lock();
         state.running = false;
@@ -408,6 +408,12 @@ pub fn lookup(svc: &ServiceContext, tab: &str) -> Result<Option<Arc<HashSet<Stri
         return Err(INDEXING.into());
     }
     Ok(Some(state.references.clone()))
+}
+
+/// A panicking transcript reader must fail the index, not leave it running forever.
+fn build_or_fail(svc: &ServiceContext, tab: &str, entry: &Entry) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(svc, tab, entry)))
+        .unwrap_or_else(|_| Err("Session transcript is unavailable".into()))
 }
 
 fn build(svc: &ServiceContext, tab: &str, entry: &Entry) -> Result<(), String> {

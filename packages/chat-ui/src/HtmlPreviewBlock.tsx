@@ -309,13 +309,17 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     [sourceText],
   );
 
+  const reading = useRef<AbortController | null>(null);
   const reloadFile = useCallback(async () => {
     if (!filePath) return;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
     setFileSource({ status: "loading", source: "", error: "" });
     try {
-      const source = await loadHtmlFile(filePath, tabId);
+      const source = await loadHtmlFile(filePath, tabId, undefined, controller.signal);
       if (requestGeneration.current === generation) {
         setFileSource({ status: "ready", source, error: "" });
       }
@@ -333,7 +337,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
       return;
     }
     void reloadFile();
-    return () => { requestGeneration.current += 1; };
+    return () => { requestGeneration.current += 1; reading.current?.abort(); };
   }, [filePath, reloadFile]);
 
   const copySource = useCallback(async (event: React.MouseEvent) => {

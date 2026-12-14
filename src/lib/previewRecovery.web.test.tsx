@@ -7,6 +7,7 @@ import { clearMediaLeaseCache, configureMediaLeaseLoader } from "../../packages/
 import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
 import { __setListenForTest } from "./bridge";
 import { configureLocalPreviews, previewFailureMessage } from "./configureLocalPreviews";
+import { createPreviewRecovery } from "./previewRecovery";
 import { selfHost, setTokenFor, WebApiError } from "./webApi";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,6 +127,57 @@ it.each([
 ])("explains %s in plain words", (code, message, expected) => {
   const error = new WebApiError(404, "/api/tabs/own-tab/preview/read", JSON.stringify({ error: { code, message } }));
   expect(previewFailureMessage(error, "own-tab", false)).toMatch(expected);
+});
+
+it("drops the shared request once every card that shows the file is gone", async () => {
+  const signals: AbortSignal[] = [];
+  configureMediaLeaseLoader((_tab, _path, signal) => {
+    signals.push(signal!);
+    return new Promise(() => {});
+  });
+  await show(pairs.split("\n\n")[0]);
+  expect(signals.map(signal => signal.aborted)).toEqual([false, false]);
+  await act(async () => root?.render(null));
+  expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+});
+
+it("shows Retry when a comparison image cannot be decoded", async () => {
+  serve(() => Response.json({ lease: "broken" }));
+  await show(pairs.split("\n\n")[0]);
+  await act(async () => host.querySelector("img")!.dispatchEvent(new Event("error")));
+  expect(host.querySelector('button[aria-label="Retry loading media"]')).not.toBeNull();
+});
+
+const busyError = (detail: string) => new WebApiError(429, "/api/tabs/own-tab/media/lease",
+  JSON.stringify({ error: { code: "preview_busy", message: detail } }));
+
+it("spreads busy retries and stops after a fixed number", async () => {
+  const waits: number[] = [];
+  const load = vi.fn(async () => { throw busyError("Preview can be retried in 90000 ms"); });
+  const recover = createPreviewRecovery({
+    prepare: vi.fn(), random: () => 0.5, wait: async milliseconds => { waits.push(milliseconds); },
+  });
+  await expect(recover("own-tab", load)).rejects.toThrow();
+  expect(load).toHaveBeenCalledTimes(3);
+  expect(waits).toEqual([61_000, 61_000]);
+});
+
+it("gives up on an index that never settles", async () => {
+  const prepare = vi.fn(async () => {});
+  const load = vi.fn(async () => {
+    throw new WebApiError(404, "/api", JSON.stringify({ error: { code: "preview_indexing", message: "" } }));
+  });
+  await expect(createPreviewRecovery({ prepare, wait: vi.fn() })("own-tab", load)).rejects.toThrow();
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
+it("never retries for a card that is gone", async () => {
+  const controller = new AbortController();
+  const load = vi.fn(async () => { throw busyError("Preview can be retried in 1000 ms"); });
+  const recover = createPreviewRecovery({ prepare: vi.fn(), wait: async () => controller.abort() });
+  await expect(recover("own-tab", load, controller.signal)).rejects.toThrow();
+  expect(load).toHaveBeenCalledTimes(1);
 });
 
 it("explains a timeout", () => {

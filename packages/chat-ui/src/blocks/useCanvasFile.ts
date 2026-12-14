@@ -22,6 +22,7 @@ export function useCanvasFile(path: string, tabId: string | undefined): CanvasFi
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     const cached = localArtifactMemory.get(memoryKey);
     if (cached) {
       setText(cached.data);
@@ -30,7 +31,7 @@ export function useCanvasFile(path: string, tabId: string | undefined): CanvasFi
       setText(null);
       setRead({ status: "loading" });
     }
-    void loadLocalArtifact(path, "canvas", tabId).then(
+    void loadLocalArtifact(path, "canvas", tabId, undefined, controller.signal).then(
       (file) => {
         if (!alive) return;
         localArtifactMemory.set(memoryKey, file);
@@ -44,6 +45,7 @@ export function useCanvasFile(path: string, tabId: string | undefined): CanvasFi
     );
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [path, tabId, memoryKey]);
 

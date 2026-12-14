@@ -83,7 +83,7 @@ export function previewFailureMessage(
 
 let watchingImages = false;
 
-async function measuredPreview<T>(tabId: string | undefined, load: () => Promise<T>): Promise<T> {
+async function measuredPreview<T>(tabId: string | undefined, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const started = performance.now();
   try {
     const value = await load();
@@ -91,6 +91,7 @@ async function measuredPreview<T>(tabId: string | undefined, load: () => Promise
     if (elapsedMs >= 2_000) recordClientHealth({ event: "preview-slow", elapsedMs });
     return value;
   } catch (error) {
+    if (signal?.aborted) throw error;
     recordClientHealth({ event: "preview-failed", elapsedMs: Math.round(performance.now() - started) });
     throw new Error(previewFailureMessage(error, tabId));
   }
@@ -103,12 +104,12 @@ export function configureLocalPreviews(): void {
       if (event.target instanceof HTMLImageElement) recordClientHealth({ event: "preview-failed", elapsedMs: 0 });
     }, true);
   }
-  configureHtmlFileLoader((path, tabId, canvas) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) })));
-  configureLocalArtifactLoader((path, kind, tabId, canvas) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) })));
+  configureHtmlFileLoader((path, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
+  configureLocalArtifactLoader((path, kind, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
   configureMediaLeaseLoader((tabId, path, signal) => measuredPreview(tabId, () => {
     const load = () => leaseMedia(tabId, path, signal);
-    return tabId ? recoverPreview(tabId, load) : load();
-  }));
+    return tabId ? recoverPreview(tabId, load, signal) : load();
+  }, signal));
   configureMediaInspector((target) => {
     planSidePanelStore.open({
       planId: "",

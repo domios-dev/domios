@@ -15,9 +15,26 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+/** One request shared by every card that shows the file; it ends early only when all are gone. */
+interface PendingLease {
+  request: Promise<string>;
+  controller: AbortController;
+  cards: number;
+}
+
+function join(pending: PendingLease, signal: AbortSignal | undefined): Promise<string> {
+  pending.cards += 1;
+  signal?.addEventListener("abort", () => {
+    pending.cards -= 1;
+    // A replaced card leaves just before its successor joins.
+    queueMicrotask(() => { if (pending.cards === 0) pending.controller.abort(); });
+  }, { once: true });
+  return pending.request;
+}
+
 let configuredLoader: MediaLeaseLoader | null = null;
 const leaseCache = new Map<string, CacheEntry>();
-const inFlight = new Map<string, Promise<string>>();
+const inFlight = new Map<string, PendingLease>();
 
 const MediaLeaseContext = createContext<MediaLeaseLoader | null>(null);
 export const MediaLeaseProvider = MediaLeaseContext.Provider;
@@ -54,10 +71,10 @@ export async function leaseLocalMedia(
   if (cached) leaseCache.delete(key);
 
   const existing = inFlight.get(key);
-  if (existing) return existing;
+  if (existing && !existing.controller.signal.aborted) return join(existing, signal);
 
-  // Other cards join this request, so one card going away must not cancel it.
-  const request = loader(tabId, path)
+  const controller = new AbortController();
+  const request = loader(tabId, path, controller.signal)
     .then((url) => {
       leaseCache.set(key, { url, expiresAt: Date.now() + LEASE_TTL_MS });
       if (leaseCache.size > LEASE_CACHE_LIMIT) {
@@ -67,10 +84,11 @@ export async function leaseLocalMedia(
       return url;
     })
     .finally(() => {
-      if (inFlight.get(key) === request) inFlight.delete(key);
+      if (inFlight.get(key) === pending) inFlight.delete(key);
     });
-  inFlight.set(key, request);
-  return request;
+  const pending: PendingLease = { request, controller, cards: 0 };
+  inFlight.set(key, pending);
+  return join(pending, signal);
 }
 
 export type MediaLeaseState =

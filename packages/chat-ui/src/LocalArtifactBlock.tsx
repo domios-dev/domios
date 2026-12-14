@@ -185,6 +185,7 @@ function LoadedLocalArtifact({
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => { if (fullscreenRequest) setFullscreen(true); }, [fullscreenRequest]);
   const generation = useRef(0);
+  const reading = useRef<AbortController | null>(null);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
   useEffect(() => { onLoadedRef.current?.(state.status === "ready" ? state.file : null); }, [state]);
@@ -192,13 +193,17 @@ function LoadedLocalArtifact({
   const reload = useCallback(async () => {
     const request = generation.current + 1;
     generation.current = request;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     const key = localArtifactMemoryKey(directive.path, directive.kind, tabId);
     setState((current) => shownFile(current, localArtifactMemory.get(key)));
     try {
-      const file = await loadLocalArtifact(directive.path, directive.kind, tabId);
+      const file = await loadLocalArtifact(directive.path, directive.kind, tabId, undefined, controller.signal);
       localArtifactMemory.set(key, file);
       if (generation.current === request) setState((current) => shownFile(current, file));
     } catch (error) {
+      if (controller.signal.aborted) return;
       localArtifactMemory.delete(key);
       if (generation.current === request) {
         setState({
@@ -214,6 +219,7 @@ function LoadedLocalArtifact({
     void reload();
     return () => {
       generation.current += 1;
+      reading.current?.abort();
     };
   }, [reload]);
 

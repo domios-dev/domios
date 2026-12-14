@@ -329,9 +329,10 @@ quoted attrs, comments, raw text and inner slash closes cannot terminate it.
 Nested ds-html containers are invalid; ds-looking elements inside HTML are inert.
 
 Files in your own pad and working directory always preview in your own chat,
-unless the name or folder marks a secret, the path goes through a link, or the
-working directory itself contains private Domios data (such as the home
-folder). `<ds-compare>` images have no byte limit; `<ds-image>` accepts PNG and
+unless the name or folder marks a secret or the path goes through a link. A
+working directory that is a drive root, the home folder, or a private folder
+(such as `.ssh`, `.git` or Domios data) gives no such right; name the file in
+the chat instead. `<ds-compare>` images have no byte limit; `<ds-image>` accepts PNG and
 JPEG up to 150 MB and 100 megapixels, other image formats up to 10 MB. A
 refused card names the reason and offers Retry.
 
@@ -482,4 +483,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 33 -->
+<!-- revision: 34 -->

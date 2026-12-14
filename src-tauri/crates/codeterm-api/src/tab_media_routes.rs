@@ -5,7 +5,7 @@ use std::{
 };
 
 use axum::{
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{Path, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
+    local_preview_routes::{self, Admission},
     media_range::{playback_response, MediaReader},
     preview_refusal,
     routes::AppState,
@@ -227,6 +228,7 @@ fn remote_viewer_refusal(
 async fn lease(
     State(state): State<AppState>,
     Path(tab): Path<String>,
+    Extension(admission): Extension<Arc<Admission>>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
     Json(body): Json<LeaseBody>,
@@ -245,8 +247,13 @@ async fn lease(
             Some(AuthenticatedOrigin::Owner)
         )
     );
+    let permit = match admission.enter().await {
+        Ok(permit) => permit,
+        Err(retry_after) => return preview_refusal::busy(retry_after),
+    };
     let tab_for_open = tab.clone();
     let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let configured = state.config.lock().api.preview_secret_paths.clone();
         use codeterm_service_core::service::local_preview::{
             open_canvas_passive_media, open_owner_share_passive_media, open_passive_media,
@@ -285,11 +292,11 @@ async fn lease(
         Ok(Ok(source)) => source,
         Ok(Err(error)) => {
             log::debug!("[tab-media] lease refused: {}", refusal_reason(&error));
-            return preview_refusal::refusal(&error);
+            return preview_refusal::refusal(&error, own_files);
         }
         Err(_) => {
             log::debug!("[tab-media] lease refused: worker_failed");
-            return preview_refusal::refusal("worker_failed");
+            return preview_refusal::refusal("worker_failed", own_files);
         }
     };
     let (lease, mime, bytes) = LEASE_STORE
@@ -331,7 +338,7 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/api/tabs/{id}/media/lease",
-            post(lease).layer(DefaultBodyLimit::max(64 * 1024)),
+            local_preview_routes::bounded(post(lease), &local_preview_routes::admission()),
         )
         .route("/api/tabs/{id}/media/{lease}", get(stream))
 }

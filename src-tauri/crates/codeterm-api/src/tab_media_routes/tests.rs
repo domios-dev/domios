@@ -505,7 +505,10 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
         file.set_len(bytes).unwrap();
         path
     };
-    let pad = fixture.pad(&fixture.owner);
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
     let images: Vec<_> = (0..8u64)
         .map(|n| {
             write(
@@ -532,11 +535,7 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
             "preview_outside",
         ),
         (write(pad.join("api-token.png"), 1024), "preview_outside"),
-        (
-            codeterm_service_core::service::local_preview::html_preview::preview_test_root(&pad)
-                .join("shots/gone.png"),
-            "preview_missing",
-        ),
+        (pad.join("shots/gone.png"), "preview_missing"),
     ] {
         let response = fixture.request_lease(&fixture.owner, &path, auth).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -544,4 +543,20 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["error"]["code"], code, "{}", path.display());
     }
+}
+
+#[tokio::test]
+async fn leases_share_the_preview_request_limit() {
+    let fixture = MediaFixture::new();
+    let path = fixture.root.join("unnamed.png");
+    let auth = Some("Bearer media-test-token");
+    let mut last = StatusCode::OK;
+    // One more than the limit; a window renewal mid-run would need a full minute.
+    for _ in 0..121 {
+        last = fixture
+            .request_lease(&fixture.owner, &path, auth)
+            .await
+            .status();
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }

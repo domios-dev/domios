@@ -12,7 +12,7 @@ use codeterm_service_core::{
 
 use crate::auth::{AuthenticatedOrigin, CallerIdentity};
 
-/// Another agent, or a peer with limited access, still needs the chat to name the file.
+/// Only the owner's own client or the tab itself; a peer daemon acting by itself is not the owner.
 pub(crate) fn own_files(
     tab: &str,
     caller: Option<&CallerIdentity>,
@@ -22,8 +22,7 @@ pub(crate) fn own_files(
         Some(CallerIdentity::Local) => true,
         Some(CallerIdentity::Tab(caller)) => caller.tab_id == tab,
         Some(CallerIdentity::Peer { access_level, .. }) => {
-            matches!(access_level, AccessLevel::Full)
-                && origin.is_some_and(|origin| origin.owner_trusted())
+            matches!(access_level, AccessLevel::Full) && origin == Some(&AuthenticatedOrigin::Owner)
         }
         _ => false,
     };
@@ -97,7 +96,15 @@ fn body(code: &str, message: String) -> Json<serde_json::Value> {
     Json(serde_json::json!({"error": {"code": code, "message": message}}))
 }
 
-pub(crate) fn refusal(error: &str) -> Response {
+/// Callers without the own-files right get one answer, so it never tells whether a file exists.
+pub(crate) fn refusal(error: &str, own_files: OwnFiles) -> Response {
+    if own_files == OwnFiles::ReferencedOnly {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Preview unavailable"})),
+        )
+            .into_response();
+    }
     let code = code(error);
     let message = match limit(error).filter(|_| code == "preview_too_large") {
         Some(limit) => format!("Preview exceeds {limit}"),

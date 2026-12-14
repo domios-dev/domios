@@ -291,6 +291,7 @@ async fn relative_traversal_network_device_and_ads_paths_are_refused() {
         traversal.to_string_lossy().into_owned(),
         ads.to_string_lossy().into_owned(),
         "//server/share/read.md".into(),
+        r"/\server\share\read.md".into(),
         r"\\?\C:\read.md".into(),
         r"\\.\C:\read.md".into(),
     ] {
@@ -1011,4 +1012,44 @@ async fn remote_non_owner_origins_cannot_prepare_read_or_check_previews_while_pe
         .await;
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(json(read).await["data"], "<main>owner peer page</main>");
+}
+
+#[tokio::test]
+async fn limited_callers_get_one_refusal_and_no_unnamed_own_files() {
+    let fixture = Fixture::new();
+    let private = fixture.isolated_peer();
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
+    let own = pad.join("report.md");
+    std::fs::write(&own, "opaque").unwrap();
+    let named_missing = fixture.root.join("gone.md");
+    let named_large = fixture.write("large.md", vec![b'x'; 1_000_001]);
+    fixture.reference(&fixture.owner, &named_missing);
+    fixture.reference(&fixture.owner, &named_large);
+    for path in [&own, &pad.join("absent.md"), &named_missing, &named_large] {
+        let auth = format!(
+            "Bearer {}",
+            codeterm_service_core::mesh::crown::sign_request(&private, "preview-peer").unwrap()
+        );
+        let body = serde_json::json!({"path": path, "kind": "document"});
+        let response = fixture
+            .post(&fixture.owner, "read", body, Some(&auth))
+            .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            json(response).await,
+            serde_json::json!({"error": "Preview unavailable"}),
+            "{}",
+            path.display()
+        );
+    }
+    assert_eq!(
+        fixture
+            .read(&fixture.owner, &own, "document")
+            .await
+            .status(),
+        StatusCode::OK
+    );
 }

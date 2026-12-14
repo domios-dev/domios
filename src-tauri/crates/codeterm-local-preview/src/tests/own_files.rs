@@ -40,6 +40,10 @@ impl Layout {
     }
 
     fn policy(&self, references: &[&Path]) -> PreviewPolicy {
+        self.policy_in(&self.workspace, references)
+    }
+
+    fn policy_in(&self, workspace: &Path, references: &[&Path]) -> PreviewPolicy {
         PreviewPolicy::for_context(
             references.iter().map(|path| path_key(path)).collect(),
             PreviewRoots {
@@ -48,7 +52,7 @@ impl Layout {
                 uploads: Vec::new(),
                 own_pad: Some(self.own_pad.clone()),
                 agent_pads: Some(self.pads.clone()),
-                workspace: Some(self.workspace.clone()),
+                workspace: Some(workspace.to_path_buf()),
                 ssh: Some(self.home.join(".ssh")),
             },
         )
@@ -132,4 +136,177 @@ fn refusals_tell_a_missing_own_file_from_an_unsettled_or_foreign_one() {
         "indexing",
         "the existence of another agent's file is not revealed"
     );
+}
+
+#[test]
+fn working_directories_that_are_private_or_hold_everything_grant_nothing() {
+    let layout = Layout::new();
+    let volume = layout.home.ancestors().last().unwrap();
+    for folder in [
+        ".ssh",
+        ".aws",
+        ".claude",
+        ".claude/projects",
+        ".codex",
+        ".gemini",
+        ".config/gh",
+        ".domios",
+        ".domios/logs",
+        ".domios/runtime",
+        ".domios/runtime/agent-pads/foreign",
+        ".domios/provisioned-workspaces",
+        ".domios-dev",
+        ".domios-dev/runtime/agent-pads",
+        ".codeterm",
+        "repo/.git",
+        "repo/client_secrets",
+        "repo/credentials",
+    ] {
+        let path = layout.write(layout.home.join(folder).join("note.md"));
+        let policy = layout
+            .policy_in(path.parent().unwrap(), &[])
+            .with_own_files();
+        assert_eq!(
+            read(&policy, &path).unwrap_err(),
+            "Preview path is not referenced",
+            "{folder}"
+        );
+    }
+    let outside = layout.write(layout.home.join("elsewhere/note.md"));
+    for root in [volume, layout.home.parent().unwrap(), &layout.home] {
+        let policy = layout.policy_in(root, &[]).with_own_files();
+        assert!(read(&policy, &outside).is_err(), "{}", root.display());
+        // What the chat names still opens from such a directory.
+        assert!(read(&layout.policy_in(root, &[&outside]), &outside).is_ok());
+    }
+}
+
+#[test]
+fn the_home_folder_is_refused_even_when_domios_data_lives_elsewhere() {
+    let layout = Layout::new();
+    let data = layout.home.join("elsewhere/data");
+    let note = layout.write(layout.home.join("person/Documents/note.md"));
+    let home = layout.home.join("person");
+    let roots = |workspace: &Path| PreviewRoots {
+        configured: Vec::new(),
+        private: vec![data.clone()],
+        uploads: Vec::new(),
+        own_pad: None,
+        agent_pads: None,
+        workspace: Some(workspace.to_path_buf()),
+        ssh: Some(home.join(".ssh")),
+    };
+    let policy = |workspace: &Path| {
+        PreviewPolicy::for_context(Default::default(), roots(workspace))
+            .unwrap()
+            .with_own_files()
+    };
+    assert!(read(&policy(&home), &note).is_err());
+    assert!(read(&policy(note.parent().unwrap()), &note).is_ok());
+}
+
+#[test]
+fn ordinary_checkouts_open_even_under_agent_homes_and_with_sensitive_sounding_names() {
+    let layout = Layout::new();
+    for folder in [
+        ".domios/provisioned-workspaces/studio",
+        ".domios-dev/provisioned-workspaces/studio/docs",
+        ".codex/worktrees/1a2b/repo",
+        "repo/.claude/worktrees/fix",
+        "token-service",
+        "password-manager",
+    ] {
+        let path = layout.write(layout.home.join(folder).join("shots/before.png"));
+        let root = path.parent().unwrap().parent().unwrap();
+        let policy = layout.policy_in(root, &[]).with_own_files();
+        assert!(read(&policy, &path).is_ok(), "{folder}");
+    }
+}
+
+#[test]
+fn sensitive_names_need_a_reference_and_then_open_as_before() {
+    let layout = Layout::new();
+    let own = layout.policy(&[]).with_own_files();
+    for name in [
+        ".envrc",
+        ".env_local",
+        "prod.env",
+        "prod.env.bak",
+        ".git/config",
+        "deploy.ppk",
+        "signing.asc",
+        "backup.age",
+        "ssh_host_ed25519_key",
+        "deploy_key",
+        "apikey.txt",
+        "api_key.json",
+        "mysecret.json",
+        "appsecrets.yaml",
+        "private_key.txt",
+        "auth.yaml",
+        "auth.local.json",
+        "oauth2.json",
+        ".pgpass",
+        ".my.cnf",
+        ".gemini/settings.json",
+    ] {
+        let path = layout.write(layout.workspace.join(name));
+        assert!(read(&own, &path).is_err(), "{name}");
+        assert!(read(&layout.policy(&[&path]), &path).is_ok(), "{name}");
+    }
+    let netrc = layout.write(layout.workspace.join(".netrc"));
+    assert!(read(&own, &netrc).is_err());
+    for name in [
+        "keyboard.png",
+        "auth-flow.png",
+        "environment.md",
+        "monkey.md",
+    ] {
+        let path = layout.write(layout.workspace.join(name));
+        assert!(read(&own, &path).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn foreign_and_short_names_never_learn_whether_a_file_exists() {
+    let layout = Layout::new();
+    let policy = layout.policy(&[]).with_own_files();
+    layout.write(layout.workspace.join("client_secrets/present.md"));
+    for path in [
+        layout.workspace.join("client_secrets/present.md"),
+        layout.workspace.join("client_secrets/absent.md"),
+        layout.workspace.join("CLIENT~1/present.md"),
+        layout.workspace.join("CLIENT~1/absent.md"),
+        layout.workspace.join("CLIENT~9/absent.md"),
+        layout.home.join("elsewhere/absent.md"),
+    ] {
+        assert_eq!(
+            read(&policy, &path).unwrap_err(),
+            "Preview path is not referenced",
+            "{}",
+            path.display()
+        );
+    }
+    #[cfg(windows)]
+    assert!(!policy.owns_all(&[r"/\server\share\probe.png".into()]));
+}
+
+#[cfg(unix)]
+#[test]
+fn links_inside_own_folders_stay_refused() {
+    let layout = Layout::new();
+    let target = layout.write(layout.home.join("elsewhere/note.md"));
+    let inside = layout.write(layout.workspace.join("real/note.md"));
+    let policy = layout.policy(&[]).with_own_files();
+    for (name, to) in [
+        ("out", target.parent().unwrap()),
+        ("in", inside.parent().unwrap()),
+    ] {
+        let link = layout.workspace.join(name);
+        std::os::unix::fs::symlink(to, &link).unwrap();
+        assert!(read(&policy, &link.join("note.md")).is_err(), "{name}");
+    }
+    let hard = layout.workspace.join("hard.md");
+    std::fs::hard_link(&target, &hard).unwrap();
+    assert!(read(&policy, &hard).is_err());
 }

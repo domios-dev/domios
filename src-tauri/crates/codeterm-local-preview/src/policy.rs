@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use super::references::path_key;
 use crate::html_preview::{checked_path, extension, passive_media_mime};
 
+mod own_files;
+use own_files::{is_grantable, OwnFolder};
+
 pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
     /// Items of a referenced `<ds-canvas src>` file count as referenced through that board.
@@ -21,6 +24,7 @@ pub struct PreviewPolicy {
     provisioned_denied: Vec<String>,
     workspace: Option<PathBuf>,
     workspace_denied: Vec<String>,
+    own_folders: Vec<OwnFolder>,
     own_files: bool,
     unsettled: Option<String>,
 }
@@ -95,6 +99,7 @@ impl PreviewPolicy {
             provisioned_denied: Vec::new(),
             workspace: None,
             workspace_denied: Vec::new(),
+            own_folders: Vec::new(),
             own_files: false,
             unsettled: None,
         })
@@ -123,12 +128,10 @@ impl PreviewPolicy {
     fn owns(&self, requested: &Path, canonical: Option<&Path>) -> bool {
         self.own_files
             && self.exact_pad_read.is_none()
-            && self.own_roots().into_iter().any(|(root, denied)| {
-                root.as_deref().is_some_and(|root| {
-                    self.inside(root, denied, requested, canonical)
-                        || (canonical.is_none() && names_missing_file(root, denied, requested))
-                })
-            })
+            && self
+                .own_folders
+                .iter()
+                .any(|folder| folder.admits(requested, canonical))
     }
 
     fn own_roots(&self) -> [(&Option<PathBuf>, &Vec<String>); 2] {
@@ -224,8 +227,19 @@ impl PreviewPolicy {
         let canonical = root
             .canonicalize()
             .map_err(|_| "Unable to resolve preview pad")?;
-        self.own_pad = Some(canonical);
         self.pad_denied = Self::new(HashSet::new(), denied)?.denied;
+        let spelled = self
+            .agent_pads
+            .as_ref()
+            .zip(canonical.file_name())
+            .map(|((pads, _), name)| pads.join(name));
+        let spellings: Vec<_> = std::iter::once(root).chain(spelled.as_deref()).collect();
+        self.own_folders.push(OwnFolder::new(
+            canonical.clone(),
+            &spellings,
+            self.pad_denied.clone(),
+        ));
+        self.own_pad = Some(canonical);
         Ok(self)
     }
 
@@ -246,8 +260,16 @@ impl PreviewPolicy {
         if private.iter().any(|root| within(root, &key)) {
             return Ok(self);
         }
+        let grantable = is_grantable(&canonical, root, &private, &self.provisioned_homes);
         let mut workspace_denied = Self::new(HashSet::new(), denied)?.denied;
         workspace_denied.extend(private.into_iter().filter(|root| !within(&key, root)));
+        if grantable {
+            self.own_folders.push(OwnFolder::new(
+                canonical.clone(),
+                &[root],
+                workspace_denied.clone(),
+            ));
+        }
         self.workspace = Some(canonical);
         self.workspace_denied = workspace_denied;
         Ok(self)
@@ -488,20 +510,6 @@ impl PreviewPolicy {
     }
 }
 
-/// A nonexistent path directly under an own root, so the open reports it missing, not forbidden.
-fn names_missing_file(root: &Path, denied: &[String], requested: &Path) -> bool {
-    let missing = requested
-        .canonicalize()
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    let key = denial_key(requested);
-    missing
-        && key
-            .strip_prefix(denial_key(root).as_str())
-            .and_then(|rest| rest.strip_prefix('/'))
-            .is_some_and(|relative| !relative.split('/').any(secret_component))
-        && !denied.iter().any(|root| within(&key, root))
-}
-
 fn is_passive_image(path: &Path) -> bool {
     passive_media_mime(path).is_some_and(|mime| mime.starts_with("image/"))
 }
@@ -576,10 +584,14 @@ fn provisioned_workspace_id<'a>(key: &'a str, home: &str) -> Option<(&'a str, &'
 }
 
 fn within(key: &str, root: &str) -> bool {
-    key == root
-        || key
-            .strip_prefix(root)
-            .is_some_and(|rest| rest.starts_with('/'))
+    key == root || below(key, root).is_some()
+}
+
+/// The part of `key` under `root`, which keeps its slash when it is a volume root.
+fn below<'a>(key: &'a str, root: &str) -> Option<&'a str> {
+    key.strip_prefix(root.strip_suffix('/').unwrap_or(root))?
+        .strip_prefix('/')
+        .filter(|relative| !relative.is_empty())
 }
 
 fn denial_key(path: &Path) -> String {

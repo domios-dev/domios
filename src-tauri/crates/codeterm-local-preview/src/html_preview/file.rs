@@ -8,8 +8,10 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err("Local preview path must be absolute".into());
     }
+    // Windows reads any two leading separators, such as `/\`, as a network path.
     if raw.starts_with(['\\', '\0'])
         || raw.starts_with("//")
+        || raw.starts_with("/\\")
         || raw.len() > 4096
         || (!cfg!(windows) && raw.contains('\\'))
     {
@@ -125,6 +127,12 @@ impl PreviewSource {
         }
         if multiple_links(&source.file, &metadata)? {
             return Err("Local preview source is not a regular single-link file".into());
+        }
+        #[cfg(windows)]
+        if !opened_at(&source.file, &canonical)
+            .map_err(|error| format!("Unable to open preview file: {error}"))?
+        {
+            return Err("Unable to open preview file: it was replaced".into());
         }
         source.path = canonical;
         source.size = metadata.len();
@@ -247,6 +255,33 @@ fn handle_information(
         return Err(std::io::Error::last_os_error());
     }
     Ok(info)
+}
+
+/// A short name can be handed to another file between the check and the open.
+#[cfg(windows)]
+fn opened_at(file: &File, checked: &Path) -> std::io::Result<bool> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // Zero flags ask for the normalized DOS path, the form `canonicalize` returns.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                0,
+            )
+        } as usize;
+        if length == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if length < buffer.len() {
+            let path = std::ffi::OsString::from_wide(&buffer[..length]);
+            return Ok(Path::new(&path) == checked);
+        }
+        buffer.resize(length + 1, 0);
+    }
 }
 
 #[cfg(windows)]
