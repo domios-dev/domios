@@ -4,11 +4,7 @@ import type { Tab } from "../../lib/types";
 const PREWRITE_AUTH_PREFIX = "runtime_auth_refused:";
 const ACCESS_CODES = { access_sign_in: "signIn", access_temporary: "temporary", access_settings: "settings", access_account: "account" } as const;
 export type AccountAccessKind = typeof ACCESS_CODES[keyof typeof ACCESS_CODES];
-export type AccountAccessIssue = {
-  kind: AccountAccessKind; key: string; startedAt: number;
-  /** Sends the waiting message once, if the person has not touched it since. */
-  resume?: () => boolean;
-};
+export type AccountAccessIssue = { kind: AccountAccessKind; key: string; startedAt: number };
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
 const AUTH_AUTHORITY_BLOCKED = "auth_authority_blocked";
 const DEFAULT_AUTH_BLOCKED_MESSAGE =

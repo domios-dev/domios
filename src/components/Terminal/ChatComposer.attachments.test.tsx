@@ -9,7 +9,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
-import { addChatSend, readChatSends, removeChatSend } from "./chatSendStore";
+import { addChatSend, readChatSends } from "./chatSendStore";
 import type { AccountAccessIssue } from "./prewriteAuthRefusal";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { replyInComposer } from "./composerReply";
@@ -31,6 +31,14 @@ const inline = { filePaths: false, inlineText: true, imagePaths: false };
 const images = { filePaths: false, inlineText: true, imagePaths: true };
 
 const storeBlobSpy = vi.fn(async (_blob: Blob, _name: string) => "/opaque/picked.png");
+let sendRecording: ((paths: string[]) => void) | undefined;
+vi.mock("./ComposerActions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ComposerActions")>();
+  return { ...actual, ComposerActions: (props: Parameters<typeof actual.ComposerActions>[0]) => {
+    sendRecording = props.onSendWithAttachments;
+    return actual.ComposerActions(props);
+  } };
+});
 vi.mock("./voice/audio", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./voice/audio")>()),
   storeBlob: (blob: Blob, name: string) => storeBlobSpy(blob, name),
@@ -437,7 +445,7 @@ it("delivers an image as a file-path attachment on a chat_backend tab with fileP
   }
 });
 
-it("gives a refused message back with its attachment and quote, and sends all of it again once", async () => {
+it("gives a refused message back with its attachment and quote, and sends all of it again on Enter", async () => {
   setAgentDescriptors([{ id: "opaque", attachments: readable } as ProviderDescriptor]);
   const sent: string[] = [];
   let refusing = true;
@@ -447,6 +455,7 @@ it("gives a refused message back with its attachment and quote, and sends all of
       if (refusing) throw new Error("runtime_auth_refused: access_temporary: Couldn't check the account.");
       return { send_id: "sent", tab_id: "refused", state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
     }
+    if (command === "transcribe_voice_attachment") return "opaque words" as T;
     if (["delayed_send_list", "cron_list"].includes(command)) return [] as T;
     return { items: [], receiverTargets: {} } as T;
   });
@@ -457,7 +466,6 @@ it("gives a refused message back with its attachment and quote, and sends all of
   const issues: (AccountAccessIssue | undefined)[] = [];
   let held: string[] = [];
   let ids = 0;
-  let setHeld!: (paths: string[]) => void;
   const addOptimistic = (content: string) => {
     const id = `refused-${ids += 1}`;
     addChatSend("refused", { id, correlationId: id, content, sentAtMs: ids });
@@ -465,7 +473,7 @@ it("gives a refused message back with its attachment and quote, and sends all of
   };
   const Harness = () => {
     const [attachments, setAttachments] = useState(["/opaque/photo.png"]);
-    held = attachments; setHeld = setAttachments;
+    held = attachments;
     return <ChatComposer tabId="refused" tabProvider="opaque" pendingPrompt={null} accountRecheckKey="account"
       attachments={attachments} addAttachments={paths => setAttachments(now => [...new Set([...now, ...paths])])}
       removeAttachment={() => {}} clearAttachments={() => setAttachments([])}
@@ -494,27 +502,20 @@ it("gives a refused message back with its attachment and quote, and sends all of
     expect(host.textContent).toContain("opaque quote");
     expect(readChatSends("refused")).toHaveLength(0);
 
-    await act(async () => setHeld(["/opaque/photo.png", "/opaque/added.png"]));
-    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(false); });
-    expect(sent).toHaveLength(1);
-
-    await act(async () => setHeld(["/opaque/photo.png"]));
-    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
-    addChatSend("refused", { id: "another", correlationId: "another", content: "another", sentAtMs: 99 });
-    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(false); });
-    expect(sent).toHaveLength(2);
-    removeChatSend("refused", "another");
-    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
-    await act(async () => { expect(issues[issues.length - 1]!.resume!()).toBe(true); });
-    expect(sent).toHaveLength(4);
-    expect(sent[3]).toBe(sent[0]);
-    // Refused again after going out by itself: it stays whole, and the next try is the person's.
-    expect(issues[issues.length - 1]!.resume).toBeUndefined();
-    expect(held).toEqual(["/opaque/photo.png"]);
+    expect(issues).toEqual([expect.objectContaining({ kind: "temporary" })]);
 
     refusing = false;
     await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
-    expect(sent.slice(1)).toEqual(Array(4).fill(sent[0]));
+    expect(sent).toEqual([sent[0], sent[0]]);
+    expect(held).toEqual([]);
+
+    // A recording comes back too, and goes out as voice again.
+    refusing = true;
+    await act(async () => sendRecording!(["/opaque/recorded.webm"]));
+    expect(held).toEqual(["/opaque/recorded.webm"]);
+    refusing = false;
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    expect(sent.slice(2)).toEqual([expect.stringContaining("opaque words"), sent[2]]);
     expect(held).toEqual([]);
   } finally { await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]); }
 });

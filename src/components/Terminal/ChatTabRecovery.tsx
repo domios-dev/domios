@@ -22,8 +22,6 @@ type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: b
 
 /** Between checks while an account cannot be read, after the quick attempts ran out. */
 const WAITING_RECHECK_MS = 30_000;
-/** Later the person may have moved on, so the message waits for them instead of going out by itself. */
-const AUTO_SEND_MS = 60_000;
 
 /** The chat tab's problems that no other surface owns. */
 export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, accountRecovery, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
@@ -85,24 +83,16 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
   const active = target?.active === true;
   const change = runtimeAccountChange(target?.state);
   const sawChange = useRef(false);
-  const established = useRef<boolean>(undefined);
   const finish = useLatestCallback(() => dismiss(issue), [issue]);
   const check = useLatestCallback(async (): Promise<AccountAccessResult> => {
     if (!target?.state.loginBinding) return "stopped";
-    const result = await invoke<{ access: AccountAccessResult; established?: boolean }>("agent_runtime_login", { tabId, request: {
+    const result = await invoke<{ access: AccountAccessResult }>("agent_runtime_login", { tabId, request: {
       action: "recheck_send_access", providerId: target.providerId, binding: target.state.loginBinding,
     } });
-    // Only the first reply tells whether the account was known when the message was sent.
-    established.current ??= result.established === true;
     return result.access;
   }, [tabId]);
   const settle = useLatestCallback((result: AccountAccessResult) => {
-    if (result === "ready") {
-      const sent = phase === "temporary" && active && established.current === true
-        && performance.now() - issue.startedAt < AUTO_SEND_MS && issue.resume?.() === true;
-      if (sent) finish(); else setPhase("ready");
-    }
-    else if (result === "stopped") finish();
+    if (result === "stopped") finish();
     else setPhase(result === "temporary" ? "waiting" : result);
   }, [finish]);
   useEffect(() => {
@@ -152,7 +142,7 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
     detail="Domios keeps trying. Your message is still here; check the internet connection."
     primary={{ label: "Try again", run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
   if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={`${providerName} is available again`}
-    detail="Send your message." onDismiss={finish} />;
+    detail="Press Enter to send your message." onDismiss={finish} />;
   return <RecoveryNotice cause="composer" severity="grey" title="This account can't be used here"
     detail="Your message is still here. Choose another account, then send it again."
     primary={{ label: "Account settings", run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {

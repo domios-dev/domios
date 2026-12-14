@@ -430,16 +430,16 @@ function ChatComposerImpl({
       if (document.activeElement !== textareaRef.current) focus();
     });
   }, []);
+  const returnedVoiceRef = useRef<string[]>([]);
   const restoreRefusedDraft = useLatestCallback((portable: string, extras: DraftExtras) => {
     const restored = capsules.fromPortable(portable);
-    setInput(restored); addAttachments(extras.attachments); if (extras.reply) reply.set(extras.reply);
+    returnedVoiceRef.current = extras.voice; setInput(restored); addAttachments(extras.attachments); if (extras.reply) reply.set(extras.reply);
     if (textareaRef.current && textareaRef.current.value.length === 0) textareaRef.current.value = restored === input ? displayInput : restored;
     lastSendRef.current = { text: "", at: 0 };
     refocusComposer();
     return restored;
   }, []);
-  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError,
-    held: () => ({ attachments, reply: reply.replyRef.current }), resend: voice => { void send(voice); } });
+  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError, held: () => ({ attachments, reply: reply.replyRef.current }) });
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
@@ -580,7 +580,7 @@ function ChatComposerImpl({
 
   function buildDraft(extraAttachments: string[] = [], canonical = input) {
     const text = canonical.trim();
-    const cleanExtraAttachments = extraAttachments
+    const cleanExtraAttachments = [...extraAttachments, ...attachments.filter(path => returnedVoiceRef.current.includes(path))]
       .map((p) => p.trim())
       .filter((p, i, all) => p.length > 0 && all.indexOf(p) === i);
     const allAttachments = [...attachments];
