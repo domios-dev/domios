@@ -2839,6 +2839,17 @@ function runtimeReduce(ctx, raw, frames) {
         });
         break;
       }
+      case "cache/updated": {
+        const ttlMs = asNonNegInt(params.ttlMs);
+        events.push({
+          kind: "promptCache",
+          threadId,
+          contextTokens: asNonNegInt(params.contextTokens) ?? 0,
+          ageMs: asNonNegInt(params.ageMs) ?? 0,
+          ...ttlMs ? { ttlMs } : {}
+        });
+        break;
+      }
       case "usage/updated": {
         const usage2 = parseUsage(params, threadId, turnId);
         if (usage2) {
