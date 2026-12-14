@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { validateRequestedModel } from "./controls.mjs";
 import { followMode } from "./planMode.mjs";
 import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
 
@@ -6,6 +7,10 @@ const NOTICE_LIMIT = 2_000;
 const URGENT = new Set(["high", "immediate"]);
 const TOLD_LIMIT = 64;
 const OUTPUT_TAGS = /<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/g;
+const ANSI_CSI = /\x1b\[[0-9;]*[A-Za-z]/g;
+const LOCAL_STDERR = /^\s*<local-command-stderr>[\s\S]*<\/local-command-stderr>\s*$/;
+const LOCAL_STDOUT = /^\s*<local-command-stdout>([\s\S]*)<\/local-command-stdout>\s*$/;
+const MODEL_FAMILIES = /^(opus|sonnet|haiku|fable)\b/i;
 const LOCAL_PATHS = [
   /\b[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*([^\\\s"'<>|]+)/g,
   /\b[A-Za-z]:\/(?:[^\s/"'<>|]+\/)*([^\s/"'<>|]+)/g,
@@ -70,6 +75,75 @@ function followStatus(ctx, threadId, turnId, msg) {
   if (msg.compact_result === "failed") say(ctx, threadId, compactionFailure(msg.compact_error));
 }
 
+function unwrapLocalStdout(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || LOCAL_STDERR.test(trimmed)) return null;
+  const matched = LOCAL_STDOUT.exec(trimmed);
+  const inner = matched ? matched[1] : trimmed;
+  if (inner.includes("</local-command-stdout>") || inner.includes("<local-command-stderr>")) return null;
+  return inner.replace(ANSI_CSI, "").trim() || null;
+}
+
+function extractModelLabel(rest) {
+  const trimmed = rest.trim();
+  const backtick = /^(`+)([^`\r\n]+?)\1/.exec(trimmed);
+  const label = backtick
+    ? backtick[2].trim()
+    : trimmed.split(/\s+(?:for this session only\b|and saved as your default\b|with\b|·)/i)[0]?.trim();
+  return label && !/[\u0000-\u001f\u007f]/.test(label) ? label : null;
+}
+
+const normLabel = (value) => value.trim().replace(/\s+/g, " ").toLowerCase();
+
+function resolveReportedModel(label, liveModels) {
+  const unwrapped = /^default\s*\(([^)]+)\)$/i.exec(label)?.[1]?.trim() || label;
+  if (!unwrapped || unwrapped.toLowerCase() === "default") return null;
+  const target = normLabel(unwrapped);
+  if (Array.isArray(liveModels)) {
+    const byId = liveModels.find((entry) => typeof entry?.id === "string" && entry.id.toLowerCase() === target);
+    if (byId) return byId.id;
+    const byName = liveModels.find((entry) => typeof entry?.display_name === "string" && normLabel(entry.display_name) === target);
+    if (byName) return byName.id;
+  }
+  const direct = validateRequestedModel(unwrapped);
+  if (direct.ok) return direct.model;
+  const family = MODEL_FAMILIES.exec(unwrapped)?.[1]?.toLowerCase();
+  if (family) return /\b1m\b/i.test(unwrapped) ? `${family}[1m]` : family;
+  return null;
+}
+
+/** Reads Claude's own local-command confirmation for /model or /effort; kept/error lines return null. */
+export function parseLocalCommandSettings(raw, liveModels = null) {
+  const stdout = unwrapLocalStdout(raw);
+  if (!stdout) return null;
+  const modelMatch = /^Set model to\s+([^\r\n]+)/i.exec(stdout);
+  if (modelMatch) {
+    const label = extractModelLabel(modelMatch[1]);
+    const model = label ? resolveReportedModel(label, liveModels) : null;
+    return model ? { model } : null;
+  }
+  const effortMatch = /^Set effort level to\s+(`?)([A-Za-z0-9_-]{1,32})\1(?:\s*(?:\(|:|$|\bfor\b|\band\b))/i.exec(stdout);
+  if (effortMatch) return { effort: effortMatch[2].toLowerCase() };
+  return null;
+}
+
+function applyLocalCommandSettings(ctx, raw) {
+  if (!ctx.session) return;
+  const chosen = parseLocalCommandSettings(raw, ctx.liveModels?.());
+  if (!chosen) return;
+  if (chosen.model) {
+    ctx.session.model = chosen.model;
+    ctx.onAdoptedSettings?.({ model: chosen.model });
+    ctx.onSessionUpdated?.({ chosenModel: true });
+  }
+  if (chosen.effort) {
+    ctx.session.effort = chosen.effort;
+    ctx.onAdoptedSettings?.({ effort: chosen.effort });
+    ctx.onSessionUpdated?.({ chosenEffort: true });
+  }
+}
+
 /** What Claude tells the person beside its answer. Returns false for a message of another kind. */
 export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
   switch (msg?.type === "system" ? msg.subtype : null) {
@@ -83,6 +157,7 @@ export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
           item: { id: msg.uuid || `command-output:${crypto.randomUUID()}`, type: "local_command", tagName: "local-command-stdout", content },
         }));
       }
+      applyLocalCommandSettings(ctx, raw);
       return true;
     }
     case "status":

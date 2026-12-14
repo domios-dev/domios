@@ -78,7 +78,7 @@ pub mod review;
 pub use restore::all as restore_all;
 mod restore_attempt;
 pub(crate) mod rpc;
-mod selections;
+pub(super) mod selections;
 pub mod start_failure;
 mod subscriber;
 pub mod transport;

@@ -840,6 +840,8 @@ pub fn settings_from_config(
         models: None,
         model: config["model"].as_str().map(str::to_string),
         effort: config["effort"].as_str().map(str::to_string),
+        chosen_model: None,
+        chosen_effort: None,
         mode: config["mode"].as_str().map(str::to_string),
         plan_return_mode: config["planReturnMode"].as_str().map(str::to_string),
         additional_directories: config["additionalDirectories"]

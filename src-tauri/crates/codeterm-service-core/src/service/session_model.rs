@@ -32,7 +32,7 @@ impl ServiceContext {
         if context.settings.modes.is_some() {
             settings.mode = None;
         }
-        apply_runtime_controls(tab, thread, &settings);
+        let persisted_choice = apply_runtime_controls(tab, thread, &settings);
         let profile = tab
             .agent_runtime_config
             .as_ref()
@@ -40,6 +40,17 @@ impl ServiceContext {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
         drop(mux);
+        if persisted_choice {
+            if let Err(error) = super::session_persist::persist_session_after_mutation(
+                self,
+                super::session_persist::SessionPersistUrgency::Prompt,
+            ) {
+                log::warn!(
+                    "[session-model] failed to persist chosen runtime controls tab={}: {error}",
+                    context.tab_id
+                );
+            }
+        }
         if let Some(profile) = profile {
             super::agent_runtime::profile_options::record(self, provider, &profile, &settings);
         }
@@ -951,13 +962,34 @@ fn apply_runtime_controls(
     tab: &mut crate::multiplexer::types::Tab,
     thread: &str,
     settings: &codeterm_plugin::agent_runtime::RuntimeSettings,
-) {
+) -> bool {
+    let mut persisted_choice = false;
     if let Some(model) = settings.model.as_ref() {
         tab.agent_session_model = Some(model.clone());
         tab.agent_provider_resolved_model = Some(model.clone());
         tab.agent_session_model_identity = session_model_identity(tab, thread, None, true);
+        if settings.chosen_model == Some(true) {
+            super::agent_runtime::selections::apply_chosen_controls(
+                tab,
+                Some(model),
+                Some(model),
+                None,
+                None,
+            );
+            persisted_choice = true;
+        }
     }
     if let Some(effort) = settings.effort.as_ref() {
+        if settings.chosen_effort == Some(true) {
+            super::agent_runtime::selections::apply_chosen_controls(
+                tab,
+                None,
+                None,
+                Some(effort),
+                Some(effort),
+            );
+            persisted_choice = true;
+        }
         tab.reasoning_effort_identity.actual = Some(effort.clone());
         tab.reasoning_effort_identity.resolved = Some(effort.clone());
         tab.reasoning_effort_identity.actual_source = Some("session-owned".into());
@@ -988,6 +1020,7 @@ fn apply_runtime_controls(
             record_plan_return_mode(tab, mode, settings.plan_return_mode.as_deref());
         }
     }
+    persisted_choice
 }
 
 /// The mode before planning lives with the tab's runtime settings only while the tab plans.

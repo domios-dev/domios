@@ -51,7 +51,7 @@ pub fn validate_binding(svc: &ServiceContext, session: &Session) -> Result<(), R
     validate_binding_inner(svc, session, true)
 }
 
-pub(in crate::service::agent_runtime) fn validate_restart_binding(
+pub(in crate::service) fn validate_restart_binding(
     svc: &ServiceContext,
     session: &Session,
 ) -> Result<(), RuntimeFailure> {

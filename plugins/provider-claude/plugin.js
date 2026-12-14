@@ -2886,6 +2886,8 @@ function runtimeReduce(ctx, raw, frames) {
         const mode = asText4(params.mode);
         const planReturnMode = asText4(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
+        const chosenModel = params.chosenModel === true && Boolean(model);
+        const chosenEffort = params.chosenEffort === true && Boolean(effort);
         if (model || effort || mode || commands) {
           events.push({
             kind: "controlsConfirmed",
@@ -2895,7 +2897,9 @@ function runtimeReduce(ctx, raw, frames) {
               ...effort ? { effort } : {},
               ...mode ? { mode } : {},
               ...planReturnMode ? { planReturnMode } : {},
-              ...commands ? { commands } : {}
+              ...commands ? { commands } : {},
+              ...chosenModel ? { chosenModel: true } : {},
+              ...chosenEffort ? { chosenEffort: true } : {}
             }
           });
         }

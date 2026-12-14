@@ -575,13 +575,16 @@ impl TabTransport for ChatBackendTransport<'_> {
 
     fn read_output(
         &self,
-        _offset: Option<usize>,
-        _max_bytes: Option<usize>,
+        offset: Option<usize>,
+        max_bytes: Option<usize>,
         _strip_ansi: bool,
         _full: bool,
     ) -> Result<serde_json::Value, String> {
         let text = self.transcript_text()?;
-        Ok(serde_json::json!({ "output": text, "offset": text.len() }))
+        let limit =
+            max_bytes.unwrap_or(super::tab_chat::session_window::SNAPSHOT_WINDOW_BYTES as usize);
+        let output = super::tab_transport::slice_output(&text, offset, Some(limit));
+        Ok(serde_json::json!({ "output": output, "offset": text.len() }))
     }
 
     fn read_screen(&self, formatted: bool) -> Result<serde_json::Value, String> {
