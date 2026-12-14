@@ -3,7 +3,7 @@ use codeterm_service_core::service::messenger::WorkOrigin;
 
 /// Host-verified provenance for `/api/tabs/{id}/chat-send`, derived strictly from
 /// middleware-populated request extensions rather than caller-controlled headers or body.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SenderOrigin(pub WorkOrigin);
 
 impl axum::extract::FromRequestParts<AppState> for SenderOrigin {
