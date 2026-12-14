@@ -667,6 +667,7 @@ try {
     let plainTextStreamClosedAfterResult = false;
     let bounceMgrRef: ClaudeSdkSessionManager | null = null;
     const bounceMgr = new ClaudeSdkSessionManager({
+      interruptSettleTimeoutMs: 20,
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         HOME: "/home/owner",

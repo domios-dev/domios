@@ -381,7 +381,7 @@ try {
     await ttlMgr.close();
   }
 
-  // 5. Interrupt aborts active turn, calls query.interrupt(), and never reuses the interrupted query.
+  // 5. Interrupt aborts active turn, calls query.interrupt(), and never reuses a query that did not settle it.
   {
     const blockTurn1 = defer();
     const turn1Delivered = defer();
@@ -398,6 +398,7 @@ try {
       },
     });
     const intMgr = new ClaudeSdkSessionManager({
+      interruptSettleTimeoutMs: 20,
       emit: (msg: any) => {
         if (msg.method === "user/delivered" && msg.params.sendId === "s-int-1") turn1Delivered.resolve();
       },
