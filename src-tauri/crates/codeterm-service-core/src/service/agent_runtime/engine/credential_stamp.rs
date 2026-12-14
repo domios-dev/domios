@@ -31,27 +31,6 @@ impl CredentialStamp {
         )
     }
 
-    pub(in crate::service::agent_runtime) fn permits_refresh_to(&self, current: &Self) -> bool {
-        self.0.len() == current.0.len()
-            && self
-                .0
-                .iter()
-                .zip(&current.0)
-                .all(|((old_path, old), (path, new))| {
-                    old_path == path
-                        && (matches!(
-                            (old, new),
-                            (CredentialFile::Missing, CredentialFile::Missing)
-                        ) || matches!(
-                            (old, new),
-                            (
-                                CredentialFile::Present { .. },
-                                CredentialFile::Present { .. }
-                            )
-                        ))
-                })
-    }
-
     pub(in crate::service::agent_runtime) fn lost_required_file(&self, current: &Self) -> bool {
         self.0
             .iter()

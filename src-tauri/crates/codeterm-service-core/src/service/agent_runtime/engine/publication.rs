@@ -61,6 +61,11 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         if let Some(auth_authority) = session.login.lock().auth_authority.clone() {
             snapshot.insert("authAuthority".into(), auth_authority);
         }
+        let before_restart = super::super::login::account_before_restart(svc, tab);
+        snapshot.insert(
+            "accountInUse".into(),
+            super::super::login::account::project(&session.login.lock(), before_restart),
+        );
         snapshot.insert(
             "auth".into(),
             serde_json::to_value(session.auth.lock().clone()).unwrap_or(Value::Null),

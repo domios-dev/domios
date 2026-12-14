@@ -13,16 +13,15 @@ import {
   buildScopedSdkEnv,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
-  hasConflictingAmbientSecrets,
   meetsMinVersion,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
   sdkPromptSuggestionsOptedOut,
   validateExecutablePath,
   validateScopedConfigDir,
-  validateSubscriptionEndpoint,
   validateTurnScopeAndAuthority,
 } from "./environment.mjs";
+import { resolveAccountChoice } from "./accountChoice.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import {
   RPC_ERROR,
@@ -271,11 +270,8 @@ export class ClaudeSdkSessionManager {
     const isolatedAccount = accountId !== "default";
     const configDirCheck = validateScopedConfigDir(this.env.CLAUDE_CONFIG_DIR || null, isolatedAccount);
     const endpoint = this.env.ANTHROPIC_BASE_URL || null;
-    const endpointCheck = validateSubscriptionEndpoint(endpoint);
     const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
     const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
-    const ambientSecretConflict =
-      !isolatedAccount && !selectedBillingMethod && hasConflictingAmbientSecrets(this.env);
 
     this.sdk = sdkMod;
     this.sdkVersion = sdkVer || expectedSdkVersion;
@@ -287,13 +283,12 @@ export class ClaudeSdkSessionManager {
       configDir: configDirCheck.ok ? configDirCheck.configDir : null,
       configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
       endpoint,
-      endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
-      ambientSecretConflict,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
       isolatedAccount,
       allowInheritedApiKey: false,
       selectedBillingMethod,
       subscriptionScope,
+      useSubscription: false,
     };
     this.initialized = true;
 
@@ -317,14 +312,14 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async #probeQueryAccountAndCommands() {
+  async #probeQueryAccountAndCommands(useSubscription = this.launchScope.useSubscription) {
     const activeQuery = this.activeTurn?.query || null;
     return probeQueryAccountAndCommands({
       sdk: this.sdk,
       activeQuery,
       cwd: this.session?.cwd || this.launchScope.cwd,
       executablePath: this.executablePath,
-      scopedEnv: buildScopedSdkEnv(this.env, this.launchScope),
+      scopedEnv: buildScopedSdkEnv(this.env, { ...this.launchScope, useSubscription }),
       timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       withTimeout,
       normalizeCommandsList,
@@ -339,24 +334,29 @@ export class ClaudeSdkSessionManager {
     const sessionBefore = this.session;
     const reusableBefore = this.reusableQuery;
     let info = null;
-    let probeVerified = false;
+    let choiceRequired = false;
     try {
-      info = await this.#probeQueryAccountAndCommands();
-      probeVerified = Boolean(info && typeof info === "object");
+      if (this.activeTurn) {
+        info = await this.#probeQueryAccountAndCommands();
+      } else {
+        const choice = await resolveAccountChoice({
+          env: this.env, scope: this.launchScope, fsPort: this.fsPort,
+          probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription),
+        });
+        ({ info, choiceRequired } = choice);
+        this.launchScope.useSubscription = choice.useSubscription;
+      }
     } catch {
       info = null;
-      probeVerified = false;
     }
 
-    const { billingMode, ambiguousBilling, accountLabel, cliStatus, sdkStatus } = classifyAccountProbe(info, probeVerified);
+    const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = classifyAccountProbe(info, Boolean(info));
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
-      billingMode, selectedBillingMethod: this.launchScope.selectedBillingMethod,
+      billingMode, apiProvider, choiceRequired, selectedBillingMethod: this.launchScope.selectedBillingMethod,
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
-      endpointConflict: this.launchScope.endpointConflict,
-      ambientSecretConflict: this.launchScope.ambientSecretConflict,
-      ambiguousBilling, targetInstallationId: this.launchScope.installationId,
+      targetInstallationId: this.launchScope.installationId,
       targetAccountId: this.launchScope.accountId, accountLabel,
     });
 

@@ -465,7 +465,7 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
   }
 });
 
-it("skips redundant sign-in when CLI is authenticated and surfaces honest recovery controls with collapsed technical details", async () => {
+it("skips redundant sign-in when CLI is authenticated and surfaces plain recovery controls without raw state", async () => {
   bridge.invoke.mockReset();
   bridge.invoke.mockResolvedValueOnce({ ok: true });
   bridge.invoke.mockRejectedValueOnce(new Error("Cannot recheck access while a turn is active; wait for it to finish and try again."));
@@ -507,38 +507,28 @@ it("skips redundant sign-in when CLI is authenticated and surfaces honest recove
     },
   };
   try {
-    // Non-General tab: offers Account settings + Recheck access (no misleading Switch provider or Agent settings).
+    // Non-General tab: offers Account settings + Check again (no misleading Switch provider or Agent settings).
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
     const nonGeneralButtons = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
-    expect(nonGeneralButtons).toEqual(["Account settings", "Recheck access"]);
+    expect(nonGeneralButtons).toEqual(["Account settings", "Check again"]);
 
-    // General Agent tab: offers Account settings, Agent settings (for confirmed handoff), and Recheck access.
+    // General Agent tab: offers Account settings, Agent settings (for confirmed handoff), and Check again.
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" isGeneralAgent state={state} />));
-    const status = host.querySelector('[role="status"][aria-label="Claude Code authorization status"]');
+    const status = host.querySelector('[role="status"][aria-label="Claude Code account"]');
     expect(status).not.toBeNull();
     expect(status!.textContent).not.toContain("untrusted.invalid");
     expect(status!.textContent).not.toContain("Switch provider");
 
-    // Technical metadata lives under a collapsed <details>, not dumped inline in the main summary.
-    const details = status!.querySelector("details");
-    expect(details).not.toBeNull();
-    expect(details!.open).toBe(false);
-    expect(details!.textContent).toContain("inst-local-1");
-    expect(details!.textContent).toContain("CLI: authenticated");
-    expect(details!.textContent).toContain("SDK: missing");
-    expect(details!.textContent).toContain("Entitlement: blocked_unverified");
-    const visibleClone = status!.cloneNode(true) as HTMLElement;
-    visibleClone.querySelector("details")?.remove();
-    expect(visibleClone.textContent).toContain("owner@example.test");
-    expect(visibleClone.textContent).toContain("Billing: Subscription");
-    expect(visibleClone.textContent).not.toContain("inst-local-1");
-    expect(visibleClone.textContent).not.toContain("blocked_unverified");
+    expect(status!.textContent).toContain("owner@example.test");
+    for (const raw of ["inst-local-1", "blocked_unverified", "authenticated", "missing", "SDK", "CLI"]) {
+      expect(status!.textContent).not.toContain(raw);
+    }
 
     const buttons = Array.from(host.querySelectorAll("button"));
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       "Account settings",
       "Agent settings",
-      "Recheck access",
+      "Check again",
     ]);
     expect(bridge.invoke).not.toHaveBeenCalled();
 
@@ -635,7 +625,7 @@ it("offers explicit owner billing confirmation without reauthentication when aut
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
     const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.trim() === "Confirm Console",
+      b.textContent?.trim() === "Use API key",
     );
     expect(confirmBtn).toBeTruthy();
     await act(async () => { confirmBtn!.click(); });
@@ -650,6 +640,34 @@ it("offers explicit owner billing confirmation without reauthentication when aut
         binding: state.loginBinding,
       }),
     });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("continues with another account only after one click on the account it names", async () => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ access: "ready" });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loaded", epoch: 5, auth: "signedIn", loginProviderName: "Claude Code",
+    loginBinding: { tabId: "owned", providerId: "claude", account: "default", sessionId: "s", nonce: "n", epoch: 5 },
+    authAuthority: { billingMode: "subscription", accountLabel: "b@example.test", cliAuth: "authenticated", sdkAuth: "authorized",
+      entitlement: "not_required", skipLogin: true, allowedForInference: true },
+    accountInUse: { change: { from: "a@example.test", to: "b@example.test" } },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    expect(host.textContent).toContain("a@example.test");
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    const go = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Continue with b@example.test");
+    await act(async () => { go!.click(); });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login", { tabId: "owned",
+      request: expect.objectContaining({ action: "accept_account", account: "b@example.test", ownerConfirmed: true, binding: state.loginBinding }) });
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={{ ...state, accountInUse: { change: null } }} />));
+    expect(host.innerHTML).toBe("");
   } finally {
     await act(async () => root.unmount());
   }

@@ -22,10 +22,14 @@ const API_KEY_BILLING_ENVS = [
   "ANTHROPIC_AUTH_TOKEN",
 ];
 
-const CONFLICTING_SECRET_ENVS = [
+const ACCOUNT_SECRET_ENVS = [
   ...API_KEY_BILLING_ENVS,
   "CLAUDE_CODE_OAUTH_TOKEN",
 ];
+
+const EXTERNAL_API_PROVIDERS = new Set([
+  "bedrock", "vertex", "foundry", "anthropicAws", "anthropicGoogleCloud", "mantle", "gateway",
+]);
 
 const EXCLUDED_RUNTIME_ENVS = [
   "CLAUDECODE",
@@ -157,35 +161,6 @@ export function validateScopedConfigDir(configDir, isolatedAccount = false) {
   return { ok: true, configDir: trimmed };
 }
 
-export function validateSubscriptionEndpoint(endpoint) {
-  const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
-  if (!trimmed) return { ok: true };
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === "api.anthropic.com") {
-      return { ok: true };
-    }
-  } catch {
-    // Invalid URL fails closed below.
-  }
-  return {
-    ok: false,
-    reason:
-      "Subscription mode cannot run against a custom ANTHROPIC_BASE_URL; remove the override or switch explicitly to Console.",
-  };
-}
-
-export function hasConflictingAmbientSecrets(hostEnv = {}) {
-  for (const [key, value] of Object.entries(hostEnv || {})) {
-    if (typeof value !== "string" || !value.trim()) continue;
-    const upper = key.toUpperCase();
-    if (CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 const ACCOUNT_ABSENCE_SENTINELS = new Set([
   "",
   "none",
@@ -208,89 +183,37 @@ export function normalizeAccountField(raw) {
   return trimmed;
 }
 
-export function hasUnknownAccountSentinel(accountInfo = null) {
-  if (!accountInfo || typeof accountInfo !== "object") return false;
-  for (const field of [
-    accountInfo.apiKeySource,
-    accountInfo.tokenSource,
-    accountInfo.authMethod,
-    accountInfo.subscriptionType,
-    accountInfo.organization,
-    accountInfo.email,
-  ]) {
-    if (typeof field === "string" && ACCOUNT_UNKNOWN_SENTINELS.has(field.trim().toLowerCase())) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function hasAmbiguousBillingSignals(accountInfo = null) {
-  if (!accountInfo || typeof accountInfo !== "object") return false;
-  const apiKeySource = normalizeAccountField(accountInfo.apiKeySource).toLowerCase();
-  const tokenSource = normalizeAccountField(accountInfo.tokenSource).toLowerCase();
-  const authMethod = normalizeAccountField(accountInfo.authMethod).toLowerCase();
-  const subscriptionType = normalizeAccountField(accountInfo.subscriptionType);
-
-  const hasApi = Boolean(
-    apiKeySource
-    || tokenSource === "api_key"
-    || tokenSource === "console"
-    || tokenSource === "anthropic_api_key"
-    || authMethod === "api_key"
-    || authMethod === "console",
-  );
-  const hasSso = Boolean(
-    tokenSource === "sso"
-    || tokenSource === "enterprise_sso"
-    || authMethod === "sso"
-    || authMethod === "enterprise_sso",
-  );
-  const hasSub = Boolean(
-    subscriptionType
-    || tokenSource === "oauth"
-    || tokenSource === "claudeai"
-    || tokenSource === "claude.ai"
-    || authMethod === "oauth"
-    || authMethod === "claudeai"
-    || authMethod === "subscription",
-  );
-  return Number(hasApi) + Number(hasSso) + Number(hasSub) > 1;
+/** The cloud or gateway the CLI sends to instead of Anthropic; its sign-in lives outside Claude. */
+export function externalApiProvider(accountInfo = null) {
+  const provider = accountInfo?.apiProvider;
+  return EXTERNAL_API_PROVIDERS.has(provider) ? provider : null;
 }
 
 /**
- * Classifies a `Query.accountInfo()` probe result into normalized CLI/SDK auth
- * and billing signals. Absence sentinels (e.g. `apiKeySource: "none"`) never count
- * as authentication proof, while unknown or failed probes remain `"unknown"`.
+ * Classifies a `Query.accountInfo()` probe result. A sign-in the CLI reports but Domios cannot name
+ * stays usable with billing mode `"unknown"`; only a failed probe is unknown access.
  */
 export function classifyAccountProbe(info, probeVerified) {
   const verified = Boolean(probeVerified && info && typeof info === "object");
-  const billingMode = verified ? classifyBillingMode(info) : "unknown";
-  const ambiguousBilling = verified && hasAmbiguousBillingSignals(info);
-  const unknownSentinel = verified && hasUnknownAccountSentinel(info);
-  const accountLabel =
-    verified && typeof info.email === "string" && info.email.trim().includes("@")
-      ? info.email.trim()
-      : null;
-  const normalizedOrg = verified ? normalizeAccountField(info.organization) : "";
-  const normalizedApiKeySource = verified ? normalizeAccountField(info.apiKeySource) : "";
-  const normalizedTokenSource = verified ? normalizeAccountField(info.tokenSource) : "";
-  const hasAccountProof = Boolean(
-    verified
-    && info.loggedIn !== false
-    && (accountLabel || billingMode !== "unknown" || normalizedOrg || normalizedApiKeySource || normalizedTokenSource),
-  );
-  const cliStatus = hasAccountProof
-    ? "authenticated"
-    : verified && info.loggedIn === false
-      ? "signed_out"
-      : (verified && !unknownSentinel && info.loggedIn !== true)
-        ? "signed_out"
-        : "unknown";
-  const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling
-    ? "authorized"
-    : "missing";
-  return { billingMode, ambiguousBilling, accountLabel, hasAccountProof, cliStatus, sdkStatus };
+  if (!verified) {
+    return { billingMode: "unknown", apiProvider: null, accountLabel: null, hasAccountProof: false, cliStatus: "unknown", sdkStatus: "missing" };
+  }
+  const apiProvider = externalApiProvider(info);
+  const billingMode = apiProvider ? "unknown" : classifyBillingMode(info);
+  const accountLabel = !apiProvider && typeof info.email === "string" && info.email.trim().includes("@")
+    ? info.email.trim()
+    : null;
+  const reported = [info.email, info.organization, info.subscriptionType, info.tokenSource, info.apiKeySource, info.authMethod]
+    .some((field) => typeof field === "string" && !ACCOUNT_ABSENCE_SENTINELS.has(field.trim().toLowerCase()));
+  const hasAccountProof = info.loggedIn !== false && (Boolean(apiProvider) || info.loggedIn === true || reported);
+  return {
+    billingMode,
+    apiProvider,
+    accountLabel,
+    hasAccountProof,
+    cliStatus: hasAccountProof ? "authenticated" : "signed_out",
+    sdkStatus: hasAccountProof ? "authorized" : "missing",
+  };
 }
 
 function parsePromptSuggestionToggle(value) {
@@ -394,8 +317,7 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
   const effectiveMethod = normalizeBillingMethod(scope.effectiveBillingMethod) ?? selectedMethod;
-  const stripSubscriptionSecrets =
-    selectedMethod === "subscription" || effectiveMethod === "subscription";
+  const stripApiKeys = scope.useSubscription === true || effectiveMethod === "subscription";
   for (const [key, value] of Object.entries(hostEnv || {})) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
@@ -408,17 +330,9 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
       }
     }
     if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
-    // Subscription inference must rely strictly on the installed CLI's own sign-in, never ambient keys or token env overrides.
-    if (
-      stripSubscriptionSecrets
-      && (API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)
-        || CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper))
-    ) {
-      continue;
-    }
-    if (scope.isolatedAccount && !scope.allowInheritedApiKey && CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
-      continue;
-    }
+    // A subscription turn can never reach an API key; a setup token is that subscription and stays.
+    if (stripApiKeys && API_KEY_BILLING_ENVS.includes(upper)) continue;
+    if (scope.isolatedAccount && !scope.allowInheritedApiKey && ACCOUNT_SECRET_ENVS.includes(upper)) continue;
     out[key] = value;
   }
   // Keep HOME intact per docs/user/providers-claude.md and scope CLAUDE_CONFIG_DIR per launch.
@@ -453,6 +367,8 @@ export function classifyBillingMode(accountInfo = null) {
     || tokenSource === "api_key"
     || tokenSource === "console"
     || tokenSource === "anthropic_api_key"
+    || tokenSource === "anthropic_auth_token"
+    || tokenSource === "apikeyhelper"
     || authMethod === "api_key"
     || authMethod === "console"
   ) {
@@ -471,6 +387,7 @@ export function classifyBillingMode(accountInfo = null) {
     || tokenSource === "oauth"
     || tokenSource === "claudeai"
     || tokenSource === "claude.ai"
+    || tokenSource === "claude_code_oauth_token"
     || authMethod === "oauth"
     || authMethod === "claudeai"
     || authMethod === "subscription"
@@ -480,234 +397,60 @@ export function classifyBillingMode(accountInfo = null) {
   return "unknown";
 }
 
+export const ACCOUNT_CHOICE_REQUIRED =
+  "Claude has both a subscription sign-in and an API key on this computer. Choose which one Domios should use.";
+export const ACCOUNT_CHECK_FAILED = "Couldn't check your Claude account. Domios tries again by itself.";
+export const ACCOUNT_SIGNED_OUT = "You're signed out of Claude. Sign in here or in your terminal.";
+export const SUBSCRIPTION_NOW_PAID =
+  "Domios was set to use your Claude subscription, but Claude now uses separately paid access.";
+export const NOT_OWNER_SCOPE = "This tab doesn't work for you, so it can't use your Claude account.";
+
+/** Follows the CLI's own sign-in; blocks only where a person would be charged or crossed without choosing. */
 export function evaluateAuthAndEntitlement({
   cliAuth = { status: "unknown" },
   sdkAuth = { status: "unknown" },
   billingMode = "unknown",
+  apiProvider = null,
   selectedBillingMethod = null,
   subscriptionScope = "none",
   configDirConflict = null,
-  endpointConflict = null,
-  ambientSecretConflict = false,
-  ambiguousBilling = false,
+  choiceRequired = false,
   targetInstallationId = null,
   targetAccountId = "default",
   accountLabel = null,
 } = {}) {
-  const cliAuthenticated = cliAuth.status === "authenticated";
-  const skipLogin = cliAuthenticated;
-  const normalizedSelection = normalizeBillingMethod(selectedBillingMethod);
-  const normalizedScope = normalizeSubscriptionScope(subscriptionScope);
-
-  if (configDirConflict) {
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: false,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "blocked_unverified",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction: configDirConflict,
-    };
-  }
-
-  if (ambiguousBilling) {
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: cliAuthenticated && !normalizedSelection,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "blocked_unverified",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction:
-        "Account reported conflicting billing signals; remove conflicting credentials or explicitly confirm the billing method.",
-    };
-  }
-
-  // Never silently switch a subscriber selection onto paid API billing.
-  if (normalizedSelection === "subscription" && billingMode === "api") {
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: false,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "blocked_unverified",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction:
-        "Account selected Subscription mode, but an API key is active; refusing silent paid API billing. Switch explicitly to Console or remove conflicting API key.",
-    };
-  }
-
-  // Fail closed whenever the observed billing mode disagrees with the host-selected billing method.
-  if (normalizedSelection && billingMode !== "unknown" && normalizedSelection !== billingMode) {
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: false,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "blocked_unverified",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction: `Selected billing method '${normalizedSelection}' does not match observed '${billingMode}' account authority; refusing inference.`,
-    };
-  }
-
-  if (billingMode === "subscription") {
-    if (endpointConflict) {
-      return {
-        targetInstallationId,
-        targetAccountId,
-        accountLabel,
-        billingMode,
-        confirmedBillingMethod: normalizedSelection,
-        billingConfirmationRequired: false,
-        cliAuth: cliAuth.status,
-        sdkAuth: sdkAuth.status,
-        entitlement: "blocked_unverified",
-        allowedForInference: false,
-        skipLogin,
-        recoveryAction: endpointConflict,
-      };
-    }
-    if (normalizedScope === OWNER_SUBSCRIPTION_SCOPE) {
-      if (!normalizedSelection && ambientSecretConflict) {
-        return {
-          targetInstallationId,
-          targetAccountId,
-          accountLabel,
-          billingMode,
-          confirmedBillingMethod: null,
-          billingConfirmationRequired: cliAuthenticated,
-          cliAuth: cliAuth.status,
-          sdkAuth: sdkAuth.status,
-          entitlement: "blocked_unverified",
-          allowedForInference: false,
-          skipLogin,
-          recoveryAction:
-            "Conflicting API key or token environment variable is present alongside a subscription sign-in; remove the override or explicitly confirm the billing method.",
-        };
-      }
-      const sdkReady = cliAuthenticated && sdkAuth.status === "authorized";
-      return {
-        targetInstallationId,
-        targetAccountId,
-        accountLabel,
-        billingMode,
-        confirmedBillingMethod: normalizedSelection,
-        billingConfirmationRequired: false,
-        cliAuth: cliAuth.status,
-        sdkAuth: sdkAuth.status,
-        entitlement: sdkReady ? "not_required" : "unknown",
-        allowedForInference: sdkReady,
-        skipLogin,
-        recoveryAction: sdkReady
-          ? null
-          : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
-      };
-    }
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: false,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "blocked_unverified",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction: "This tab does not work for the owner, so it cannot use the owner's Claude subscription.",
-    };
-  }
-
-  if (billingMode === "api" || billingMode === "sso") {
-    if (!normalizedSelection) {
-      return {
-        targetInstallationId,
-        targetAccountId,
-        accountLabel,
-        billingMode,
-        confirmedBillingMethod: null,
-        billingConfirmationRequired: cliAuthenticated,
-        cliAuth: cliAuth.status,
-        sdkAuth: sdkAuth.status,
-        entitlement: "blocked_unverified",
-        allowedForInference: false,
-        skipLogin,
-        recoveryAction: cliAuthenticated
-          ? "CLI is already authenticated for this installation and profile; explicitly confirm the billing method (Console/API, SSO, or Subscription) without repeating sign-in."
-          : "No explicit billing method is selected for this account; choose Console/API, SSO, or Subscription before starting inference.",
-      };
-    }
-    if (sdkAuth.status === "authorized") {
-      return {
-        targetInstallationId,
-        targetAccountId,
-        accountLabel,
-        billingMode,
-        confirmedBillingMethod: normalizedSelection,
-        billingConfirmationRequired: false,
-        cliAuth: cliAuth.status,
-        sdkAuth: sdkAuth.status,
-        entitlement: billingMode === "api" ? "api_key_authorized" : "verified",
-        allowedForInference: true,
-        skipLogin,
-        recoveryAction: null,
-      };
-    }
-    return {
-      targetInstallationId,
-      targetAccountId,
-      accountLabel,
-      billingMode,
-      confirmedBillingMethod: normalizedSelection,
-      billingConfirmationRequired: false,
-      cliAuth: cliAuth.status,
-      sdkAuth: sdkAuth.status,
-      entitlement: "unknown",
-      allowedForInference: false,
-      skipLogin,
-      recoveryAction: cliAuthenticated
-        ? "CLI is already authenticated, but SDK authorization could not be verified via Query.accountInfo(). Check SDK runtime prerequisites without starting another sign-in loop."
-        : "Complete approved provider sign-in for this target installation and profile.",
-    };
-  }
-
-  return {
+  const signedIn = cliAuth.status === "authenticated";
+  const selected = normalizeBillingMethod(selectedBillingMethod);
+  const ownerScope = normalizeSubscriptionScope(subscriptionScope) === OWNER_SUBSCRIPTION_SCOPE;
+  const separatelyPaid = billingMode === "api" || billingMode === "sso" || Boolean(apiProvider);
+  const base = {
     targetInstallationId,
     targetAccountId,
     accountLabel,
-    billingMode: "unknown",
-    confirmedBillingMethod: normalizedSelection,
+    billingMode,
+    apiProvider,
+    confirmedBillingMethod: selected,
     billingConfirmationRequired: false,
     cliAuth: cliAuth.status,
     sdkAuth: sdkAuth.status,
-    entitlement: "unknown",
-    allowedForInference: false,
-    skipLogin,
-    recoveryAction: cliAuthenticated
-      ? "Account authentication is present, but verified SDK billing authority could not be confirmed. Confirm account billing mode before starting a turn."
-      : "Sign in through an approved provider flow on this target installation.",
+    skipLogin: signedIn,
+  };
+  const blocked = (recoveryAction, extra = {}) => ({
+    ...base, entitlement: "blocked_unverified", allowedForInference: false, recoveryAction, ...extra,
+  });
+
+  if (configDirConflict) return blocked(configDirConflict);
+  if (!signedIn || sdkAuth.status !== "authorized") {
+    return blocked(cliAuth.status === "signed_out" ? ACCOUNT_SIGNED_OUT : ACCOUNT_CHECK_FAILED, { entitlement: "unknown" });
+  }
+  if (!ownerScope && (billingMode === "subscription" || selected !== billingMode)) return blocked(NOT_OWNER_SCOPE);
+  if (choiceRequired && !selected) return blocked(ACCOUNT_CHOICE_REQUIRED, { billingConfirmationRequired: true });
+  if (selected === "subscription" && separatelyPaid) return blocked(SUBSCRIPTION_NOW_PAID);
+  return {
+    ...base,
+    entitlement: billingMode === "api" ? "api_key_authorized" : billingMode === "sso" ? "verified" : "not_required",
+    allowedForInference: true,
+    recoveryAction: null,
   };
 }
 
@@ -719,6 +462,7 @@ export function buildAuthAuthorityErrorData(auth, blockedOverride = false) {
     targetAccount: auth.targetAccountId ?? null,
     accountLabel: auth.accountLabel ?? null,
     billingMode: auth.billingMode,
+    apiProvider: auth.apiProvider ?? null,
     confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
     billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
     cliAuth: auth.cliAuth,
@@ -735,7 +479,6 @@ const SESSION_SCOPE_KEYS = [
   "launchProfile",
   "configDir",
   "endpoint",
-  "ambientSecretConflict",
   "selectedBillingMethod",
   "subscriptionScope",
 ];
@@ -792,27 +535,15 @@ export function validateTurnScopeAndAuthority({
       data: buildAuthAuthorityErrorData(auth, false),
     };
   }
-  if (auth.billingMode === "subscription") {
-    const billingAllowed =
-      launchScope.selectedBillingMethod === null || launchScope.selectedBillingMethod === "subscription";
-    if (
-      launchScope.subscriptionScope !== OWNER_SUBSCRIPTION_SCOPE
-      || !billingAllowed
-      || (launchScope.selectedBillingMethod === null && launchScope.ambientSecretConflict)
-      || launchScope.configDirConflict
-      || launchScope.endpointConflict
-      || auth.cliAuth !== "authenticated"
-      || auth.sdkAuth !== "authorized"
-      || auth.entitlement !== "not_required"
-      || !isOwnerOrigin(params.hostTurnOrigin)
-    ) {
-      return {
-        ok: false,
-        emitAccountUpdate: false,
-        message: "The Claude subscription only runs work that comes from its owner.",
-        data: buildAuthAuthorityErrorData(auth, true),
-      };
-    }
+  // Work from someone else may only use access the owner explicitly confirmed, and never a subscription.
+  const confirmedForOthers = auth.billingMode !== "subscription" && launchScope.selectedBillingMethod === auth.billingMode;
+  if (!confirmedForOthers && (launchScope.subscriptionScope !== OWNER_SUBSCRIPTION_SCOPE || !isOwnerOrigin(params.hostTurnOrigin))) {
+    return {
+      ok: false,
+      emitAccountUpdate: false,
+      message: "Your Claude account only runs work that comes from its owner.",
+      data: buildAuthAuthorityErrorData(auth, true),
+    };
   }
   return { ok: true };
 }

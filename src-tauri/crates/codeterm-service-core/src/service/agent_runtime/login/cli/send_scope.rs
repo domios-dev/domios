@@ -18,18 +18,18 @@ pub(crate) const OWNER_SUBSCRIPTION_SCOPE: &str = "owner";
 pub(crate) const NO_SUBSCRIPTION_SCOPE: &str = "none";
 pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
 
+pub(in crate::service::agent_runtime) mod identity;
 mod refresh;
+pub(in crate::service::agent_runtime) use refresh::{
+    accept_account, probe_reply_authority, recheck_send_access, verify_send_auth_authority,
+};
 pub(super) use refresh::{
     commit_credential_login, credential_login_start, finish_credential_login,
 };
-pub(in crate::service::agent_runtime) use refresh::{
-    probe_reply_authority, recheck_send_access, verify_send_auth_authority,
-};
 
-const NOT_OWNER_TAB: &str =
-    "This tab works for a Neighbor, so it cannot use the owner's subscription.";
+const NOT_OWNER_TAB: &str = "This tab works for a Neighbor, so it cannot use the owner's account.";
 const NOT_OWNER_WORK: &str =
-    "This message comes from a Neighbor, so it cannot use the owner's subscription.";
+    "This message comes from a Neighbor, so it cannot use the owner's account.";
 
 pub(crate) fn provider_supports_local_owner_subscription(
     svc: &ServiceContext,
@@ -89,21 +89,93 @@ pub(crate) fn auth_refusal_message(authority: &Value) -> String {
     {
         return action.to_owned();
     }
-    if authority
-        .get("billingConfirmationRequired")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return "Confirm how this account is billed before sending.".into();
-    }
-    if authority.get("billingMode").and_then(Value::as_str) == Some("subscription") {
-        return "Subscription access is unavailable for this scope.".into();
-    }
     "Message was not sent because account access is currently blocked.".into()
 }
 
 fn refusal_before_write(reason: impl AsRef<str>) -> String {
     format!("{AUTH_REFUSED_BEFORE_WRITE}{}", reason.as_ref())
+}
+
+/// Why this account may not serve the work now. `not_owner` is set when the work is not the owner's;
+/// such work may use only access the owner confirmed, and never a subscription.
+fn account_refusal(
+    auth: &Value,
+    account: &str,
+    installation_id: Option<&str>,
+    confirmed: Option<&str>,
+    not_owner: Option<&str>,
+) -> Option<String> {
+    if identity::text(auth, "targetAccount").is_some_and(|reported| reported != account)
+        || identity::text(auth, "targetInstallationId")
+            .is_some_and(|reported| installation_id != Some(reported))
+    {
+        return Some("The account for this tab changed. Check the account again.".into());
+    }
+    let billing_mode = identity::text(auth, "billingMode");
+    if let Some(reason) = not_owner {
+        if billing_mode == Some("subscription") || confirmed.is_none() || confirmed != billing_mode
+        {
+            return Some(reason.to_owned());
+        }
+    }
+    if identity::text(auth, "confirmedBillingMethod") != confirmed {
+        return Some(
+            "The billing choice for this account changed. Check the account again.".into(),
+        );
+    }
+    let now_paid = confirmed == Some("subscription") && identity::separately_paid(auth);
+    (now_paid || auth_authority_blocks_inference(Some(auth)) || !identity::usable(auth))
+        .then(|| auth_refusal_message(auth))
+}
+
+/// A sign-in the running agent has to check again before anything can be decided from it.
+fn needs_check(auth: &Value) -> bool {
+    identity::text(auth, "cliAuth") != Some("authenticated")
+        || identity::text(auth, "sdkAuth") != Some("authorized")
+}
+
+/// Whether the owner chose another billing method after this idle agent started.
+pub(in crate::service::agent_runtime) fn billing_choice_changed(
+    svc: &ServiceContext,
+    session: &Session,
+) -> bool {
+    if !provider_uses_sdk_runtime(svc, &session.provider)
+        || session.context.lock().active_turn_id.is_some()
+        || !session.turn_requests.lock().is_empty()
+    {
+        return false;
+    }
+    let Some(started_with) = session.login.lock().auth_authority.clone() else {
+        return false;
+    };
+    host_scope(svc, session).is_ok_and(|scope| {
+        identity::text(&scope, "selectedBillingMethod")
+            != identity::text(&started_with, "confirmedBillingMethod")
+    })
+}
+
+/// Other tabs on the same account pick up a billing choice without asking again.
+pub(in crate::service::agent_runtime) fn share_billing_choice(
+    svc: &ServiceContext,
+    chosen_in: &str,
+    provider: &str,
+    account: &str,
+) {
+    for (tab, session) in engine::all_sessions() {
+        if tab == chosen_in
+            || session.provider != provider
+            || *session.account.lock() != account
+            || !billing_choice_changed(svc, &session)
+        {
+            continue;
+        }
+        let owner = svc.clone();
+        crate::async_runtime::spawn(async move {
+            if let Err(error) = engine::ensure(&owner, &tab).await {
+                log::debug!("[account] tab={tab} did not pick up the billing choice: {error}");
+            }
+        });
+    }
 }
 
 /// Host preflight before admitting a `/api/tabs/{id}/chat-send` turn.
@@ -156,58 +228,20 @@ pub fn preflight_chat_send_auth_authority(
         profile.as_deref(),
     );
     if let Some(auth) = authority.as_ref() {
-        if auth_authority_blocks_inference(Some(auth)) {
-            return Err(refusal_before_write(auth_refusal_message(auth)));
+        // The running agent checks these again before anything is written.
+        let chosen_since =
+            live_bound && identity::text(auth, "confirmedBillingMethod") != confirmed.as_deref();
+        if eligible && (needs_check(auth) || chosen_since) {
+            return Ok(());
         }
-        if auth
-            .get("targetAccount")
-            .and_then(Value::as_str)
-            .is_some_and(|reported| reported != account)
-            || auth
-                .get("targetInstallationId")
-                .and_then(Value::as_str)
-                .is_some_and(|reported| installation_id.as_deref() != Some(reported))
-        {
-            return Err(refusal_before_write(
-                "Account scope changed since readiness was checked; recheck account access before sending.",
-            ));
-        }
-        let billing_mode = auth.get("billingMode").and_then(Value::as_str);
-        let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
-        if billing_mode == Some("subscription") {
-            if !eligible {
-                return Err(refusal_before_write(NOT_OWNER_TAB));
-            }
-            if !matches!(confirmed.as_deref(), None | Some("subscription")) {
-                return Err(refusal_before_write(
-                    "Confirmed billing method conflicts with the active subscription account; update billing selection or recheck account access.",
-                ));
-            }
-            if auth_confirmed != confirmed.as_deref() {
-                return Err(refusal_before_write(
-                    "Account billing state changed since readiness was checked; recheck account access before sending.",
-                ));
-            }
-            let live_ready = auth.get("cliAuth").and_then(Value::as_str) == Some("authenticated")
-                && auth.get("sdkAuth").and_then(Value::as_str) == Some("authorized")
-                && auth.get("allowedForInference").and_then(Value::as_bool) == Some(true)
-                && matches!(
-                    auth.get("entitlement").and_then(Value::as_str),
-                    Some("not_required" | "verified")
-                );
-            if !live_ready {
-                return Err(refusal_before_write(auth_refusal_message(auth)));
-            }
-        } else if matches!(billing_mode, Some("api" | "sso")) {
-            if confirmed.as_deref() != billing_mode || auth_confirmed != confirmed.as_deref() {
-                return Err(refusal_before_write(
-                    "Confirmed billing method no longer matches the active account; recheck account access.",
-                ));
-            }
-        } else {
-            return Err(refusal_before_write(
-                "Account billing mode is unknown or unverified; recheck account access before sending.",
-            ));
+        if let Some(reason) = account_refusal(
+            auth,
+            &account,
+            installation_id.as_deref(),
+            confirmed.as_deref(),
+            (!eligible).then_some(NOT_OWNER_TAB),
+        ) {
+            return Err(refusal_before_write(reason));
         }
     } else if provider_supports_local_owner_subscription(svc, &provider_id)
         && confirmed.as_deref() == Some("subscription")
@@ -228,7 +262,11 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
     if session.login.lock().lost_subscription_scope.is_some() {
         return Err(refresh::subscription_login_required());
     }
-    verify_send_auth_scope(svc, session, owner_work, None)
+    let scope = verify_send_auth_scope(svc, session, owner_work, None)?;
+    match refresh::account_changed(session) {
+        Some(changed) if scope.is_some() => Err(changed),
+        _ => Ok(scope),
+    }
 }
 
 fn verify_send_auth_scope(
@@ -255,7 +293,7 @@ fn verify_send_auth_scope(
             || selected_account(target) != account
         {
             return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                "Tab account or runtime binding changed before write; recheck account access.",
+                "The account for this tab changed. Check the account again.",
             )));
         }
         (
@@ -271,78 +309,21 @@ fn verify_send_auth_scope(
         &account,
         profile.as_deref(),
     );
-    let scope = if eligible {
-        OWNER_SUBSCRIPTION_SCOPE
-    } else {
-        NO_SUBSCRIPTION_SCOPE
-    };
     let not_owner = if !eligible {
         Some(NOT_OWNER_TAB)
     } else {
         (!owner_work).then_some(NOT_OWNER_WORK)
     };
     if let Some(auth) = authority.as_ref() {
-        if auth_authority_blocks_inference(Some(auth)) {
+        if let Some(reason) = account_refusal(
+            auth,
+            &account,
+            installation_id.as_deref(),
+            confirmed.as_deref(),
+            not_owner,
+        ) {
             return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                auth_refusal_message(auth),
-            )));
-        }
-        if auth
-            .get("targetAccount")
-            .and_then(Value::as_str)
-            .is_some_and(|reported| reported != account)
-            || auth
-                .get("targetInstallationId")
-                .and_then(Value::as_str)
-                .is_some_and(|reported| installation_id.as_deref() != Some(reported))
-        {
-            return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                "Account scope changed since readiness was checked; recheck account access.",
-            )));
-        }
-        let billing_mode = auth.get("billingMode").and_then(Value::as_str);
-        let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
-        if billing_mode == Some("subscription") {
-            if let Some(reason) = not_owner {
-                #[cfg(debug_assertions)]
-                log::debug!(
-                    "[sub-origin] stage=verify_send_auth_sync refused=origin_or_tab eligible={eligible} owner_work={owner_work}"
-                );
-                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    reason,
-                )));
-            }
-            if !matches!(confirmed.as_deref(), None | Some("subscription")) {
-                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    "Confirmed billing method conflicts with the active subscription account; update billing selection or recheck account access.",
-                )));
-            }
-            if auth_confirmed != confirmed.as_deref() {
-                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    "Account billing state changed since readiness was checked; recheck account access before sending.",
-                )));
-            }
-            let live_ready = auth.get("cliAuth").and_then(Value::as_str) == Some("authenticated")
-                && auth.get("sdkAuth").and_then(Value::as_str) == Some("authorized")
-                && auth.get("allowedForInference").and_then(Value::as_bool) == Some(true)
-                && matches!(
-                    auth.get("entitlement").and_then(Value::as_str),
-                    Some("not_required" | "verified")
-                );
-            if !live_ready {
-                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    auth_refusal_message(auth),
-                )));
-            }
-        } else if matches!(billing_mode, Some("api" | "sso")) {
-            if confirmed.as_deref() != billing_mode || auth_confirmed != confirmed.as_deref() {
-                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    "Confirmed billing method no longer matches the active account; recheck account access.",
-                )));
-            }
-        } else {
-            return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                "Account billing mode is unknown or unverified; recheck account access before sending.",
+                reason,
             )));
         }
     } else if provider_supports_local_owner_subscription(svc, &session.provider)
@@ -354,13 +335,36 @@ fn verify_send_auth_scope(
             )));
         }
     }
-    Ok(Some(json!({
+    host_scope(svc, session).map(Some)
+}
+
+/// The scope the host stamps on a turn, read from the tab and the owner's stored choice.
+fn host_scope(svc: &ServiceContext, session: &Session) -> Result<Value, RuntimeFailure> {
+    let tab = session.context.lock().tab_id.clone();
+    let account = session.account.lock().clone();
+    let (profile, scope) = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(&tab).ok_or(RuntimeFailure::Superseded)?;
+        (
+            launch_profile::of_tab(target),
+            subscription_scope_for_tab(svc, target),
+        )
+    };
+    let installation_id = local_installation_id(svc);
+    let confirmed = confirmed_billing_method(
+        svc,
+        installation_id.as_deref(),
+        &session.provider,
+        &account,
+        profile.as_deref(),
+    );
+    Ok(json!({
         "installationId": installation_id,
         "accountId": account,
         "launchProfile": profile,
         "selectedBillingMethod": confirmed,
         "subscriptionScope": scope,
-    })))
+    }))
 }
 
 #[cfg(test)]

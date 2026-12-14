@@ -501,10 +501,8 @@ fn apply(
             let authority_changed = {
                 let mut login = session.login.lock();
                 let changed = login.auth_authority != authority;
-                if authority.is_some() {
-                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
-                        login.initial_auth_authority = authority.clone();
-                    }
+                if let Some(authority) = authority.as_ref() {
+                    super::super::login::account::observe(&mut login, authority);
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
                 }
                 login.auth_authority = authority;

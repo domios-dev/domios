@@ -840,7 +840,7 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
     )
     .await
     .unwrap_err();
-    assert!(failed_err.contains("Could not verify SDK access"));
+    assert!(failed_err.contains("Couldn't check the account"));
 }
 
 #[tokio::test]

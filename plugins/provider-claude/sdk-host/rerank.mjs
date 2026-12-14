@@ -9,13 +9,11 @@ import {
   buildScopedSdkEnv,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
-  hasConflictingAmbientSecrets,
   meetsMinVersion,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
   validateExecutablePath,
   validateScopedConfigDir,
-  validateSubscriptionEndpoint,
 } from "./environment.mjs";
 import { collectSecrets, redactText } from "./protocol.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
@@ -173,9 +171,6 @@ export async function runIsolatedRerank({
   const selectedBillingMethod = normalizeBillingMethod(env.DOMIOS_RUNTIME_BILLING_METHOD);
   const subscriptionScope = normalizeSubscriptionScope(env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
   const configDirCheck = validateScopedConfigDir(configDir, accountId !== "default");
-  const endpointCheck = validateSubscriptionEndpoint(endpoint);
-  const ambientSecretConflict =
-    accountId === "default" && !selectedBillingMethod && hasConflictingAmbientSecrets(env);
 
   const scope = {
     installationId,
@@ -185,6 +180,8 @@ export async function runIsolatedRerank({
     isolatedAccount: accountId !== "default",
     allowInheritedApiKey: false,
     selectedBillingMethod,
+    // Background ranking never spends on a key nobody confirmed.
+    useSubscription: !selectedBillingMethod,
     preserveTabIdentity: false,
   };
   const scopedEnv = buildScopedSdkEnv(env, scope);
@@ -211,7 +208,7 @@ export async function runIsolatedRerank({
 
   const {
     billingMode,
-    ambiguousBilling,
+    apiProvider,
     accountLabel,
     cliStatus,
     sdkStatus,
@@ -221,18 +218,16 @@ export async function runIsolatedRerank({
     cliAuth: { status: cliStatus },
     sdkAuth: { status: sdkStatus },
     billingMode,
-    ambiguousBilling,
+    apiProvider,
     selectedBillingMethod,
     subscriptionScope,
     configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
-    endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
-    ambientSecretConflict,
     targetInstallationId: installationId,
     targetAccountId: accountId,
     accountLabel,
   });
 
-  if (!auth.allowedForInference) {
+  if (!auth.allowedForInference || (!selectedBillingMethod && billingMode !== "subscription")) {
     return fail(
       auth.recoveryAction || "Isolated Claude SDK rerank blocked until billing and entitlement authority are verified",
       { billingMode: auth.billingMode, entitlement: auth.entitlement },

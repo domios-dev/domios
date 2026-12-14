@@ -3,8 +3,9 @@ import { useEffect,useRef,useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Monitor, SquareTerminal } from "lucide-react";
 import { useRuntimeLogin, type RuntimeLoginReply } from "./useRuntimeLogin";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeAccountChange, runtimeAccountMode, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeSubscriptionNowPaid, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
+import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { BusyState } from "../shared/BusyState";
@@ -63,138 +64,74 @@ export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
   return <RuntimeLoginContext key={contextKey} {...props} />;
 }
 
-function formatBillingModeLabel(mode?: NonNullable<AgentRuntimeState["authAuthority"]>["billingMode"]): string | null {
-  if (mode === "subscription") return "Subscription";
-  if (mode === "api") return "Console / API";
-  if (mode === "sso") return "SSO";
-  return null;
+/** Re-checks when the person returns from a terminal or browser where they may have signed in. */
+export function useReturnToWindow(enabled: boolean, check: () => void) {
+  const latest = useLatestCallback(check, []);
+  useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener("focus", latest);
+    return () => window.removeEventListener("focus", latest);
+  }, [enabled, latest]);
 }
 
 function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, onCheck, onLoginReply }: RuntimeLoginActionsProps) {
-  const authority = state.authAuthority!;
+  const authority = state.authAuthority;
+  const change = runtimeAccountChange(state);
   const summary = runtimeAuthBlockedSummary(state);
   const provider = state.loginProviderName ?? state.agentName ?? "Provider";
   const remote = tabId.startsWith("mesh:");
   const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
-  const canOpenAccountSettings = !remote && Boolean(providerId && VALID_PROVIDER_ID.test(providerId));
-  const canOpenAgentSettings = !remote && Boolean(isGeneralAgent);
   const canRecheck = Boolean(providerId || state.loginChoices?.length || onCheck);
-  const billingLabel = formatBillingModeLabel(authority.billingMode);
-  const nonDefaultProfile = authority.targetAccount && authority.targetAccount !== "default"
-    ? authority.targetAccount
-    : null;
-  const confirmChoices = authority.billingConfirmationRequired
-    ? (state.loginChoices?.length
-        ? state.loginChoices
-        : [
-            { id: "subscription", label: "Subscription" },
-            { id: "console", label: "Console / API" },
-            { id: "sso", label: "SSO" },
-          ])
-    : [];
+  const mode = runtimeAccountMode(authority);
+  const profile = authority?.targetAccount && authority.targetAccount !== "default" ? authority.targetAccount : null;
+  const choices = change || !authority ? []
+    : authority.billingConfirmationRequired
+      ? [{ id: "subscription", label: "Use subscription" }, { id: "console", label: "Use API key" }]
+      : runtimeSubscriptionNowPaid(authority)
+        ? [{ id: authority.billingMode === "sso" ? "sso" : "console", label: `Use ${mode}` }]
+        : [];
+  const decision = Boolean(change) || choices.length > 0;
   const openPanel = (panel: string) => {
     window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel } }));
   };
   const recheck = () => {
-    if (providerId || state.loginChoices?.length) {
-      void operate({ action: "check" });
-    } else {
-      onCheck?.();
-    }
+    if (providerId || state.loginChoices?.length) void operate({ action: "check" });
+    else onCheck?.();
   };
+  useReturnToWindow(!remote && !busy && canRecheck, recheck);
   return (
     <section
       role="status"
-      aria-label={`${provider} authorization status`}
+      aria-label={`${provider} account`}
       className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
     >
-      <div className="font-semibold text-[var(--ct-fg)]">
-        {summary?.title ?? `${provider} is already signed in`}
-      </div>
-      {summary?.detail && (
-        <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
-      )}
-      {(authority.accountLabel || nonDefaultProfile || billingLabel) && (
+      <div className="font-semibold text-[var(--ct-fg)]">{summary?.title}</div>
+      <p className="m-0 text-[var(--ct-fg)]">{summary?.detail}</p>
+      {!change && (authority?.accountLabel || profile || mode) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {authority.accountLabel && <span>Account: {authority.accountLabel}</span>}
-          {nonDefaultProfile && <span>Profile: {nonDefaultProfile}</span>}
-          {billingLabel && <span>Billing: {billingLabel}</span>}
+          {authority?.accountLabel && <span>Account: {authority.accountLabel}</span>}
+          {profile && <span>Profile: {profile}</span>}
+          {mode && !authority?.billingConfirmationRequired && <span>Paid with: {mode}</span>}
         </div>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {confirmChoices.map((choice) => (
-          <button
-            key={choice.id}
-            type="button"
-            className={primary}
-            disabled={busy}
-            onClick={() => {
-              void operate({
-                action: "confirm_billing",
-                account: choice.id,
-                ownerConfirmed: true,
-              });
-            }}
-          >
-            Confirm {choice.label}
-          </button>
-        ))}
-        {canOpenAccountSettings && (
-          <button
-            type="button"
-            className={confirmChoices.length > 0 ? method : primary}
-            disabled={busy}
-            onClick={() => openPanel(`settings:accounts:${providerId}`)}
-          >
-            Account settings
-          </button>
-        )}
-        {canOpenAgentSettings && (
-          <button
-            type="button"
-            className={method}
-            disabled={busy}
-            onClick={() => openPanel("settings:agents")}
-          >
-            Agent settings
-          </button>
-        )}
-        {canRecheck && (
-          <button
-            type="button"
-            className={method}
-            disabled={busy}
-            onClick={recheck}
-          >
-            {busy ? "Checking…" : "Recheck access"}
-          </button>
-        )}
+        {change && !remote && <button type="button" className={primary} disabled={busy}
+          onClick={() => { void operate({ action: "accept_account", account: change.to, ownerConfirmed: true }); }}>
+          Continue with {change.to}
+        </button>}
+        {choices.map(choice => <button key={choice.id} type="button" className={primary} disabled={busy}
+          onClick={() => { void operate({ action: "confirm_billing", account: choice.id, ownerConfirmed: true }); }}>
+          {choice.label}
+        </button>)}
+        {!remote && providerId && VALID_PROVIDER_ID.test(providerId) && <button type="button" className={decision ? method : primary} disabled={busy}
+          onClick={() => openPanel(`settings:accounts:${providerId}`)}>Account settings</button>}
+        {!remote && isGeneralAgent && !decision && <button type="button" className={method} disabled={busy}
+          onClick={() => openPanel("settings:agents")}>Agent settings</button>}
+        {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>}
       </div>
-      <details className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
-        <summary className="cursor-pointer select-none hover:text-[var(--ct-fg)]">
-          Technical details
-        </summary>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px]">
-          {authority.targetInstallationId && <span>Target: {authority.targetInstallationId}</span>}
-          {authority.targetAccount && <span>Profile: {authority.targetAccount}</span>}
-          {authority.billingMode && <span>Billing: {authority.billingMode}</span>}
-          {authority.confirmedBillingMethod && (
-            <span>Confirmed: {authority.confirmedBillingMethod}</span>
-          )}
-          <span>CLI: {authority.cliAuth}</span>
-          <span>SDK: {authority.sdkAuth}</span>
-          <span>Entitlement: {authority.entitlement}</span>
-        </div>
-      </details>
-      {error && (
-        <div className="w-full text-left">
-          <InlineErrorNotice
-            error={error}
-            operation={authority.billingConfirmationRequired ? "confirming billing method" : "checking account access"}
-            blocking
-          />
-        </div>
-      )}
+      {error && <div className="w-full text-left">
+        <InlineErrorNotice error={error} operation={decision ? "choosing the account" : "checking the account"} blocking />
+      </div>}
     </section>
   );
 }
@@ -248,6 +185,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     if(preferred.apiKey || preferred.method==="apiKey" || declaredMethod?.input==="apiKey") {setKeyMethod(preferred.methodId);setKeyEntry(true);}
     else void operate(preferred.methodId?{methodId:preferred.methodId}:{method:preferred.method,account:preferred.choice});
   },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery]);
+  useReturnToWindow(Boolean(state.loginChoices?.length) && !credentialRecovery && !login && !busy && !remote && !keyEntry,
+    () => { void operate({ action: "check" }); });
   const failure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const center = variant === "center";
   const openLink = (url: string) => (event: React.MouseEvent) => {

@@ -2,7 +2,7 @@ import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab } from "../../lib/types";
 
 const PREWRITE_AUTH_PREFIX = "runtime_auth_refused:";
-const ACCESS_CODES = { access_sign_in: "signIn", access_temporary: "temporary", access_settings: "settings" } as const;
+const ACCESS_CODES = { access_sign_in: "signIn", access_temporary: "temporary", access_settings: "settings", access_account: "account" } as const;
 export type AccountAccessKind = typeof ACCESS_CODES[keyof typeof ACCESS_CODES];
 export type AccountAccessIssue = { kind: AccountAccessKind; key: string; startedAt: number };
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
@@ -88,7 +88,7 @@ export async function recoverTemporaryAccess(
 ): Promise<AccountAccessResult> {
   const remaining = startedAt + 60_000 - clock.now();
   if (owner.aborted) return "stopped";
-  if (remaining <= 0) return "settings";
+  if (remaining <= 0) return "temporary";
   const lifetime = new AbortController();
   const cancel = () => lifetime.abort();
   owner.addEventListener("abort", cancel, { once: true });
@@ -106,9 +106,9 @@ export async function recoverTemporaryAccess(
       if (lifetime.signal.aborted || clock.now() >= startedAt + 60_000) break;
       if (result && result !== "temporary") return result;
     }
-    return owner.aborted ? "stopped" : "settings";
+    return owner.aborted ? "stopped" : "temporary";
   } catch {
-    return owner.aborted ? "stopped" : "settings";
+    return owner.aborted ? "stopped" : "temporary";
   } finally {
     deadline();
     owner.removeEventListener("abort", cancel);

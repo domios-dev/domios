@@ -37,21 +37,21 @@ const subAccount = {
 
 try {
   // 1. Owner turns run through the official SDK on the CLI's own subscription sign-in, which
-  //    keeps HOME intact, and strips ambient API key + OAuth token env overrides.
+  //    keeps HOME intact, and strips ambient API keys; a setup token is the subscription itself.
   {
     const scopedEnv = buildScopedSdkEnv(
       {
         HOME: "/home/owner",
         PATH: "/usr/bin",
         ANTHROPIC_API_KEY: "sk-ant-should-strip",
-        CLAUDE_CODE_OAUTH_TOKEN: "oauth-should-strip",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-setup",
         DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       { selectedBillingMethod: "subscription", isolatedAccount: false },
     );
     assert.equal(scopedEnv.HOME, "/home/owner");
     assert.equal(scopedEnv.ANTHROPIC_API_KEY, undefined);
-    assert.equal(scopedEnv.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(scopedEnv.CLAUDE_CODE_OAUTH_TOKEN, "oauth-setup");
     assert.equal(scopedEnv.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE, undefined);
 
     let turnQueries = 0;
@@ -62,7 +62,7 @@ try {
         HOME: tmpDir,
         PATH: process.env.PATH || "",
         ANTHROPIC_API_KEY: "sk-ant-ambient-leak",
-        CLAUDE_CODE_OAUTH_TOKEN: "oauth-ambient-leak",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-setup",
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
@@ -164,7 +164,7 @@ try {
     assert.equal(turnQueries, 1);
     assert.equal(capturedEnv?.HOME, tmpDir);
     assert.equal(capturedEnv?.ANTHROPIC_API_KEY, undefined);
-    assert.equal(capturedEnv?.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(capturedEnv?.CLAUDE_CODE_OAUTH_TOKEN, "oauth-setup");
 
     // Agent messages, briefs, schedules and paired machines carry the plain owner origin.
     const routed = await manager.startTurn({
@@ -189,31 +189,8 @@ try {
     await manager.close();
   }
 
-  // 2. Conflicting custom ANTHROPIC_BASE_URL or invalid isolated CLAUDE_CONFIG_DIR fails closed.
+  // 2. An isolated account without its own CLAUDE_CONFIG_DIR fails closed.
   {
-    const badEndpointManager = new ClaudeSdkSessionManager({
-      nodeVersion: "v22.14.0",
-      env: {
-        HOME: tmpDir,
-        ANTHROPIC_BASE_URL: "https://proxy.untrusted.invalid",
-        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
-        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
-      },
-      emit: () => {},
-      sdkLoader: async () => ({
-        version: PINNED_SDK_VERSION,
-        module: { query: () => makeProbeQuery(subAccount) },
-      }),
-    });
-    const init = await badEndpointManager.initialize({ cwd: tmpDir });
-    assert.equal(init.account.allowedForInference, false);
-    assert.equal(init.account.entitlement, "blocked_unverified");
-    assert.match(String(init.account.recoveryAction), /ANTHROPIC_BASE_URL/i);
-    await badEndpointManager.close();
-
     const missingIsolatedDir = new ClaudeSdkSessionManager({
       nodeVersion: "v22.14.0",
       env: {
@@ -237,21 +214,21 @@ try {
   }
 
   // 3. Seamless null persisted confirmation on an owner tab reaches sdk.query()
-  //    once without synthesizing confirmation, strips secrets via effectiveBillingMethod, and
-  //    rejects ambient secret conflicts, ambiguous signals, stale billing drift and tabs outside the owner scope.
+  //    once without synthesizing confirmation, strips API keys via effectiveBillingMethod, and
+  //    rejects stale billing drift and tabs outside the owner scope.
   {
     const seamlessEnv = buildScopedSdkEnv(
       {
         HOME: "/home/owner",
         PATH: "/usr/bin",
         ANTHROPIC_API_KEY: "sk-ant-strip-via-effective",
-        CLAUDE_CODE_OAUTH_TOKEN: "oauth-strip-via-effective",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-setup",
       },
       { selectedBillingMethod: null, effectiveBillingMethod: "subscription", isolatedAccount: false },
     );
     assert.equal(seamlessEnv.HOME, "/home/owner");
     assert.equal(seamlessEnv.ANTHROPIC_API_KEY, undefined);
-    assert.equal(seamlessEnv.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(seamlessEnv.CLAUDE_CODE_OAUTH_TOKEN, "oauth-setup");
 
     let seamlessTurnQueries = 0;
     let seamlessCapturedEnv: Record<string, string> | null = null;
@@ -358,42 +335,6 @@ try {
     assert.equal(seamlessCapturedEnv?.HOME, tmpDir);
     await seamlessManager.close();
 
-    // Ambient conflicting API key on default account with null persisted confirmation is ambiguous and stays blocked.
-    const ambientConflictManager = new ClaudeSdkSessionManager({
-      nodeVersion: "v22.14.0",
-      env: {
-        HOME: tmpDir,
-        ANTHROPIC_API_KEY: "sk-ant-ambient-conflict",
-        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
-        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
-      },
-      emit: () => {},
-      sdkLoader: async () => ({
-        version: PINNED_SDK_VERSION,
-        module: { query: () => makeProbeQuery(subAccount) },
-      }),
-    });
-    const conflictInit = await ambientConflictManager.initialize({ cwd: tmpDir });
-    assert.equal(conflictInit.account.confirmedBillingMethod, null);
-    assert.equal(conflictInit.account.billingConfirmationRequired, true);
-    assert.equal(conflictInit.account.entitlement, "blocked_unverified");
-    assert.equal(conflictInit.account.allowedForInference, false);
-    await ambientConflictManager.close();
-
-    // Ambiguous billing signals (both API key source and subscriptionType) fail closed.
-    const ambiguous = evaluateAuthAndEntitlement({
-      cliAuth: { status: "authenticated" },
-      sdkAuth: { status: "authorized" },
-      billingMode: "subscription",
-      selectedBillingMethod: null,
-      subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
-      ambiguousBilling: true,
-    });
-    assert.equal(ambiguous.entitlement, "blocked_unverified");
-    assert.equal(ambiguous.allowedForInference, false);
-
     // A tab outside the owner scope stays blocked whether confirmedBillingMethod is null or subscription.
     for (const selectedBillingMethod of [null, "subscription"]) {
       const outsideScope = evaluateAuthAndEntitlement({
@@ -478,12 +419,11 @@ try {
       await signedOutMgr.close();
     }
 
-    // Unknown or failed probes must NOT be treated as genuine logouts and must NOT grant inference.
-    for (const unknownInfo of [
-      null,
-      { apiKeySource: "unknown" },
-      { tokenSource: "unknown" },
-      { loggedIn: true },
+    // A failed probe is neither a logout nor permission; a sign-in the CLI cannot name still serves its owner.
+    for (const { info, signedIn } of [
+      { info: null, signedIn: false },
+      { info: { tokenSource: "unknown" }, signedIn: true },
+      { info: { loggedIn: true }, signedIn: true },
     ]) {
       const unknownMgr = new ClaudeSdkSessionManager({
         nodeVersion: "v22.14.0",
@@ -497,14 +437,14 @@ try {
         emit: () => {},
         sdkLoader: async () => ({
           version: PINNED_SDK_VERSION,
-          module: { query: () => makeProbeQuery(unknownInfo) },
+          module: { query: () => makeProbeQuery(info as any) },
         }),
       });
       const init = await unknownMgr.initialize({ cwd: tmpDir });
-      assert.equal(init.account.cliAuth, "unknown");
+      assert.equal(init.account.cliAuth, signedIn ? "authenticated" : "unknown");
       assert.equal(init.account.billingMode, "unknown");
-      assert.equal(init.account.sdkAuth, "missing");
-      assert.equal(init.account.allowedForInference, false);
+      assert.equal(init.account.sdkAuth, signedIn ? "authorized" : "missing");
+      assert.equal(init.account.allowedForInference, signedIn);
       await unknownMgr.close();
     }
 

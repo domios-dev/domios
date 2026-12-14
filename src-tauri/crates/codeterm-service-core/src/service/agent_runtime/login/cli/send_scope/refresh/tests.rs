@@ -208,6 +208,124 @@ async fn changed_or_unproven_subscription_refuses_before_prompt_write() {
     }
 }
 
+fn access_detail(fields: Value) -> String {
+    let mut detail = json!({
+        "kind": "auth_authority", "version": 1, "targetAccount": "default",
+        "cliAuth": "authenticated", "sdkAuth": "authorized", "allowedForInference": true,
+    });
+    for (name, value) in fields.as_object().unwrap() {
+        detail[name] = value.clone();
+    }
+    detail.to_string()
+}
+
+async fn sign_in(fixture: &ServiceFixture, session: &Arc<Session>, fields: Value) {
+    let epoch = session.context.lock().epoch;
+    subscriber::publish_events(
+        &fixture.service,
+        session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: None,
+            detail: Some(access_detail(fields)),
+        }],
+        1_700_000_000_000,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn every_sign_in_kind_serves_the_owner_and_never_moves_to_another_account_unasked() {
+    for (first, next) in [
+        (
+            json!({"billingMode":"unknown","apiProvider":"bedrock"}),
+            json!({"billingMode":"api"}),
+        ),
+        (
+            json!({"billingMode":"api"}),
+            json!({"billingMode":"unknown","apiProvider":"vertex"}),
+        ),
+        (
+            json!({"billingMode":"unknown"}),
+            json!({"billingMode":"api"}),
+        ),
+        (
+            json!({"billingMode":"subscription","accountLabel":OWNER}),
+            json!({"billingMode":"api","accountLabel":OWNER}),
+        ),
+        (
+            json!({"billingMode":"subscription"}),
+            json!({"billingMode":"subscription","accountLabel":"other@example.test"}),
+        ),
+    ] {
+        let (fixture, tab, _peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        sign_in(&fixture, &session, first.clone()).await;
+        let allowed = |owner| verify_send_auth_authority_sync(svc, &session, owner).is_ok();
+        assert!(allowed(true), "{first}");
+        assert!(!allowed(false), "{first}");
+
+        sign_in(&fixture, &session, next.clone()).await;
+        assert!(!allowed(true), "{first} -> {next}");
+        sign_in(&fixture, &session, first.clone()).await;
+        assert!(allowed(true), "the same account is back: {first}");
+
+        sign_in(&fixture, &session, next.clone()).await;
+        let binding = session_login_binding(svc, &tab, &session);
+        let shown = identity::change(&session.login.lock()).unwrap().1;
+        let accept = |account: &str| {
+            accept_account(
+                svc,
+                &tab,
+                serde_json::from_value(json!({
+                    "action": "accept_account", "providerId": binding.provider_id,
+                    "binding": binding, "account": account, "ownerConfirmed": true,
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(accept("an account that was not shown").is_err());
+        assert!(!allowed(true));
+        accept(&shown).unwrap();
+        assert!(allowed(true), "{next}");
+        assert!(!allowed(false), "{next}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_check_stays_temporary_and_the_next_one_continues() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    prepare(&fixture, &session).await;
+    let context = session.context.lock().clone();
+    let unknown = json!({"events":[{
+        "kind":"auth", "state":"unknown",
+        "detail":access_detail(json!({"cliAuth":"unknown","sdkAuth":"missing","allowedForInference":false})),
+    }]});
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        async {
+            let request = read(&mut peer).await;
+            reply(&mut peer, &request, unknown).await;
+        },
+    );
+    assert!(matches!(result, Err(error) if access_result(&error) == "temporary"));
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert!(result.unwrap().is_some());
+    assert_no_write(&mut peer);
+}
+
 #[tokio::test]
 async fn rotation_after_refresh_refuses_at_the_runtime_writer() {
     let (fixture, tab, peer, _cleanup) =
@@ -268,6 +386,15 @@ async fn authoritative_signed_out_probe_requires_login_without_a_prompt() {
     );
     assert!(matches!(result, Err(error) if access_result(&error) == "signIn"));
     assert!(session.login.lock().lost_subscription_scope.is_some());
+    assert_no_write(&mut peer);
+
+    // Signing in again elsewhere brings the same account back without a second sign-in here.
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert!(result.unwrap().is_some());
+    assert!(session.login.lock().lost_subscription_scope.is_none());
     assert_no_write(&mut peer);
 }
 

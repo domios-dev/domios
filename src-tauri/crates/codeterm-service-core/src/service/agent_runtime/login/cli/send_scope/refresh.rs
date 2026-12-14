@@ -1,4 +1,7 @@
-use super::{refusal_before_write, verify_send_auth_authority_sync, verify_send_auth_scope};
+use super::{
+    identity, needs_check, refusal_before_write, verify_send_auth_authority_sync,
+    verify_send_auth_scope,
+};
 use crate::service::{
     agent_runtime::{
         engine::{self, CredentialStamp, Session},
@@ -17,20 +20,24 @@ use serde_json::Value;
 use std::sync::Arc;
 
 pub(in crate::service::agent_runtime) fn subscription_login_required() -> RuntimeFailure {
-    refusal("access_sign_in: Sign in with the original subscription account.")
+    refusal("access_sign_in: You're signed out. Sign in here or in your terminal.")
 }
 
 fn temporary(session: &Session, scope: &Value) -> RuntimeFailure {
     session.login.lock().temporary_subscription_scope = Some(scope.clone());
-    refusal("access_temporary: Account access is temporarily unavailable.")
+    refusal("access_temporary: Couldn't check the account. Domios tries again by itself.")
 }
 
 fn settings_required() -> RuntimeFailure {
-    refusal("access_settings: Verify the original account in Account settings.")
+    refusal("access_settings: The account can't be used here. Open Account settings to check it.")
 }
 
-fn credentials_changed() -> RuntimeFailure {
-    refusal("Account credentials changed. Review access before sending.")
+/// The refusal for a sign-in that now belongs to another account than this conversation used.
+pub(super) fn account_changed(session: &Session) -> Option<RuntimeFailure> {
+    let (from, to) = identity::change(&session.login.lock())?;
+    Some(refusal(&format!(
+        "access_account: This tab used {from}. You're now signed in with {to}."
+    )))
 }
 
 fn refusal(detail: &str) -> RuntimeFailure {
@@ -54,6 +61,7 @@ fn access_result(error: &RuntimeFailure) -> &'static str {
         {
             Some(("access_sign_in", _)) => "signIn",
             Some(("access_temporary", _)) => "temporary",
+            Some(("access_account", _)) => "account",
             _ => "settings",
         },
         RuntimeFailure::Superseded => "stopped",
@@ -88,53 +96,23 @@ struct SendAuthority {
 }
 
 impl SendAuthority {
-    fn local_subscription(&self) -> bool {
-        self.owner_work
-            && self.scope["subscriptionScope"] == super::OWNER_SUBSCRIPTION_SCOPE
-            && self
-                .account
-                .as_ref()
-                .is_some_and(|auth| auth["billingMode"] == "subscription")
-    }
-
     fn validate(&self, svc: &ServiceContext, session: &Session) -> Result<(), RuntimeFailure> {
         let scope = verify_send_auth_scope(svc, session, self.owner_work, None)?;
-        let login = session.login.lock();
+        if let Some(changed) = account_changed(session) {
+            return Err(changed);
+        }
         if scope.as_ref() != Some(&self.scope)
-            || login.auth_authority != self.account
-            || login
-                .initial_auth_authority
-                .as_ref()
-                .is_some_and(|initial| {
-                    subscription_subject(initial).is_some_and(|original| {
-                        self.account.as_ref().and_then(subscription_subject) != Some(original)
-                    })
-                })
+            || session.login.lock().auth_authority != self.account
         {
             return Err(settings_required());
         }
         Ok(())
     }
-
-    fn permits_refresh(&self, initial: Option<&Value>) -> bool {
-        self.local_subscription()
-            && self.account.as_ref() == initial
-            && self
-                .account
-                .as_ref()
-                .and_then(subscription_subject)
-                .is_some()
-    }
 }
 
-fn subscription_subject(authority: &Value) -> Option<&str> {
-    if authority["billingMode"] != "subscription" || authority["allowedForInference"] != true {
-        return None;
-    }
-    let subject = authority["accountLabel"].as_str()?;
-    let (local, domain) = subject.split_once('@')?;
-    (subject.is_ascii() && !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
-        .then_some(subject)
+/// A subscription lives in the credential file; other sign-ins may work without one.
+fn lives_in_file(authority: &Value) -> bool {
+    identity::text(authority, "billingMode") == Some("subscription")
 }
 
 fn login_pending(svc: &ServiceContext, session: &Session, context: &RuntimeContext) -> bool {
@@ -205,7 +183,9 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
     prepare_send_authority(svc, session, process, context, Check::Send { owner_work })
         .await
         .map_err(|error| match error {
-            RuntimeFailure::Superseded => settings_required(),
+            RuntimeFailure::Superseded => refusal(
+                "access_temporary: The agent was busy while the account was checked. Try again in a moment.",
+            ),
             other => other,
         })
 }
@@ -218,111 +198,146 @@ async fn prepare_send_authority(
     check: Check,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
     let finishing_login = check == Check::Login;
-    let owner_work = !matches!(check, Check::Send { owner_work: false });
-    let initial = session.login.lock().initial_auth_authority.clone();
-    if !finishing_login
-        && owner_work
-        && matches!(*session.auth.lock(), RuntimeAuthState::SignedOut)
-        && initial.as_ref().and_then(subscription_subject).is_some()
-    {
-        if let Some(scope) = verify_send_auth_scope(svc, session, true, initial.as_ref())? {
-            if check == Check::Retry
-                && session.login.lock().temporary_subscription_scope.as_ref() != Some(&scope)
-            {
-                return Err(RuntimeFailure::Superseded);
-            }
-            verify_probe_target(svc, session, process, context, false)?;
-            return Err(require_login(session, &scope));
+    let owner_work = check != (Check::Send { owner_work: false });
+    let (accepted, current, unsettled) = {
+        let login = session.login.lock();
+        (
+            login
+                .initial_auth_authority
+                .clone()
+                .filter(identity::usable),
+            login.auth_authority.clone(),
+            login.lost_subscription_scope.is_some()
+                || login.temporary_subscription_scope.is_some()
+                || identity::change(&login).is_some(),
+        )
+    };
+    let accepted_stamp = session.credential_stamp.lock().clone();
+    let observed = match accepted_stamp.clone() {
+        Some(stamp) => Some(observe(stamp).await?),
+        None => None,
+    };
+    let moved = observed != accepted_stamp;
+    let signed_out = matches!(*session.auth.lock(), RuntimeAuthState::SignedOut);
+    let refresh = !matches!(check, Check::Send { .. })
+        || unsettled
+        || signed_out
+        || moved
+        || current.as_ref().is_some_and(needs_check);
+    if !refresh || !owner_work {
+        let scope = verify_send_auth_authority_sync(svc, session, owner_work)?;
+        let (Some(scope), Some(observed)) = (scope, observed) else {
+            return Ok(None);
+        };
+        if moved {
+            return Err(refusal(
+                "access_temporary: The sign-in on this computer changed. Try again in a moment.",
+            ));
         }
+        let authority = SendAuthority {
+            scope,
+            account: current,
+            owner_work,
+        };
+        return Ok(Some(guard(svc, session, authority, observed, None)));
     }
-    let scope = if finishing_login {
-        verify_send_auth_scope(svc, session, true, initial.as_ref())?
+    // The account in use proves the scope; the check below decides who is signed in now.
+    let basis = accepted
+        .as_ref()
+        .filter(|accepted| same_choice(svc, session, accepted));
+    let first_check = basis.is_none() && current.as_ref().is_some_and(needs_check);
+    let scope = if first_check {
+        unchecked_owner_scope(svc, session)?
     } else {
-        verify_send_auth_authority_sync(svc, session, owner_work)?
+        verify_send_auth_scope(svc, session, true, basis)?
     };
     let Some(scope) = scope else {
         return Ok(None);
     };
-    if check == Check::Retry
-        && session.login.lock().temporary_subscription_scope.as_ref() != Some(&scope)
-    {
-        return Err(RuntimeFailure::Superseded);
+    if context.active_turn_id.is_some() {
+        return Err(temporary(session, &scope));
     }
-    let Some(accepted_stamp) = session.credential_stamp.lock().clone() else {
-        return Ok(None);
+    verify_probe_target(svc, session, process, context, finishing_login)?;
+    if let (Some(before), Some(now)) = (accepted_stamp.as_ref(), observed.as_ref()) {
+        if accepted.as_ref().is_some_and(lives_in_file) && before.lost_required_file(now) {
+            return Err(require_login(session, &scope));
+        }
+        if now.temporarily_unavailable() {
+            return Err(temporary(session, &scope));
+        }
+    }
+    let reply = engine::run_auth_probe(svc, session, process, context.thread_id.clone()).await;
+    verify_probe_target(svc, session, process, context, finishing_login)?;
+    let fresh = match reply {
+        Ok(Some(fresh)) if identity::text(&fresh, "cliAuth") == Some("signed_out") => {
+            return Err(require_login(session, &scope))
+        }
+        Ok(Some(fresh)) if !needs_check(&fresh) => fresh,
+        Err(RuntimeFailure::SignInRequired) => return Err(require_login(session, &scope)),
+        Err(RuntimeFailure::Superseded) => return Err(RuntimeFailure::Superseded),
+        _ => return Err(temporary(session, &scope)),
     };
-    let authority = {
-        let login = session.login.lock();
-        SendAuthority {
-            scope,
-            account: if finishing_login {
-                initial.clone()
-            } else {
-                login.auth_authority.clone()
-            },
-            owner_work,
+    if let Some(observed) = observed.as_ref() {
+        let now = observe(observed.clone()).await?;
+        if lives_in_file(&fresh) && observed.lost_required_file(&now) {
+            return Err(require_login(session, &scope));
         }
+        if &now != observed {
+            return Err(temporary(session, &scope));
+        }
+    }
+    verify_probe_target(svc, session, process, context, finishing_login)?;
+    let scope = verify_send_auth_scope(svc, session, true, None)?.ok_or_else(settings_required)?;
+    let authority = SendAuthority {
+        scope,
+        account: Some(fresh),
+        owner_work,
     };
-    let observed = observe(accepted_stamp.clone()).await?;
-    let refreshed = !matches!(check, Check::Send { .. }) || observed != accepted_stamp;
-    if refreshed {
-        if !authority.local_subscription() {
-            return Err(credentials_changed());
-        }
-        verify_probe_target(svc, session, process, context, finishing_login)?;
-        if !authority.permits_refresh(initial.as_ref()) {
-            return Err(settings_required());
-        }
-        if !finishing_login {
-            authority.validate(svc, session)?;
-        }
-        if accepted_stamp.lost_required_file(&observed) {
-            return Err(require_login(session, &authority.scope));
-        }
-        if observed.temporarily_unavailable() {
-            return Err(temporary(session, &authority.scope));
-        }
-        if !accepted_stamp.permits_refresh_to(&observed) {
-            return Err(settings_required());
-        }
-        let fresh = engine::run_auth_probe(svc, session, process, context.thread_id.clone()).await;
-        verify_probe_target(svc, session, process, context, finishing_login)?;
-        match fresh {
-            Ok(Some(fresh)) if fresh["cliAuth"] == "signed_out" => {
-                return Err(require_login(session, &authority.scope))
-            }
-            Ok(Some(fresh)) if Some(&fresh) == authority.account.as_ref() => (),
-            Err(RuntimeFailure::SignInRequired) => {
-                return Err(require_login(session, &authority.scope))
-            }
-            Err(RuntimeFailure::Deadline) => return Err(temporary(session, &authority.scope)),
-            _ => return Err(settings_required()),
-        }
-        let current = observe(observed.clone()).await?;
-        if observed.lost_required_file(&current) {
-            return Err(require_login(session, &authority.scope));
-        }
-        if current != observed {
-            return Err(
-                if current.temporarily_unavailable() || observed.permits_refresh_to(&current) {
-                    temporary(session, &authority.scope)
-                } else {
-                    settings_required()
-                },
-            );
-        }
-        verify_probe_target(svc, session, process, context, finishing_login)?;
-        authority.validate(svc, session)?;
+    authority.validate(svc, session)?;
+    {
         let mut stamp = session.credential_stamp.lock();
-        if stamp.as_ref() != Some(&accepted_stamp) {
+        if *stamp != accepted_stamp {
             return Err(RuntimeFailure::Superseded);
         }
-        *stamp = Some(observed.clone());
+        stamp.clone_from(&observed);
     }
+    if !finishing_login {
+        identity::settle_lost(&mut session.login.lock());
+        engine::publish(svc, &context.tab_id, session);
+    }
+    Ok(observed.map(|observed| guard(svc, session, authority, observed, Some(context.clone()))))
+}
+
+/// The account in use can prove the scope only under the billing choice it was accepted with.
+fn same_choice(svc: &ServiceContext, session: &Session, accepted: &Value) -> bool {
+    super::host_scope(svc, session).is_ok_and(|scope| {
+        identity::text(&scope, "selectedBillingMethod")
+            == identity::text(accepted, "confirmedBillingMethod")
+    })
+}
+
+/// The owner's scope for a first check, when no account has been confirmed as usable yet.
+fn unchecked_owner_scope(
+    svc: &ServiceContext,
+    session: &Session,
+) -> Result<Option<Value>, RuntimeFailure> {
+    let scope = super::host_scope(svc, session)?;
+    if scope["subscriptionScope"] != super::OWNER_SUBSCRIPTION_SCOPE {
+        return Err(settings_required());
+    }
+    Ok(Some(scope))
+}
+
+fn guard(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    authority: SendAuthority,
+    observed: CredentialStamp,
+    refresh_context: Option<RuntimeContext>,
+) -> PrewriteGuard {
     let owner = svc.clone();
     let runtime = session.clone();
-    let refresh_context = refreshed.then(|| context.clone());
-    Ok(Some(Arc::new(move || {
+    Arc::new(move || {
         if runtime.login.lock().lost_subscription_scope.is_some() {
             return Err(subscription_login_required());
         }
@@ -336,25 +351,49 @@ async fn prepare_send_authority(
         }
         let current = tokio::task::block_in_place(|| observed.current());
         if !observed.matches_usable(&current) {
-            if !authority.local_subscription() {
-                return Err(credentials_changed());
-            }
-            if !authority.permits_refresh(initial.as_ref()) {
-                return Err(settings_required());
-            }
-            if observed.lost_required_file(&current) {
-                return Err(require_login(&runtime, &authority.scope));
-            }
-            return Err(
-                if current.temporarily_unavailable() || observed.permits_refresh_to(&current) {
-                    temporary(&runtime, &authority.scope)
-                } else {
-                    settings_required()
-                },
-            );
+            let in_file = authority.account.as_ref().is_some_and(lives_in_file);
+            return Err(if in_file && observed.lost_required_file(&current) {
+                require_login(&runtime, &authority.scope)
+            } else {
+                temporary(&runtime, &authority.scope)
+            });
         }
         Ok(())
-    })))
+    })
+}
+
+/// Continues this conversation on the account that is signed in now, exactly as shown to the owner.
+pub(in crate::service::agent_runtime) fn accept_account(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    if request.api_key.is_some()
+        || request.code.is_some()
+        || request.method.is_some()
+        || request.method_id.is_some()
+        || !request.owner_confirmed
+    {
+        return Err("Choosing an account needs only your confirmation.".into());
+    }
+    let (session, _) = exact_request(svc, tab, &request)
+        .ok_or("The agent restarted. Choose the account again.")?;
+    let _permit = session
+        .gate
+        .try_acquire()
+        .map_err(|_| "The agent is busy. Wait for it to finish, then choose again.")?;
+    {
+        let mut login = session.login.lock();
+        let shown = identity::change(&login).map(|(_, to)| to);
+        if shown.is_none() || shown != request.account {
+            return Err("The sign-in changed again. Check which account is shown now.".into());
+        }
+        login.initial_auth_authority = login.auth_authority.clone();
+        login.lost_subscription_scope = None;
+        login.temporary_subscription_scope = None;
+    }
+    engine::publish(svc, tab, &session);
+    Ok(serde_json::json!({ "access": "ready" }))
 }
 
 pub(in crate::service::agent_runtime) async fn recheck_send_access(
@@ -408,7 +447,7 @@ fn original_scope(svc: &ServiceContext, session: &Session) -> Result<Value, Runt
     };
     let initial = initial
         .as_ref()
-        .filter(|auth| subscription_subject(auth).is_some())
+        .filter(|auth| identity::usable(auth))
         .ok_or_else(settings_required)?;
     let scope =
         verify_send_auth_scope(svc, session, true, Some(initial))?.ok_or_else(settings_required)?;
@@ -431,10 +470,10 @@ pub(in crate::service::agent_runtime) fn credential_login_start(
             Some(codeterm_plugin::agent_runtime::RuntimeLoginMethod::Browser)
         )
     {
-        return Err("Continue with the original subscription account.".into());
+        return Err("Continue with browser sign-in.".into());
     }
-    let (session, binding) = exact_request(svc, tab, request)
-        .ok_or("The runtime session changed. Open its current chat.")?;
+    let (session, binding) =
+        exact_request(svc, tab, request).ok_or("The agent restarted. Try again.")?;
     let _permit = session
         .gate
         .try_acquire()
@@ -452,18 +491,16 @@ pub(in crate::service::agent_runtime) fn credential_login_start(
     };
     if signed_out {
         let original = session.login.lock().initial_auth_authority.clone();
-        if let Some(initial) = original
-            .as_ref()
-            .filter(|auth| subscription_subject(auth).is_some())
-        {
+        if let Some(initial) = original.as_ref().filter(|auth| identity::usable(auth)) {
             if let Some(scope) = verify_send_auth_scope(svc, &session, true, Some(initial))
-                .map_err(|_| "The original subscription scope changed.")?
+                .map_err(|_| "This tab's account changed. Check the account again.")?
             {
                 require_login(&session, &scope);
             }
         }
     }
-    original_scope(svc, &session).map_err(|_| "The original subscription scope changed.")?;
+    original_scope(svc, &session)
+        .map_err(|_| "This tab's account changed. Check the account again.")?;
     Ok(binding)
 }
 
@@ -490,8 +527,8 @@ async fn check_without_send(
         .lock()
         .clone()
         .ok_or(RuntimeFailure::Superseded)?;
-    let verified = prepare_send_authority(svc, session, &process, &context, check).await?;
-    if verified.is_none() || session_login_binding(svc, tab, session) != *binding {
+    prepare_send_authority(svc, session, &process, &context, check).await?;
+    if session_login_binding(svc, tab, session) != *binding {
         return Err(RuntimeFailure::Superseded);
     }
     if check == Check::Retry {
@@ -506,24 +543,25 @@ pub(in crate::service::agent_runtime::login::cli) async fn finish_credential_log
     binding: &LoginBinding,
     observation: &super::super::authority::CliAuthObservation,
 ) -> Result<(), String> {
-    let session = engine::for_tab(tab).ok_or("The runtime session changed.")?;
+    let session = engine::for_tab(tab).ok_or("The agent restarted. Try again.")?;
     let same_subject = {
         let login = session.login.lock();
-        login
-            .initial_auth_authority
-            .as_ref()
-            .and_then(subscription_subject)
-            .is_some_and(|subject| observation.account_label.as_deref() == Some(subject))
+        let observed = super::super::authority::classify_billing_mode(observation);
+        login.initial_auth_authority.as_ref().is_some_and(|auth| {
+            let label = identity::text(auth, "accountLabel");
+            (label.is_none() || observation.account_label.as_deref() == label)
+                && (observed == "unknown" || Some(observed) == identity::text(auth, "billingMode"))
+        })
     };
-    if !observation.logged_in
-        || !same_subject
-        || super::super::authority::classify_billing_mode(observation) != "subscription"
-    {
-        return Err("Sign in with the original subscription account.".into());
+    if !observation.logged_in || !same_subject {
+        return Err(
+            "You signed in with another account. Send your message to choose which one to use."
+                .into(),
+        );
     }
     check_without_send(svc, tab, &session, binding, Check::Login)
         .await
-        .map_err(|_| "Access for the original subscription could not be verified.".into())
+        .map_err(|_| "Couldn't check the account. Try again.".into())
 }
 
 pub(in crate::service::agent_runtime) fn commit_credential_login(
@@ -531,17 +569,24 @@ pub(in crate::service::agent_runtime) fn commit_credential_login(
     tab: &str,
     binding: &LoginBinding,
 ) -> Result<Value, String> {
-    let session = engine::for_tab(tab).ok_or("The runtime session changed.")?;
+    let session = engine::for_tab(tab).ok_or("The agent restarted. Try again.")?;
     if session_login_binding(svc, tab, &session) != *binding {
-        return Err("The runtime session changed.".into());
+        return Err("The agent restarted. Try again.".into());
     }
-    original_scope(svc, &session).map_err(|_| "The original subscription scope changed.")?;
+    original_scope(svc, &session)
+        .map_err(|_| "This tab's account changed. Check the account again.")?;
     let mut login = session.login.lock();
     let verified = login
         .auth_authority
         .clone()
-        .filter(|auth| Some(auth) == login.initial_auth_authority.as_ref())
-        .ok_or("Access for the original subscription could not be verified.")?;
+        .filter(|auth| {
+            identity::usable(auth)
+                && login
+                    .initial_auth_authority
+                    .as_ref()
+                    .is_some_and(|accepted| identity::same_account(accepted, auth))
+        })
+        .ok_or("Couldn't check the account. Try again.")?;
     login.lost_subscription_scope = None;
     Ok(verified)
 }

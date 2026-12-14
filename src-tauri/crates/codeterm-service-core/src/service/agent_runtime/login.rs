@@ -24,8 +24,8 @@ pub(crate) use account_context::{close as close_account_context, open as open_ac
 pub use cli::send_scope::preflight_chat_send_auth_authority;
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
 pub(in crate::service::agent_runtime) use cli::send_scope::{
-    probe_reply_authority, subscription_scope_for_tab, verify_send_auth_authority,
-    verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    billing_choice_changed, identity as account, probe_reply_authority, subscription_scope_for_tab,
+    verify_send_auth_authority, verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
 };
 
 struct Completion(tokio::sync::watch::Sender<bool>);
@@ -189,6 +189,26 @@ pub(super) struct LoginState {
     pub lost_subscription_scope: Option<Value>,
     #[serde(skip)]
     pub temporary_subscription_scope: Option<Value>,
+}
+
+/// A sign-in state replaces the tab's state but not the account its conversation uses.
+fn with_account_in_use(tab: &crate::multiplexer::types::Tab, state: &Value) -> Value {
+    let mut state = state.clone();
+    if let Some(accepted) = tab
+        .agent_runtime_state
+        .as_ref()
+        .and_then(|before| before["accountInUse"].get("accepted"))
+    {
+        state["accountInUse"] = serde_json::json!({ "accepted": accepted });
+    }
+    state
+}
+
+/// The account this conversation used before Domios restarted.
+pub(super) fn account_before_restart(svc: &ServiceContext, tab: &str) -> Option<Value> {
+    let mux = svc.mux.read();
+    let state = mux.get_tab(tab)?.agent_runtime_state.as_ref()?;
+    Some(state["accountInUse"]["accepted"].clone()).filter(account::usable)
 }
 
 pub(super) fn parse_runtime_auth_authority(
@@ -564,7 +584,7 @@ pub fn requires_local_credential_recovery(
 ) -> bool {
     matches!(
         request.action.as_deref(),
-        Some("recheck_send_access" | "recover_send_login")
+        Some("recheck_send_access" | "recover_send_login" | "accept_account")
     ) || cli::has_credential_recovery(svc, tab)
 }
 
@@ -651,7 +671,10 @@ async fn operate_with_expected_scope(
     })
     .await
     .map_err(|error| error.to_string())??;
-    if request.action.as_deref() != Some("recover_send_login") {
+    if !matches!(
+        request.action.as_deref(),
+        Some("recover_send_login" | "accept_account")
+    ) {
         crate::service::provider_accounts::remember_login_method(svc, tab, &request);
     }
     codeterm_plugin::provider_account::scope(
@@ -675,6 +698,9 @@ async fn operate_unlogged(
     cli::cleanup(svc);
     if request.action.as_deref() == Some("recheck_send_access") {
         return cli::send_scope::recheck_send_access(svc, tab, request).await;
+    }
+    if request.action.as_deref() == Some("accept_account") {
+        return cli::send_scope::accept_account(svc, tab, request);
     }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
         return cli::operate_scoped(svc, tab, request, expected_scope).await;

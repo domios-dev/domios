@@ -187,6 +187,19 @@ pub(super) fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
     "unknown"
 }
 
+/// The billing the running agent offered with this choice. The CLI status cannot name an API key
+/// that sits next to a subscription, and the subscription side never costs extra.
+pub(super) fn offered_billing_mode(live: Option<&Value>, choice: &str) -> Option<&'static str> {
+    let live = live.filter(|auth| auth["cliAuth"] == "authenticated")?;
+    if choice == "subscription" && live["billingConfirmationRequired"] == true {
+        return Some("subscription");
+    }
+    if live["apiProvider"].is_string() {
+        return Some("api");
+    }
+    parse_strict_billing_mode(live["billingMode"].as_str(), None).filter(|mode| *mode != "unknown")
+}
+
 pub(super) async fn confirm_billing_async(
     svc: &crate::service::ServiceContext,
     installation_id: Option<String>,
@@ -278,6 +291,7 @@ pub(super) fn classify_auth_authority_for_scope(
         obs.logged_in,
         obs.account_label.as_deref(),
         billing_mode,
+        None,
         cli_auth,
         sdk_auth,
         target_installation_id,
@@ -285,84 +299,68 @@ pub(super) fn classify_auth_authority_for_scope(
         confirmed_billing_method,
         local_owner_subscription_eligible,
         false,
+        false,
     )
 }
 
+const CHOICE_REQUIRED: &str =
+    "A subscription and an API key are both set up on this computer. Choose which one to use.";
+const SUBSCRIPTION_NOW_PAID: &str =
+    "You chose your subscription, but the sign-in on this computer is now paid for separately.";
+
+/// Follows the sign-in the installed CLI uses. Blocks only where money or another person's work
+/// would move without the owner's choice; the plugin can restrict this, never grant it.
 #[allow(clippy::too_many_arguments)]
 fn build_host_auth_authority(
     logged_in: bool,
     account_label: Option<&str>,
     billing_mode: &'static str,
+    api_provider: Option<&'static str>,
     cli_auth: &'static str,
     sdk_auth: &'static str,
     target_installation_id: Option<&str>,
     target_account: &str,
     confirmed_billing_method: Option<&str>,
-    local_owner_subscription_eligible: bool,
+    owner_tab: bool,
+    choice_reported: bool,
     plugin_reported_blocked: bool,
 ) -> Value {
-    let foreign_subscription = billing_mode == "subscription" && !local_owner_subscription_eligible;
-    let seamless_local_owner_subscription = local_owner_subscription_eligible
-        && logged_in
-        && billing_mode == "subscription"
-        && sdk_auth == "authorized"
-        && matches!(confirmed_billing_method, None | Some("subscription"))
-        && !plugin_reported_blocked;
-    let billing_confirmation_required = logged_in
-        && confirmed_billing_method.is_none()
-        && !foreign_subscription
-        && !(local_owner_subscription_eligible
-            && billing_mode == "subscription"
-            && !plugin_reported_blocked);
-    let billing_mismatch = logged_in
-        && billing_mode != "unknown"
-        && confirmed_billing_method.is_some_and(|confirmed| confirmed != billing_mode);
-    let entitlement =
-        if billing_confirmation_required || billing_mismatch || plugin_reported_blocked {
-            "blocked_unverified"
-        } else if billing_mode == "api" && logged_in && confirmed_billing_method == Some("api") {
-            "api_key_authorized"
-        } else if billing_mode == "sso" && logged_in && confirmed_billing_method == Some("sso") {
-            "verified"
-        } else if billing_mode == "subscription" {
-            if seamless_local_owner_subscription {
-                "not_required"
-            } else if local_owner_subscription_eligible
-                && logged_in
-                && matches!(confirmed_billing_method, None | Some("subscription"))
-                && sdk_auth != "authorized"
-            {
-                "unknown"
-            } else {
-                "blocked_unverified"
-            }
+    let separately_paid = matches!(billing_mode, "api" | "sso") || api_provider.is_some();
+    let foreign = logged_in
+        && !owner_tab
+        && (billing_mode == "subscription" || confirmed_billing_method != Some(billing_mode));
+    let choice_required =
+        logged_in && owner_tab && choice_reported && confirmed_billing_method.is_none();
+    let now_paid = logged_in && separately_paid && confirmed_billing_method == Some("subscription");
+    let blocked = foreign || choice_required || now_paid || plugin_reported_blocked;
+    let ready = logged_in && sdk_auth == "authorized";
+    let entitlement = if blocked {
+        "blocked_unverified"
+    } else if !ready {
+        "unknown"
+    } else if billing_mode == "api" {
+        "api_key_authorized"
+    } else if billing_mode == "sso" {
+        "verified"
+    } else {
+        "not_required"
+    };
+    let recovery_action: Option<&'static str> = if !logged_in {
+        Some(if cli_auth == "signed_out" {
+            "You're signed out. Sign in here or in your terminal."
         } else {
-            "unknown"
-        };
-    let allowed_for_inference = logged_in
-        && !billing_confirmation_required
-        && !billing_mismatch
-        && !plugin_reported_blocked
-        && sdk_auth == "authorized"
-        && ((billing_mode == "api" && entitlement == "api_key_authorized")
-            || (billing_mode == "sso" && entitlement == "verified")
-            || (billing_mode == "subscription"
-                && seamless_local_owner_subscription
-                && entitlement == "not_required"));
-    // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
-    let skip_login = logged_in;
-    let recovery_action: Option<&'static str> = if billing_confirmation_required {
-        Some("CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.")
-    } else if logged_in && billing_mismatch {
-        Some("Selected billing method does not match the active account; update account setup or billing selection without repeating sign-in.")
-    } else if logged_in && foreign_subscription {
-        Some("This tab works for a Neighbor, so it cannot use the owner's subscription.")
-    } else if logged_in && entitlement == "blocked_unverified" {
-        Some("Account access could not be verified; check the account and billing method, then recheck access.")
-    } else if logged_in && sdk_auth == "missing" {
-        Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
-    } else if !logged_in {
-        Some("Sign in through the approved provider flow.")
+            "Couldn't check the account. Domios tries again by itself."
+        })
+    } else if foreign {
+        Some("This tab works for a Neighbor, so it cannot use the owner's account.")
+    } else if choice_required {
+        Some(CHOICE_REQUIRED)
+    } else if now_paid {
+        Some(SUBSCRIPTION_NOW_PAID)
+    } else if blocked {
+        Some("This account can't be used here. Choose another one in Account settings.")
+    } else if !ready {
+        Some("You're signed in. The account is checked when the agent starts.")
     } else {
         None
     };
@@ -371,13 +369,14 @@ fn build_host_auth_authority(
         "targetAccount": target_account,
         "accountLabel": account_label,
         "billingMode": billing_mode,
+        "apiProvider": api_provider,
         "confirmedBillingMethod": confirmed_billing_method,
-        "billingConfirmationRequired": billing_confirmation_required,
+        "billingConfirmationRequired": choice_required,
         "cliAuth": cli_auth,
         "sdkAuth": sdk_auth,
         "entitlement": entitlement,
-        "skipLogin": skip_login,
-        "allowedForInference": allowed_for_inference,
+        "skipLogin": logged_in,
+        "allowedForInference": ready && !blocked,
         "recoveryAction": recovery_action,
     })
 }
@@ -395,6 +394,8 @@ struct UntrustedAuthAuthorityDetail {
     account_label: Option<String>,
     #[serde(default)]
     billing_mode: Option<String>,
+    #[serde(default)]
+    api_provider: Option<String>,
     #[serde(default)]
     confirmed_billing_method: Option<String>,
     #[serde(default)]
@@ -439,6 +440,23 @@ fn parse_strict_billing_mode(
             Some(codeterm_usage::contract::BillingMode::Unknown) | None => "unknown",
         }),
         Some(_) => None,
+    }
+}
+
+/// `Some(None)` is Anthropic itself; `None` marks a name outside the runtime contract.
+fn parse_strict_api_provider(raw: Option<&str>) -> Option<Option<&'static str>> {
+    const KNOWN: [&str; 7] = [
+        "bedrock",
+        "vertex",
+        "foundry",
+        "anthropicAws",
+        "anthropicGoogleCloud",
+        "mantle",
+        "gateway",
+    ];
+    match raw {
+        None => Some(None),
+        Some(raw) => KNOWN.into_iter().find(|known| *known == raw).map(Some),
     }
 }
 
@@ -530,6 +548,7 @@ fn validate_untrusted_auth_authority(
     let observed_sdk_auth = parse_strict_sdk_auth(parsed.sdk_auth.as_deref())?;
     let billing_mode =
         parse_strict_billing_mode(parsed.billing_mode.as_deref(), billing_mode_event)?;
+    let api_provider = parse_strict_api_provider(parsed.api_provider.as_deref())?;
     // Validate optional entitlement/billing fields are well-formed enums; never grant authority from them.
     if let Some(ent) = parsed.entitlement.as_deref() {
         if !matches!(
@@ -544,7 +563,7 @@ fn validate_untrusted_auth_authority(
             return None;
         }
     }
-    let _ = (parsed.billing_confirmation_required, parsed.skip_login);
+    let _ = parsed.skip_login;
     let logged_in = matches!(
         auth_state,
         codeterm_plugin::agent_runtime::RuntimeAuthState::SignedIn
@@ -580,20 +599,23 @@ fn validate_untrusted_auth_authority(
         .confirmed_billing_method
         .as_deref()
         .is_some_and(|reported| Some(reported) != confirmed_billing.as_deref());
+    let choice_reported = parsed.billing_confirmation_required == Some(true);
     let plugin_reported_blocked = parsed.allowed_for_inference == Some(false)
         || parsed.entitlement.as_deref() == Some("blocked_unverified")
-        || parsed.billing_confirmation_required == Some(true)
+        || choice_reported
         || stale_plugin_confirmation;
     Some(build_host_auth_authority(
         logged_in,
         account_label.as_deref(),
         billing_mode,
+        api_provider,
         cli_auth,
         sdk_auth,
         installation_id.as_deref(),
         &account,
         confirmed_billing.as_deref(),
         local_owner_subscription_eligible,
+        choice_reported,
         plugin_reported_blocked,
     ))
 }
@@ -699,11 +721,11 @@ fn verify_live_scope(
 ) -> Result<(), String> {
     if let Some(current) = crate::service::agent_runtime::engine::for_tab(scope.tab) {
         if !std::sync::Arc::ptr_eq(&current, session) {
-            return Err("Runtime session was replaced during recheck; try again.".into());
+            return Err("The agent restarted during the check. Check again.".into());
         }
     }
     crate::service::agent_runtime::engine::validate_binding(svc, session)
-        .map_err(|_| "Tab runtime binding changed during recheck; try again.".to_owned())?;
+        .map_err(|_| "The agent restarted during the check. Check again.".to_owned())?;
     let context = session.context.lock().clone();
     let account = session.account.lock().clone();
     let profile = svc
@@ -717,7 +739,7 @@ fn verify_live_scope(
         || Some(context.binding_nonce.as_str()) != scope.nonce
         || (require_exact_epoch && context.epoch != scope.expected_epoch)
     {
-        return Err("Tab session scope changed during recheck; try again.".into());
+        return Err("The tab's account scope changed during the check. Check again.".into());
     }
     Ok(())
 }
@@ -739,8 +761,8 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
     verify_live_scope(svc, session, scope, true)?;
     let permit = tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
         .await
-        .map_err(|_| "Agent is busy; wait for the current operation to finish and recheck again.")?
-        .map_err(|_| "Runtime session closed during recheck; try again.")?;
+        .map_err(|_| "The agent is busy. Wait for it to finish, then check again.")?
+        .map_err(|_| "The agent stopped during the check. Check again.")?;
     verify_live_scope(svc, session, scope, true)?;
     let process_matches = match (&initial_process, session.process.lock().as_ref()) {
         (Some(expected), Some(current)) => std::sync::Arc::ptr_eq(expected, current),
@@ -748,13 +770,13 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
         _ => false,
     };
     if !process_matches {
-        return Err("Runtime process changed during recheck; try again.".into());
+        return Err("The agent restarted during the check. Check again.".into());
     }
     let busy =
         session.context.lock().active_turn_id.is_some() || !session.turn_requests.lock().is_empty();
     if busy {
         return Err(
-            "Cannot recheck access while a turn is active; wait for it to finish and try again."
+            "The agent is working and its turn is active. Wait for it to finish, then check again."
                 .into(),
         );
     }
@@ -791,30 +813,22 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
         match crate::service::agent_runtime::engine::ensure(svc, scope.tab).await {
             Ok(ensured) => {
                 if !std::sync::Arc::ptr_eq(&ensured, session) {
-                    return Err("Runtime session was replaced during recheck; try again.".into());
+                    return Err("The agent restarted during the check. Check again.".into());
                 }
                 verify_live_scope(svc, session, scope, false)?;
                 let epoch = session.context.lock().epoch;
                 if epoch <= scope.expected_epoch {
-                    return Err(
-                        "Runtime did not advance to a fresh session during recheck; try again."
-                            .into(),
-                    );
+                    return Err("The agent did not restart. Check again.".into());
                 }
                 let (seq, fresh) = {
                     let login = session.login.lock();
                     (login.auth_authority_seq, login.auth_authority.clone())
                 };
                 if seq == 0 {
-                    return Err(
-                        "Runtime restarted without fresh account authority; try rechecking again."
-                            .into(),
-                    );
+                    return Err("Couldn't check the account. Check again.".into());
                 }
-                let fresh = fresh.ok_or_else(|| {
-                    "Runtime restarted without verified account authority; try rechecking again."
-                        .to_owned()
-                })?;
+                let fresh =
+                    fresh.ok_or_else(|| "Couldn't check the account. Check again.".to_owned())?;
                 Ok((epoch, fresh))
             }
             Err(crate::service::agent_runtime::model::RuntimeFailure::SignInRequired)
@@ -830,7 +844,9 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
                 crate::service::agent_runtime::engine::publish(svc, scope.tab, session);
                 Ok((epoch, cli_authority.clone()))
             }
-            Err(err) => Err(format!("Could not refresh runtime to verify access: {err}")),
+            Err(err) => Err(format!(
+                "Couldn't restart the agent to check the account: {err}"
+            )),
         }
     } else {
         let process = session
@@ -838,7 +854,7 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
             .lock()
             .clone()
             .filter(|p| p.ended.borrow().is_none())
-            .ok_or_else(|| "Runtime process ended during recheck; try again.".to_owned())?;
+            .ok_or_else(|| "The agent stopped during the check. Check again.".to_owned())?;
         let thread_id = session.context.lock().thread_id.clone();
         let seq_before = session.login.lock().auth_authority_seq;
         crate::service::agent_runtime::engine::run(
@@ -853,7 +869,7 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
             },
         )
         .await
-        .map_err(|err| format!("Could not verify SDK access: {err}"))?;
+        .map_err(|err| format!("Couldn't check the account: {err}"))?;
         verify_live_scope(svc, session, scope, true)?;
         if !session
             .process
@@ -861,20 +877,16 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
             .as_ref()
             .is_some_and(|cur| std::sync::Arc::ptr_eq(cur, &process))
         {
-            return Err("Runtime process changed during recheck; try again.".into());
+            return Err("The agent restarted during the check. Check again.".into());
         }
         let (seq_after, fresh) = {
             let login = session.login.lock();
             (login.auth_authority_seq, login.auth_authority.clone())
         };
         if seq_after <= seq_before {
-            return Err(
-                "Runtime did not report fresh account authority; try rechecking again.".into(),
-            );
+            return Err("Couldn't check the account. Check again.".into());
         }
-        let fresh = fresh.ok_or_else(|| {
-            "Runtime did not report verified account authority; try rechecking again.".to_owned()
-        })?;
+        let fresh = fresh.ok_or_else(|| "Couldn't check the account. Check again.".to_owned())?;
         drop(permit);
         crate::service::agent_runtime::engine::publish(svc, scope.tab, session);
         Ok((scope.expected_epoch, fresh))

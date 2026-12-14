@@ -141,8 +141,8 @@ fn owner_subscription_classification_is_capability_and_confirmation_bound() {
     assert_eq!(missing_sdk["allowedForInference"], false);
     assert!(auth_authority_blocks_inference(Some(&missing_sdk)));
 
-    // Conflicting persisted billing mode (e.g. api) always blocks even on local General.
-    let conflicting = classify_auth_authority_for_scope(
+    // A key the owner confirmed earlier never blocks the subscription the CLI uses now.
+    let subscription_again = classify_auth_authority_for_scope(
         &sub_obs,
         Some("inst-local"),
         "default",
@@ -150,9 +150,32 @@ fn owner_subscription_classification_is_capability_and_confirmation_bound() {
         true,
         true,
     );
-    assert_eq!(conflicting["entitlement"], "blocked_unverified");
-    assert_eq!(conflicting["allowedForInference"], false);
-    assert!(auth_authority_blocks_inference(Some(&conflicting)));
+    assert_eq!(subscription_again["allowedForInference"], true);
+
+    // The owner's own key serves the owner unasked, unless the owner chose the subscription.
+    let key = CliAuthObservation {
+        auth_method: Some("api".into()),
+        subscription_type: None,
+        ..sub_obs.clone()
+    };
+    for (confirmed, owner_tab, allowed) in [
+        (None, true, true),
+        (Some("api"), true, true),
+        (Some("subscription"), true, false),
+        (None, false, false),
+        (Some("api"), false, true),
+    ] {
+        let authority = classify_auth_authority_for_scope(
+            &key,
+            Some("inst-local"),
+            "default",
+            confirmed,
+            true,
+            owner_tab,
+        );
+        assert_eq!(authority["allowedForInference"], allowed, "{confirmed:?}");
+        assert_eq!(auth_authority_blocks_inference(Some(&authority)), !allowed);
+    }
 
     // Confirmed subscription + live SDK readiness on eligible local General yields honest not_required.
     let ready = classify_auth_authority_for_scope(

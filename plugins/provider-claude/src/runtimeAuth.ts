@@ -10,6 +10,8 @@ export interface ClaudeAuthAuthorityView {
   targetAccountId: string | null;
   accountLabel: string | null;
   billingMode: ClaudeBillingMode;
+  /** Cloud or gateway the CLI sends to instead of Anthropic. */
+  apiProvider: string | null;
   confirmedBillingMethod: Exclude<ClaudeBillingMode, "unknown"> | null;
   billingConfirmationRequired: boolean;
   cliAuth: AuthCheckState;
@@ -78,8 +80,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
 
   const skipLogin = cliAuth === "authenticated";
   const billingConfirmationRequired =
-    src.billingConfirmationRequired === true
-    || (skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified");
+    src.billingConfirmationRequired === true;
   const allowedForInference =
     !billingConfirmationRequired
     && (
@@ -90,19 +91,17 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
         && cliAuth === "authenticated"
         && sdkAuth === "authorized"
         && entitlement === "not_required"
-        && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")
       )
+      || (billingMode === "unknown" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required")
     );
 
   const recoveryAction = asText(src.recoveryAction) ?? (
     !allowedForInference
       ? entitlement === "blocked_unverified"
-        ? "Claude account access could not be verified; check the account and billing method, then recheck access."
-        : sdkAuth === "missing"
-          ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login."
-          : cliAuth === "signed_out"
-            ? "Sign in with Claude through the approved provider flow."
-            : null
+        ? "This Claude account can't be used here. Open Account settings to choose another one."
+        : cliAuth === "signed_out"
+          ? "You're signed out of Claude. Sign in here or in your terminal."
+          : "Couldn't check your Claude account. Domios tries again by itself."
       : null
   );
 
@@ -111,6 +110,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
     billingMode,
+    apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
     billingConfirmationRequired,
     cliAuth,
@@ -130,6 +130,7 @@ function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): stri
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
     billingMode: authority.billingMode,
+    apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,
     billingConfirmationRequired: authority.billingConfirmationRequired,
     cliAuth: authority.cliAuth,

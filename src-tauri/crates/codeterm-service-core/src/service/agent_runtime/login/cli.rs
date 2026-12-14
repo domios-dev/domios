@@ -492,7 +492,7 @@ fn publish(svc: &ServiceContext, tab: &str) {
     else {
         return;
     };
-    target.agent_runtime_state = Some(job.state.clone());
+    target.agent_runtime_state = Some(super::with_account_in_use(target, &job.state));
     let event = json!({"tab_id":tab,"session_binding_nonce":job.nonce,"state":job.state});
     drop(mux);
     drop(jobs);
@@ -549,7 +549,7 @@ fn apply_live_refresh_to_job(
 ) -> Result<(), String> {
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(scope.tab) else {
-        return Err("Sign-in state changed during recheck; try again.".into());
+        return Err("The sign-in changed during the check. Check again.".into());
     };
     if job.job_id != expected_job_id
         || job.provider != scope.provider
@@ -562,7 +562,7 @@ fn apply_live_refresh_to_job(
             .get_tab(scope.tab)
             .is_none_or(|target| !matches_tab(job, target))
     {
-        return Err("Sign-in state was replaced during recheck; try again.".into());
+        return Err("The sign-in changed during the check. Check again.".into());
     }
     job.epoch = new_epoch;
     job.state["epoch"] = json!(new_epoch);
@@ -970,7 +970,10 @@ pub(super) async fn operate_scoped(
             {
                 return Err("Sign-in tab binding changed during billing confirmation".into());
             }
-            let observed_mode = classify_billing_mode(&obs);
+            let live = live_session_for_tab(tab, provider.id(), &account, nonce.as_deref())
+                .and_then(|session| session.login.lock().auth_authority.clone());
+            let observed_mode = authority::offered_billing_mode(live.as_ref(), &choice)
+                .unwrap_or_else(|| classify_billing_mode(&obs));
             let committed = confirm_billing_async(
                 svc,
                 installation_id.clone(),
@@ -982,6 +985,7 @@ pub(super) async fn operate_scoped(
                 expected_generation,
             )
             .await?;
+            send_scope::share_billing_choice(svc, tab, provider.id(), &account);
             return finish_idle_cli_action(
                 svc,
                 tab,

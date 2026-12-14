@@ -11,8 +11,16 @@ function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+/** Clouds whose sign-in lives outside Claude, so the CLI reports no account of its own. */
+const EXTERNAL_PROVIDERS: Record<string, string> = {
+  bedrock: "Amazon Bedrock", vertex: "Google Vertex AI", foundry: "Microsoft Foundry", gateway: "Gateway",
+  anthropicAws: "Claude on AWS", anthropicGoogleCloud: "Claude on Google Cloud", mantle: "Mantle",
+};
+
 export function accountIdentity(value: unknown): AccountIdentity | null {
   const record = object(value);
+  const external = typeof record?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record.apiProvider] : undefined;
+  if (record?.loggedIn === true && external) return {subject:String(record.apiProvider),label:external};
   const email = record?.email;
   if (record?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
   return {subject:email,label:email};

@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { Tab } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeAccountChange, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { Button } from "../shared/Button";
 import type { ChatErrorIssue } from "./chatErrorNotice";
 import { ModelUnavailableCard } from "./ModelUnavailableCard";
@@ -13,10 +13,10 @@ import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { redactSecrets } from "./recovery/recoveryQueue";
 import { restartRecovery } from "./recovery/restartRecovery";
 import { LostTurnRecovery } from "./recovery/LostTurnRecovery";
-import { RuntimeLoginActions } from "./RuntimeLoginActions";
+import { RuntimeLoginActions, useReturnToWindow } from "./RuntimeLoginActions";
 import { invoke } from "../../lib/bridge";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
-import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessResult } from "./prewriteAuthRefusal";
+import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessKind, type AccountAccessResult } from "./prewriteAuthRefusal";
 
 type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: boolean };
 
@@ -71,11 +71,14 @@ function AccountAccessNotice({ tabId, issue, target, dismiss }: {
   target?: AccountRecovery;
   dismiss: (expected: AccountAccessIssue) => void;
 }) {
-  const [phase, setPhase] = useState(issue.kind);
+  const [phase, setPhase] = useState<AccountAccessKind | "waiting">(issue.kind);
+  const [startedAt, setStartedAt] = useState(issue.startedAt);
   const [checking, setChecking] = useState(false);
   const previousLogin = useRef(target?.state.login?.loginId);
   const signedOut = target?.state.auth === "signedOut";
   const active = target?.active === true;
+  const change = runtimeAccountChange(target?.state);
+  const sawChange = useRef(false);
   const finish = useLatestCallback(() => dismiss(issue), [issue]);
   const check = useLatestCallback(async (): Promise<AccountAccessResult> => {
     if (!target?.active || !target.state.loginBinding) return "stopped";
@@ -84,32 +87,47 @@ function AccountAccessNotice({ tabId, issue, target, dismiss }: {
     } });
     return result.access;
   }, [tabId]);
+  const settle = useLatestCallback((result: AccountAccessResult) => {
+    if (result === "ready" || result === "stopped") finish();
+    else setPhase(result === "temporary" ? "waiting" : result);
+  }, [finish]);
   useEffect(() => {
     if (phase !== "temporary") return;
     if (!active) { finish(); return; }
     if (signedOut) { setPhase("signIn"); return; }
     const controller = new AbortController();
-    void recoverTemporaryAccess(issue.startedAt, controller.signal, check, () => setChecking(true)).then(result => {
-      if (controller.signal.aborted) return;
-      if (result === "ready" || result === "stopped") finish();
-      else setPhase(result);
+    void recoverTemporaryAccess(startedAt, controller.signal, check, () => setChecking(true)).then(result => {
+      if (!controller.signal.aborted) settle(result);
     });
     return () => controller.abort();
-  }, [active, check, finish, issue, phase, signedOut]);
+  }, [active, check, finish, phase, settle, signedOut, startedAt]);
   const login = target?.state.login;
   useEffect(() => {
     if (phase === "signIn" && login?.status === "completed" && login.loginId !== previousLogin.current
       && target?.state.auth === "signedIn") finish();
   }, [finish, login, phase, target?.state.auth]);
+  // Coming back from the terminal or the internet connection is enough; nothing has to be pressed here.
+  useReturnToWindow((phase === "signIn" || phase === "waiting") && active && login?.status !== "pending", () => {
+    void check().then(result => { if (result !== "stopped" && result !== "temporary") settle(result); }, () => {});
+  });
+  useEffect(() => {
+    if (phase !== "account") return;
+    if (change) sawChange.current = true;
+    else if (sawChange.current) finish();
+  }, [change, finish, phase]);
   if (!target) return null;
+  if (change) return <RuntimeLoginActions tabId={tabId} providerId={target.providerId} variant="dock" state={target.state} />;
   if (phase === "signIn") return <RuntimeLoginActions tabId={tabId} providerId={target.providerId}
-    variant="dock" credentialRecovery hint="Sign in with the original subscription account. Your draft will stay here."
+    variant="dock" credentialRecovery hint="Sign in here or in your terminal. This tab continues when you're back, and your message is still here."
     state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
   if (phase === "temporary") return checking ? <RecoveryNotice cause="composer" severity="grey"
-    title="Checking account access" busy primary={{ label: "Cancel", run: finish }} /> : null;
-  return <RecoveryNotice cause="composer" severity="grey" title="Account access is unavailable"
-    detail="Verify the original account before sending."
+    title="Checking your account" busy primary={{ label: "Cancel", run: finish }} /> : null;
+  if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title="Couldn't check your account"
+    detail="Your message is still here. Check the internet connection, then try again."
+    primary={{ label: "Try again", run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
+  return <RecoveryNotice cause="composer" severity="grey" title="This account can't be used here"
+    detail="Your message is still here. Choose another account, then send it again."
     primary={{ label: "Account settings", run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
       detail: { panel: `settings:accounts:${target.providerId}` },
     })) }} onDismiss={finish} />;

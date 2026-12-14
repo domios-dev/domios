@@ -49,7 +49,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       const check = async () => { attempts.push(Date.now() - start); return "temporary" as const; };
       const exhausted = recoverTemporaryAccess(start, new AbortController().signal, check, vi.fn(), clock);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(await exhausted).toBe("settings");
+      expect(await exhausted).toBe("temporary");
       expect(attempts.map((time, index) => time - (attempts[index - 1] ?? 0)))
         .toEqual([250, 500, 1000, 2000, ...Array(10).fill(4000)]);
       for (const result of ["ready", "settings", "signIn"] as const) {
@@ -82,7 +82,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       expect(check).not.toHaveBeenCalled();
       const hung = recoverTemporaryAccess(Date.now() - 59_000, new AbortController().signal, check, vi.fn(), clock);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(await hung).toBe("settings");
+      expect(await hung).toBe("temporary");
       expect(check).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
@@ -124,16 +124,22 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       response = "temporary";
       await render("exhausted");
       await act(async () => vi.advanceTimersByTimeAsync(750));
-      expect(host.textContent).toContain("Checking account access");
+      expect(host.textContent).toContain("Checking your account");
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect([...host.querySelectorAll("button")].filter(button => button.textContent === "Account settings")).toHaveLength(1);
-      expect(host.textContent).not.toContain("Checking account access");
+      const retry = [...host.querySelectorAll("button")].filter(button => button.textContent === "Try again");
+      expect(retry).toHaveLength(1);
+      expect(host.textContent).not.toContain("Checking your account");
       expect(calls).toHaveLength(15);
+      response = "ready";
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(calls).toHaveLength(16);
+      expect(onDismissError).toHaveBeenCalledTimes(2);
+      response = "temporary";
 
       await render("inactive");
       await render("inactive", false);
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(calls).toHaveLength(15);
+      expect(calls).toHaveLength(16);
       expect(host.textContent).toBe("");
     } finally {
       await act(async () => root.unmount());

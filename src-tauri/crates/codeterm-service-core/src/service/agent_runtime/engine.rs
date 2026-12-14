@@ -582,7 +582,8 @@ pub async fn ensure_locked(
         && old.as_ref().is_some_and(|process| {
             process.ended.borrow().is_none() && process.client.ended().borrow().is_none()
         });
-    if live && matches!(session.state.lock().phase, RuntimePhase::Ready) {
+    let mut force_respawn = live && super::login::billing_choice_changed(svc, session);
+    if live && !force_respawn && matches!(session.state.lock().phase, RuntimePhase::Ready) {
         return validate_binding(svc, session);
     }
     let started = std::time::Instant::now();
@@ -608,7 +609,6 @@ pub async fn ensure_locked(
     let neighbor_reply = super::host_mcp::neighbor_reply(svc, provider, &launch_context)
         .await
         .map_err(RuntimeFailure::Refused)?;
-    let mut force_respawn = false;
     let (process, initialized_ms) = loop {
         let old = session.process.lock().clone();
         let live = !force_respawn
@@ -657,12 +657,11 @@ pub async fn ensure_locked(
             *session.completions.lock() = Default::default();
             session.initialization.reset();
             super::login::forget(session);
+            let before_restart = super::login::account_before_restart(svc, tab);
             {
                 let mut login = session.login.lock();
                 let loss = login.lost_subscription_scope.take();
-                let authority = loss
-                    .as_ref()
-                    .and_then(|_| login.initial_auth_authority.take());
+                let authority = login.initial_auth_authority.take().or(before_restart);
                 *login = Default::default();
                 login.lost_subscription_scope = loss;
                 login.initial_auth_authority = authority;
@@ -861,9 +860,7 @@ pub async fn ensure_locked(
             .await?;
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
-        if session.login.lock().lost_subscription_scope.is_some() {
-            return Err(RuntimeFailure::SignInRequired);
-        }
+        super::login::account::settle_lost(&mut session.login.lock());
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(

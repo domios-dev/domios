@@ -60,6 +60,7 @@ const FULL: Required<Omit<AgentRuntimeState, "reason" | "restoreState" | "storeM
   controls: { models: [] } as never, authentication: {} as never, notice: "note", accessFailure: "blocked", requiredSecrets: ["KEY"],
   apiKeyMethods: ["key"], loginBinding: { nonce: "n", epoch: 1 }, auth: "signedIn",
   authAuthority: { cliAuth: "authenticated", sdkAuth: "authorized", entitlement: "verified", skipLogin: true },
+  accountInUse: { change: { from: "a", to: "b" } },
   loginCodeInput: true, codeSubmission: { status: "accepted", loginId: "l" }, preferredLoginMethod: { apiKey: false },
   loginChoices: [{ id: "a", label: "A" }], loginMethods: ["browser"], loginProviderName: "P", loginTerminal: true,
   login: { status: "completed" }, state: "loaded", epoch: 1, failureCode: "deadline", unavailableModels: ["m"],
