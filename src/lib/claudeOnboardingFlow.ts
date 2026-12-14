@@ -1,7 +1,6 @@
 export type ClaudeOnboardingStep =
   | "theme"
   | "security_acknowledgement"
-  | "directory_trust"
   | "environment_setup"
   | "bypass_warning";
 
@@ -22,7 +21,6 @@ export interface FirstRunConsentDecision {
   binding: OnboardingBinding;
   theme?: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
-  directoryTrusted: boolean;
   environmentChoice?: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
 }
@@ -40,7 +38,6 @@ export interface ClaudeOnboardingState {
   requiresBypassWarning: boolean;
   theme: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
-  directoryTrusted: boolean | null;
   environmentChoice: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
   declined: boolean;
@@ -57,7 +54,6 @@ export interface OnboardingStepResult {
 const VALID_STEPS: ReadonlySet<string> = new Set([
   "theme",
   "security_acknowledgement",
-  "directory_trust",
   "environment_setup",
   "bypass_warning",
 ]);
@@ -82,7 +78,6 @@ export function createClaudeOnboardingState(params: {
     : [
         "theme",
         "security_acknowledgement",
-        "directory_trust",
         "environment_setup",
         ...(params.requiresBypassWarning ? (["bypass_warning"] as const) : []),
       ];
@@ -94,7 +89,6 @@ export function createClaudeOnboardingState(params: {
     requiresBypassWarning: requiredSteps.includes("bypass_warning"),
     theme: null,
     securityAcknowledged: false,
-    directoryTrusted: null,
     environmentChoice: null,
     bypassAcknowledged: false,
     declined: false,
@@ -108,8 +102,6 @@ function isStepSatisfied(state: ClaudeOnboardingState, step: ClaudeOnboardingSte
       return state.theme !== null;
     case "security_acknowledgement":
       return state.securityAcknowledged;
-    case "directory_trust":
-      return state.directoryTrusted === true;
     case "environment_setup":
       return state.environmentChoice !== null;
     case "bypass_warning":
@@ -141,7 +133,6 @@ export function toFirstRunConsentDecision(
     binding: { ...state.binding },
     theme: state.theme,
     securityAcknowledged: state.securityAcknowledged,
-    directoryTrusted: state.directoryTrusted === true,
     environmentChoice: state.environmentChoice,
     bypassAcknowledged: state.bypassAcknowledged,
   };
@@ -211,20 +202,6 @@ export function applyOnboardingDecision(
         return { ok: false, state: current, error: "Unknown security acknowledgement choice", persistedConsent: false };
       }
       next.securityAcknowledged = true;
-      break;
-    }
-    case "directory_trust": {
-      if (decision.selectedOptionId === "decline") {
-        next.directoryTrusted = false;
-        next.declined = true;
-        next.unsafeActionsDeferred = true;
-        return { ok: true, state: next, persistedConsent: false };
-      }
-      if (decision.selectedOptionId !== "trust") {
-        return { ok: false, state: current, error: "Unknown directory trust choice", persistedConsent: false };
-      }
-      next.directoryTrusted = true;
-      persistedConsent = true;
       break;
     }
     case "environment_setup": {

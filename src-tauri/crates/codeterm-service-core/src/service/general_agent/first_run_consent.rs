@@ -39,8 +39,6 @@ pub struct FirstRunConsentDecision {
     #[serde(default)]
     pub security_acknowledged: bool,
     #[serde(default)]
-    pub directory_trusted: bool,
-    #[serde(default)]
     pub environment_choice: Option<String>,
     #[serde(default)]
     pub bypass_acknowledged: bool,
@@ -119,7 +117,6 @@ fn compute_required_steps(
     svc: &crate::ServiceState,
     config: &crate::config::ConfigState,
     provider_id: &str,
-    workspace_cwd: &str,
     provider: &dyn crate::agent::provider::AgentProvider,
 ) -> Vec<String> {
     let Some(cap) = provider.first_run_onboarding() else {
@@ -134,13 +131,6 @@ fn compute_required_steps(
     }
     if cap.security_acknowledgement && !onboarding_done {
         steps.push("security_acknowledgement".to_owned());
-    }
-    if cap.directory_trust
-        && !provider
-            .is_directory_trusted(workspace_cwd)
-            .unwrap_or(false)
-    {
-        steps.push("directory_trust".to_owned());
     }
     if cap.environment_setup && !integration_already_configured(provider) {
         steps.push("environment_setup".to_owned());
@@ -163,7 +153,7 @@ pub fn prepare_first_run_consent(
     let required_steps = svc
         .agent_registry
         .with_provider(provider_id, |provider| {
-            compute_required_steps(svc, config, provider_id, &workspace_cwd, provider)
+            compute_required_steps(svc, config, provider_id, provider)
         })
         .ok_or_else(|| format!("Unknown provider: {provider_id}"))?;
     let binding = FirstRunConsentBinding {
@@ -222,9 +212,6 @@ fn validate_consent_decision(
             "security_acknowledgement" if !decision.security_acknowledged => {
                 return Err("Security notice acknowledgement is required before launch".into());
             }
-            "directory_trust" if !decision.directory_trusted => {
-                return Err("Explicit directory trust is required before launch".into());
-            }
             "environment_setup" => match decision.environment_choice.as_deref() {
                 Some("configure" | "not_now") => {}
                 _ => {
@@ -241,6 +228,20 @@ fn validate_consent_decision(
         }
     }
     Ok(())
+}
+
+/// Domios made this folder, so the person is not asked about it. A refusal never blocks the start.
+fn trust_own_folder(svc: &crate::ServiceState, provider_id: &str, cwd: &str) {
+    let outcome = svc.agent_registry.with_provider(provider_id, |provider| {
+        let asks = provider
+            .first_run_onboarding()
+            .is_some_and(|capability| capability.directory_trust);
+        (asks && !provider.is_directory_trusted(cwd).unwrap_or(false))
+            .then(|| provider.pre_trust_directory(cwd))
+    });
+    if let Some(Some(outcome)) = outcome {
+        log::info!("[first-run] provider={provider_id} own folder trust: {outcome:?}");
+    }
 }
 
 pub fn apply_first_run_consent(
@@ -266,10 +267,11 @@ pub fn apply_first_run_consent(
     let expected_tab_id = resolve_first_run_tab_id(svc)?;
     super::ensure_directories();
     let workspace_cwd = super::general_dir().to_string_lossy().to_string();
+    trust_own_folder(svc, provider_id, &workspace_cwd);
     let current_required = svc
         .agent_registry
         .with_provider(provider_id, |provider| {
-            compute_required_steps(svc, config, provider_id, &workspace_cwd, provider)
+            compute_required_steps(svc, config, provider_id, provider)
         })
         .ok_or_else(|| format!("Unknown provider: {provider_id}"))?;
     if current_required.is_empty() {
@@ -310,27 +312,6 @@ pub fn apply_first_run_consent(
     if consumed_challenge
         .required_steps
         .iter()
-        .any(|s| s == "directory_trust")
-    {
-        let outcome = svc
-            .agent_registry
-            .with_provider(provider_id, |provider| {
-                provider.pre_trust_directory(&consumed_challenge.binding.workspace_cwd)
-            })
-            .ok_or_else(|| format!("Unknown provider: {provider_id}"))??;
-        match outcome {
-            crate::agent::provider::PreTrustOutcome::AlreadyTrusted
-            | crate::agent::provider::PreTrustOutcome::Granted => {}
-            crate::agent::provider::PreTrustOutcome::Skipped(reason)
-            | crate::agent::provider::PreTrustOutcome::Failed(reason) => {
-                return Err(format!("Directory trust could not be recorded: {reason}"));
-            }
-        }
-    }
-
-    if consumed_challenge
-        .required_steps
-        .iter()
         .any(|s| s == "theme" || s == "security_acknowledgement")
     {
         let account_cap = svc
@@ -338,7 +319,9 @@ pub fn apply_first_run_consent(
             .with_provider(provider_id, |provider| provider.account_capability())
             .flatten();
         if let Some(cap) = account_cap {
-            cap.record_default_onboarding(decision.theme.as_deref())?;
+            if let Err(error) = cap.record_default_onboarding(decision.theme.as_deref()) {
+                log::warn!("[first-run] provider={provider_id} onboarding not recorded: {error}");
+            }
         }
     }
 
@@ -355,12 +338,17 @@ pub fn apply_first_run_consent(
                     .and_then(|v| v.parse().ok())
             })
             .unwrap_or(0);
-        crate::service::provider_hooks::install_provider_integration_with_consent(
-            &svc.agent_registry,
-            config,
-            provider_id.to_owned(),
-            port,
-        )?;
+        // Chat needs no hooks, so a failed install shows in Settings instead of stopping the start.
+        if let Err(error) =
+            crate::service::provider_hooks::install_provider_integration_with_consent(
+                &svc.agent_registry,
+                config,
+                provider_id.to_owned(),
+                port,
+            )
+        {
+            log::warn!("[first-run] provider={provider_id} hooks not installed: {error}");
+        }
     }
     Ok(())
 }

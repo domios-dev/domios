@@ -237,9 +237,11 @@ impl AccountCapability {
                 .map_err(|err| format!("Failed to create provider config directory: {err}"))?;
         }
         let mut doc = match std::fs::read_to_string(&path) {
+            Ok(raw) if raw.trim().is_empty() => serde_json::json!({}),
             Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
-                .unwrap_or_else(|_| serde_json::json!({})),
-            Err(_) => serde_json::json!({}),
+                .map_err(|err| format!("{} is not valid JSON: {err}", path.display()))?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+            Err(err) => return Err(format!("{} is unreadable: {err}", path.display())),
         };
         let Some(map) = doc.as_object_mut() else {
             return Err("Provider onboarding configuration file is not a JSON object".into());

@@ -14,52 +14,58 @@ import {
   type OnboardingOption,
 } from "../../lib/claudeOnboardingFlow";
 
-const STEP_COPY: Record<
-  ClaudeOnboardingStep,
-  { title: string; body: string; options: readonly OnboardingOption[] }
-> = {
-  theme: {
-    title: "Choose appearance",
-    body: "Select your theme preference before initializing your workspace.",
-    options: [
-      { id: "dark", label: "Dark" },
-      { id: "light", label: "Light" },
-      { id: "system", label: "Match system" },
-    ],
-  },
-  security_acknowledgement: {
-    title: "Review security notice",
-    body: "This agent can inspect files and propose edits or commands in your workspace. Review tool actions before approving them.",
-    options: [
-      { id: "accept", label: "I understand" },
-      { id: "decline", label: "Decline" },
-    ],
-  },
-  directory_trust: {
-    title: "Trust this workspace directory?",
-    body: "Explicit directory trust is required before accessing files or project settings. Declining keeps unsafe actions blocked.",
-    options: [
-      { id: "trust", label: "Yes, trust this directory" },
-      { id: "decline", label: "No, do not trust" },
-    ],
-  },
-  environment_setup: {
-    title: "Configure environment helpers?",
-    body: "Configure shell and hook integration now, or choose Not now to continue without modifying your provider settings.",
-    options: [
-      { id: "not_now", label: "Not now" },
-      { id: "configure", label: "Configure environment" },
-    ],
-  },
-  bypass_warning: {
-    title: "Confirm permission mode warning",
-    body: "Bypassing permission prompts allows unattended tool execution. Confirm only if you accept that risk for this workspace.",
-    options: [
-      { id: "accept", label: "Acknowledge warning and continue" },
-      { id: "decline", label: "Decline" },
-    ],
-  },
-};
+const RESTART_QUESTIONS = "That answer could not be used. Press Cancel and start again.";
+
+interface StepCopy {
+  title: string;
+  body: readonly string[];
+  options: readonly OnboardingOption[];
+}
+
+function stepCopy(step: ClaudeOnboardingStep, providerName: string): StepCopy {
+  switch (step) {
+    case "theme":
+      return {
+        title: `Which colors should ${providerName} use?`,
+        body: [`This sets the theme ${providerName} uses in a terminal. Domios keeps its own colors.`],
+        options: [
+          { id: "dark", label: "Dark" },
+          { id: "light", label: "Light" },
+          { id: "system", label: "Match system" },
+        ],
+      };
+    case "security_acknowledgement":
+      return {
+        title: `What ${providerName} can do`,
+        body: [`${providerName} can read and change files and run commands on this computer. It can make mistakes, so check what it does.`],
+        options: [
+          { id: "accept", label: "Continue" },
+          { id: "decline", label: "Not now" },
+        ],
+      };
+    case "environment_setup":
+      return {
+        title: `Let Domios follow ${providerName} in terminal tabs?`,
+        body: [
+          `Domios would add a few small hooks to your ${providerName} settings file. They tell Domios when a session starts, stops or waits for your permission, so a terminal tab shows the right status and can notify you.`,
+          "Your own settings and hooks stay as they are. Chat works either way. You can add or remove the hooks later in Settings, Agents, ${providerName}, Harness integration.",
+        ],
+        options: [
+          { id: "not_now", label: "Not now" },
+          { id: "configure", label: "Add the hooks" },
+        ],
+      };
+    case "bypass_warning":
+      return {
+        title: `Start ${providerName} without permission questions?`,
+        body: [`${providerName} is set to run commands and change files without asking you first.`],
+        options: [
+          { id: "accept", label: "Start without questions" },
+          { id: "decline", label: "Not now" },
+        ],
+      };
+  }
+}
 
 export interface ClaudeFirstRunConsentProps {
   providerName?: string;
@@ -97,10 +103,10 @@ export function ClaudeFirstRunConsent({
       binding,
       step,
       selectedOptionId,
-      presentedOptions: STEP_COPY[step].options,
+      presentedOptions: stepCopy(step, providerName).options,
     });
     if (!result.ok) {
-      setError(result.error ?? "Choice rejected");
+      setError(RESTART_QUESTIONS);
       return;
     }
     setError(null);
@@ -113,7 +119,7 @@ export function ClaudeFirstRunConsent({
   const retry = () => {
     const result = retryDeclinedOnboarding(flowState, binding);
     if (!result.ok) {
-      setError(result.error ?? "Retry rejected");
+      setError(RESTART_QUESTIONS);
       return;
     }
     setError(null);
@@ -124,23 +130,23 @@ export function ClaudeFirstRunConsent({
     return (
       <section
         role="region"
-        aria-label={`${providerName} setup declined`}
+        aria-label={`${providerName} not started`}
         data-testid="claude-first-run-consent"
         className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"
       >
         <h2 className="m-0 text-sm font-semibold text-[var(--ct-fg)]">
-          Consent declined — {providerName} setup paused
+          {providerName} was not started
         </h2>
         <p className="m-0 text-xs text-[var(--ct-muted-fg)]">
-          No directory trust or permission consent was saved, and unsafe actions remain deferred.
+          Nothing was changed on this computer. You can go through the questions again or pick another harness.
         </p>
         {error && <p role="alert" className="m-0 text-xs text-[var(--ct-red)]">{error}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" size="sm" disabled={busy} onClick={retry}>
-            Retry setup
+            Ask me again
           </Button>
           <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
-            Back to providers
+            Back to the list
           </Button>
         </div>
       </section>
@@ -148,7 +154,7 @@ export function ClaudeFirstRunConsent({
   }
 
   if (!step) return null;
-  const copy = STEP_COPY[step];
+  const copy = stepCopy(step, providerName);
 
   return (
     <section
@@ -159,12 +165,9 @@ export function ClaudeFirstRunConsent({
       className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"
     >
       <h2 className="m-0 text-sm font-semibold text-[var(--ct-fg)]">{copy.title}</h2>
-      <p className="m-0 text-xs text-[var(--ct-muted-fg)]">{copy.body}</p>
-      {step === "directory_trust" && (
-        <p className="m-0 break-all font-mono text-[11px] text-[var(--ct-muted-fg)]">
-          Workspace: {binding.workspaceCwd}
-        </p>
-      )}
+      {copy.body.map((text) => (
+        <p key={text} className="m-0 text-xs text-[var(--ct-muted-fg)]">{text}</p>
+      ))}
       {error && <p role="alert" className="m-0 text-xs text-[var(--ct-red)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {copy.options.map((opt, idx) => (

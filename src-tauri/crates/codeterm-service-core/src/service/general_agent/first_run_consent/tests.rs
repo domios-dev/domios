@@ -120,7 +120,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
     let required = vec![
         "theme".to_owned(),
         "security_acknowledgement".to_owned(),
-        "directory_trust".to_owned(),
         "environment_setup".to_owned(),
     ];
     let challenge = ActiveChallenge {
@@ -136,7 +135,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         },
         theme: Some("dark".into()),
         security_acknowledged: true,
-        directory_trusted: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };
@@ -167,11 +165,10 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
     )
     .is_err());
 
-    let declined_trust = FirstRunConsentDecision {
+    let declined_security = FirstRunConsentDecision {
         binding: binding.clone(),
         theme: Some("dark".into()),
-        security_acknowledged: true,
-        directory_trusted: false,
+        security_acknowledged: false,
         environment_choice: Some("configure".into()),
         bypass_acknowledged: false,
     };
@@ -181,7 +178,7 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         "tab-1",
         "/tmp/general",
         &required,
-        &declined_trust
+        &declined_security
     )
     .is_err());
 
@@ -189,7 +186,6 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         binding,
         theme: Some("dark".into()),
         security_acknowledged: true,
-        directory_trusted: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };
