@@ -422,6 +422,16 @@ fn stopped_tab_transcript_page_reads_kept_history_without_starting_runtime() {
     let page = crate::service::agent_runtime::transport::transcript_page(svc, &tab, None).unwrap();
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.messages[0].content, "kept answer before stop");
+    let (snapshot_rows, total) =
+        crate::service::tab_chat::tab_current_transcript_snapshot(svc, &tab, 0).unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(snapshot_rows[0].content, "kept answer before stop");
+    let read_out = svc
+        .tab_transport(&tab)
+        .unwrap()
+        .read_output(None, None, false, false)
+        .unwrap();
+    assert_eq!(read_out["output"], "kept answer before stop");
     assert_eq!(attempts.load(Ordering::Acquire), 1);
     assert!(person_stopped(&tab));
 
