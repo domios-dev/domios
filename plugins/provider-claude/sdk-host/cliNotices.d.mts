@@ -17,3 +17,10 @@ export function interruptionIn(
 export function storedNotice(
   record: object, content: unknown, id: string, at?: string,
 ): { row?: StoredNoticeRow; after?: StoredNoticeRow; skipIndex?: number };
+export function toolResultOutcome(record: object, block: object, resultText: string): {
+  toolStatus: "interrupted" | "error" | "completed";
+  toolResult?: string;
+  toolInterrupted?: true;
+  toolError: boolean;
+  toolPairing: "paired";
+};

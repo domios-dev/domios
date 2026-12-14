@@ -1,6 +1,6 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
-import { storedNotice } from "../sdk-host/cliNotices.mjs";
+import { storedNotice, toolResultOutcome } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
 import { unansweredTurnReplies, withQueuedPrompt } from "../sdk-host/transcriptRecords.mjs";
 
@@ -488,10 +488,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             };
             rows.push(target);
           }
-          target.toolResult = extractToolResultText(block.content);
-          target.toolError = block.is_error === true;
-          target.toolStatus = block.is_error === true ? "error" : "completed";
-          target.toolPairing = "paired";
+          Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {

@@ -64,4 +64,24 @@ assert.deepEqual(
   delta.messages.filter((row: any) => row.blocks.some((block: any) => block.kind === "text")).map((row: any) => [row.uuid, row.role, row.sourceSubtype ?? undefined]),
   expected.map(([id, role, subtype]) => [id, role, subtype]),
 );
+// A call the CLI marks as cut off reads as stopped, without its note to the model; a refused one stays an error.
+const call = (id: string) => ({ type: "assistant", sessionId: SID, uuid: `use-${id}`, message: { id: `m-${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "opaque" } }] } });
+const ended = (id: string, fields: object) => user(`end-${id}`, [{ type: "tool_result", tool_use_id: id, content: "opaque note", is_error: true }], fields);
+const calls = [
+  call("lost"), ended("lost", { toolDenialKind: "interrupted" }),
+  call("stopped"), ended("stopped", { toolDenialKind: "user-rejected", toolCallEnded: "stopped_during_run" }),
+  call("refused"), ended("refused", { toolDenialKind: "permission-rule" }),
+  call("open"),
+];
+const settled = (rows: readonly any[]) => rows.map((row) => [row.id, row.toolStatus, row.toolInterrupted, row.toolResult]);
+const recorded = [
+  ["lost", "interrupted", true, undefined], ["stopped", "interrupted", true, undefined], ["refused", "error", undefined, "opaque note"],
+];
+assert.deepEqual(settled(runtimeStoredHistory(SID, calls.map((record) => JSON.stringify(record)).join("\n"))).slice(0, 3), recorded);
+// The result is written only when the session next runs, so the host settles a call nothing runs any more.
+const hostCalls = (rows: object[], mayStillEnd?: (id: string) => boolean) => settled(mapHistoryMessages(rows, { expectedSessionId: SID, mayStillEnd }));
+assert.deepEqual(hostCalls(calls, () => false), [...recorded, ["open", "interrupted", true, undefined]]);
+assert.deepEqual(hostCalls(calls, (id) => id === "open").at(-1), ["open", "completed", undefined, undefined]);
+const hidden = { type: "oversized_record", uuid: "big" };
+assert.equal(hostCalls([call("open"), hidden], () => false)[0][1], "completed", "an unreadable record may hold the result");
 console.log("cli-notices.test.ts: all assertions passed");

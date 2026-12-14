@@ -150,3 +150,37 @@ fn notices_the_cli_wrote_read_the_same_natively_and_in_js_and_quotes_stay_messag
         ]
     );
 }
+
+#[test]
+fn a_call_the_cli_marks_as_cut_off_reads_as_interrupted_natively_and_in_js() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let ended = |id: &str, field: &str, value: &str| {
+        let mut record = user(&format!("end-{id}"), "");
+        record["message"]["content"] = json!([
+            { "type": "tool_result", "tool_use_id": id, "content": "opaque", "is_error": true },
+        ]);
+        record[field] = json!(value);
+        record
+    };
+    let (native, js) = pair();
+    let jsonl = [
+        ended("lost", "toolDenialKind", "interrupted"),
+        ended("stopped", "toolCallEnded", "stopped_during_run"),
+        ended("refused", "toolDenialKind", "permission-rule"),
+    ]
+    .map(|record| record.to_string())
+    .join("\n");
+    let native_rows = native.runtime_stored_history(SESSION, &jsonl).unwrap();
+    let js_rows = js.runtime_stored_history(SESSION, &jsonl).unwrap();
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    let statuses: Vec<_> = native_rows
+        .iter()
+        .map(|row| row.tool_status.as_deref().unwrap())
+        .collect();
+    assert_eq!(statuses, ["interrupted", "interrupted", "error"]);
+}

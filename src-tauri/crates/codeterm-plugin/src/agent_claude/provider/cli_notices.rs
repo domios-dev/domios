@@ -64,3 +64,10 @@ pub(super) fn interruption_in(record: &Value, content: &Value) -> Option<Interru
         .any(|block| block["type"].is_string() && block["type"] != "text");
     found(text, others.then_some(index))
 }
+
+/// The CLI says by field, not text, that a Stop or the end of its process cut a call off.
+pub(super) fn is_cut_off(record: &Value, is_error: bool) -> bool {
+    is_error
+        && (record["toolDenialKind"] == "interrupted"
+            || record["toolCallEnded"] == "stopped_during_run")
+}
