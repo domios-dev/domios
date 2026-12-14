@@ -105,7 +105,7 @@ fn the_session_log_keeps_every_row_the_restart_snapshot_drops() {
         chatbackend_history::read_log(&snapshot).unwrap().len(),
         REREADABLE_CACHE_ROWS
     );
-    let merged = merged_logs(&[snapshot, root.path().join("archive.jsonl")])
+    let merged = retained::all(&[snapshot, root.path().join("archive.jsonl")])
         .unwrap()
         .unwrap();
     assert_eq!(merged.len(), total);
@@ -213,6 +213,32 @@ fn a_rotated_log_says_when_the_beginning_is_gone() {
 }
 
 #[test]
+fn a_page_after_new_rows_or_a_rotation_reads_the_logs_as_they_are_now() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = log_paths(root.path());
+    let loaded = [row("loaded", 9, "assistant", "body")];
+    let page = || older_rows(&paths, &loaded, 0).unwrap().messages;
+    let mut log = ChatBackendHistory::open_at(paths[2].clone());
+    log.try_upsert(&[row("a", 0, "user", "first"), row("b", 1, "assistant", "b")])
+        .unwrap();
+    assert_eq!(ids(&page()), ["a", "b"]);
+
+    log.try_upsert(&[row("a", 0, "user", "edited"), row("c", 2, "assistant", "c")])
+        .unwrap();
+    assert!(log.remove("b"));
+    let rows = page();
+    assert_eq!(ids(&rows), ["a", "c"]);
+    assert_eq!(rows[0].content, "edited");
+
+    drop(log);
+    std::fs::rename(&paths[2], &paths[0]).unwrap();
+    ChatBackendHistory::open_at(paths[2].clone())
+        .try_upsert(&[row("d", 3, "assistant", "d")])
+        .unwrap();
+    assert_eq!(ids(&page()), ["a", "c", "d"]);
+}
+
+#[test]
 fn the_session_log_appends_only_what_changed() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("archive.jsonl");
@@ -249,7 +275,7 @@ fn a_full_session_log_rotates_once_and_nothing_retained_is_lost() {
     cache.lock().reconcile(row("new", 0, "assistant", "new"));
     append(&io, &cache, root.path(), 1);
     assert!(root.path().join("archive.prev.jsonl").is_file());
-    let merged = merged_logs(&[
+    let merged = retained::all(&[
         root.path().join("archive.prev.jsonl"),
         root.path().join("archive.jsonl"),
     ])
@@ -305,7 +331,7 @@ fn mid_turn_appends_are_rate_limited_without_a_timer() {
 #[test]
 fn no_log_reads_as_absent_rather_than_empty() {
     let root = tempfile::tempdir().unwrap();
-    assert!(merged_logs(&[root.path().join("missing.jsonl")])
+    assert!(retained::all(&[root.path().join("missing.jsonl")])
         .unwrap()
         .is_none());
 }

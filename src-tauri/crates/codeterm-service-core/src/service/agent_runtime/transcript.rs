@@ -3,9 +3,7 @@ use super::{
     events,
     model::{ItemCache, RuntimeFailure, REREADABLE_CACHE_ROWS},
 };
-use crate::service::tab_chat::chatbackend_history::{
-    self, retained::RetainedRows, ChatBackendHistory,
-};
+use crate::service::tab_chat::chatbackend_history::{self, retained, ChatBackendHistory};
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeContext};
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -298,14 +296,8 @@ fn retained_paths(provider: &str, thread: &str) -> [PathBuf; 3] {
 
 /// Every retained row of one host-kept session, newest record winning. `None` when none exists.
 pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    merged_logs(&retained_paths(provider, thread))
+    retained::all(&retained_paths(provider, thread))
         .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
-}
-
-fn merged_logs(paths: &[PathBuf]) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    RetainedRows::open(paths)?
-        .map(RetainedRows::all)
-        .transpose()
 }
 
 const OLDER_PAGE_ROWS: usize = 200;
@@ -326,16 +318,13 @@ pub(super) fn older_rows(
 ) -> std::io::Result<OlderRows> {
     // Only a log that rotated, or a snapshot cut to its limit, can have dropped rows.
     let dropped = paths[0].is_file() || loaded.len() >= REREADABLE_CACHE_ROWS;
-    let page = RetainedRows::open(paths)?
-        .map(|rows| {
-            rows.page_before(
-                loaded,
-                skip,
-                OLDER_PAGE_ROWS,
-                chatbackend_history::PAGE_BYTES,
-            )
-        })
-        .transpose()?;
+    let page = retained::page_before(
+        paths,
+        loaded,
+        skip,
+        OLDER_PAGE_ROWS,
+        chatbackend_history::PAGE_BYTES,
+    )?;
     let first_loaded = loaded.first().map_or(0, |row| row.seq);
     let (messages, more, oldest) = page.map_or((Vec::new(), false, None), |page| {
         (page.messages, page.more, page.oldest_seq)
