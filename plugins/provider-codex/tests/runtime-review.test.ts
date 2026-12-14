@@ -62,6 +62,63 @@ for (const status of ["failed","interrupted"]) assert.equal(live(entered,ended(s
 assert.deepEqual(live(entered,exited("Reviewer failed to output a response."),answer("Review was interrupted."),ended("interrupted")).rows,
   [shown[0],"The review ended without a result","Review was interrupted."]);
 
+// Real Codex 0.177.4 inline review sends a sub-turn turn/started (rootTurnId === review turn)
+// plus the reviewer's internal userMessage (clientId: null) and empty agentMessage before exiting review mode.
+const subTurnStarted: RuntimeFrame = {
+  kind:"notification",method:"turn/started",
+  params:{threadId:"root",turn:{id:"r-sub",clientTurnId:null,rootTurnId:"r",items:[],status:"inProgress",error:null}},
+};
+const internalPrompt: RuntimeFrame = item("item/completed",{
+  type:"userMessage",id:"r-prompt",clientId:null,content:[{type:"text",text:"Review the current code changes and provide findings."}],
+});
+const placeholderAgent: RuntimeFrame = item("item/started",{
+  type:"agentMessage",id:"r-raw-json",text:"",
+});
+const nextTurnStarted: RuntimeFrame = {
+  kind:"notification",method:"turn/started",
+  params:{threadId:"root",turn:{id:"t-next",clientTurnId:null,rootTurnId:"t-next",items:[],status:"inProgress",error:null}},
+};
+const nextTurnCompleted: RuntimeFrame = {
+  kind:"notification",method:"turn/completed",
+  params:{threadId:"root",turn:{id:"t-next",rootTurnId:"t-next",status:"completed",items:[],error:null}},
+};
+assert.deepEqual(
+  live(
+    entered,
+    {kind:"notification",method:"thread/status/changed",params:{threadId:"root",status:{type:"active"}}},
+    subTurnStarted,
+    internalPrompt,
+    placeholderAgent,
+    exited(FINDINGS),
+    answer(FINDINGS),
+    {kind:"notification",method:"thread/status/changed",params:{threadId:"root",status:{type:"idle"}}},
+    ended("completed"),
+  ),
+  {rows:shown,last:"idle"},
+);
+// A late sub-turn turn/started arriving after the review turn already completed never reopens it.
+assert.deepEqual(
+  live(entered,exited(FINDINGS),answer(FINDINGS),ended("completed"),subTurnStarted),
+  {rows:shown,last:"idle"},
+);
+// Same after an interrupted review: a late sub-turn turn/started never turns it back to working.
+assert.equal(
+  live(entered,exited("Reviewer failed to output a response."),answer("Review was interrupted."),ended("interrupted"),subTurnStarted).last,
+  "idle",
+);
+// Sub-turn turn/started arriving while only ctx.activeTurnId knows about the review turn is also ignored.
+{
+  const early = plain(hooks.runtimeReduce({...ctx,activeTurnId:"r"},null,[subTurnStarted]));
+  assert.deepEqual(early.events,[]);
+}
+// A genuinely new turn after the review finishes still opens and completes normally.
+{
+  const afterReview = live(entered,subTurnStarted,exited(FINDINGS),answer(FINDINGS),ended("completed"),nextTurnStarted);
+  assert.equal(afterReview.last,"working");
+  const finishedNext = live(entered,subTurnStarted,exited(FINDINGS),answer(FINDINGS),ended("completed"),nextTurnStarted,nextTurnCompleted);
+  assert.equal(finishedNext.last,"idle");
+}
+
 /** Reopening reads newest first, in pages that can split anywhere. */
 function reopened(records: Record<string,JsonValue>[], pageSize: number): string[] {
   const rows: ChatMsg[] = [];
