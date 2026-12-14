@@ -42,7 +42,7 @@ test("observed processes join the provider's commands instead of adding to the c
   assert.deepEqual([twoBubble?.count, twoBubble?.commandCount, twoBubble?.items.length], [2, 2, 3]);
 
   const withUnknown = composerBackgroundWorkBubble(work([], { a: "sleep 600" }, { lost: "make" }));
-  assert.deepEqual([withUnknown?.commandCount, withUnknown?.unknownCommandCount], [1, 1]);
+  assert.deepEqual([withUnknown?.commandCount, withUnknown?.items.map(item => item.rawId)], [1, ["a"]]);
   assert.equal(work([observed(1, "node detached.js")], {}).length, 1, "without a known command the process stays visible");
 });
 
@@ -98,32 +98,24 @@ test("maps running terminals and capable-provider subagents into one counted bub
     count: 2,
     commandCount: 1,
     subagentCount: 1,
-    unknownCount: 0,
-    unknownCommandCount: 0,
-    unknownOnly: false,
     items,
   });
 });
 
-test("historical children without live evidence never count as running and stay unknown-only", () => {
+test("historical children without live evidence never count as running and show no button", () => {
   const items = composerBackgroundWorkItems([
     agent("a", 1, {agent_id:"a",agent_call_id:"call-a",agent_state:"running"}),
     agent("b", 2, {agent_id:"b",agent_call_id:"call-b",agent_state:"started"}),
     agent("c", 3, {agent_id:"c",agent_call_id:"call-c",agent_state:"running"}),
     agent("foreign", 4, {agent_id:"foreign",agent_call_id:"call-foreign",agent_parent_thread_id:"other-root",agent_state:"running"}),
   ], [], now, { subagentsVisible: true, rootThreadId: "root" });
-  const bubble = composerBackgroundWorkBubble(items);
 
   assert.deepEqual(items.map(({threadId, status, canStop}) => [threadId, status, canStop]), [
     ["c", "unknown", false],
     ["b", "unknown", false],
     ["a", "unknown", false],
   ]);
-  assert.equal(bubble?.count, 0);
-  assert.equal(bubble?.commandCount, 0);
-  assert.equal(bubble?.subagentCount, 0);
-  assert.equal(bubble?.unknownCount, 3);
-  assert.equal(bubble?.unknownOnly, true);
+  assert.equal(composerBackgroundWorkBubble(items), null);
 });
 
 test("shows yielded commands immediately, including before their transcript arrives, and clears them on exit", () => {
@@ -277,15 +269,12 @@ test("never groups unrelated commands by name guesses alone and keeps standalone
   assert.equal(survivingItems[0].helperCount, 0);
 });
 
-test("only live work counts toward running totals; unknown work surfaces as unknown-only and ended work is never shown", () => {
+test("the button and its list hold only running work; an unknown outcome stays in the data", () => {
   const items = withProviderBackgroundWork([], roster({ live: "Live task" }, {}, { dropped: "Dropped task" }), "root");
   assert.deepEqual(items.map(item => item.status), ["running", "unknown"]);
   assert.equal(composerBackgroundWorkBubble(items)?.count, 1);
-  assert.deepEqual(composerBackgroundWorkBubble(items)?.items.map(item => item.name), ["Live task", "Dropped task"]);
-  const unknownOnly = composerBackgroundWorkBubble(items.slice(1));
-  assert.equal(unknownOnly?.count, 0);
-  assert.equal(unknownOnly?.unknownCount, 1);
-  assert.equal(unknownOnly?.unknownOnly, true);
+  assert.deepEqual(composerBackgroundWorkBubble(items)?.items.map(item => item.name), ["Live task"]);
+  assert.equal(composerBackgroundWorkBubble(items.slice(1)), null);
 });
 
 test("unlabelled provider tasks read as numbered sub-agents and keep their raw id aside", () => {
@@ -306,8 +295,7 @@ test("own-session compaction invalidates runtime child liveness until fresh acti
   assert.equal(invalidated[0].status,"unknown");
   assert.equal(invalidated[0].elapsed,"");
   assert.equal(invalidated[0].canStop,false);
-  assert.equal(composerBackgroundWorkBubble(invalidated)?.count,0);
-  assert.equal(composerBackgroundWorkBubble(invalidated)?.unknownOnly,true);
+  assert.equal(composerBackgroundWorkBubble(invalidated),null);
   const fresh = composerBackgroundWorkItems([child,boundary,{...child,id:"fresh"}],[],now,options);
   assert.equal(fresh[0].status,"running");
   assert.equal(composerBackgroundWorkBubble(fresh)?.count,1);
@@ -326,7 +314,7 @@ test("provider background shell transitions from running to hidden on completion
   assert.equal(runningBubble?.count, 2);
   assert.deepEqual(
     runningBubble?.items.map(item => [item.rawId, item.status]),
-    [["activeA", "running"], ["activeB", "running"], ["staleA", "unknown"], ["staleB", "unknown"]],
+    [["activeA", "running"], ["activeB", "running"]],
   );
 
   const oneDone = withProviderBackgroundWork(
@@ -343,10 +331,7 @@ test("provider background shell transitions from running to hidden on completion
     { ...roster({}, kinds, { staleA: "", staleB: "" }), ended: { activeA: "", activeB: "" } },
     "own-session",
   );
-  const unknownBubble = composerBackgroundWorkBubble(allDone);
-  assert.equal(unknownBubble?.count, 0);
-  assert.equal(unknownBubble?.unknownCount, 2);
-  assert.equal(unknownBubble?.unknownOnly, true);
+  assert.equal(composerBackgroundWorkBubble(allDone), null);
   const fullyCleared = withProviderBackgroundWork(
     [],
     { ...roster({}, kinds, {}), ended: { activeA: "", activeB: "" } },
@@ -564,7 +549,6 @@ test("reconciles live Claude background_task rows, synthetic os entries 1-to-1, 
   assert.equal(bubble?.count, 3);
   assert.equal(bubble?.commandCount, 2);
   assert.equal(bubble?.subagentCount, 1);
-  assert.equal(bubble?.unknownCount, 0);
 
   const shells = merged.filter((item) => item.kind === "shell");
   assert.deepEqual(shells.map((item) => [item.rawId, item.osPid, item.sourceItemId, item.nativeStopTaskId]), [

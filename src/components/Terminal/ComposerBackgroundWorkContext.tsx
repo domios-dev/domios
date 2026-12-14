@@ -11,7 +11,6 @@ const ComposerBackgroundWorkContext = createContext<BackgroundWork>({
   stop: async () => {},
   viewOutput: async () => undefined,
   askStop: async () => "pending",
-  dismissUnknown: () => {},
   agentName: undefined,
   stopWarning: undefined,
   dismissStopWarning: () => {},

@@ -7,6 +7,7 @@ import { buildCodexLaunchSpec, codexCommandFromSpec, CODEX_LAUNCH_CONFIG, hostOw
 import { cloudExports } from "./cloud/plugin";
 import { abortAgentTask, runAgentTask } from "./agentTask";
 
+import { isInternalOrchestrationCall } from "./runtimeLegacyHistory";
 import { runtimeStoredHistory, runtimeStoredRecords, storedHistoryAvailable } from "./runtimeStoredHistory";
 import { runtimePlan, runtimeResponse, runtimeReduce } from "./runtime";
 import { parseSessionObservations } from "./signals";
@@ -738,14 +739,6 @@ function hasUsefulFunctionCall(name: string, input: Record<string, unknown>, arg
   if (name) return true;
   if (typeof args === "string" && args.trim() && args.trim() !== "{}") return true;
   return Object.keys(input || {}).length > 0;
-}
-
-function isInternalOrchestrationCall(name: string): boolean {
-  return name === "send_message"
-    || name === "spawn_agent"
-    || name === "followup_task"
-    || name === "interrupt_agent"
-    || name === "list_agents";
 }
 
 function classifyCodexSystemText(text: string): string | null {

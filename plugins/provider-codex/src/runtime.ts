@@ -8,7 +8,7 @@ import type {
 import { object, text, list, userThread, steerRefused, archivedResume, missingRollout } from "./runtimeProtocol";
 import { HISTORY_CHUNK_BYTES, serializedBytes, sanitizeHistory, historyItem } from "./runtimeHistoryBounds";
 import { json } from "./runtimeMessages";
-import { pagedHistoryPlan, pagedHistoryResponse } from "./runtimeHistoryPager";
+import { pagedHistoryPlan, pagedHistoryResponse, pagedGoalPlan } from "./runtimeHistoryPager";
 import { projectHistoryItem } from "./runtimeStoredHistory";
 import { loginFailureReason, loginPlan, loginResponse } from "./runtimeLogin";
 import { rateLimitEvents } from "./runtimeUsage";
@@ -216,8 +216,11 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     return {kind:"complete",result:{kind:"historyPage",threadId:op.threadId,items:[],openItems:[],...(op.order ? {order:op.order} : {})}};
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm && ["turns","items"].includes(String(state.stage)))
-      return historyComplete(op,{items:[],openItems:[]});
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm) {
+      // Codex lists no items of a legacy thread; the stored-history reader has them, the goal is still asked for here.
+      if (state.stage === "items") return continuation(pagedGoalPlan(op));
+      if (state.stage === "turns") return historyComplete(op,{items:[],openItems:[]});
+    }
     return pagedHistoryResponse(op,state,reply,ctx.activeTurnId);
   }
   if (reply.kind === "error") {

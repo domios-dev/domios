@@ -2,8 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Square, SquareTerminal } from "lucide-react";
 import { useAgentInspection } from "@codeterm/chat-ui";
 import {
-  backgroundWorkDuration,
-  isRunningWork,
   type ComposerBackgroundWorkItem,
 } from "./composerBackgroundWorkModel";
 import { jumpToMessage } from "./jumpToMessage";
@@ -11,7 +9,6 @@ import type { BackgroundStopRequestStatus } from "../../lib/backgroundProcesses"
 
 const MAX_VISIBLE_PROCESSES = 6;
 const FOLLOW_SLACK_PX = 8;
-const UNKNOWN_EXPLANATION = "The agent restarted while this was running. It may have finished or may still be running.";
 const UNCERTAIN_STOP_REASON = "Stop could not be confirmed. Check output or wait before trying another action.";
 
 function sanitizeActionReason(raw: string): string {
@@ -60,22 +57,6 @@ function rowState(
   stopping: boolean,
   unconfirmed: boolean,
 ): { tone: string; text: string } {
-  if (item.status === "unknown" || !item.status) return { tone: "unknown", text: "outcome unknown" };
-  if (item.status === "completed") {
-    const duration = item.startedAtMs && item.completedAtMs && item.completedAtMs > item.startedAtMs
-      ? backgroundWorkDuration(item.completedAtMs - item.startedAtMs)
-      : undefined;
-    return { tone: "finished", text: duration ? `finished in ${duration}` : "finished" };
-  }
-  if (item.status === "failed") {
-    return {
-      tone: "failed",
-      text: typeof item.exitCode === "number" ? `failed, exit ${item.exitCode}` : "failed",
-    };
-  }
-  if (item.status === "stopped" || item.status === "killed") {
-    return { tone: "stopped", text: "stopped" };
-  }
   if (stopping) return { tone: "stopping", text: "stopping…" };
   if (unconfirmed || item.stopUnconfirmed) return { tone: "unconfirmed", text: "stop not confirmed" };
   if (item.stopping) return { tone: "stopping", text: "stopping…" };
@@ -191,7 +172,6 @@ type PanelActions = {
   onStop: (item: ComposerBackgroundWorkItem) => Promise<void>;
   onViewOutput?: (item: ComposerBackgroundWorkItem) => Promise<string | undefined>;
   onAskStop?: (item: ComposerBackgroundWorkItem) => Promise<BackgroundStopRequestStatus>;
-  onDismissUnknown?: (item: ComposerBackgroundWorkItem) => void;
   agentName?: string;
 };
 
@@ -204,7 +184,6 @@ function BackgroundWorkRow({
   onStop,
   onViewOutput,
   onAskStop,
-  onDismissUnknown,
   agentName,
 }: PanelActions & {
   item: ComposerBackgroundWorkItem;
@@ -227,12 +206,9 @@ function BackgroundWorkRow({
   const detailId = useId();
 
   const isAgent = item.kind === "agent";
-  const live = isRunningWork(item);
-  const unknownStatus = item.status === "unknown" || !item.status;
   const isStopping = busy === "stop" || (item.stopping === true && stopFailure === null && item.stopUnconfirmed !== true);
   const stopUncertain = item.stopUnconfirmed === true || stopFailure?.kind === "uncertain";
-  const canNativeStop = live
-    && !stopUncertain
+  const canNativeStop = !stopUncertain
     && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId || item.nativeRunToken)));
   const processes = item.processes ?? [];
   const helperCount = item.helperCount ?? Math.max(0, processes.length - 1);
@@ -316,9 +292,7 @@ function BackgroundWorkRow({
 
       {expanded && (
         <div id={detailId} role="region" aria-label={`Details for ${titleText}`} className="ct-bg-detail">
-          {unknownStatus ? (
-            <p className="ct-bg-detail__note">{UNKNOWN_EXPLANATION}</p>
-          ) : isAgent ? (
+          {isAgent ? (
             <>
               {item.recentSteps && item.recentSteps.length > 0 ? (
                 <ul className="ct-bg-detail__steps" aria-label={`Recent steps for ${titleText}`}>
@@ -364,13 +338,13 @@ function BackgroundWorkRow({
 
           <div className="ct-bg-detail__footer">
             <div className="ct-bg-detail__meta">
-              {!isAgent && !unknownStatus && item.command && (
+              {!isAgent && item.command && (
                 <code className="ct-bg-detail__cmd">{item.command}</code>
               )}
               {item.kind === "terminal" && totalProcessCount > 1 && (
                 <span className="ct-bg-detail__hint">Stop ends all {totalProcessCount}</span>
               )}
-              {item.kind === "shell" && !item.nativeStopTaskId && !item.nativeRunToken && live && (
+              {item.kind === "shell" && !item.nativeStopTaskId && !item.nativeRunToken && (
                 <span className="ct-bg-detail__hint">
                   Stop unavailable
                   {onAskStop && (
@@ -389,7 +363,7 @@ function BackgroundWorkRow({
                   {request && <span role="status"> · {requestLabels[request]}</span>}
                 </span>
               )}
-              {live && (stopUncertain || stopFailure) && (
+              {(stopUncertain || stopFailure) && (
                 <span role="status" className="ct-bg-detail__hint">
                   {stopUncertain ? UNCERTAIN_STOP_REASON : stopFailure?.reason}
                 </span>
@@ -399,15 +373,6 @@ function BackgroundWorkRow({
               )}
             </div>
             <div className="ct-bg-detail__actions">
-              {unknownStatus && onDismissUnknown && (
-                <button
-                  type="button"
-                  className="ct-bg-detail__action"
-                  onClick={() => onDismissUnknown(item)}
-                >
-                  Remove from list
-                </button>
-              )}
               {isAgent && inspect && item.transcriptThreadId && (
                 <button
                   type="button"
