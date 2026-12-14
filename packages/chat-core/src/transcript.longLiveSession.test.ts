@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ChatSend } from "./sendOrder";
+import {
+  createTranscriptState, projectTranscript, reduceTranscript, SOURCE_END, TRANSCRIPT_RETENTION_LIMIT, transcriptBackfillCursor,
+  transcriptRowCount, type TranscriptBatch, type TranscriptState,
+} from "./transcript";
+import type { NormalizedChatMessage } from "./types";
+
+const authority = { sourceSessionId: "session", sessionBindingNonce: "binding" };
+const TURN_BYTES = 10;
+const PAGE_TURNS = 40;
+const at = (turn: number) => new Date(Date.UTC(2026, 11, 14) + turn * 60_000).toISOString();
+
+const storedTurn = (turn: number): NormalizedChatMessage[] => [
+  { id: `uuid-${turn}`, runtimeSourceItemId: `uuid-${turn}`, type: "user", content: `ask ${turn}`, seq: 1, timestamp: at(turn) },
+  { id: `reply-${turn}`, runtimeSourceItemId: `reply-${turn}`, type: "assistant", content: `answer ${turn}`, seq: 2, timestamp: at(turn) },
+];
+const liveTurn = (turn: number): NormalizedChatMessage[] => [
+  { id: `send-${turn}`, runtimeSourceItemId: `uuid-${turn}`, type: "user", content: `ask ${turn}`, seq: turn * 10, timestamp: at(turn) },
+  { id: `reply-${turn}`, type: "assistant", content: `answer ${turn}`, seq: turn * 10 + 1 },
+  // Only the host knows this row.
+  ...(turn % 10 === 0 ? [{ id: `interrupted-${turn}`, type: "system" as const, content: "Interrupted", seq: turn * 10 + 5 }] : []),
+];
+const span = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => from + index);
+
+/** The page of the session file that ends at `before`, clamped to the file like the host does. */
+const pageBefore = (kind: "snapshot" | "backfill", before: number, turns: number): TranscriptBatch => {
+  const end = Math.min(before, turns * TURN_BYTES);
+  const start = Math.max(0, end - PAGE_TURNS * TURN_BYTES);
+  return { kind, authority, range: { start, end }, rows: span(start / TURN_BYTES, end / TURN_BYTES).flatMap(storedTurn) };
+};
+const tail = (rows: NormalizedChatMessage[]): TranscriptBatch => ({ kind: "delta", authority, range: null, rows });
+const apply = (state: TranscriptState, batch: TranscriptBatch, reading = false) => {
+  const result = reduceTranscript(state, batch, undefined, reading);
+  assert.equal(result.outcome, "adopted");
+  return result.state;
+};
+/** A window reload of a running chat: the newest page of the file, then the host's recent rows. */
+const reload = (turns: number, state = createTranscriptState()) => apply(
+  apply(state, pageBefore("snapshot", SOURCE_END, turns)),
+  tail(span(Math.max(0, turns - PAGE_TURNS), turns).flatMap(liveTurn)),
+);
+const grow = (state: TranscriptState, from: number, to: number, reading = false) =>
+  span(from, to).flatMap(liveTurn).reduce((next, row) => apply(next, tail([row]), reading), state);
+const shown = (state: TranscriptState, sends: ChatSend[] = []) => projectTranscript(state, sends, "source").rows.map(row => row.id);
+
+/** Every shown question has its reply right after it, and turns only go up without a gap. */
+function assertWholeTurns(ids: string[], last: number): number {
+  const asks = ids.filter(id => /^(send|uuid)-/.test(id)).map(id => Number(id.split("-")[1]));
+  const replies = ids.filter(id => id.startsWith("reply-")).map(id => Number(id.split("-")[1]));
+  // Memory is cut by rows, so the first loaded turn may lack its question, never its reply.
+  assert.deepEqual(replies.slice(replies.length - asks.length), asks);
+  assert.ok(replies.length - asks.length <= 1);
+  assert.deepEqual(replies, span(replies[0], last + 1));
+  for (const turn of asks) {
+    const index = ids.findIndex(id => id === `send-${turn}` || id === `uuid-${turn}`);
+    assert.equal(ids[index + 1], `reply-${turn}`);
+  }
+  for (const id of ids.filter(entry => entry.startsWith("interrupted-"))) {
+    const previous = ids[ids.indexOf(id) - 1];
+    assert.ok(previous === undefined || previous === id.replace("interrupted", "reply"), `${id} after ${previous}`);
+  }
+  assert.equal(new Set(ids).size, ids.length);
+  return replies[0];
+}
+
+test("a long live session hides questions of dropped pages, brings them back in place, and reloads in order", () => {
+  const start = 100;
+  let turns = start;
+  let state = reload(turns);
+  assert.equal(assertWholeTurns(shown(state), turns - 1), start - PAGE_TURNS);
+
+  // Grow row by row until the stored page is dropped.
+  while (transcriptBackfillCursor(state) !== SOURCE_END) {
+    state = grow(state, turns, turns + 1);
+    turns += 1;
+    assertWholeTurns(shown(state), turns - 1);
+    assert.ok(turns < 1_000);
+  }
+  assert.ok(transcriptRowCount(state) <= TRANSCRIPT_RETENTION_LIMIT);
+  const kept = state.segments.flatMap(segment => segment.rows.map(row => row.id));
+  assert.ok(kept.includes(`send-${start - 1}`), "the row stays in memory");
+  assert.equal(shown(state).includes(`send-${start - 1}`), false);
+  assert.equal(shown(state).some(id => id === `interrupted-${start - 10}`), false);
+  assert.ok(shown(state).includes(`send-${start}`));
+
+  // Page back to the first message while new rows arrive.
+  let reader = state;
+  let readerTurns = turns;
+  while (transcriptBackfillCursor(reader)! > 0) {
+    reader = apply(reader, pageBefore("backfill", transcriptBackfillCursor(reader)!, readerTurns), true);
+    assertWholeTurns(shown(reader), readerTurns - 1);
+    reader = grow(reader, readerTurns, readerTurns + 1, true);
+    readerTurns += 1;
+    assertWholeTurns(shown(reader), readerTurns - 1);
+  }
+  assert.equal(assertWholeTurns(shown(reader), readerTurns - 1), 0);
+  assert.ok(shown(reader).includes(`send-${start - 1}`));
+  assert.equal(shown(reader)[shown(reader).indexOf(`interrupted-${start - 10}`) - 1], `reply-${start - 10}`);
+
+  // Back at the newest message the bound applies again.
+  const back = grow(reader, readerTurns, readerTurns + 30);
+  assert.ok(transcriptRowCount(back) <= TRANSCRIPT_RETENTION_LIMIT + PAGE_TURNS * 2);
+  assertWholeTurns(shown(back), readerTurns + 29);
+
+  // A reload, and an attach on top of the window that is already there.
+  assertWholeTurns(shown(reload(readerTurns + 30)), readerTurns + 29);
+  assertWholeTurns(shown(reload(readerTurns + 30, back)), readerTurns + 29);
+  assertWholeTurns(shown(reload(turns, state)), turns - 1);
+});
+
+test("hiding a row keeps its delivery, and a message nobody confirmed stays visible", () => {
+  const start = 100;
+  let turns = start;
+  let state = reload(turns);
+  while (transcriptBackfillCursor(state) !== SOURCE_END) state = grow(state, turns, ++turns);
+  const hidden = start - 1;
+  const send = (delivered: boolean): ChatSend => ({
+    id: `local-${hidden}`, hostSendId: `send-${hidden}`, content: `ask ${hidden}`, sentAtMs: Date.parse(at(hidden)), delivered,
+  });
+
+  const settled = projectTranscript(state, [send(true)], "source");
+  assert.equal(settled.echoes.has(`local-${hidden}`), true);
+  assert.deepEqual(settled.pending, []);
+  assert.equal(settled.rows.some(row => row.id === `send-${hidden}`), false);
+
+  assert.equal(shown(state, [send(false)]).filter(id => id === `send-${hidden}`).length, 1);
+
+  const waiting: ChatSend = { id: "send-new", content: "new", sentAtMs: Date.parse(at(turns)), flowAtMs: Date.parse(at(turns)), held: true };
+  assert.equal(shown(state, [waiting]).at(-1), "send-new");
+});
