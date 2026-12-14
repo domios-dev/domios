@@ -1,0 +1,185 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { configureLocalArtifactLoader } from "@codeterm/chat-ui";
+import { parseAttachmentMarkers } from "@codeterm/chat-core";
+import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
+import { DraftStorageFixture } from "../../test/draftStorage.testdata";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
+import type { ExtendedState } from "../../store/multiplexer/tree";
+import { capsuleSpans } from "./composerCapsules";
+import { ChatComposer } from "./ChatComposer";
+
+const storage = vi.hoisted(() => ({ files: new Map<string, Blob>(), gate: undefined as Promise<void> | undefined }));
+vi.mock("./voice/audio", async (original) => ({
+  ...await original<typeof import("./voice/audio")>(),
+  storeBlob: async (blob: Blob, name: string) => {
+    await storage.gate;
+    const path = `/uploads/${storage.files.size}-${name}`;
+    storage.files.set(path, blob);
+    return path;
+  },
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => {
+  __setInvokeForTest(null);
+  __setListenForTest(null);
+  configureLocalArtifactLoader(null);
+  storage.files.clear();
+  storage.gate = undefined;
+  vi.restoreAllMocks();
+});
+
+async function mount(tabId: string) {
+  configureDaemonFixture();
+  const sent: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text));
+      return { send_id: "sent", tab_id: tabId, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (["chat_send_status", "chat_send_dismissals", "delayed_send_list", "cron_list", "list_agent_providers"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = { workspaces: [], tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Markup", cwd: null } },
+    teams: [], notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
+    active_workspace_id: null, focused_tab_id: null } as ExtendedState;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const store = createMuxStateStore(() => state);
+  await act(async () => root.render(<DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
+    <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
+      clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "sent"} updateOptimistic={() => {}}
+      observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
+  </MuxStateStoreContext.Provider></DraftStorageFixture>));
+  const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+  return {
+    host, sent, editor,
+    async pick(file: File) {
+      const picker = host.querySelector<HTMLInputElement>('[data-testid="composer-attach-input"]')!;
+      Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+      await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    },
+    async paste(text: string) {
+      editor.focus();
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true,
+        clipboardData: { items: [], files: [], types: ["text/plain"], getData: (type: string) => type === "text/plain" ? text : "" } as unknown as DataTransfer });
+      await act(async () => editor.dispatchEvent(event));
+      return event;
+    },
+    async send() { await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }))); },
+    async dispose() { await act(async () => root.unmount()); host.remove(); },
+  };
+}
+
+const control = (name: string) => document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === text)!;
+const click = (target: HTMLElement) => act(async () => target.click());
+
+/** Opens the drawing dialog on a 400x200 image shown at half size, with a recording 2d context. */
+async function openMarkup(view: Awaited<ReturnType<typeof mount>>) {
+  const ctx = { clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), rect: vi.fn(),
+    stroke: vi.fn(), strokeText: vi.fn(), fillText: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["marked"], { type: "image/png" })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, width: 200, height: 100 } as DOMRect);
+  const reads: Array<[string, string]> = [];
+  configureLocalArtifactLoader(async (path, kind) => {
+    reads.push([path, kind]);
+    return { path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==" } as never;
+  });
+  const capsule = view.host.querySelector<HTMLElement>("[data-capsule-start]")!;
+  capsule.getClientRects = () => [{ left: 50, right: 90, top: 50, bottom: 70 }] as unknown as DOMRectList;
+  await act(async () => view.editor.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: 60, clientY: 60 })));
+  await click(control("Draw on image1"));
+  const image = document.querySelector<HTMLImageElement>('[data-testid="image-markup"] img')!;
+  Object.defineProperty(image, "naturalWidth", { value: 400 });
+  Object.defineProperty(image, "naturalHeight", { value: 200 });
+  await act(async () => image.dispatchEvent(new Event("load")));
+  const canvas = control("Drawing area for image1");
+  const pointer = (type: string, x: number, y: number) =>
+    act(async () => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y })));
+  return { ctx, reads, canvas,
+    async drag(from: [number, number], to: [number, number]) { await pointer("pointerdown", ...from); await pointer("pointermove", ...to); await pointer("pointerup", ...to); } };
+}
+
+it("sends the marked copy of a screenshot and leaves the original file alone", async () => {
+  const view = await mount("markup-send");
+  try {
+    const original = new File(["original"], "shot.png", { type: "image/png" });
+    await view.pick(original);
+    const markup = await openMarkup(view);
+    expect(markup.reads).toContainEqual(["/uploads/0-shot.png", "image-original"]);
+    await click(button("Rectangle"));
+    await markup.drag([20, 30], [110, 70]);
+    await click(button("Arrow"));
+    await markup.drag([20, 30], [60, 60]);
+    await click(control("Undo"));
+    await click(button("Text"));
+    await act(async () => markup.canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: 45 })));
+    const text = control("Text on image") as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(text, "look here");
+      text.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => text.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true, cancelable: true })));
+    expect(document.querySelector('[data-testid="image-markup"]')).not.toBeNull();
+
+    for (const call of [markup.ctx.drawImage, markup.ctx.rect, markup.ctx.fillText, markup.ctx.lineTo]) call.mockClear();
+    await act(async () => document.querySelector<HTMLFormElement>('[data-testid="image-markup"]')!.requestSubmit());
+    expect(markup.ctx.drawImage).toHaveBeenCalledTimes(1);
+    expect(markup.ctx.rect.mock.calls).toEqual([[20, 20, 180, 80]]);
+    expect(markup.ctx.fillText.mock.calls).toEqual([["look here", 100, 50]]);
+    expect(markup.ctx.lineTo).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="image-markup"]')).toBeNull();
+
+    await view.send();
+    expect(view.sent).toHaveLength(1);
+    const [attachment] = parseAttachmentMarkers(view.sent[0]).attachments;
+    expect(attachment).toMatchObject({ kind: "image", path: "/uploads/1-0-shot-marked.png" });
+    expect(await storage.files.get(attachment.path)!.text()).toBe("marked");
+    expect(await storage.files.get("/uploads/0-shot.png")!.text()).toBe("original");
+  } finally { await view.dispose(); }
+});
+
+it("keeps the original attachment when drawing is cancelled while the copy is stored", async () => {
+  const view = await mount("markup-cancel");
+  try {
+    await view.pick(new File(["original"], "shot.png", { type: "image/png" }));
+    const markup = await openMarkup(view);
+    await markup.drag([20, 30], [110, 70]);
+    let finish!: () => void;
+    storage.gate = new Promise<void>((resolve) => { finish = resolve; });
+    await act(async () => document.querySelector<HTMLFormElement>('[data-testid="image-markup"]')!.requestSubmit());
+    await click(button("Cancel"));
+    await act(async () => finish());
+    await view.send();
+    expect(parseAttachmentMarkers(view.sent[0]).attachments.map(({ path }) => path)).toEqual(["/uploads/0-shot.png"]);
+  } finally { await view.dispose(); }
+});
+
+it("cleans hidden characters from pasted text and says so until the draft is sent", async () => {
+  const view = await mount("hidden-paste");
+  const family = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+  const notice = () => [...view.host.querySelectorAll('[role="status"]')].map((item) => item.textContent).find((text) => text?.startsWith("Removed"));
+  try {
+    expect((await view.paste(`clean ${family}`)).defaultPrevented).toBe(false);
+    expect(notice()).toBeUndefined();
+    await view.paste(`run​ this‮\r\n${family}\u{E0041}\u{E0042}`);
+    expect(view.editor.value).toBe(`run this\n${family}`);
+    expect(notice()).toContain("4");
+    await view.send();
+    expect(view.sent).toEqual([`run this\n${family}`]);
+    expect(notice()).toBeUndefined();
+
+    await view.paste(`${"long line\n".repeat(60)}\u{E0041}`);
+    expect(capsuleSpans(view.editor.value)).toHaveLength(1);
+    expect(await [...storage.files.values()][0].text()).toBe("long line\n".repeat(60));
+    expect(notice()).toContain("1");
+  } finally { await view.dispose(); }
+});

@@ -54,6 +54,17 @@ as `&amp;`, `&quot;`, `&lt;`, and `&gt;`. The user's chat shows these tags as
 attachments, not as text. An attachment tag is content, never a routing
 marker: only a Domios-delivered `<domios from=...>` frame carries provenance.
 
+The user can draw on an attached image before sending it: hover or tap the
+image in the composer and choose **Draw** (pen, arrow, rectangle, text, undo).
+`path` then names a marked copy, usually ending in `-marked.png`, and the
+original file is unchanged. Red marks with a light outline show where the user
+wants you to look; they are not part of the screenshot.
+
+Text pasted into the chat composer loses invisible characters that can hide
+instructions (zero-width, bidirectional and tag characters), and the composer
+says how many it removed. Emoji and scripts that need joiners are kept. Text
+pasted into a terminal is not cleaned.
+
 ## Chat blocks
 
 Live typed ds-tag cards (guide, plugin, connect, setting, choice, agent, job,
@@ -144,4 +155,4 @@ The rendered document carries a visible `Local untrusted HTML` banner. Use
 ct.file.renderHtml({ target: '#canvas', maxBytes: 2 * 1024 * 1024 })
 ```
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

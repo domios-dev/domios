@@ -126,10 +126,10 @@ export function useComposerMentionTokens(canonical: string, setCanonical: (text:
     const range = direction && mentionDeletionRange(model.current!.current.tokens, el.selectionStart, el.selectionEnd, direction, type.includes("Word") ? el.value : undefined);
     if (range && event.cancelable) { event.preventDefault(); replace(el, range.start, range.end, ""); }
   };
-  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>, fromPortable: (text: string) => string = text => text): boolean => {
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>, fromPortable: (text: string) => string = text => text, pasted?: string): boolean => {
     const data = event.clipboardData;
     if (data.files?.length || Array.from(data.items ?? []).some(item => item.kind === "file")) return false;
-    const text = normalizePastedMentions(data.getData(DOMIOS_TEXT_MIME) || data.getData("text/plain"));
+    const text = normalizePastedMentions(pasted ?? (data.getData(DOMIOS_TEXT_MIME) || data.getData("text/plain")));
     const markers = composerTokenMarkers(text);
     if (!markers.length) return false;
     event.preventDefault();

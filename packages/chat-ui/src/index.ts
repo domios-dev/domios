@@ -29,7 +29,7 @@ export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
 export type { CanvasEditor } from "./blocks/canvasEditing";
 export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
 export type { HtmlFileLoader } from "./htmlFileLoader";
-export { configureLocalArtifactLoader, configureLocalArtifactOpener, openLocalArtifact } from "./localArtifactLoader";
+export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
 export type { LocalArtifactLoader, LocalArtifactKind, LocalPreviewFile } from "./localArtifactLoader";
 export { CHAT_HTML_SANITIZE_SCHEMA, containsHtmlMarkup, sanitizeStyleValue } from "./htmlSanitize";
