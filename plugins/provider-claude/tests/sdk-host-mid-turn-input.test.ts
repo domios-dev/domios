@@ -15,7 +15,10 @@ if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** One running turn whose CLI frames the test writes by hand, in the order the real CLI sent them. */
-async function runningTurn({ capabilities = ["msg_lifecycle_v1"] as string[] | null } = {}) {
+async function runningTurn({
+  capabilities = ["msg_lifecycle_v1"] as string[] | null,
+  recorded = () => false,
+}: { capabilities?: string[] | null; recorded?: () => boolean } = {}) {
   const events: any[] = [];
   const written: any[] = [];
   const interrupts: any[] = [];
@@ -45,7 +48,10 @@ async function runningTurn({ capabilities = ["msg_lifecycle_v1"] as string[] | n
     gen.initializationResult = async () => ({ commands: [] });
     gen.accountInfo = async () => API_ACCOUNT;
     gen.supportedCommands = async () => [];
-    gen.interrupt = async (options: any) => { interrupts.push(options); };
+    gen.interrupt = async (options: any) => {
+      interrupts.push(options);
+      return { still_queued: [], cancelled: options.cancelQueued ? written.slice(1).map((m) => m.uuid) : [] };
+    };
     gen.close = async () => handle.end();
     return gen;
   };
@@ -55,7 +61,10 @@ async function runningTurn({ capabilities = ["msg_lifecycle_v1"] as string[] | n
     emit: (msg: any) => events.push(msg),
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
-      module: { query, getSessionMessages: async () => [{ type: "user", uuid: "earlier" }] },
+      module: { query, getSessionMessages: async () => [
+        { type: "user", uuid: "earlier" },
+        ...(recorded() ? written.map((m) => ({ type: "user", uuid: m.uuid })) : []),
+      ] },
     }),
   } as any);
   await mgr.handle("initialize", { cwd: tmpDir });
@@ -154,14 +163,24 @@ try {
     await t.mgr.close();
   }
 
-  // 4. Stop withdraws the unread message, so the CLI cannot run it as a new turn.
-  {
-    const t = await runningTurn();
+  // 4. Stop withdraws unread messages before the turn ends. Only a cancelled message that the
+  //    transcript never recorded is reported unread; a read one never is.
+  for (const recorded of [false, true]) {
+    const t = await runningTurn({ recorded: () => recorded });
+    await t.steer("read");
     await t.steer("a");
+    await flush();
+    t.echo(t.written[1]);
+    await flush();
     await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
     assert.equal((await t.turn).status, "interrupted");
     assert.deepEqual(t.interrupts, [{ cancelQueued: true }]);
-    assert.deepEqual(t.delivered(), [["s1", "t1"]]);
+    assert.deepEqual(t.delivered(), [["s1", "t1"], ["read", "t1"]]);
+    const ends = t.events.filter((e) => ["user/withdrawn", "turn/completed"].includes(e.method));
+    assert.deepEqual(ends.map((e) => [e.method, e.params.sendId]), [
+      ...(recorded ? [] : [["user/withdrawn", "a"]]),
+      ["turn/completed", undefined],
+    ]);
     await t.mgr.close();
   }
 

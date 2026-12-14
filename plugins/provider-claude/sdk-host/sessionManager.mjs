@@ -812,6 +812,25 @@ export class ClaudeSdkSessionManager {
     });
   }
 
+  /** Not read is claimed only when the CLI cancelled the message and its transcript never recorded it. */
+  async #reportWithdrawn(active, receipt) {
+    try {
+      const cancelled = (await withTimeout(receipt, CONTROL_PROBE_TIMEOUT_MS, "Claude interrupt"))?.cancelled;
+      const unread = active.midTurn.cancelledUnread(Array.isArray(cancelled) ? cancelled : []);
+      if (unread.length === 0) return;
+      const { sessionId, cwd } = this.session;
+      const messages = await this.sdk.getSessionMessages(sessionId, { dir: cwd });
+      if (!Array.isArray(messages) || messages.length === 0 || this.closed) return;
+      const recorded = new Set(messages.map((entry) => entry?.uuid));
+      for (const { uuid, sendId } of unread) {
+        if (recorded.has(uuid)) continue;
+        this.emit(makeRpcNotification("user/withdrawn", { threadId: sessionId, turnId: active.turnId, sendId }));
+      }
+    } catch {
+      // Without this proof the message stays unconfirmed.
+    }
+  }
+
   #streamContext(onObservedRuntimeState = null, handleGeneration = 0) {
     return {
       emit: this.emit, session: this.session, secrets: this.secrets,
@@ -945,6 +964,8 @@ export class ClaudeSdkSessionManager {
         }
       }
 
+      await this.activeTurn?.withdrawal;
+
       const hostCloseReason = reusable.getHostCloseReason();
       const { status, error: outcomeError } = resolveTurnOutcome(
         streamState,
@@ -1028,7 +1049,11 @@ export class ClaudeSdkSessionManager {
     if (typeof active.query?.interrupt === "function") {
       try {
         // A plain interrupt lets the CLI run a still unread message as a new turn.
-        await active.query.interrupt({ cancelQueued: active.midTurn.hasUnread() });
+        const cancelQueued = active.midTurn.hasUnread();
+        const receipt = active.query.interrupt({ cancelQueued });
+        if (cancelQueued) active.withdrawal = this.#reportWithdrawn(active, receipt);
+        await receipt;
+        await active.withdrawal;
       } catch {
         // AbortController already signaled cancellation.
       }
@@ -1242,7 +1267,7 @@ export class ClaudeSdkSessionManager {
     if (this.activeTurn) {
       this.activeTurn.controller.abort();
       if (typeof this.activeTurn.query?.interrupt === "function") {
-        try { await this.activeTurn.query.interrupt(); } catch {}
+        try { await this.activeTurn.query.interrupt({ cancelQueued: true }); } catch {}
       }
       if (typeof this.activeTurn.query?.close === "function") {
         try { await this.activeTurn.query.close(); } catch {}

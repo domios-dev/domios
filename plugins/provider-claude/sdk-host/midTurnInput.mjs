@@ -52,6 +52,10 @@ export function createMidTurnInput({ capabilityTimeoutMs = CAPABILITY_TIMEOUT_MS
       inputs.delete(uuid);
       return false;
     },
+    /** Messages the CLI says it cancelled and that no echo ever confirmed. */
+    cancelledUnread: (uuids) => uuids
+      .filter((uuid) => inputs.has(uuid) && inputs.get(uuid).state !== "read")
+      .map((uuid) => ({ uuid, sendId: inputs.get(uuid).sendId })),
     hasUnread: () => unread().length > 0,
     owns: (uuid) => inputs.has(uuid),
     /** The own-uuid echo: the only proof of delivery, accepted once. */
