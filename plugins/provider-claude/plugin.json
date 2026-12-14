@@ -593,7 +593,8 @@
       },
       "storedHistory": {
         "format": "jsonl",
-        "filter": {}
+        "filter": {},
+        "oversized": { "keep": [["type"], ["uuid"], ["sessionId"], ["timestamp"], ["isSidechain"], ["isMeta"]] }
       }
     },
     "graphNodes": {

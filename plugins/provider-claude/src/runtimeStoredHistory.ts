@@ -1,7 +1,7 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
 import type { ClaudeEntry } from "./session";
-import { unansweredTurnReplies } from "./syntheticReply";
+import { unansweredTurnReplies, withQueuedPrompt } from "../sdk-host/transcriptRecords.mjs";
 
 interface StoredRecord {
   row: number;
@@ -163,10 +163,7 @@ export function runtimeStoredRecords(
     if (record.oversized) {
       normalized.push({
         row: record.row,
-        value: {
-          type: "oversized_record",
-          uuid: `oversized-${record.row}`,
-        },
+        value: { uuid: `oversized-${record.offset}`, ...asObject(record.value), type: "oversized_record" },
       });
     } else {
       normalized.push({ row: record.row, value: record.value });
@@ -389,7 +386,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
 
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
-    const raw = asObject(value);
+    const raw = withQueuedPrompt(asObject(value));
     if (
       isSidechainRecord(raw)
       || isImageDisplayMetadata(toClaudeEntry(raw))
@@ -406,6 +403,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         seq: ++seq,
         type: "system",
         content: "[content truncated: history item exceeds display budget]",
+        ...(timestamp ? { timestamp } : {}),
       });
       continue;
     }

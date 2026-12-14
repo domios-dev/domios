@@ -1070,9 +1070,16 @@ pub async fn ensure_locked(
     let history_adapter = session.adapter.lock().clone();
     let history_cwd = context.cwd.clone();
     let history_thread = thread_id.clone();
+    let (history_svc, history_tab) = (svc.clone(), tab.to_owned());
     let stored_history = codeterm_plugin::js_runtime::spawn_blocking(move || {
         history_adapter.is_some_and(|adapter| {
-            adapter.runtime_stored_history_available(&history_cwd, &history_thread)
+            crate::service::tab_chat::runtime_stored::readable(
+                &history_svc,
+                &history_tab,
+                adapter.as_ref(),
+                &history_cwd,
+                &history_thread,
+            )
         })
     })
     .await
