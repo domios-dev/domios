@@ -1721,6 +1721,13 @@ function storedNotice(record3, content, id, at) {
   if (standalone) return { row: interruptedRow(id, standalone, timestamp2) };
   return trailing ? { skipIndex, after: interruptedRow(`${id}:interrupted`, trailing, timestamp2) } : {};
 }
+function toolResultOutcome(record3, block, resultText) {
+  const failed = block.is_error === true;
+  if (failed && (record3?.toolDenialKind === "interrupted" || record3?.toolCallEnded === "stopped_during_run")) {
+    return { toolStatus: "interrupted", toolInterrupted: true, toolError: false, toolPairing: "paired" };
+  }
+  return { toolStatus: failed ? "error" : "completed", toolResult: resultText, toolError: failed, toolPairing: "paired" };
+}
 
 // plugins/provider-claude/src/runtimeStoredHistory.ts
 var MAX_TOOL_RESULT_CHARS = 32768;
@@ -2079,10 +2086,7 @@ function projectClaudeRecords(sessionId, records) {
             };
             rows.push(target);
           }
-          target.toolResult = extractToolResultText(block.content);
-          target.toolError = block.is_error === true;
-          target.toolStatus = block.is_error === true ? "error" : "completed";
-          target.toolPairing = "paired";
+          Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
@@ -6794,7 +6798,9 @@ function parseSessionMessages(text2) {
       continue;
     }
     if (!text22 || !text22.trim()) continue;
-    if (msgType === "user" && (interruptionIn(v, content).standalone || isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
+    const interruption = msgType === "user" ? interruptionIn(v, content) : {};
+    if (interruption.standalone || interruption.trailing) continue;
+    if (msgType === "user" && (isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
     let ts = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);
