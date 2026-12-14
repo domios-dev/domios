@@ -101,6 +101,21 @@ pub(super) fn execute(
             }
             parsed(service()?.analytics_query_json(&query.to_string()))
         }
+        ScheduleRuns { schedule } => {
+            if !sandbox.schedules_allowed() {
+                return Err("schedules permission required".into());
+            }
+            parsed(service()?.plugin_schedule_runs_json(sandbox.plugin_id(), &schedule))
+        }
+        ScheduleTrigger { schedule } => {
+            if !sandbox.schedules_allowed() || !codeterm_decision::physical::effects_allowed() {
+                return Err("schedules permission required".into());
+            }
+            operation
+                .begin_effect()
+                .map_err(|error| Failure::from(error.to_string()))?;
+            parsed(service()?.plugin_schedule_trigger_json(sandbox.plugin_id(), &schedule))
+        }
         WorkspaceEnsure { options } => {
             if !sandbox.manage_workspaces_allowed()
                 || !codeterm_decision::physical::effects_allowed()

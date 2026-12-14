@@ -660,6 +660,12 @@ pub struct PermissionsConfig {
     /// Whether a spawned agent may route `domios plugin <id> <verb>` to this plugin's `onAgentCommand` (the inverse seam).
     #[serde(default, rename = "agent_commands", alias = "agentCommands")]
     pub agent_commands: bool,
+    /// Whether the host may keep this plugin's declared `schedules` crons alive.
+    #[serde(default)]
+    pub schedules: bool,
+    /// Whether the host may attach this plugin's declared `signalHints` beside work signals.
+    #[serde(default, rename = "signal_hints", alias = "signalHints")]
+    pub signal_hints: bool,
     /// Whether host surface calls and declared view state invalidations are permitted.
     #[serde(default)]
     pub surfaces: bool,

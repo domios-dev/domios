@@ -10,7 +10,7 @@
  * reaches it.
  */
 
-export const VIEW_HOST_ACTIONS = ["copyText", "saveAs", "reveal", "pickFile"] as const;
+export const VIEW_HOST_ACTIONS = ["copyText", "saveAs", "reveal", "pickFile", "focusMainTab"] as const;
 export type ViewHostActionName = (typeof VIEW_HOST_ACTIONS)[number];
 import type {PickedInput, PickFileResult, ViewHostAvailability, ViewHostRefusal, ViewHostRefusalCode, ViewHostResult as ActionResult} from "../../packages/plugin-sdk/src/viewHost";
 export type {PickedInput, ViewHostRefusal, ViewHostRefusalCode} from "../../packages/plugin-sdk/src/viewHost";
@@ -60,6 +60,7 @@ export function viewHostSupport(deps: Pick<ViewHostDeps, "writeText" | "reveal" 
     saveAs: true,
     reveal: deps.reveal !== undefined,
     pickFile: deps.pickFiles !== undefined && deps.ingest !== undefined,
+    focusMainTab: true,
   };
 }
 
@@ -174,6 +175,14 @@ export async function performViewHostAction(
   const stale = refused("denied", "stale");
   const args = record(message.args) ?? {};
   try {
+    if (action === "focusMainTab") {
+      // The click mark is the app's own observation (intentGesture above), never a frame value.
+      if (Object.keys(args).length > 0) return refused("invalid", "arguments");
+      const focused = viewHostResult(await deps.call({ pluginId, action, click: true }));
+      if (!isCurrent()) return stale;
+      acted = focused.ok;
+      return focused.ok ? { ok: true } : focused;
+    }
     if (action === "copyText") {
       const text = args.text;
       if (typeof text !== "string" || text.length > MAX_COPY_TEXT) return refused("invalid", "text");

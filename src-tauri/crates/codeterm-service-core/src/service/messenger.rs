@@ -397,6 +397,7 @@ impl Messenger {
                 flow.as_deref(),
             );
         }
+        let records_send = svc.records_send_unit(to_tab, &envelope);
         let result = Self::deliver_inner(svc, to_tab, envelope, body);
         if let Some(id) = trace_id.as_deref() {
             let (outcome, related) = match &result {
@@ -426,9 +427,10 @@ impl Messenger {
                 );
             }
         }
-        if result
-            .as_ref()
-            .is_ok_and(|(delivery, _)| delivery.is_written())
+        if records_send
+            && result
+                .as_ref()
+                .is_ok_and(|(delivery, _)| delivery.is_written())
         {
             svc.record_kpi_delivery(to_tab, kind, body.len());
         }
@@ -521,7 +523,12 @@ impl Messenger {
             super::provider_signals::warn_dispatch(svc, &envelope.from_tab, &resolved_target);
         }
         let messenger = Self::from(envelope.clone());
-        let routed_frame = messenger.delivery_frame(should_prefix, body);
+        let routed_frame = messenger.delivery_frame(should_prefix, body).map(|frame| {
+            match svc.unit_hint_for(&resolved_target, &envelope) {
+                Some(hint) => frame.with_host_hint(&hint),
+                None => frame,
+            }
+        });
         let text = if let Some(frame) = &routed_frame {
             frame.to_message()
         } else {
@@ -757,7 +764,12 @@ impl Messenger {
         {
             let token = envelope.id.clone().unwrap_or(message_id);
             let observer = envelope.delivery_observer.clone();
+            let hint = svc.unit_hint_for(to_tab, &envelope);
             let frame = Self::from(envelope).framed_delivery(body);
+            let frame = match hint {
+                Some(hint) => frame.with_host_hint(&hint),
+                None => frame,
+            };
             let wrapped = frame.to_message();
             let (body, _) =
                 svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;

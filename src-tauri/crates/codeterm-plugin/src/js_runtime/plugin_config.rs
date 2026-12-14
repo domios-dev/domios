@@ -34,6 +34,22 @@ pub fn resolve_settings_json(bundle_dir: &Path, plugin_id: &str) -> String {
     resolve_settings_inner(yaml_text.as_deref(), plugin_id)
 }
 
+/// The `default` the settings schema declares for `key`, searching sections and fields.
+pub fn schema_default(node: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    match node {
+        Value::Array(items) => items.iter().find_map(|item| schema_default(item, key)),
+        Value::Object(map) => {
+            if map.get("key").and_then(Value::as_str) == Some(key) {
+                return map.get("default").cloned();
+            }
+            map.get("fields")
+                .and_then(|fields| schema_default(fields, key))
+        }
+        _ => None,
+    }
+}
+
 fn resolve_settings_inner(yaml_text: Option<&str>, plugin_id: &str) -> String {
     match yaml_text.map(yaml_to_json).transpose() {
         Ok(Some(json)) => json.to_string(),

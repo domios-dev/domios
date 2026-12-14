@@ -100,3 +100,17 @@ fn user_network_grants_merge_into_the_effective_allowlist() {
 
     assert_eq!(perms.network.allow, ["api.example.test:8443"]);
 }
+
+#[test]
+fn schedules_grant_revocation_overrides_the_manifest_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut perms = PermissionsConfig {
+        schedules: true,
+        ..Default::default()
+    };
+    apply_persisted(&mut perms, dir.path());
+    assert!(perms.schedules);
+    save_grant(dir.path(), "schedules", false).unwrap();
+    apply_persisted(&mut perms, dir.path());
+    assert!(!perms.schedules);
+}

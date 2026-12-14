@@ -75,12 +75,33 @@ pub fn sync_to(id: &str, dst_root: &std::path::Path) -> std::io::Result<bool> {
     if !should_replace_installed(id, &dst) {
         return Ok(false);
     }
+    let owner_state = read_owner_state(&dst)?;
     if dst.exists() {
         std::fs::remove_dir_all(&dst)?;
     }
     std::fs::create_dir_all(&dst)?;
     write_dir(plugin, &dst)?;
+    for (path, bytes) in owner_state {
+        std::fs::write(path, bytes)?;
+    }
     Ok(true)
+}
+
+/// Owner settings and permission grants live beside the bundle, not in it; an upgrade keeps them.
+fn read_owner_state(dst: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    let paths = [
+        dst.join(codeterm_util::plugin_config::CONFIG_FILE),
+        crate::js_runtime::grants::grants_path(dst),
+    ];
+    let mut kept = Vec::new();
+    for path in paths {
+        match std::fs::read(&path) {
+            Ok(bytes) => kept.push((path, bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(kept)
 }
 
 fn should_replace_installed(id: &str, dst: &std::path::Path) -> bool {
@@ -258,11 +279,21 @@ mod tests {
             br#"{"id":"stub","version":"0.0.1"}"#,
         )
         .unwrap();
+        std::fs::write(dst.join("config.yaml"), "owner_setting: true\n").unwrap();
+        std::fs::write(dst.join("grants.yaml"), "granted: [schedules]\n").unwrap();
         assert!(
             sync_to(id, tmp.path()).unwrap(),
             "older install must upgrade"
         );
         assert_ne!(installed_version(&dst).as_deref(), Some("0.0.1"));
+        assert_eq!(
+            std::fs::read_to_string(dst.join("config.yaml")).unwrap(),
+            "owner_setting: true\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("grants.yaml")).unwrap(),
+            "granted: [schedules]\n"
+        );
     }
 
     /// A channel-updated bundle newer than the embedded one is never downgraded.

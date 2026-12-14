@@ -61,6 +61,13 @@ impl FramedDelivery {
         self.to_frame().to_message()
     }
 
+    /// A host-authored tip beside the body; the sender's payload bytes stay untouched.
+    pub(crate) fn with_host_hint(mut self, hint: &str) -> Self {
+        self.suffix
+            .push_str(&format!(" <tip>{}</tip>", escape_neighbor_text(hint)));
+        self
+    }
+
     pub(crate) fn with_body(mut self, body: String) -> Self {
         self.body = if self.provenance == InputProvenance::Neighbor {
             escape_neighbor_text(&body)

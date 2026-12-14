@@ -95,12 +95,13 @@ pub use manifest::{
     unknown_template_placeholder, CommandsConfig, CredentialConfig, CwdEncoding, IntegrationConfig,
     IntegrationKind, PermissionsConfig, PluginBundledAppBackendSpec, PluginBundledAppDescriptor,
     PluginBundledAppManifest, PluginManifest, PluginSpecializationDescriptor,
-    PluginSpecializationManifest, RuleConfig, SerdeHookEventBinding, SerdeModelInfo,
+    PluginSpecializationManifest, RuleConfig, ScheduleDecl, SerdeHookEventBinding, SerdeModelInfo,
     SerdeProviderReadinessStrategy, SerdeReadinessStrategy, SerdeSessionIdInjection,
-    SerdeTaskDelivery, SerdeVerifySubmit, SessionsConfig, SkillsConfig, SpawnConfig, TabMenuAction,
-    TabMenuItem, TitlebarTrayCap, TitlebarTrayConfig, TrustGrantConfig, UsageConfig,
-    VerifiedPluginVerb, ViewHostAction, ViewInputs, WebhookReceiverCap, WebhookReceiverKind,
-    LAUNCH_TEMPLATE_PLACEHOLDERS, MAX_PLUGIN_SPECIALIZATIONS, RESUME_TEMPLATE_PLACEHOLDERS,
+    SerdeTaskDelivery, SerdeVerifySubmit, SessionsConfig, SignalHintDecl, SkillsConfig,
+    SpawnConfig, TabMenuAction, TabMenuItem, TitlebarTrayCap, TitlebarTrayConfig, TrustGrantConfig,
+    UsageConfig, VerifiedPluginVerb, ViewHostAction, ViewInputs, WebhookReceiverCap,
+    WebhookReceiverKind, LAUNCH_TEMPLATE_PLACEHOLDERS, MAX_PLUGIN_SPECIALIZATIONS,
+    RESUME_TEMPLATE_PLACEHOLDERS,
 };
 use vm::call_json_strict;
 pub use vm::{call_json, has_method, spawn_blocking, PluginVm, VmError, ASYNC_JOB_TIMEOUT_ERROR};

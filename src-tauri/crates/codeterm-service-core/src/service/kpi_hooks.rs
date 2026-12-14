@@ -440,10 +440,10 @@ impl ServiceContext {
             );
             map.insert("kpi_work_unit_plan".into(), serde_json::json!(plan_id));
             map.insert(
-                "kpi_work_unit_started_at_ms".into(),
+                super::unit_hint::STARTED_AT_KEY.into(),
                 serde_json::json!(at_ms),
             );
-            map.insert("kpi_work_unit_rounds".into(), serde_json::json!(0));
+            map.insert(super::unit_hint::ROUNDS_KEY.into(), serde_json::json!(0));
             if restart_clock {
                 restart_tab_turn_clock_map(map, at_ms);
             }
@@ -513,6 +513,7 @@ impl ServiceContext {
     /// status value: a tab whose status never flips still finishes turns.
     pub fn on_agent_turn_settled(&self, tab_id: &str) {
         self.orchestration().curator_turn_settled(tab_id);
+        self.count_unit_round(tab_id);
         // A declared session-file completion is the usage boundary. Settle reads through
         // the cursor; the follow records the completion line if it is appended later.
         match self.usage_follow_kind(tab_id) {
@@ -528,6 +529,26 @@ impl ServiceContext {
             }
         }
         self.record_lane_turn_boundary(tab_id);
+    }
+
+    fn count_unit_round(&self, tab_id: &str) {
+        let mut mux = self.mux.write();
+        let Some(map) = mux
+            .get_tab_mut(tab_id)
+            .and_then(|tab| tab.agent_runtime_state.as_mut())
+            .and_then(|state| state.as_object_mut())
+            .filter(|map| map.contains_key(super::unit_hint::STARTED_AT_KEY))
+        else {
+            return;
+        };
+        let rounds = map
+            .get(super::unit_hint::ROUNDS_KEY)
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        map.insert(
+            super::unit_hint::ROUNDS_KEY.into(),
+            serde_json::json!(rounds + 1),
+        );
     }
 
     /// Records the tab's current and archived provider sessions as bindings, then queues a

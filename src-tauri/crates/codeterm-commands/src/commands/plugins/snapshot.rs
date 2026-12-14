@@ -149,6 +149,12 @@ fn enrich_metadata(entry: &mut Metadata, dir: &std::path::Path, m: &Value, icon_
         if perm_on("agent_commands", "agentCommands") {
             granted.push("agent_commands");
         }
+        if perm_on("schedules", "schedules") {
+            granted.push("schedules");
+        }
+        if perm_on("signal_hints", "signalHints") {
+            granted.push("signal_hints");
+        }
         if perm_on("surfaces", "surfaces") {
             granted.push("surfaces");
         }

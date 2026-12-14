@@ -14,11 +14,13 @@ pub fn grants_path(bundle_dir: &Path) -> PathBuf {
     bundle_dir.join("grants.yaml")
 }
 
-const TOGGLEABLE: [&str; 8] = [
+const TOGGLEABLE: [&str; 10] = [
     "project_write",
     "manage_workspaces",
     "spawn_agents",
     "agent_commands",
+    "schedules",
+    "signal_hints",
     "surfaces",
     "secrets",
     "analytics",
@@ -80,6 +82,12 @@ pub fn apply_persisted(perms: &mut PermissionsConfig, bundle_dir: &Path) {
     }
     if let Some(v) = g.permissions.get("agent_commands") {
         perms.agent_commands = *v;
+    }
+    if let Some(v) = g.permissions.get("schedules") {
+        perms.schedules = *v;
+    }
+    if let Some(v) = g.permissions.get("signal_hints") {
+        perms.signal_hints = *v;
     }
     if let Some(v) = g.permissions.get("surfaces") {
         perms.surfaces = *v;

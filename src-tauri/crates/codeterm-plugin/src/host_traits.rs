@@ -234,7 +234,20 @@ pub trait PluginHostCtx: Send + Sync {
 
     fn local_recording_plugin_registered(&self, _plugin_id: &str) {}
 
+    /// A plugin loaded, unloaded, changed its settings or its grants; the host re-derives the
+    /// crons its `schedules` declarations ask for.
+    fn plugin_schedules_changed(&self) {}
     fn plugin_bundled_apps_changed(&self, _plugin_id: &str, _removed: bool) {}
+
+    /// Recent runs of one of the calling plugin's own declared schedules, newest first.
+    fn plugin_schedule_runs_json(&self, _plugin_id: &str, _schedule: &str) -> String {
+        r#"{"error":"schedules_unavailable"}"#.into()
+    }
+
+    /// Starts one of the calling plugin's own declared schedules now (the same job a timer fires).
+    fn plugin_schedule_trigger_json(&self, _plugin_id: &str, _schedule: &str) -> String {
+        r#"{"error":"schedules_unavailable"}"#.into()
+    }
 }
 
 const RECEIVER_TARGET_UNAVAILABLE: &str = r#"{"error":"receiver_target_unavailable"}"#;

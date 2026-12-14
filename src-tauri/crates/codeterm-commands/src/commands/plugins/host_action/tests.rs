@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{open_download, perform, settle_ingest, HostActionRequest, MediaRef};
+use super::{focus_main_tab, open_download, perform, settle_ingest, HostActionRequest, MediaRef};
 use codeterm_service_core::plugin::js_runtime::ViewHostAction;
 use codeterm_service_core::plugin_media::{MediaRefusal, OpenedMedia, PluginMediaResolver};
 use codeterm_service_core::view_host::{ViewError, ViewProvider, ViewRegistry};
@@ -111,6 +111,13 @@ fn registry() -> ViewRegistry {
         }),
     );
     registry.register(
+        "advisor",
+        Arc::new(StubView {
+            id: "advisor",
+            actions: vec![ViewHostAction::FocusMainTab],
+        }),
+    );
+    registry.register(
         "other",
         Arc::new(StubView {
             id: "other",
@@ -137,6 +144,7 @@ fn request(plugin_id: &str, action: ViewHostAction) -> HostActionRequest {
         handle: Some(HANDLE.into()),
         frame: Some(FRAME.into()),
         destination: None,
+        click: false,
     }
 }
 
@@ -517,4 +525,74 @@ fn download_needs_the_save_as_declaration() {
     assert_eq!(opened.content_type, "image/png");
     drop(opened);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+fn focus_request(plugin_id: &str, click: bool) -> HostActionRequest {
+    HostActionRequest {
+        handle: None,
+        frame: None,
+        click,
+        ..request(plugin_id, ViewHostAction::FocusMainTab)
+    }
+}
+
+#[test]
+fn focus_main_tab_runs_the_focus_once_for_a_declared_click() {
+    let calls = std::cell::Cell::new(0);
+    let answer = focus_main_tab(&registry(), &focus_request("advisor", true), || {
+        calls.set(calls.get() + 1);
+        Ok(())
+    });
+    assert_eq!(answer, json!({ "ok": true }));
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn focus_main_tab_refuses_without_a_click_arguments_or_declaration_and_never_focuses() {
+    let registry = registry();
+    let never = || -> Result<(), String> { panic!("must not focus") };
+    assert_eq!(
+        focus_main_tab(&registry, &focus_request("advisor", false), never),
+        refusal("denied", "gesture")
+    );
+    let mut with_handle = focus_request("advisor", true);
+    with_handle.handle = Some(HANDLE.into());
+    assert_eq!(
+        focus_main_tab(&registry, &with_handle, never),
+        refusal("invalid", "arguments")
+    );
+    let mut with_destination = focus_request("advisor", true);
+    with_destination.destination = Some("/tmp/x".into());
+    assert_eq!(
+        focus_main_tab(&registry, &with_destination, never),
+        refusal("invalid", "arguments")
+    );
+    assert_eq!(
+        focus_main_tab(&registry, &focus_request("studio", true), never),
+        refusal("denied", "undeclared")
+    );
+    // The generic path never performs it.
+    assert_eq!(
+        perform(&registry, None, focus_request("advisor", true)),
+        refusal("invalid", "action")
+    );
+}
+
+#[test]
+fn focus_main_tab_reports_an_unavailable_main_tab_as_a_typed_refusal() {
+    let answer = focus_main_tab(&registry(), &focus_request("advisor", true), || {
+        Err("General Agent tab is unavailable".into())
+    });
+    assert_eq!(answer, refusal("unavailable", "main_tab"));
+}
+
+#[test]
+fn host_action_request_refuses_a_tab_argument_for_focus_main_tab() {
+    let parse = |body: Value| serde_json::from_value::<HostActionRequest>(body);
+    assert!(
+        parse(json!({ "pluginId": "advisor", "action": "focusMainTab", "click": true })).is_ok()
+    );
+    assert!(
+        parse(json!({ "pluginId": "advisor", "action": "focusMainTab", "tab": "t1" })).is_err()
+    );
 }

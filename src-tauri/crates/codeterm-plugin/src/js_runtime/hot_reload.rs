@@ -382,6 +382,7 @@ pub fn reload_plugin_settings(plugin_id: &str, settings_json: String) {
         .caps
         .chatbackend
         .refresh_after_input_change(plugin_id);
+    watcher.notify_plugin_schedules_changed();
 }
 
 pub fn notify_permission_changed(
@@ -432,6 +433,17 @@ impl HotReloadRegistry {
             .and_then(std::sync::Weak::upgrade)
         {
             service.contributions_changed(crate::agent_verbs::PLUGIN_INDEX_CONTRIBUTION_KIND);
+        }
+    }
+
+    fn notify_plugin_schedules_changed(&self) {
+        if let Some(service) = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            service.plugin_schedules_changed();
         }
     }
 
@@ -802,9 +814,13 @@ impl HotReloadRegistry {
     /// outside the reconciliation lock because the host side takes its own locks.
     fn flush_settings_changed(&self) {
         let ids = std::mem::take(&mut *self.settings_changed.lock());
+        let any = !ids.is_empty();
         for id in ids {
             self.registrar.provider_settings_changed(&id);
             self.caps.chatbackend.refresh_after_input_change(&id);
+        }
+        if any {
+            self.notify_plugin_schedules_changed();
         }
     }
 
@@ -909,6 +925,7 @@ impl HotReloadRegistry {
             self.emit_agent_commands_changed();
         }
         if event_sources_changed {
+            self.notify_plugin_schedules_changed();
             self.notify_event_sources_changed();
             self.notify_plugin_index_changed();
         }

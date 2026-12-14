@@ -16,6 +16,8 @@ mod config;
 mod graph_nodes;
 mod methods;
 mod read_root;
+mod schedules;
+mod signal_hints;
 mod specializations;
 mod surfaces;
 mod tab_menu;
@@ -60,6 +62,8 @@ pub use graph_nodes::{
 };
 pub use methods::manifest_settings_sections;
 pub use read_root::ReadRootEnvironment;
+pub use schedules::ScheduleDecl;
+pub use signal_hints::SignalHintDecl;
 pub use specializations::{
     PluginSpecializationDescriptor, PluginSpecializationManifest, VerifiedPluginVerb,
     MAX_PLUGIN_SPECIALIZATIONS,
@@ -220,6 +224,14 @@ pub struct PluginManifest {
     /// Published to agents through mem and `domios capabilities`.
     #[serde(default)]
     pub agent_verbs: Vec<String>,
+
+    /// Recurring agent runs the host keeps alive from plugin settings; needs `permissions.schedules`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleDecl>,
+
+    /// Tips the host attaches beside work signals, driven by plugin settings; needs `permissions.signal_hints`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signal_hints: Vec<SignalHintDecl>,
 
     /// Agent command names whose external operations only read data.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

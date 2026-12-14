@@ -17,6 +17,8 @@ pub enum ViewHostAction {
     Reveal,
     /// Let the user choose files of the declared `viewInputs` kinds; the view gets opaque handles.
     PickFile,
+    /// Focus the General Agent tab. Takes no arguments and never writes or sends anything.
+    FocusMainTab,
 }
 
 pub const MAX_VIEW_INPUT_FILES: u8 = 8;
@@ -100,7 +102,7 @@ mod tests {
     fn view_host_actions_parse_every_declared_action() {
         let parsed = manifest(serde_json::json!({
             "view": true,
-            "viewHostActions": ["copyText", "saveAs", "reveal"],
+            "viewHostActions": ["copyText", "saveAs", "reveal", "focusMainTab"],
         }))
         .expect("valid host actions");
         assert_eq!(
@@ -108,7 +110,8 @@ mod tests {
             vec![
                 ViewHostAction::CopyText,
                 ViewHostAction::SaveAs,
-                ViewHostAction::Reveal
+                ViewHostAction::Reveal,
+                ViewHostAction::FocusMainTab
             ]
         );
     }

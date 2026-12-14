@@ -1135,6 +1135,36 @@ fn launch_profile_icons_load_only_sanitized_bundle_assets() {
 }
 
 #[test]
+fn schedules_declaration_parses_and_rejects_bundle_escape() {
+    let manifest = |prompt: &str| {
+        format!(
+            r#"{{"id":"demo","version":"0.1.0","displayName":"Demo",
+            "permissions":{{"schedules":true}},
+            "schedules":[{{"id":"review","enabledSetting":"on","frequencySetting":"freq",
+            "frequencies":{{"daily":"0 6 * * *"}},"promptFile":"{prompt}","skill":"s"}}]}}"#
+        )
+    };
+    let parsed = PluginManifest::from_json_str(&manifest("review-prompt.md")).unwrap();
+    assert!(parsed.permissions.schedules);
+    assert_eq!(parsed.schedules[0].id, "review");
+    assert!(PluginManifest::from_json_str(&manifest("../escape.md")).is_err());
+}
+
+#[test]
+fn signal_hints_declaration_parses_and_rejects_bad_ids() {
+    let manifest = |hint: &str| {
+        PluginManifest::from_json_str(&format!(
+            r#"{{"id":"p","version":"1.0.0","displayName":"P","entry":"p.js","hostApi":2,
+                "permissions":{{"signal_hints":true}},"signalHints":[{hint}]}}"#
+        ))
+    };
+    let parsed = manifest(r#"{"id":"unit","enabledSetting":"on","textSetting":"text"}"#).unwrap();
+    assert!(parsed.permissions.signal_hints);
+    assert_eq!(parsed.signal_hints[0].text_setting, "text");
+    assert!(manifest(r#"{"id":"Bad Id","enabledSetting":"on","textSetting":"text"}"#).is_err());
+}
+
+#[test]
 fn chat_backend_compact_capability_parses_and_round_trips() {
     let declared = super::PluginManifest::from_json_str(
         r#"{

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-const PERMISSIONS: [(&str, &str, &str); 7] = [
+const PERMISSIONS: &[(&str, &str, &str)] = &[
     (
         "local_recording",
         "localRecording",
@@ -14,6 +14,12 @@ const PERMISSIONS: [(&str, &str, &str); 7] = [
     ("manage_workspaces", "manageWorkspaces", "Manage workspaces"),
     ("spawn_agents", "spawnAgents", "Start agents"),
     ("agent_commands", "agentCommands", "Run agent commands"),
+    ("schedules", "schedules", "Schedule recurring agent runs"),
+    (
+        "signal_hints",
+        "signalHints",
+        "Attach tips beside work signals",
+    ),
     ("secrets", "secrets", "Access plugin secrets"),
     ("graph_events", "graphEvents", "Publish workflow events"),
 ];

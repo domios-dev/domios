@@ -151,6 +151,7 @@ impl HotReloadRegistry {
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
         }
+        self.notify_plugin_schedules_changed();
         let has_bundled_apps = self.caps.bundled_apps.contains(&id);
         if had_bundled_apps || has_bundled_apps {
             self.notify_bundled_apps_changed(&id, !has_bundled_apps);

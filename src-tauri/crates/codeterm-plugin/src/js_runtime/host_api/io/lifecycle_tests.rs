@@ -9,16 +9,16 @@ fn fixture() -> (PluginVm, Arc<dyn PluginHostCtx>) {
 }
 
 fn configured_fixture(surfaces: bool) -> (PluginVm, Arc<dyn PluginHostCtx>) {
+    fixture_with(PermissionsConfig {
+        surfaces,
+        ..Default::default()
+    })
+}
+
+fn fixture_with(perms: PermissionsConfig) -> (PluginVm, Arc<dyn PluginHostCtx>) {
     let id = "io-lifecycle";
-    let sandbox = Arc::new(
-        PluginSandbox::restricted(vec![], vec![]).with_identity_and_perms(
-            id,
-            &PermissionsConfig {
-                surfaces,
-                ..Default::default()
-            },
-        ),
-    );
+    let sandbox =
+        Arc::new(PluginSandbox::restricted(vec![], vec![]).with_identity_and_perms(id, &perms));
     let vm = PluginVm::from_source_sandboxed(
         id,
         r#"module.exports = {
@@ -176,4 +176,36 @@ fn surface_and_event_jobs_preserve_their_grants() {
         .as_str()
         .unwrap()
         .contains("graph_events permission required"));
+}
+
+fn schedule_error(vm: &PluginVm, op: &str) -> String {
+    let result: Value = call_json(
+        vm,
+        "request",
+        &[json!({"op": op, "schedule": "model-choice-review"})],
+    )
+    .unwrap();
+    result["error"].as_str().unwrap_or_default().to_string()
+}
+
+#[test]
+fn schedule_jobs_are_refused_without_the_schedules_grant() {
+    let (vm, _service) = fixture_with(PermissionsConfig::default());
+    for op in ["scheduleRuns", "scheduleTrigger"] {
+        assert!(schedule_error(&vm, op).contains("schedules permission required"));
+    }
+}
+
+#[test]
+fn schedule_trigger_is_refused_when_effects_are_not_allowed() {
+    let (vm, _service) = fixture_with(PermissionsConfig {
+        schedules: true,
+        ..Default::default()
+    });
+    let _scope = codeterm_decision::physical::RequestScope::observation_only(
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+    );
+    let error = schedule_error(&vm, "scheduleTrigger");
+    assert!(!error.is_empty());
+    assert!(!error.contains("schedules_unavailable"));
 }
