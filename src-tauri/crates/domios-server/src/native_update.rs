@@ -710,7 +710,7 @@ fn hold_active(
         (active.status.clone(), active.state.clone())
     };
     log::warn!("[native-update] held: {reason:?}");
-    state.lock().set_error(UNCONFIRMED_UPDATE.into());
+    state.lock().set_error(UNCONFIRMED_UPDATE);
     Some(status)
 }
 
