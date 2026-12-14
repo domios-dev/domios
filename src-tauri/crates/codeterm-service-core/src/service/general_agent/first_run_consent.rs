@@ -258,7 +258,6 @@ pub fn apply_first_run_consent(
     let expected_tab_id = resolve_first_run_tab_id(svc)?;
     super::ensure_directories();
     let workspace_cwd = super::general_dir().to_string_lossy().to_string();
-    trust_own_folder(svc, provider_id, &workspace_cwd);
     let current_required = svc
         .agent_registry
         .with_provider(provider_id, |provider| {
@@ -272,6 +271,7 @@ pub fn apply_first_run_consent(
                 "Stale first-run consent decision rejected; onboarding requirements changed".into(),
             );
         }
+        trust_own_folder(svc, provider_id, &workspace_cwd);
         return Ok(());
     }
 
@@ -315,6 +315,8 @@ pub fn apply_first_run_consent(
             }
         }
     }
+    // Last, because on a new install the record above creates the file that holds this trust.
+    trust_own_folder(svc, provider_id, &workspace_cwd);
 
     if consumed_challenge
         .required_steps

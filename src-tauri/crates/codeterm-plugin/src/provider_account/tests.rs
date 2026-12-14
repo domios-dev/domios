@@ -332,3 +332,45 @@ fn store_environment_scopes_lookup_below_account_invocation_context() {
 
 #[cfg(any(unix, windows))]
 mod redirected_shared_reads;
+
+fn onboarding_capability() -> storage::AccountCapability {
+    serde_json::from_value(serde_json::json!({
+        "homeEnvironment": "ONBOARDING_FIXTURE_HOME",
+        "defaultHome": "~/.fixture",
+        "onboardingFlag": { "file": ".fixture.json", "key": "done" },
+        "secretEnvironment": [],
+        "isolatedPaths": [".fixture.json"],
+        "sharedPaths": [],
+        "continuation": "unverified"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn onboarding_never_replaces_a_record_it_cannot_read() {
+    let home = tempfile::tempdir().unwrap();
+    let record = home.path().join(".fixture.json");
+    let mut env = codeterm_util::test_env::EnvGuard::lock();
+    env.set("ONBOARDING_FIXTURE_HOME", home.path());
+    let accounts = onboarding_capability();
+    for half_written in ["", "  \n", "{\"account\":"] {
+        std::fs::write(&record, half_written).unwrap();
+        assert!(accounts.record_default_onboarding().is_err());
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), half_written);
+    }
+    std::fs::write(&record, r#"{"account":{"id":1},"done":false}"#).unwrap();
+    accounts.record_default_onboarding().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap(),
+        r#"{"account":{"id":1},"done":true}"#
+    );
+    assert!(accounts.is_default_onboarding_completed());
+}
+
+#[test]
+fn onboarding_on_a_new_install_is_recorded_where_the_cli_reads_it() {
+    let mut env = codeterm_util::test_env::EnvGuard::lock();
+    env.remove("ONBOARDING_FIXTURE_HOME");
+    let expected = dirs::home_dir().map(|home| home.join(".fixture.json"));
+    assert_eq!(onboarding_capability().onboarding_record(), expected);
+}
