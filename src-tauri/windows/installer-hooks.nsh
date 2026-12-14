@@ -5,6 +5,7 @@
   ClearErrors
   FileOpen $9 "$TEMP\Domios-installer.log" a
   ${IfNot} ${Errors}
+    FileSeek $9 0 END
     FileWrite $9 "stage=${STAGE} version=${VERSION} installer=$EXEPATH root=$INSTDIR$\r$\n"
     FileClose $9
   ${EndIf}
@@ -48,7 +49,19 @@
   Pop $1
   ${If} $0 != 0
     !insertmacro DomiosInstallerEvidence "preflight_refused"
+    !insertmacro DomiosInstallerEvidence "preflight_reason=$\"$1$\""
     DetailPrint "$1"
+    ; Abort skips .onInstSuccess, the template's only relaunch, and waits for a click in passive mode.
+    ${If} $UpdateMode = 1
+      ${GetOptions} $CMDLINE "/R" $R0
+      ${IfNot} ${Errors}
+        ${GetOptions} $CMDLINE "/ARGS" $R0
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+        !insertmacro DomiosInstallerEvidence "previous_version_relaunch_requested"
+      ${EndIf}
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$1$\r$\n$\r$\nClose the named holder, then choose Retry to check again. Cancel leaves the installation unchanged." /SD IDCANCEL IDRETRY domios_preflight_retry
     Abort
   ${EndIf}

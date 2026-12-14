@@ -1,6 +1,7 @@
 use super::model::{
-    classify_holder, foreign_notice, install_binaries, is_owned_server_holder,
-    same_process_identity, Holder, HolderDisposition, ProcessRecord, INSTALL_BINARY_DIRS,
+    await_foreign_release, classify_holder, foreign_notice, install_binaries,
+    is_owned_server_holder, same_process_identity, Holder, HolderDisposition, HolderScan,
+    ProcessRecord, INSTALL_BINARY_DIRS,
 };
 use codeterm_util::process_tree::{process_table, OwnedProcessTree};
 use std::collections::HashMap;
@@ -13,6 +14,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
 use windows_sys::Win32::System::RestartManager::*;
 use windows_sys::Win32::System::Threading::*;
+
+const FOREIGN_RELEASE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct Handle(HANDLE);
 // Kernel process handles may be waited on and closed from another thread.
@@ -183,7 +186,7 @@ pub(super) fn preflight_with_tabs(
 ) -> Result<OwnedServerHolders, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = executable.parent().ok_or("install directory unresolved")?;
-    inspect_directory_with_server(root, false, Some(&server), tabs)
+    inspect_directory_with_server(root, false, Some(&server), tabs, FOREIGN_RELEASE_DEADLINE)
 }
 
 pub(super) fn release_with_tabs(
@@ -193,12 +196,12 @@ pub(super) fn release_with_tabs(
         std::fs::canonicalize(std::env::current_exe().map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;
     let root = executable.parent().ok_or("install directory unresolved")?;
-    inspect_directory_with_server(root, true, None, tabs).map(|_| ())
+    inspect_directory_with_server(root, true, None, tabs, FOREIGN_RELEASE_DEADLINE).map(|_| ())
 }
 
 #[cfg(test)]
 fn inspect_directory(root: &Path, release: bool) -> Result<(), String> {
-    inspect_directory_with_server(root, release, None, &[]).map(|_| ())
+    inspect_directory_with_server(root, release, None, &[], std::time::Duration::ZERO).map(|_| ())
 }
 
 fn inspect_directory_with_server(
@@ -206,6 +209,7 @@ fn inspect_directory_with_server(
     release: bool,
     server: Option<&crate::application_host::AttachedServerIdentity>,
     tabs: &[codeterm_update::holders::HolderTab],
+    foreign_grace: std::time::Duration,
 ) -> Result<OwnedServerHolders, String> {
     let files = collect_install_binaries(root)?;
     let mut clis = files
@@ -232,66 +236,70 @@ fn inspect_directory_with_server(
     ];
     let mut server_images = helpers.to_vec();
     server_images.push(root.join("domios-server/domios-server.exe"));
-    let session = Session::register(&files)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let foreign_deadline = std::time::Instant::now() + foreign_grace;
+    let deadline = foreign_deadline + std::time::Duration::from_secs(30);
     loop {
-        let processes = process_table().map_err(|error| error.to_string())?;
-        let mut pinned = Vec::new();
-        for info in session.holders()? {
-            let created = ((info.Process.ProcessStartTime.dwHighDateTime as u64) << 32)
-                | info.Process.ProcessStartTime.dwLowDateTime as u64;
-            if super::model::is_attached_server(server, info.Process.dwProcessId, created)
-                || info.Process.dwProcessId == std::process::id()
-                || !holds_registered_file(&info, &files)?
-            {
-                continue;
-            }
-            if let Some(mut holder) = pin_holder(&info, &processes, &clis, &helpers)? {
-                if let Some(tab) = tabs.iter().find(|tab| {
-                    tab.process.pid == holder.holder.pid && tab.process.created == created
-                }) {
-                    holder.holder.owned_tab = Some(format!(
-                        "{} in {}: {}",
-                        tab.title, tab.workspace, tab.command
-                    ));
-                    holder.disposition = HolderDisposition::OwnedTab;
-                } else if server.is_some_and(|server| {
-                    is_owned_server_holder(
-                        server,
-                        holder.holder.pid,
-                        created,
-                        holder.holder.executable.as_deref(),
-                        &server_images,
-                        &processes,
-                    )
-                }) {
-                    holder.disposition = HolderDisposition::OwnedServer;
-                }
-                pinned.push(holder);
-            }
-        }
-        let mut foreign = Vec::new();
-        let mut owned = Vec::new();
-        let mut owned_server = Vec::new();
-        for holder in pinned {
-            match holder.disposition {
-                HolderDisposition::Foreign => foreign.push(holder.holder),
-                HolderDisposition::OwnedHelper => owned.push(holder),
-                HolderDisposition::OwnedServer => owned_server.push(holder),
-                HolderDisposition::OwnedTab => {
-                    if release {
-                        return Err(format!(
-                            "{} still holds install files",
-                            holder.holder.owned_tab.as_deref().unwrap_or("Owned Tab")
+        let (owned, owned_server) = await_foreign_release(
+            || {
+                let session = Session::register(&files)?;
+                let processes = process_table().map_err(|error| error.to_string())?;
+                let mut foreign = Vec::new();
+                let mut owned = Vec::new();
+                let mut owned_server = Vec::new();
+                for info in session.holders()? {
+                    let created = ((info.Process.ProcessStartTime.dwHighDateTime as u64) << 32)
+                        | info.Process.ProcessStartTime.dwLowDateTime as u64;
+                    if super::model::is_attached_server(server, info.Process.dwProcessId, created)
+                        || info.Process.dwProcessId == std::process::id()
+                        || !holds_registered_file(&info, &files)?
+                    {
+                        continue;
+                    }
+                    let Some(mut holder) = pin_holder(&info, &processes, &clis, &helpers)? else {
+                        continue;
+                    };
+                    if let Some(tab) = tabs.iter().find(|tab| {
+                        tab.process.pid == holder.holder.pid && tab.process.created == created
+                    }) {
+                        holder.holder.owned_tab = Some(format!(
+                            "{} in {}: {}",
+                            tab.title, tab.workspace, tab.command
                         ));
+                        holder.disposition = HolderDisposition::OwnedTab;
+                    } else if server.is_some_and(|server| {
+                        is_owned_server_holder(
+                            server,
+                            holder.holder.pid,
+                            created,
+                            holder.holder.executable.as_deref(),
+                            &server_images,
+                            &processes,
+                        )
+                    }) {
+                        holder.disposition = HolderDisposition::OwnedServer;
+                    }
+                    match holder.disposition {
+                        HolderDisposition::Foreign => foreign.push(holder),
+                        HolderDisposition::OwnedHelper => owned.push(holder),
+                        HolderDisposition::OwnedServer => owned_server.push(holder),
+                        HolderDisposition::OwnedTab if release => {
+                            return Err(format!(
+                                "{} still holds install files",
+                                holder.holder.owned_tab.as_deref().unwrap_or("Owned Tab")
+                            ));
+                        }
+                        HolderDisposition::OwnedTab | HolderDisposition::UpdatingApp => {}
                     }
                 }
-                HolderDisposition::UpdatingApp => {}
-            }
-        }
-        if !foreign.is_empty() {
-            return Err(foreign_notice(&foreign));
-        }
+                Ok(if foreign.is_empty() {
+                    HolderScan::Clear((owned, owned_server))
+                } else {
+                    HolderScan::Foreign(foreign)
+                })
+            },
+            |foreign| wait_for_foreign_exit(foreign, foreign_deadline),
+            |foreign| foreign_notice(foreign.iter().map(|holder| &holder.holder)),
+        )?;
         if !release || owned.is_empty() {
             let tree = match server {
                 Some(server) => OwnedProcessTree::capture(
@@ -339,6 +347,27 @@ fn inspect_directory_with_server(
             return Err("install-holder release deadline".into());
         }
     }
+}
+
+/// Windows signals process exit but not a handle close, and system services refuse even SYNCHRONIZE.
+fn wait_for_foreign_exit(foreign: &[PinnedHolder], deadline: std::time::Instant) -> bool {
+    if std::time::Instant::now() >= deadline {
+        return false;
+    }
+    log::info!(
+        "[updater] waiting for foreign install-file holders to release: {}",
+        foreign_notice(foreign.iter().map(|holder| &holder.holder))
+    );
+    for holder in foreign {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match &holder.handle {
+            Some(handle) => {
+                unsafe { WaitForSingleObject(handle.0, remaining.as_millis() as u32) };
+            }
+            None => std::thread::sleep(remaining),
+        }
+    }
+    true
 }
 
 fn pin_holder(
