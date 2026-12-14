@@ -52,9 +52,9 @@ export function compactRuntime(tabId: string, target: CompactTarget): Promise<un
   return invoke("agent_runtime_controls", { tabId, request: { action: "compact", ...target, operationId: crypto.randomUUID() } });
 }
 
-/** Allows one action the provider's automatic review blocked; the host marks row `messageId`, and `approval` goes back to the provider unchanged. */
-export function approveDeniedAction(tabId: string, target: { threadId: string; bindingNonce: string; epoch: number }, messageId: string, approval: unknown): Promise<unknown> {
-  return invoke("agent_runtime_controls", { tabId, request: { action: "approveDenied", ...target, messageId, approval } });
+/** Allows once the blocked action in row `messageId`, as the host recorded it; `retry` says that no turn is left to try it again. */
+export function approveDeniedAction(tabId: string, target: { threadId: string; bindingNonce: string; epoch: number }, messageId: string): Promise<{ retry?: boolean }> {
+  return invoke("agent_runtime_controls", { tabId, request: { action: "approveDenied", ...target, messageId } });
 }
 
 function normalizeSlashCommand(raw: string | null | undefined): string | null {

@@ -1,4 +1,4 @@
-use super::engine;
+use super::{engine, model::RuntimeFailure};
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeOperation, RuntimeResult};
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -13,10 +13,8 @@ pub struct Request {
     pub thread_id: String,
     pub binding_nonce: String,
     pub epoch: u64,
-    /// The chat row that offered the approval.
+    /// The chat row that offered the approval; what it allows comes from the host's own copy.
     pub message_id: String,
-    /// The provider's own description of the blocked action, returned to it unchanged.
-    pub approval: Value,
 }
 
 #[derive(Deserialize)]
@@ -25,17 +23,42 @@ pub enum Action {
     ApproveDenied,
 }
 
+const GONE: &str =
+    "This blocked action can no longer be approved here. Tell the agent in a message that it may do it.";
+const ALREADY: &str = "This action was already approved once.";
+
 fn same_session(context: &RuntimeContext, request: &Request) -> bool {
     context.thread_id.as_ref() == Some(&request.thread_id)
         && context.binding_nonce == request.binding_nonce
         && context.epoch == request.epoch
 }
 
-fn operation(request: Request) -> RuntimeOperation {
-    RuntimeOperation::Control {
-        thread_id: Some(request.thread_id),
-        action: "approveDenied".into(),
-        value: json!({"approval":request.approval}),
+/// Takes the row's single approval, so a second window or click finds it used.
+fn claim(row: &mut ChatMsg) -> Result<Value, &'static str> {
+    if row.system_subtype.as_deref() != Some("action_denied") {
+        return Err(GONE);
+    }
+    let input = row
+        .tool_input
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .ok_or(GONE)?;
+    if input.get("approved") == Some(&Value::Bool(true)) {
+        return Err(ALREADY);
+    }
+    let approval = input.get("approval").cloned().ok_or(GONE)?;
+    input.insert("approved".into(), json!(true));
+    Ok(approval)
+}
+
+/// A clear refusal gives the approval back; after any other failure the agent may already have it.
+fn settle(row: &mut ChatMsg, refused: bool) {
+    if let Some(input) = row.tool_input.as_mut().and_then(Value::as_object_mut) {
+        if refused {
+            input.remove("approved");
+        } else {
+            input.insert("unconfirmed".into(), json!(true));
+        }
     }
 }
 
@@ -54,70 +77,33 @@ pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Resul
         .lock()
         .clone()
         .ok_or("The agent is not running")?;
-    let message_id = request.message_id.clone();
-    let result = engine::run(
-        svc,
-        &session.provider,
-        &session,
-        &process,
-        operation(request),
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-    if !matches!(result, RuntimeResult::Done) {
-        return Err("The agent did not confirm the approval".into());
+    let mut claimed = Err(GONE);
+    super::chat_markers::update(svc, &session, &request.message_id, |row| {
+        claimed = claim(row);
+    });
+    let operation = RuntimeOperation::Control {
+        thread_id: Some(request.thread_id),
+        action: "approveDenied".into(),
+        value: json!({"approval":claimed?}),
+    };
+    let result = engine::run(svc, &session.provider, &session, &process, operation).await;
+    if matches!(result, Ok(RuntimeResult::Done)) {
+        // A running turn can try again by itself; a finished one needs a message to start.
+        let idle = session.context.lock().active_turn_id.is_none();
+        return Ok(json!({"ok":true,"retry":idle}));
     }
-    super::chat_markers::update(svc, &session, &message_id, mark_approved);
-    Ok(json!({"ok":true}))
-}
-
-fn mark_approved(row: &mut ChatMsg) {
-    if row.system_subtype.as_deref() != Some("action_denied") {
-        return;
-    }
-    if let Some(input) = row.tool_input.as_mut().and_then(Value::as_object_mut) {
-        input.insert("approved".into(), json!(true));
-    }
+    let refused = matches!(
+        result,
+        Err(RuntimeFailure::Refused(_) | RuntimeFailure::PrewriteRefused(_))
+    );
+    super::chat_markers::update(svc, &session, &request.message_id, |row| {
+        settle(row, refused)
+    });
+    Err(match result {
+        Err(error) => error.to_string(),
+        Ok(_) => "The agent did not confirm the approval".into(),
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_providers_description_reaches_the_control_unchanged() {
-        let approval = json!({"threadId":"child","event":{"id":"review","status":"denied"}});
-        let request: Request = serde_json::from_value(json!({"action":"approveDenied",
-            "threadId":"root","bindingNonce":"nonce","epoch":3,"messageId":"row","approval":approval}))
-        .unwrap();
-        let RuntimeOperation::Control {
-            thread_id,
-            action,
-            value,
-        } = operation(request)
-        else {
-            panic!("approval must be a control");
-        };
-        assert_eq!(thread_id.as_deref(), Some("root"));
-        assert_eq!(action, "approveDenied");
-        assert_eq!(value["approval"], approval);
-    }
-
-    #[test]
-    fn only_a_blocked_action_is_marked_and_its_words_stay() {
-        let mut row = ChatMsg {
-            system_subtype: Some("action_denied".into()),
-            tool_input: Some(json!({"title":"opaque"})),
-            ..ChatMsg::default()
-        };
-        mark_approved(&mut row);
-        assert_eq!(
-            row.tool_input,
-            Some(json!({"title":"opaque","approved":true}))
-        );
-        row.system_subtype = Some("other".into());
-        row.tool_input = Some(json!({}));
-        mark_approved(&mut row);
-        assert_eq!(row.tool_input, Some(json!({})));
-    }
-}
+mod tests;

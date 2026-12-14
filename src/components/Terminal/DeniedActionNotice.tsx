@@ -13,6 +13,7 @@ interface DeniedAction {
   reason?: string;
   approval?: unknown;
   approved: boolean;
+  unconfirmed: boolean;
 }
 
 const RETRY_SUBJECT_LIMIT = 200;
@@ -29,7 +30,7 @@ export function deniedAction(message: NormalizedChatMessage): DeniedAction | nul
   const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
   const title = text(raw.title);
   const subject = text(raw.subject);
-  return title && subject ? { title, subject, folder: text(raw.folder), reason: text(raw.reason), approval: raw.approval, approved: raw.approved === true } : null;
+  return title && subject ? { title, subject, folder: text(raw.folder), reason: text(raw.reason), approval: raw.approval, approved: raw.approved === true, unconfirmed: raw.unconfirmed === true } : null;
 }
 
 /** What the provider's automatic review blocked and why, with one way to allow it. */
@@ -58,9 +59,9 @@ export function DeniedActionNotice({ message, denied, tabId, canApprove, onSendT
     setBusy(true);
     setFailed(false);
     try {
-      await approveDeniedAction(tabId, target, message.id, denied.approval);
+      const { retry } = await approveDeniedAction(tabId, target, message.id);
       setAnswered(true);
-      if (retries) onSendText?.(retryRequest(denied.subject));
+      if (retry) onSendText?.(retryRequest(denied.subject));
     } catch {
       setFailed(true);
     } finally {
@@ -77,8 +78,9 @@ export function DeniedActionNotice({ message, denied, tabId, canApprove, onSendT
           <pre className="my-1 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-fg)" }}>{denied.subject}</pre>
           {denied.folder && <div className="ct-turn-stop__hint">Folder: {denied.folder}</div>}
           {denied.reason && <div className="ct-turn-stop__hint whitespace-pre-wrap">Reason: {denied.reason}</div>}
-          {approved && <div className="ct-turn-stop__hint" data-testid="chat-action-approved">You approved this once.</div>}
-          {failed && <div role="alert" className="ct-turn-stop__hint" style={{ color: "var(--ct-red)" }}>Could not approve this. Try again, or tell the agent in a message that it may do this.</div>}
+          {approved && <div className="ct-turn-stop__hint" data-testid="chat-action-approved">{denied.unconfirmed
+            ? "The agent did not confirm your approval. Tell it in a message that it may do this." : "You approved this once."}</div>}
+          {failed && !approved && <div role="alert" className="ct-turn-stop__hint" style={{ color: "var(--ct-red)" }}>Could not approve this. Try again, or tell the agent in a message that it may do this.</div>}
           {denied.reason && !denied.approval && <div className="ct-turn-stop__hint">If you want this, tell the agent in a message that it may do it.</div>}
         </div>
         {offered && <Button variant="outline" size="compact" className="ct-turn-stop__action" disabled={busy || !target}

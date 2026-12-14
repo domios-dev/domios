@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 
-vi.mock("../../lib/bridge", () => ({ invoke: vi.fn(async () => undefined), listen: vi.fn(async () => () => {}) }));
+vi.mock("../../lib/bridge", () => ({ invoke: vi.fn(), listen: vi.fn(async () => () => {}) }));
 let active = true;
 vi.mock("../../lib/useTabActivity", () => ({ useTabActivity: () => ({ active }) }));
 const tabs = { tab: { agent_session_id: "thread", session_binding_nonce: "nonce", agent_runtime_state: { epoch: 4 } } };
@@ -31,13 +31,14 @@ describe("DeniedActionNotice", () => {
     return { host, root, button: () => host.querySelector("button") };
   }
 
-  it("sends the provider's own description once and stays answered once the host marked the row", async () => {
+  it("names only the row and stays answered once the host marked it", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ ok: true, retry: false });
     const row = message("once");
     const sent = vi.fn();
     const first = await mount(row, true, sent);
     expect(first.host.textContent).toContain("opaque reason");
     await act(async () => first.button()!.click());
-    expect(vi.mocked(invoke).mock.calls).toEqual([["agent_runtime_controls", { tabId: "tab", request: { action: "approveDenied", threadId: "thread", bindingNonce: "nonce", epoch: 4, messageId: "once", approval } }]]);
+    expect(vi.mocked(invoke).mock.calls).toEqual([["agent_runtime_controls", { tabId: "tab", request: { action: "approveDenied", threadId: "thread", bindingNonce: "nonce", epoch: 4, messageId: "once" } }]]);
     expect(sent).not.toHaveBeenCalled();
     expect(first.button()).toBeNull();
     await act(async () => first.root.unmount());
@@ -47,7 +48,7 @@ describe("DeniedActionNotice", () => {
   it("asks a stopped agent to try again once, and only after the approval was taken", async () => {
     active = false;
     const sent = vi.fn();
-    vi.mocked(invoke).mockRejectedValueOnce(new Error("opaque"));
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("opaque")).mockResolvedValueOnce({ ok: true, retry: true });
     const stopped = await mount(message("stopped"), true, sent);
     await act(async () => stopped.button()!.click());
     expect(sent).not.toHaveBeenCalled();
@@ -66,5 +67,17 @@ describe("DeniedActionNotice", () => {
     expect(failed.button()).not.toBeNull();
     expect((await mount(message("viewer"), false)).button()).toBeNull();
     expect((await mount(message("none", {}))).button()).toBeNull();
+  });
+
+  it("sends nothing from a window that came second and shows the host's mark instead of an error", async () => {
+    active = false;
+    const sent = vi.fn();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("opaque"));
+    const late = await mount(message("late"), true, sent);
+    await act(async () => late.button()!.click());
+    const marked = message("late", { approval, approved: true, unconfirmed: true });
+    await act(async () => late.root.render(<DeniedActionNotice message={marked} denied={deniedAction(marked)!} tabId="tab" canApprove onSendText={sent} />));
+    expect([late.button(), late.host.querySelector('[role="alert"]'), sent.mock.calls.length]).toEqual([null, null, 0]);
+    expect(late.host.querySelector('[data-testid="chat-action-approved"]')?.textContent).toContain("did not confirm");
   });
 });
