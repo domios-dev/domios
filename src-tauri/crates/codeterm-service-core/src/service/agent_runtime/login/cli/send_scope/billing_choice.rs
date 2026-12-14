@@ -16,7 +16,7 @@ use crate::service::{
         launch_profile,
         login::{local_installation_id, LoginRequest},
     },
-    provider_accounts::{self, billing_answer, bind_billing_answer, binding_for, BillingAnswer},
+    provider_accounts::{self, billing_answer, binding_for, BillingAnswer},
     ServiceContext,
 };
 use codeterm_plugin::provider::{AgentProvider, CliLoginCapability};
@@ -106,58 +106,6 @@ fn waits_for_answer(session: &Session) -> bool {
         .auth_authority
         .as_ref()
         .is_some_and(|authority| authority["billingConfirmationRequired"] == true)
-}
-
-/// Ties an answer given by signing in to the account the agent now reports.
-pub(in crate::service::agent_runtime) fn bind_sign_in_answer(
-    svc: &ServiceContext,
-    session: &Session,
-) {
-    let Some(authority) = session
-        .login
-        .lock()
-        .auth_authority
-        .clone()
-        .filter(identity::usable)
-    else {
-        return;
-    };
-    let Some(answer) = stored_answer(svc, session)
-        .filter(|answer| answer.unnamed() && answer.applies_to(&authority))
-    else {
-        return;
-    };
-    let binding = binding_for(&authority, true);
-    if identity::paid_as(&authority) != Some(answer.method.as_str())
-        || (BillingAnswer {
-            binding: binding.clone(),
-            ..answer.clone()
-        })
-        .unnamed()
-    {
-        return;
-    }
-    let tab = session.context.lock().tab_id.clone();
-    let (provider, account) = (session.provider.clone(), session.account.lock().clone());
-    let profile = svc
-        .mux
-        .read()
-        .get_tab(&tab)
-        .and_then(launch_profile::of_tab);
-    let svc = svc.clone();
-    crate::async_runtime::spawn_blocking(move || {
-        if let Err(error) = bind_billing_answer(
-            &svc,
-            local_installation_id(&svc).as_deref(),
-            &provider,
-            &account,
-            profile.as_deref(),
-            &answer,
-            binding,
-        ) {
-            log::warn!("[account] tab={tab} could not save which account was chosen: {error}");
-        }
-    });
 }
 
 /// Saves the owner's answer, restarts this tab's idle agent on it, and tells the tabs that wait.

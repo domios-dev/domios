@@ -472,6 +472,7 @@ async fn ensure_scoped(
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
                     pending_store_binding: Mutex::new(None),
+                    account_check: Default::default(),
                 })
             })
             .clone();
@@ -494,6 +495,7 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
+    let _prepared = account_check::prepare(svc, &session).await;
     let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
@@ -705,14 +707,9 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
-            let shared_check = match account_check::enter(svc, session, true).await {
-                Some(account_check::Entry::Shared(answer)) => Some(answer),
-                Some(account_check::Entry::Lead(lead)) => {
-                    account_check = Some(lead);
-                    None
-                }
-                None => None,
-            };
+            let prepared = session.account_check.lock().take();
+            let (shared_check, lead) = account_check::begin(session, prepared);
+            account_check = lead;
             let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
                     #[cfg(test)]
@@ -875,7 +872,7 @@ pub async fn ensure_locked(
             })
             .await?;
         if let Some(lead) = account_check {
-            lead.finish(session.login.lock().auth_authority.as_ref());
+            lead.finish(session.login.lock().shared_check.take().as_ref());
         }
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
@@ -1159,11 +1156,11 @@ pub async fn ensure_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
-pub(super) use operation::run_auth_probe;
 #[cfg(test)]
 pub(crate) use operation::run_submit;
 pub(super) use operation::run_submit_with_guard;
 pub(crate) use operation::run_submit_with_origin;
+pub(super) use operation::{run_auth_probe, AuthProbe};
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {

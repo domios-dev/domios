@@ -505,10 +505,14 @@ fn apply(
                     super::super::login::account::observe(&mut login, authority);
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
                 }
+                if authority.is_some() {
+                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
+                        login.shared_check = Some(check);
+                    }
+                }
                 login.auth_authority = authority;
                 changed
             };
-            super::super::login::bind_sign_in_answer(svc, session);
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)

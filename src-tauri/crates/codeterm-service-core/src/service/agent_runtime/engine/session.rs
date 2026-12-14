@@ -49,6 +49,8 @@ pub struct Session {
     pub(in crate::service::agent_runtime) history_retry: Mutex<Option<backfill::FailedReplay>>,
     pub(in crate::service::agent_runtime) pending_store_binding:
         Mutex<Option<crate::multiplexer::types::SessionStoreBinding>>,
+    /// The shared account check the next agent of this tab starts from.
+    pub(in crate::service::agent_runtime) account_check: Mutex<Option<super::account_check::Entry>>,
 }
 
 impl Session {

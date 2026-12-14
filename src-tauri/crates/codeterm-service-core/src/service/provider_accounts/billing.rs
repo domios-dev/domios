@@ -110,8 +110,8 @@ pub(crate) fn advance_scope_generation(
     *entry
 }
 
-/// An answer given by signing in inside Domios, until the first check names the account.
-pub(super) const SIGN_IN_BINDING: &str = "sign-in";
+/// An answer given by signing in inside Domios, when no key was set beside it.
+const SIGN_IN_BINDING: &str = "sign-in";
 /// An answer that keeps the sign-in and leaves this exact key unused.
 const DECLINED_PREFIX: &str = "nokey:";
 const UNBOUND: &str = "unbound";
@@ -132,18 +132,17 @@ impl BillingAnswer {
             return true;
         }
         let key = field("declinableKey");
+        // A subscription covers every account of this person and leaves every key unused.
+        if self.method == "subscription" {
+            return true;
+        }
         if self.binding == SIGN_IN_BINDING {
-            return key.is_none() || self.method == "subscription";
+            return key.is_none();
         }
         match self.binding.strip_prefix(DECLINED_PREFIX) {
             Some(declined) => key == Some(declined),
             None => field("billingSubject") == Some(self.binding.as_str()),
         }
-    }
-
-    /// Given by signing in, so it does not name an account yet.
-    pub(crate) fn unnamed(&self) -> bool {
-        self.binding == SIGN_IN_BINDING
     }
 
     fn stored(&self) -> String {
@@ -211,41 +210,6 @@ pub(crate) fn billing_answer(
         method: method.to_owned(),
         binding: binding.to_owned(),
     })
-}
-
-/// Names the account and key an answer is about, unless another answer replaced it meanwhile.
-/// Call via `spawn_blocking` from async contexts.
-pub(crate) fn bind_billing_answer(
-    svc: &ServiceContext,
-    installation_id: Option<&str>,
-    provider: &str,
-    account: &str,
-    profile: Option<&str>,
-    given: &BillingAnswer,
-    binding: String,
-) -> Result<(), String> {
-    let scope_key = billing_scope_key(installation_id, account, profile);
-    let state = svc.ext_or_init::<super::State>(super::State::default);
-    let _generations = state.billing_generations.lock();
-    if billing_answer(svc, installation_id, provider, account, profile).as_ref() != Some(given) {
-        return Ok(());
-    }
-    let bound = BillingAnswer {
-        method: given.method.clone(),
-        binding,
-    };
-    super::mutate_config(svc, |config| {
-        if let Some(table) = config
-            .agents
-            .get_mut(provider)
-            .and_then(|entry| entry.extra.get_mut(ACCOUNT_BILLING_METHODS_KEY))
-            .and_then(toml::Value::as_table_mut)
-        {
-            table.insert(scope_key, toml::Value::String(bound.stored()));
-        }
-        Ok(())
-    })
-    .map(|_| ())
 }
 
 /// Resolves the stored billing answer for a tab's provider, account, and

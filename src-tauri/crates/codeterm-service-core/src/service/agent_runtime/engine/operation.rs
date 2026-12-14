@@ -4,8 +4,8 @@ use crate::service::messenger::WorkOrigin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
-pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
+pub(in crate::service::agent_runtime) use authority::{run_auth_probe, AuthProbe};
 
 #[cfg(any(debug_assertions, test))]
 fn policy_label(value: Option<&Value>) -> &'static str {

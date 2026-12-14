@@ -26,6 +26,8 @@ export interface ClaudeAuthAuthorityView {
   entitlement: EntitlementState;
   skipLogin: boolean;
   allowedForInference: boolean;
+  /** Lets tabs that start at the same moment take over this check instead of running their own. */
+  shared?: { environment: string; commands: unknown[] };
   recoveryAction: string | null;
 }
 
@@ -112,6 +114,8 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
       : null
   );
 
+  const shared = asObject(src.shared);
+  const environment = asText(shared.environment);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
@@ -130,6 +134,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     entitlement,
     skipLogin,
     allowedForInference,
+    ...(environment ? { shared: { environment, commands: Array.isArray(shared.commands) ? shared.commands : [] } } : {}),
     recoveryAction,
   };
 }
@@ -155,6 +160,7 @@ function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): stri
     entitlement: authority.entitlement,
     skipLogin: authority.skipLogin,
     allowedForInference: authority.allowedForInference,
+    ...(authority.shared ? { shared: authority.shared } : {}),
   });
 }
 

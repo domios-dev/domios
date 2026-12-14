@@ -26,7 +26,7 @@ fn an_answer_is_about_one_account_and_one_key() {
         (&use_key, &asked, Some("api")),
         (&use_key, &next_key, None),
         (&keep_sign_in, &key_set_aside, Some("subscription")),
-        (&keep_sign_in, &next_key, None),
+        (&keep_sign_in, &next_key, Some("subscription")),
     ] {
         assert_eq!(
             confirmed_for(Some(answer), Some(authority)).as_deref(),

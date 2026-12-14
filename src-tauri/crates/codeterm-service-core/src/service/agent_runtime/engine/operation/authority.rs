@@ -10,19 +10,28 @@ pub(super) struct OperationAuthority<'a> {
     pub(super) auth_reply: Option<&'a mut Option<Value>>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::service::agent_runtime) struct AuthProbe {
+    /// Takes over a check of another tab that runs now, or lends this one.
+    pub shared: bool,
+    /// Nothing points to another account, so a check that reaches nothing changes nothing.
+    pub keep_on_failure: bool,
+}
+
 pub(in crate::service::agent_runtime) async fn run_auth_probe(
     svc: &ServiceContext,
     session: &Arc<Session>,
     process: &Arc<Process>,
     thread_id: Option<String>,
-    shared: bool,
+    request: AuthProbe,
 ) -> Result<Option<Value>, RuntimeFailure> {
-    use super::super::account_check::{enter, Entry};
-    let (answer, lead) = match enter(svc, session, shared).await {
-        Some(Entry::Shared(answer)) => (answer, None),
-        Some(Entry::Lead(lead)) => (Value::Null, Some(lead)),
-        None => (Value::Null, None),
+    use super::super::account_check::{begin, enter};
+    let entry = if request.shared {
+        enter(svc, session).await
+    } else {
+        None
     };
+    let (answer, lead) = begin(session, entry);
     let mut reply = None;
     run_tracked(
         svc,
@@ -31,7 +40,9 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
         RuntimeOperation::Control {
             thread_id,
             action: "auth".into(),
-            value: answer,
+            value: serde_json::json!({
+                "sharedCheck": answer, "keepOnFailure": request.keep_on_failure,
+            }),
         },
         &AtomicBool::new(false),
         OperationAuthority {
@@ -41,7 +52,7 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
     )
     .await?;
     if let Some(lead) = lead {
-        lead.finish(reply.as_ref());
+        lead.finish(session.login.lock().shared_check.take().as_ref());
     }
     Ok(reply)
 }

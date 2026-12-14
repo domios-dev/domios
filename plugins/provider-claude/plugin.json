@@ -7,6 +7,13 @@
     "credentialFiles": [
       ".credentials.json"
     ],
+    "accountSettings": [
+      { "file": "settings.json", "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
+      {
+        "file": ".claude.json",
+        "keys": ["oauthAccount.accountUuid", "oauthAccount.organizationUuid", "oauthAccount.emailAddress", "primaryApiKey", "customApiKeyResponses"]
+      }
+    ],
     "onboardingFlag": {
       "file": ".claude.json",
       "key": "hasCompletedOnboarding"

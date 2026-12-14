@@ -1417,6 +1417,8 @@ function extractAuthAuthority(value) {
   const billingConfirmationRequired = src.billingConfirmationRequired === true;
   const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" || billingMode === "unknown" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required");
   const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "This Claude account can't be used here. Open Account settings to choose another one." : cliAuth === "signed_out" ? "You're signed out of Claude. Sign in here or in your terminal." : "Couldn't check your Claude account. Domios tries again by itself." : null);
+  const shared = asObject(src.shared);
+  const environment = asText(shared.environment);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
@@ -1435,6 +1437,7 @@ function extractAuthAuthority(value) {
     entitlement,
     skipLogin,
     allowedForInference,
+    ...environment ? { shared: { environment, commands: Array.isArray(shared.commands) ? shared.commands : [] } } : {},
     recoveryAction
   };
 }
@@ -1458,7 +1461,8 @@ function structuredAuthAuthorityDetail(authority) {
     sdkAuth: authority.sdkAuth,
     entitlement: authority.entitlement,
     skipLogin: authority.skipLogin,
-    allowedForInference: authority.allowedForInference
+    allowedForInference: authority.allowedForInference,
+    ...authority.shared ? { shared: authority.shared } : {}
   });
 }
 function accountAuthEvent(value) {
@@ -3498,7 +3502,7 @@ function runtimePlan(ctx, op) {
       fail2("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", op.value && typeof op.value === "object" ? { sharedCheck: op.value } : {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });

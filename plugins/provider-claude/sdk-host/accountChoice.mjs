@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { classifyAccountProbe, normalizeBillingMethod } from "./environment.mjs";
+import { ACCOUNT_SECRET_ENVS, classifyAccountProbe, normalizeBillingMethod } from "./environment.mjs";
 
 const API_KEY_ENV = "ANTHROPIC_API_KEY";
 const AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN";
@@ -10,6 +10,10 @@ const SETUP_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
 const BASE_URL_ENV = "ANTHROPIC_BASE_URL";
 const PAID_ENVS = [API_KEY_ENV, "CLAUDE_API_KEY", AUTH_TOKEN_ENV];
 const STORED_KEY_TAIL = 20;
+const DECIDING_ENV = /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CONFIG_DIR$|AWS_|CLOUD_ML_|GOOGLE_|VERTEX_|AZURE_)/;
+/** The answer travels to a starting process in its environment, which Windows limits. */
+const MAX_SHARED_CHARS = 20_000;
+const MAX_SHORT_COMMANDS = 150;
 
 /** An answer given by signing in inside Domios, not yet tied to an account. */
 const SIGN_IN_BINDING = "sign-in";
@@ -87,15 +91,16 @@ export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
   const binding = scope.billingBinding || SIGN_IN_BINDING;
   const askable = !scope.isolatedAccount && envValue(env, API_KEY_ENV) !== null && envValue(env, AUTH_TOKEN_ENV) === null;
   const answer = askable ? readKeyAnswer({ env, configDir: scope.configDir, fsPort }) : null;
-  const keepsSignIn = (Boolean(selected) && declinableKey !== null && binding === `${DECLINED_PREFIX}${declinableKey}`)
-    || (selected === "subscription" && binding === SIGN_IN_BINDING);
+  // A subscription choice covers every account of this person and leaves every key unused.
+  const keepsSignIn = selected === "subscription"
+    || (Boolean(selected) && declinableKey !== null && binding === `${DECLINED_PREFIX}${declinableKey}`);
   const declined = answer === "rejected" || keepsSignIn;
 
   const settle = (info, signIn, useSubscription, choiceRequired = false) => {
     const account = classifyAccountProbe(info, Boolean(info));
     const behind = classifyAccountProbe(signIn, Boolean(signIn));
     // Without a subject an answer can only mean "leave the key unused", so it cannot start using it.
-    const billingSubject = signIn && !(declined && declinableKey)
+    const billingSubject = signIn && !(useSubscription && declinableKey)
       ? fingerprint(scope, [declinableKey, envValue(env, BASE_URL_ENV), behind.apiProvider, behind.accountLabel, behind.organization, "subject"])
       : null;
     const applies = keepsSignIn || binding === billingSubject
@@ -115,6 +120,12 @@ export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
 
   if (declined) {
     const info = await probe(true);
+    if (selected === "subscription" && answer !== "rejected" && declinableKey
+      && classifyAccountProbe(info, Boolean(info)).cliStatus === "signed_out") {
+      const paid = await probe(false);
+      // Only the key is left. The choice stays with the subscription, so this asks and uses nothing.
+      if (paid && classifyAccountProbe(paid, true).billingMode !== "unknown") return settle(paid, askable ? info : paid, false);
+    }
     return settle(info, info, true);
   }
   if (!askable) {
@@ -136,6 +147,22 @@ export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
   return signedIn ? settle(info, signIn, false, true) : settled;
 }
 
+/** Everything in the environment that decides which account, cloud or address a process uses. */
+function accessEnvironment(env, scope) {
+  const deciding = Object.entries(env)
+    .map(([name, value]) => [name.toUpperCase(), value])
+    .filter(([name, value]) => value && (DECIDING_ENV.test(name) || ACCOUNT_SECRET_ENVS.includes(name)))
+    .sort(([left], [right]) => (left < right ? -1 : 1));
+  return fingerprint(scope, [homeDir(env), scope.configDir, scope.endpoint, String(Boolean(scope.isolatedAccount)), JSON.stringify(deciding)]);
+}
+
+/** What other tabs of the same account need besides the account itself to start without a process. */
+export function sharedCheckFields(env, scope, commands) {
+  const whole = { environment: accessEnvironment(env, scope), commands };
+  return JSON.stringify(whole).length <= MAX_SHARED_CHARS ? whole
+    : { ...whole, commands: commands.slice(0, MAX_SHORT_COMMANDS).map(({ name }) => ({ name, description: "" })) };
+}
+
 /**
  * Takes over the answer of a check another tab of the same account just finished. `undefined` means
  * this process has other credentials and must check for itself; `null` means that check failed.
@@ -143,8 +170,8 @@ export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
 export function adoptSharedCheck({ env, scope, shared }) {
   if (!shared || typeof shared !== "object") return undefined;
   if (shared.failed === true) return null;
-  const declinableKey = keysFingerprint(env, scope);
-  if ((shared.declinableKey ?? null) !== declinableKey) return undefined;
+  if (shared.shared?.environment !== accessEnvironment(env, scope)) return undefined;
+  const declinableKey = shared.declinableKey ?? null;
   return {
     info: null,
     useSubscription: declinableKey !== null && !shared.billingSubject,
@@ -160,6 +187,7 @@ export function adoptSharedCheck({ env, scope, shared }) {
     declinableKey,
     signInBillingMode: shared.signInBillingMode ?? null,
     credentialFingerprint: shared.credentialFingerprint ?? null,
+    commands: Array.isArray(shared.shared.commands) ? shared.shared.commands : [],
   };
 }
 

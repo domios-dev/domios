@@ -21,9 +21,10 @@ const subscription: Account = { email: "me@example.test", organization: "Home", 
 const keyAccount: Account = { apiKeySource: "ANTHROPIC_API_KEY" };
 const beside = (signIn: Account) => (env: Env) => env.ANTHROPIC_API_KEY ? keyAccount : signIn;
 
+let probes = 0;
 const sdk = (account: (env: Env) => Account, turns: Env[]) => async () => ({ version: PINNED_SDK_VERSION, module: { query: ({ prompt, options }: any) => {
   const probe = typeof prompt !== "string" && options.persistSession === false;
-  if (!probe) turns.push(options.env);
+  if (probe) probes += 1; else turns.push(options.env);
   const query: any = (async function* () {
     if (probe) return;
     if (typeof prompt === "string") { yield { type: "result", subtype: "success", result: "ranked" }; return; }
@@ -32,8 +33,9 @@ const sdk = (account: (env: Env) => Account, turns: Env[]) => async () => ({ ver
     yield { ...value, message: { role: "user", content: "hello" } };
     yield { type: "result", subtype: "success", session_id: value.session_id, result: "ok" };
   })();
-  query.initializationResult = async () => ({ commands: [] });
-  query.supportedCommands = async () => [];
+  const commands = [{ name: "opaque", description: "Opaque command", argumentHint: "" }];
+  query.initializationResult = async () => ({ commands });
+  query.supportedCommands = async () => commands;
   query.accountInfo = async () => account(options.env);
   query.close = async () => {};
   return query;
@@ -52,7 +54,8 @@ async function open(env: Record<string, string>, account: (env: Env) => Account)
   const { account: state } = await manager.initialize({ cwd: home }) as any;
   await manager.startSession({ cwd: home });
   const send = () => manager.startTurn({ prompt: "hello", sendId: "send", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-  return { state, send, turns, close: () => manager.close() };
+  const { commands } = await manager.listCommands();
+  return { state, send, turns, commands, read: (params: object) => manager.readAccount(params as any), close: () => manager.close() };
 }
 
 const failures: string[] = [];
@@ -77,7 +80,8 @@ try {
       [{ ANTHROPIC_API_KEY: K1, ...paid }, { ...subscription, email: "other@example.test" }, true, false],
       [{ ANTHROPIC_API_KEY: K1, ...paid }, { ...subscription, organization: "Work" }, true, false],
       [{ ANTHROPIC_API_KEY: K1, ...declined }, subscription, false, false],
-      [{ ANTHROPIC_API_KEY: K2, ...declined }, subscription, true, false],
+      [{ ANTHROPIC_API_KEY: K2, ...declined }, subscription, false, false],
+      [{ ANTHROPIC_API_KEY: K1, ...remembered("subscription", "sign-in") }, { ...subscription, email: "other@example.test" }, false, false],
       [{ ANTHROPIC_API_KEY: K1, ...remembered("api", "unbound") }, subscription, true, false],
       [{ ANTHROPIC_API_KEY: K1, ...remembered("api", "sign-in") }, subscription, true, false],
     ] as const) {
@@ -103,7 +107,21 @@ try {
   await rule("a declined key is not used after the sign-in is gone", async () => {
     const asked = await open({ ANTHROPIC_API_KEY: K1 }, beside(subscription));
     const tab = await open({ ANTHROPIC_API_KEY: K1, ...remembered("subscription", `nokey:${asked.state.declinableKey}`) }, beside({ loggedIn: false }));
-    assert.equal(tab.state.cliAuth, "signed_out");
+    assert.deepEqual([tab.state.allowedForInference, tab.state.billingMode], [false, "api"]);
+    const chosen = await open({ ANTHROPIC_API_KEY: K1, ...remembered("api", tab.state.billingSubject) }, beside({ loggedIn: false }));
+    assert.equal(chosen.state.allowedForInference, true, "one answer is enough");
+  });
+  await rule("a subscription choice holds for every account and never turns into separately paid access", async () => {
+    for (const account of [{ ...subscription, email: "other@example.test" }, { ...subscription, organization: "Work" }]) {
+      const tab = await open(remembered("subscription", "sign-in"), () => account);
+      assert.equal(tab.state.allowedForInference, true);
+    }
+    for (const account of [{ apiProvider: "bedrock" }, { apiProvider: "vertex" }, { apiKeySource: "apiKeyHelper" }]) {
+      const tab = await open(remembered("subscription", "sign-in"), () => account);
+      assert.deepEqual([tab.state.allowedForInference, tab.state.confirmedBillingMethod], [false, "subscription"], JSON.stringify(account));
+      const chosen = await open(remembered("api", tab.state.billingSubject), () => account);
+      assert.equal(chosen.state.allowedForInference, true, "one answer is enough");
+    }
   });
   await rule("Console or organization sign-in beside an unanswered key is asked", async () => {
     for (const [signIn, mode] of [[{ apiKeySource: "/login managed key", email: "me@example.test" }, "api"], [{ tokenSource: "sso", email: "me@example.test" }, "sso"]] as const) {
@@ -168,14 +186,15 @@ try {
   });
   await rule("ranking sends text to a custom address only when the chats were confirmed on it", async () => {
     const address = { ANTHROPIC_BASE_URL: "https://one.example.test/opaque" };
-    const chat = await open(address, () => subscription);
-    for (const [binding, allowed] of [["sign-in", false], [chat.state.billingSubject, true]] as const) {
+    const account = { apiKeySource: "/login managed key", email: "me@example.test" };
+    const chat = await open(address, () => account);
+    for (const [method, binding, allowed] of [["subscription", "sign-in", false], ["api", "sign-in", false], ["api", chat.state.billingSubject, true]] as const) {
       const turns: Env[] = [];
       const result = await runIsolatedRerank({
-        prompt: "rank", nodeVersion: "v22.14.0", sdkLoader: sdk(() => subscription, turns),
-        env: { ...baseEnv, ...address, ...remembered("subscription", binding) },
+        prompt: "rank", nodeVersion: "v22.14.0", sdkLoader: sdk(() => account, turns),
+        env: { ...baseEnv, ...address, ...remembered(method, binding) },
       } as any);
-      assert.deepEqual([result.ok, turns.length], [allowed, Number(allowed)], binding);
+      assert.deepEqual([result.ok, turns.length], [allowed, Number(allowed)], `${method} ${binding}`);
     }
   });
   await rule("tabs that start together share one account check, and a failed one stays a failed check", async () => {
@@ -183,12 +202,31 @@ try {
     const detail = JSON.parse(accountAuthEvent(first.state).detail!);
     const share = (shared: object, env: Record<string, string> = { ANTHROPIC_API_KEY: K1 }) =>
       open({ ...env, DOMIOS_RUNTIME_ACCOUNT_CHECK: JSON.stringify(shared) }, () => ({ email: "own@example.test", subscriptionType: "max" }));
+    probes = 0;
     const second = await share(detail);
+    assert.equal(probes, 0, "the others start no process of their own");
+    assert.equal(second.commands.length, 1);
+    assert.deepEqual(second.commands, first.commands);
     assert.deepEqual({ ...second.state, recoveryAction: null }, { ...first.state, recoveryAction: null });
     const otherKey = await share(detail, { ANTHROPIC_API_KEY: K2 });
     assert.equal(otherKey.state.accountLabel, "own@example.test", "another key is checked for itself");
+    for (const env of [{ ANTHROPIC_BASE_URL: "https://one.example.test/opaque" }, { CLAUDE_CODE_OAUTH_TOKEN: "synthetic-token" },
+      { CLAUDE_CODE_USE_BEDROCK: "1" }, { CLAUDE_CODE_USE_VERTEX: "1" }, { CLAUDE_CODE_USE_FOUNDRY: "1" }]) {
+      const other = await share(detail, { ANTHROPIC_API_KEY: K1, ...env });
+      assert.equal(other.state.accountLabel, "own@example.test", Object.keys(env)[0]);
+    }
     const failed = await share({ failed: true });
     assert.deepEqual([failed.state.cliAuth, failed.state.allowedForInference], ["unknown", false]);
+  });
+  await rule("a check that reaches nothing leaves a working account in place only when asked to", async () => {
+    let reachable = true;
+    const tab = await open({}, () => { if (!reachable) throw new Error("offline"); return subscription; });
+    reachable = false;
+    for (const sharedCheck of [undefined, { failed: true }]) {
+      assert.equal((await tab.read({ keepOnFailure: true, sharedCheck })).allowedForInference, true);
+    }
+    assert.equal((await tab.read({})).cliAuth, "unknown");
+    assert.equal((await tab.read({ keepOnFailure: true })).cliAuth, "unknown", "an account that did not work is not brought back");
   });
   if (failures.length) { console.error(failures.join("\n")); process.exitCode = 1; } else console.log("claude account identity: passed");
 } finally {

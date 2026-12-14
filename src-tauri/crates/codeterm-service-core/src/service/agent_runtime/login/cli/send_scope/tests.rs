@@ -345,25 +345,30 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
 
 #[test]
 fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_owner() {
-    let (fixture, tab, _provider) = setup_local_general_fixture();
+    let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
     let svc = &fixture.service;
     let unread = json!({"cliAuth": "unknown", "sdkAuth": "missing", "allowedForInference": false});
     let refused = account_refusal(&unread, "default", None, None, None).unwrap();
     assert!(refused.starts_with("access_temporary:"), "{refused}");
+    let session = engine::for_tab(&tab).unwrap();
     for (mode, refused) in [("subscription", false), ("api", true), ("sso", true)] {
-        svc.mux
-            .write()
-            .get_tab_mut(&tab)
-            .unwrap()
-            .agent_runtime_state = Some(json!({"authAuthority": {
+        session.login.lock().auth_authority = Some(json!({
             "billingMode": mode, "cliAuth": "authenticated", "sdkAuth": "authorized",
             "allowedForInference": true,
-        }}));
+        }));
         assert_eq!(
             refuse_unconfirmed_paid_access(svc, &tab).is_err(),
             refused,
             "{mode}"
         );
+    }
+    // An account nobody has read yet is no permission to spend.
+    for unknown in [None, Some(unread)] {
+        session.login.lock().auth_authority = unknown;
+        let refused = refuse_unconfirmed_paid_access(svc, &tab).unwrap_err();
+        assert!(refused.contains("access_temporary:"), "{refused}");
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::service::ServiceContext;
-use codeterm_plugin::provider_account::InvocationContext;
+use codeterm_plugin::provider_account::{storage::AccountSettingsFile, InvocationContext};
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::UNIX_EPOCH,
 };
 
@@ -14,6 +15,73 @@ enum CredentialFile {
     Present { len: u64, modified: u128 },
     Unavailable,
     Temporary,
+    Settings(Settings),
+}
+
+/// The account settings in a file other programs rewrite all the time: only their own values count.
+#[derive(Clone)]
+struct Settings {
+    keys: Arc<[String]>,
+    read_at: Option<(u64, u128)>,
+    digest: Option<[u8; 32]>,
+}
+
+impl PartialEq for Settings {
+    fn eq(&self, other: &Self) -> bool {
+        self.digest == other.digest
+    }
+}
+
+impl Eq for Settings {}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}", self.digest)
+    }
+}
+
+impl Settings {
+    fn read(path: &Path, keys: Arc<[String]>, before: Option<&Self>) -> Self {
+        let read_at = match file_metadata(path) {
+            CredentialFile::Present { len, modified } => Some((len, modified)),
+            CredentialFile::Missing => {
+                return Self {
+                    keys,
+                    read_at: None,
+                    digest: None,
+                }
+            }
+            _ => None,
+        };
+        let unchanged = before.filter(|before| read_at.is_some() && before.read_at == read_at);
+        if let Some(before) = unchanged {
+            return before.clone();
+        }
+        let values = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        // A file caught half written says nothing yet; the next look reads it again.
+        let Some(values) = values else {
+            return Self {
+                keys,
+                read_at: None,
+                digest: before.and_then(|before| before.digest),
+            };
+        };
+        let chosen: Vec<_> = keys
+            .iter()
+            .map(|key| values.pointer(&format!("/{}", key.replace('.', "/"))))
+            .collect();
+        let digest = chosen.iter().any(Option::is_some).then(|| {
+            use sha2::Digest;
+            sha2::Sha256::digest(serde_json::json!(chosen).to_string().as_bytes()).into()
+        });
+        Self {
+            keys,
+            read_at,
+            digest,
+        }
+    }
 }
 
 impl CredentialStamp {
@@ -26,9 +94,23 @@ impl CredentialStamp {
         Self(
             self.0
                 .iter()
-                .map(|(path, _)| snapshot(path.clone()))
+                .map(|(path, file)| match file {
+                    CredentialFile::Settings(before) => {
+                        let now = Settings::read(path, before.keys.clone(), Some(before));
+                        (path.clone(), CredentialFile::Settings(now))
+                    }
+                    _ => snapshot(path.clone()),
+                })
                 .collect(),
         )
+    }
+
+    fn watch_settings(&mut self, folder: &Path, files: &[AccountSettingsFile]) {
+        self.0.extend(files.iter().map(|settings| {
+            let path = folder.join(&settings.file);
+            let read = Settings::read(&path, settings.keys.clone().into(), None);
+            (path, CredentialFile::Settings(read))
+        }));
     }
 
     pub(in crate::service::agent_runtime) fn lost_required_file(&self, current: &Self) -> bool {
@@ -87,7 +169,13 @@ pub(super) fn capture(
             crate::service::provider_accounts::usual_home_for_login(&capability).ok()?,
         ),
     };
-    Some(stamp_in(&home, &capability.credential_files))
+    let mut stamp = stamp_in(&home, &capability.credential_files);
+    // For the usual account the CLI keeps some of these beside its folder instead of inside it.
+    let beside = home.parent().filter(|_| invocation.is_none());
+    for folder in std::iter::once(home.as_path()).chain(beside) {
+        stamp.watch_settings(folder, &capability.account_settings);
+    }
+    Some(stamp)
 }
 
 pub(in crate::service::agent_runtime) async fn changed(

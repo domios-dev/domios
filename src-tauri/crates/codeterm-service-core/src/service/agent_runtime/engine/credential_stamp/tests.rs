@@ -25,3 +25,42 @@ fn credential_stamp_detects_creation_update_and_removal_without_reading_contents
     let unavailable = updated.current();
     assert!(!unavailable.still_current());
 }
+
+#[test]
+fn only_the_account_settings_of_a_busy_file_count_as_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let write = |value: serde_json::Value| std::fs::write(&path, value.to_string()).unwrap();
+    let watch = || {
+        let mut stamp = stamp_in(dir.path(), &[]);
+        let files = [AccountSettingsFile {
+            file: "settings.json".into(),
+            keys: vec!["env".into(), "login.person".into()],
+        }];
+        stamp.watch_settings(dir.path(), &files);
+        stamp
+    };
+    let missing = watch();
+    write(serde_json::json!({"theme": "dark"}));
+    assert_eq!(missing, missing.current(), "a setting of another kind");
+
+    write(serde_json::json!({"theme": "dark", "login": {"person": "opaque-one"}}));
+    let first = missing.current();
+    assert_ne!(missing, first);
+    write(serde_json::json!({"starts": 12345, "login": {"person": "opaque-one"}}));
+    assert_eq!(first, first.current());
+    assert!(!format!("{first:?}").contains("opaque-one"));
+
+    std::fs::write(&path, "{ half").unwrap();
+    assert_eq!(first, first.current(), "a half written file says nothing");
+    assert!(!first.current().temporarily_unavailable());
+
+    write(serde_json::json!({"login": {"person": "opaque-other"}}));
+    assert_ne!(first, first.current());
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(missing, first.current());
+    assert!(
+        !first.lost_required_file(&first.current()),
+        "settings are not a sign-in"
+    );
+}

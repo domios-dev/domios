@@ -376,37 +376,41 @@ async fn a_sign_in_file_written_during_the_check_is_not_a_sign_out() {
 }
 
 #[tokio::test]
-async fn coming_back_to_domios_makes_the_next_idle_send_read_the_account_once() {
+async fn an_unreachable_check_keeps_the_account_that_worked_but_never_hides_a_change() {
     let (fixture, tab, peer, _cleanup) =
         engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
     let mut peer = BufReader::new(peer);
     let session = engine::for_tab(&tab).unwrap();
     let process = session.process.lock().clone().unwrap();
-    prepare(&fixture, &session).await;
+    let path = prepare(&fixture, &session).await;
     let context = session.context.lock().clone();
-    let binding = session_login_binding(&fixture.service, &tab, &session);
-    let returned = || {
-        let request = serde_json::from_value(json!({
-            "action": "returned", "providerId": binding.provider_id, "binding": binding,
-        }))
-        .unwrap();
-        recheck_send_access(&fixture.service, &tab, request)
-    };
-    let (reply, ()) = tokio::join!(returned(), answer_probe(&mut peer, Some(OWNER)));
-    assert_eq!(reply.unwrap()["access"], "ready");
     let send = || verify_send_auth_authority(&fixture.service, &session, &process, &context, true);
+    let (result, ()) = tokio::join!(send(), answer_probe(&mut peer, Some(OWNER)));
+    assert!(result.unwrap().is_some());
+
+    let moments = fixture
+        .service
+        .ext_or_init::<AccountMoments>(Default::default);
+    let now = Instant::now();
+    assert!(moments.returned(now));
+    assert!(!moments.returned(now + Duration::from_secs(60)));
+    let (result, ()) = tokio::join!(send(), async {
+        let probe = read(&mut peer).await;
+        assert_eq!(probe["params"]["value"]["keepOnFailure"], true);
+        reply(&mut peer, &probe, json!({"events":[]})).await;
+    });
+    assert!(result.unwrap().is_some());
     assert!(send().await.unwrap().is_some());
     assert_no_write(&mut peer);
 
-    // A working agent is left alone, and catches up with its next idle send.
-    session.context.lock().active_turn_id = Some("turn".into());
-    assert_eq!(returned().await.unwrap()["access"], "stopped");
-    assert!(session.login.lock().temporary_subscription_scope.is_none());
-    assert_no_write(&mut peer);
-    session.context.lock().active_turn_id = None;
-    let (result, ()) = tokio::join!(send(), answer_probe(&mut peer, Some(OWNER)));
-    assert!(result.unwrap().is_some());
-    assert!(send().await.unwrap().is_some());
+    assert!(moments.returned(now + RETURN_CHECK_INTERVAL));
+    std::fs::write(&path, "another synthetic login, offline").unwrap();
+    let (result, ()) = tokio::join!(send(), async {
+        let probe = read(&mut peer).await;
+        assert_eq!(probe["params"]["value"]["keepOnFailure"], false);
+        reply(&mut peer, &probe, json!({"events":[]})).await;
+    });
+    assert!(matches!(result, Err(error) if access_result(&error) == "temporary"));
     assert_no_write(&mut peer);
 }
 
@@ -637,4 +641,32 @@ async fn missing_credentials_require_original_subscription_sign_in_without_sendi
         .chat_send_ledger
         .has_rpc_handoff(&pending.send_id));
     assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn work_from_a_limited_peer_first_reads_an_account_nobody_has_read_yet() {
+    for (mode, allowed) in [("subscription", true), ("api", false)] {
+        let (fixture, tab, peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+        let mut peer = BufReader::new(peer);
+        let session = engine::for_tab(&tab).unwrap();
+        assert!(session.login.lock().auth_authority.is_none());
+        let (svc, target) = (fixture.service.clone(), tab.clone());
+        let gate = tokio::task::spawn_blocking(move || {
+            super::super::refuse_unconfirmed_paid_access(&svc, &target)
+        });
+        let (result, ()) = tokio::join!(gate, async {
+            let probe = read(&mut peer).await;
+            assert_eq!(probe["params"]["action"], "auth");
+            let mut detail: Value = serde_json::from_str(&auth_detail(OWNER)).unwrap();
+            detail["billingMode"] = mode.into();
+            let event = json!({
+                "kind": "auth", "state": "signedIn", "billingMode": mode,
+                "detail": detail.to_string(),
+            });
+            reply(&mut peer, &probe, json!({ "events": [event] })).await;
+        });
+        assert_eq!(result.unwrap().is_ok(), allowed, "{mode}");
+        assert_no_write(&mut peer);
+    }
 }

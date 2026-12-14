@@ -551,26 +551,15 @@ fn an_answer_saved_for_one_key_is_not_an_answer_about_another() {
     assert!(answer().applies_to(&first));
     assert!(!answer().applies_to(&reported(Some("person+two"), Some("two"))));
 
-    // An answer given by signing in is named once, and never over a newer answer.
-    let stale = answer();
-    let generation = current_scope_generation(svc, None, &provider_id, "default", None);
-    confirm_billing_selection(svc, request(generation)).unwrap();
-    let given = answer();
-    assert!(given.unnamed());
-    let bind = |given: &BillingAnswer, binding: &str| {
-        bind_billing_answer(
-            svc,
-            None,
-            &provider_id,
-            "default",
-            None,
-            given,
-            binding.into(),
-        )
-        .unwrap()
+    let subscription = BillingAnswer {
+        method: "subscription".into(),
+        binding: SIGN_IN_BINDING.into(),
     };
-    bind(&stale, "other");
-    assert!(answer().unnamed());
-    bind(&given, "person+two");
-    assert_eq!(answer().binding, "person+two");
+    for other in [
+        &first,
+        &reported(Some("somebody+else"), None),
+        &reported(None, Some("two")),
+    ] {
+        assert!(subscription.applies_to(other), "{other}");
+    }
 }

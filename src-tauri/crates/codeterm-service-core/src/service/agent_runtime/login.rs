@@ -23,10 +23,9 @@ pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
 pub(in crate::service::agent_runtime) use cli::send_scope::{
-    account_moment,
-    billing_choice::{billing_choice_changed, bind_sign_in_answer},
-    identity as account, probe_reply_authority, subscription_scope_for_tab,
-    verify_send_auth_authority, verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    account_moment, billing_choice::billing_choice_changed, identity as account,
+    probe_reply_authority, subscription_scope_for_tab, verify_send_auth_authority,
+    verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
 };
 pub use cli::send_scope::{preflight_chat_send_auth_authority, refuse_unconfirmed_paid_access};
 
@@ -190,6 +189,9 @@ pub(super) struct LoginState {
     /// The billing answer given in this tab, until the agent confirms it.
     #[serde(skip)]
     pub chosen_billing: Option<String>,
+    /// The agent's last account check, for tabs that start at the same moment.
+    #[serde(skip)]
+    pub shared_check: Option<Value>,
     /// The last `account_moment` this agent read the account at.
     #[serde(skip)]
     pub account_moment: u64,
@@ -208,6 +210,8 @@ pub(super) fn account_before_restart(svc: &ServiceContext, tab: &str) -> Option<
         .clone()
         .filter(account::usable)
 }
+
+pub(super) use cli::shareable_check;
 
 pub(super) fn parse_runtime_auth_authority(
     svc: &ServiceContext,

@@ -407,6 +407,9 @@ fn build_host_auth_authority(
     })
 }
 
+/// Room for the slash commands other tabs take over.
+const MAX_DETAIL_BYTES: usize = 64 * 1024;
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UntrustedAuthAuthorityDetail {
@@ -446,6 +449,17 @@ struct UntrustedAuthAuthorityDetail {
     skip_login: Option<bool>,
     #[serde(default)]
     allowed_for_inference: Option<bool>,
+    /// For other tabs only; nothing here reads it.
+    #[serde(default, rename = "shared")]
+    _shared: Option<serde::de::IgnoredAny>,
+}
+
+/// The whole check as the agent reported it, when other tabs can start from it.
+pub(in crate::service::agent_runtime) fn shareable_check(detail: Option<&str>) -> Option<Value> {
+    detail
+        .filter(|detail| detail.len() <= MAX_DETAIL_BYTES)
+        .and_then(|detail| serde_json::from_str::<Value>(detail).ok())
+        .filter(|check| check["shared"].is_object())
 }
 
 fn sanitize_account_label(raw: Option<&str>) -> Option<String> {
@@ -543,7 +557,7 @@ pub(in crate::service::agent_runtime) fn parse_runtime_auth_authority(
     detail: Option<&str>,
 ) -> Option<Value> {
     let raw = detail?.trim();
-    if !raw.starts_with('{') || raw.len() > 4096 {
+    if !raw.starts_with('{') || raw.len() > MAX_DETAIL_BYTES {
         return None;
     }
     let parsed: UntrustedAuthAuthorityDetail = serde_json::from_str(raw).ok()?;

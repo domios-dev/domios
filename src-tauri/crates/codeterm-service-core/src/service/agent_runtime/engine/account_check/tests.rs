@@ -1,16 +1,20 @@
 use super::*;
 
+async fn enter_as(checks: &Checks, folder: &str, tab: &str) -> Option<Entry> {
+    join(checks.clone(), "account".into(), folder.into(), tab.into()).await
+}
+
 async fn lead(checks: &Checks, folder: &str) -> Lead {
-    match join(checks.clone(), "account".into(), folder.into()).await {
-        Entry::Lead(lead) => lead,
-        Entry::Shared(answer) => panic!("expected to check, got {answer}"),
+    match enter_as(checks, folder, "lead").await {
+        Some(Entry::Lead(lead)) => lead.begin(),
+        _ => panic!("expected to check"),
     }
 }
 
 async fn shared(checks: &Checks, folder: &str) -> Value {
-    match join(checks.clone(), "account".into(), folder.into()).await {
-        Entry::Shared(answer) => answer,
-        Entry::Lead(_) => panic!("expected another tab's answer"),
+    match enter_as(checks, folder, "other").await {
+        Some(Entry::Shared(answer)) => answer,
+        _ => panic!("expected another tab's answer"),
     }
 }
 
@@ -61,17 +65,17 @@ async fn folders_check_a_few_at_a_time_and_a_failure_frees_the_line() {
     for folder in ["a", "b", "c"] {
         leads.push(lead(&checks, folder).await);
     }
-    let (waiting, ()) = tokio::join!(join(checks.clone(), "account".into(), "d".into()), async {
+    let (waiting, ()) = tokio::join!(enter_as(&checks, "d", "lead"), async {
         tokio::task::yield_now().await;
         leads
             .pop()
             .unwrap()
             .finish(Some(&json!({"cliAuth": "authenticated"})));
     },);
-    let Entry::Lead(next) = waiting else {
+    let Some(Entry::Lead(next)) = waiting else {
         panic!("a free place starts the next check");
     };
-    leads.push(next);
+    leads.push(next.begin());
     let (answer, _other) = tokio::join!(shared(&checks, "e"), async {
         tokio::task::yield_now().await;
         drop(leads.pop());
@@ -79,7 +83,44 @@ async fn folders_check_a_few_at_a_time_and_a_failure_frees_the_line() {
     assert_eq!(answer, failed());
     // Another account never waits for this one.
     assert!(matches!(
-        join(checks.clone(), "other".into(), "a".into()).await,
-        Entry::Lead(_)
+        join(checks.clone(), "other".into(), "a".into(), "lead".into()).await,
+        Some(Entry::Lead(_))
     ));
+}
+
+#[tokio::test]
+async fn a_tab_closed_while_it_waits_is_no_failure_for_the_others() {
+    let checks = Checks::default();
+    let answer = json!({"cliAuth": "authenticated"});
+    // Ready to check, but closed before it began: the next waiting tab checks instead.
+    let Some(Entry::Lead(closed)) = enter_as(&checks, "folder", "closed").await else {
+        panic!("the first tab checks");
+    };
+    let (next, ()) = tokio::join!(enter_as(&checks, "folder", "next"), async {
+        tokio::task::yield_now().await;
+        drop(closed);
+    });
+    assert!(matches!(next, Some(Entry::Lead(_))));
+    drop(next);
+
+    // Closed in the line for a place: the tab behind it still gets its turn.
+    let mut leads = Vec::new();
+    for folder in ["a", "b", "c"] {
+        leads.push(lead(&checks, folder).await);
+    }
+    let mut closed = Box::pin(enter_as(&checks, "d", "closed"));
+    assert!(futures_util::poll!(&mut closed).is_pending());
+    let mut behind = Box::pin(enter_as(&checks, "e", "behind"));
+    assert!(futures_util::poll!(&mut behind).is_pending());
+    drop(closed);
+    assert!(futures_util::poll!(&mut behind).is_pending());
+    leads.pop().unwrap().finish(Some(&answer));
+    assert!(matches!(behind.await, Some(Entry::Lead(_))));
+}
+
+#[tokio::test]
+async fn a_tab_never_waits_for_its_own_check() {
+    let checks = Checks::default();
+    let _first = lead(&checks, "folder").await;
+    assert!(enter_as(&checks, "folder", "lead").await.is_none());
 }

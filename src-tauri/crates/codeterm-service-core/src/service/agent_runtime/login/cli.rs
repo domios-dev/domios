@@ -35,6 +35,7 @@ use authority::{
 };
 pub(super) use authority::{
     classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
+    shareable_check,
 };
 #[cfg(test)]
 pub(in crate::service::agent_runtime) use authority::{

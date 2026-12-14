@@ -21,7 +21,7 @@ import {
   validateScopedConfigDir,
   validateTurnScopeAndAuthority,
 } from "./environment.mjs";
-import { accountIdentityFields, adoptSharedCheck, resolveAccountChoice, sharedCheckFromEnv } from "./accountChoice.mjs";
+import { accountIdentityFields, adoptSharedCheck, resolveAccountChoice, sharedCheckFields, sharedCheckFromEnv } from "./accountChoice.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import {
   RPC_ERROR,
@@ -198,7 +198,7 @@ export class ClaudeSdkSessionManager {
     }
     switch (method) {
       case "initialize": return this.initialize(params);
-      case "account/read": return this.readAccount(params?.sharedCheck);
+      case "account/read": return this.readAccount(params);
       case "commands/list": return this.listCommands();
       case "session/start": return this.startSession(params);
       case "session/resume": return this.resumeSession(params);
@@ -293,7 +293,7 @@ export class ClaudeSdkSessionManager {
     };
     this.initialized = true;
 
-    const account = await this.readAccount(sharedCheckFromEnv(this.env));
+    const account = await this.readAccount({ sharedCheck: sharedCheckFromEnv(this.env) });
     return {
       agentName: "Claude Code",
       binaryVersion: this.sdkVersion,
@@ -330,7 +330,8 @@ export class ClaudeSdkSessionManager {
     });
   }
 
-  async readAccount(sharedCheck = null) {
+  /** `keepOnFailure`: nothing points to another account, so an unreachable check changes nothing. */
+  async readAccount({ sharedCheck = null, keepOnFailure = false } = {}) {
     this.#requireInitialized();
     const sessionBefore = this.session;
     const reusableBefore = this.reusableQuery;
@@ -341,8 +342,7 @@ export class ClaudeSdkSessionManager {
         choice = info ? { ...this.accountChoice, ...classifyAccountProbe(info, true) } : null;
       } else {
         const shared = adoptSharedCheck({ env: this.env, scope: this.launchScope, shared: sharedCheck });
-        // The shared check skipped this process's own start, which also lists the slash commands.
-        if (shared && this.cachedCommands.length === 0) this.#loadCommands(shared.useSubscription);
+        if (shared && this.cachedCommands.length === 0) this.cachedCommands = shared.commands;
         choice = shared !== undefined ? shared : await resolveAccountChoice({
           env: this.env, scope: this.launchScope, fsPort: this.fsPort,
           probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription),
@@ -354,6 +354,7 @@ export class ClaudeSdkSessionManager {
       choice = null;
     }
 
+    if (keepOnFailure && (choice?.cliStatus ?? "unknown") === "unknown" && this.authState?.allowedForInference) return this.authState;
     const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = choice ?? classifyAccountProbe(null, false);
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
@@ -369,16 +370,12 @@ export class ClaudeSdkSessionManager {
       await this.#cancelSuggestionTail("authority_lost");
     }
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
-    return this.authState;
+    return { ...this.authState, shared: sharedCheckFields(this.env, this.launchScope, this.cachedCommands) };
   }
 
   // A failed or timed-out probe proves nothing about access, so it blocks the next turn, not the running one.
   #keepsTurnWhileAccountUnknown() {
     return Boolean(this.activeTurn) && this.authState?.cliAuth === "unknown";
-  }
-
-  #loadCommands(useSubscription) {
-    this.#probeQueryAccountAndCommands(useSubscription).then(() => this.#emitSessionUpdated(), () => {});
   }
 
   async listCommands() {

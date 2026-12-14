@@ -176,30 +176,36 @@ fn started_by_limited_peer(svc: &ServiceContext, tab_id: &str) -> bool {
 }
 
 /// Work from a peer without full access may cost money only after the owner confirmed that access.
+/// Starts a sleeping agent first, because only the running one knows its account. Blocks.
 pub fn refuse_unconfirmed_paid_access(svc: &ServiceContext, tab_id: &str) -> Result<(), String> {
-    let (provider_id, account, profile, auth) = {
-        let mux = svc.mux.read();
-        let Some((tab, provider)) = mux
-            .get_tab(tab_id)
-            .and_then(|tab| Some((tab, tab.agent_type.clone()?)))
-        else {
-            return Ok(());
-        };
-        let Some(auth) = tab
-            .agent_runtime_state
-            .as_ref()
-            .and_then(|state| state.get("authAuthority"))
-            .cloned()
-        else {
-            return Ok(());
-        };
-        (
-            provider,
-            selected_account(tab).to_owned(),
+    let Some((provider_id, account, profile)) = svc.mux.read().get_tab(tab_id).and_then(|tab| {
+        let account = selected_account(tab).to_owned();
+        Some((
+            tab.agent_type.clone()?,
+            account,
             launch_profile::of_tab(tab),
-            auth,
-        )
+        ))
+    }) else {
+        return Ok(());
     };
+    if !provider_uses_sdk_runtime(svc, &provider_id) {
+        return Ok(());
+    }
+    let reported =
+        || engine::for_tab(tab_id).and_then(|session| session.login.lock().auth_authority.clone());
+    let known = |auth: &Value| !needs_check(auth);
+    if !reported().as_ref().is_some_and(known) {
+        svc.wake_frozen_tab(tab_id)?;
+        crate::async_runtime::block_on(async {
+            if engine::ensure(svc, tab_id).await.is_ok() && !reported().as_ref().is_some_and(known)
+            {
+                refresh::check_now(svc, tab_id).await;
+            }
+        });
+    }
+    let auth = reported()
+        .filter(known)
+        .ok_or_else(|| refusal_before_write(COULD_NOT_CHECK))?;
     let answer = billing_answer(
         svc,
         local_installation_id(svc).as_deref(),
@@ -207,12 +213,10 @@ pub fn refuse_unconfirmed_paid_access(svc: &ServiceContext, tab_id: &str) -> Res
         &account,
         profile.as_deref(),
     );
-    if provider_uses_sdk_runtime(svc, &provider_id)
-        && unconfirmed_paid(
-            &auth,
-            confirmed_for(answer.as_ref(), Some(&auth)).as_deref(),
-        )
-    {
+    if unconfirmed_paid(
+        &auth,
+        confirmed_for(answer.as_ref(), Some(&auth)).as_deref(),
+    ) {
         return Err(refusal_before_write(UNCONFIRMED_PAID));
     }
     Ok(())
