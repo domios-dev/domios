@@ -247,6 +247,17 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
   }
 });
 
+test("a system Domios has no Node.js for is told to install it, not to check the connection", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js 18.14.0 or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent needs/);
+    assert.match(shown, /18\.14\.0/);
+    assert.doesNotMatch(shown, /connection|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
 test("a start without Node.js names the agent and the next step, never the download's raw error", () => {
   const raw = "Runtime could not start: Opaque Agent needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again. (opaque spawn ENOENT)";
   for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {

@@ -1,86 +1,213 @@
-//! Domios' own Node.js copy: one official executable in Domios' folder, checked against its
-//! published SHA-256. Nothing on the person's PATH and no Node.js they installed is touched.
+//! Domios' own Node.js copy: one official executable in Domios' folder, checked against the
+//! SHA-256 below. Nothing on the person's PATH and no Node.js they installed is touched.
 
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
-use parking_lot::Mutex;
+use codeterm_util::private_file;
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use sha2::{Digest, Sha256};
 
-use super::node_runtime::{managed, managed_location};
-
-const DIST: &str = "https://nodejs.org/dist/latest-v22.x";
+const DIST: &str = "https://nodejs.org/dist";
+/// Raise together with every checksum in [`build`], from that version's `SHASUMS256.txt`.
+const VERSION: &str = "22.24.0";
+const STAGING: &str = ".staging-";
 const CONNECT: Duration = Duration::from_secs(15);
 /// Bounds each read, so a stalled connection ends while a slow one keeps going.
 const STALL: Duration = Duration::from_secs(30);
 const LIMIT: Duration = Duration::from_secs(15 * 60);
-const MAX_SUMS: u64 = 256 * 1024;
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_NODE: u64 = 512 * 1024 * 1024;
 
-/// One download at a time; starts that waited for a failed one share its result.
-static LAST_FAILURE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// No official build runs here, so another attempt cannot help.
+    Unsupported,
+    Failed(String),
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(reason: &str) -> Self {
+        Self::Failed(reason.into())
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Release {
-    version: String,
     archive: String,
-    sha256: String,
+    sha256: &'static str,
 }
 
-fn archive_suffix(os: &str, arch: &str) -> Option<&'static str> {
-    Some(match (os, arch) {
-        ("windows", "x86_64") => "win-x64.zip",
-        ("windows", "aarch64") => "win-arm64.zip",
-        ("macos", "x86_64") => "darwin-x64.tar.gz",
-        ("macos", "aarch64") => "darwin-arm64.tar.gz",
-        ("linux", "x86_64") => "linux-x64.tar.gz",
-        ("linux", "aarch64") => "linux-arm64.tar.gz",
+/// The pinned official build and the system loader it needs, if any.
+fn build(os: &str, arch: &str) -> Option<(Release, Option<&'static str>)> {
+    let (suffix, sha256, loader) = match (os, arch) {
+        ("windows", "x86_64") => (
+            "win-x64.zip",
+            "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+            None,
+        ),
+        ("windows", "aarch64") => (
+            "win-arm64.zip",
+            "05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61",
+            None,
+        ),
+        ("macos", "x86_64") => (
+            "darwin-x64.tar.gz",
+            "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+            None,
+        ),
+        ("macos", "aarch64") => (
+            "darwin-arm64.tar.gz",
+            "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+            None,
+        ),
+        ("linux", "x86_64") => (
+            "linux-x64.tar.gz",
+            "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+            Some("/lib64/ld-linux-x86-64.so.2"),
+        ),
+        ("linux", "aarch64") => (
+            "linux-arm64.tar.gz",
+            "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+            Some("/lib/ld-linux-aarch64.so.1"),
+        ),
         _ => return None,
-    })
+    };
+    let archive = format!("node-v{VERSION}-{suffix}");
+    Some((Release { archive, sha256 }, loader))
 }
 
-fn release(sums: &str, suffix: &str) -> Option<Release> {
-    sums.lines().find_map(|line| {
-        let mut words = line.split_whitespace();
-        let (sha256, archive) = (words.next()?, words.next()?);
-        let version = archive
-            .strip_prefix("node-v")?
-            .strip_suffix(suffix)?
-            .strip_suffix('-')?;
-        semver::Version::parse(version).ok()?;
-        (sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| {
-            Release {
-                version: version.into(),
-                archive: archive.into(),
-                sha256: sha256.to_ascii_lowercase(),
+/// Set when the verified build did not run here, so it is not downloaded again for nothing.
+static UNFIT: AtomicBool = AtomicBool::new(false);
+
+/// The build for this computer. A Linux without glibc (musl) lacks the loader it needs.
+fn supported() -> Result<Release, Failure> {
+    let (release, loader) = build(std::env::consts::OS, std::env::consts::ARCH)
+        .filter(|_| !UNFIT.load(Ordering::Relaxed))
+        .ok_or(Failure::Unsupported)?;
+    if loader.is_some_and(|loader| !Path::new(loader).exists()) {
+        return Err(Failure::Unsupported);
+    }
+    Ok(release)
+}
+
+/// Only copies of the pinned version live here, each published after its archive was verified.
+fn root() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".domios").join("node"))
+}
+
+fn target(root: &Path) -> PathBuf {
+    root.join(format!("v{VERSION}"))
+        .join(if cfg!(windows) { "node.exe" } else { "node" })
+}
+
+/// Domios' verified copy, when it has one.
+pub(crate) fn installed() -> Option<PathBuf> {
+    root().map(|root| target(&root)).filter(|path| path.is_file())
+}
+
+#[derive(Clone)]
+enum Progress {
+    Running(u8),
+    Done(Result<PathBuf, Failure>),
+}
+
+/// A download in flight. Every start that needs it shows the same progress and gets its result.
+struct Download {
+    progress: Mutex<Progress>,
+    changed: Condvar,
+}
+
+type Slot = Mutex<Option<Arc<Download>>>;
+static CURRENT: Slot = Mutex::new(None);
+
+impl Download {
+    fn set(&self, progress: Progress) {
+        *self.progress.lock() = progress;
+        self.changed.notify_all();
+    }
+
+    fn follow(&self, show: &dyn Fn(u8)) -> Result<PathBuf, Failure> {
+        let mut progress = self.progress.lock();
+        let mut shown = None;
+        loop {
+            let percent = match &*progress {
+                Progress::Done(result) => return result.clone(),
+                Progress::Running(percent) => *percent,
+            };
+            if shown.replace(percent) != Some(percent) {
+                MutexGuard::unlocked(&mut progress, || show(percent));
+                continue;
             }
-        })
-    })
+            self.changed.wait(&mut progress);
+        }
+    }
+}
+
+/// Releases the slot and wakes the followers however the download ends.
+struct Lead<'a> {
+    slot: &'a Slot,
+    download: Arc<Download>,
+    result: Result<PathBuf, Failure>,
+}
+
+impl Drop for Lead<'_> {
+    fn drop(&mut self) {
+        *self.slot.lock() = None;
+        self.download.set(Progress::Done(self.result.clone()));
+    }
+}
+
+fn share(
+    slot: &Slot,
+    show: &dyn Fn(u8),
+    work: impl FnOnce(&dyn Fn(u8)) -> Result<PathBuf, Failure>,
+) -> Result<PathBuf, Failure> {
+    let mut current = slot.lock();
+    if let Some(download) = current.clone() {
+        drop(current);
+        return download.follow(show);
+    }
+    let download = Arc::new(Download {
+        progress: Mutex::new(Progress::Running(0)),
+        changed: Condvar::new(),
+    });
+    *current = Some(download.clone());
+    drop(current);
+    let mut lead = Lead {
+        slot,
+        download: download.clone(),
+        result: Err("the download was interrupted".into()),
+    };
+    lead.result = work(&|percent| {
+        download.set(Progress::Running(percent));
+        show(percent);
+    });
+    lead.result.clone()
 }
 
 /// Returns Domios' copy, downloading it first when there is none. Blocks; `progress` gets percent.
-pub(crate) fn ensure(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, String> {
+pub(crate) fn ensure(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, Failure> {
     if cfg!(any(test, feature = "test-support")) {
         return Err("downloads are disabled in unit tests".into());
     }
-    let asked = Instant::now();
-    let mut last_failure = LAST_FAILURE.lock();
-    // Another start may have finished the download while this one waited.
-    if let Some(path) = managed().filter(|path| runs(path, min_version).is_ok()) {
-        return Ok(path);
-    }
-    if let Some((_, reason)) = last_failure.as_ref().filter(|(at, _)| *at >= asked) {
-        return Err(reason.clone());
-    }
-    let result = install(min_version, progress);
-    *last_failure = result
-        .as_ref()
-        .err()
-        .map(|reason| (Instant::now(), reason.clone()));
-    result
+    share(&CURRENT, progress, |progress| {
+        // Another start or another Domios may have finished it in the meantime.
+        match installed().filter(|path| runs(path, min_version).is_ok()) {
+            Some(path) => Ok(path),
+            None => install(min_version, progress),
+        }
+    })
 }
 
 fn runs(path: &Path, min_version: &str) -> Result<String, String> {
@@ -98,10 +225,48 @@ impl Drop for Staging {
     }
 }
 
-fn install(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, String> {
-    let suffix = archive_suffix(std::env::consts::OS, std::env::consts::ARCH)
-        .ok_or("no official Node.js build for this computer")?;
-    let (root, executable) = managed_location().ok_or("the home folder is unavailable")?;
+/// Removes what a download left behind when Domios was closed in the middle of it.
+fn sweep(root: &Path, now: SystemTime) {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let abandoned = entry.file_name().to_string_lossy().starts_with(STAGING)
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > 2 * LIMIT));
+        if abandoned {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Moves a verified copy into place. Another Domios may publish the same one first, and Windows
+/// refuses to replace a running file, so a usable copy that is already there wins.
+fn publish(
+    staged: &Path,
+    target: &Path,
+    usable: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    if let Some(parent) = target.parent() {
+        private_file::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    if !usable(target) {
+        if let Err(error) = std::fs::rename(staged, target) {
+            if !usable(target) {
+                return Err(format!("{}: {error}", target.display()));
+            }
+        }
+    }
+    Ok(target.into())
+}
+
+fn install(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, Failure> {
+    let release = supported()?;
+    let root = root().ok_or("the home folder is unavailable")?;
+    private_file::create_dir_all(&root)
+        .and_then(|()| private_file::restrict_dir(&root))
+        .map_err(|error| format!("{}: {error}", root.display()))?;
+    sweep(&root, SystemTime::now());
     // The blocking client applies `timeout` to each read, not to the whole download.
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
@@ -109,31 +274,24 @@ fn install(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, String> 
         .timeout(STALL)
         .build()
         .map_err(|error| error.to_string())?;
-    let mut sums = String::new();
-    get(&client, "SHASUMS256.txt")?
-        .take(MAX_SUMS)
-        .read_to_string(&mut sums)
-        .map_err(|error| format!("release list: {error}"))?;
-    let release =
-        release(&sums, suffix).ok_or("the release list names no build for this computer")?;
-
-    let staging = Staging(root.join(format!(".domios-{}", uuid::Uuid::new_v4())));
-    std::fs::create_dir_all(&staging.0).map_err(|error| format!("{}: {error}", root.display()))?;
+    let staging = Staging(root.join(format!("{STAGING}{}", uuid::Uuid::new_v4())));
+    private_file::create_dir_all(&staging.0)
+        .map_err(|error| format!("{}: {error}", root.display()))?;
     let archive = staging.0.join(&release.archive);
     download(&client, &release, &archive, progress)?;
 
-    let name = Path::new(executable)
-        .file_name()
-        .ok_or("invalid Node.js layout")?;
-    let staged = staging.0.join(name);
+    let staged = staging
+        .0
+        .join(if cfg!(windows) { "node.exe" } else { "node" });
     extract(&archive, &release, &staged)?;
-    // A copy that cannot run here must never be published: Workspace Apps would pick it up too.
-    runs(&staged, min_version)?;
-    let target = root.join(format!("v{}", release.version)).join(executable);
-    let parent = target.parent().ok_or("invalid Node.js layout")?;
-    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-    std::fs::rename(&staged, &target).map_err(|error| format!("{}: {error}", target.display()))?;
-    Ok(target)
+    // A virus scanner may hold a new program past the first check, so only two misses count.
+    if let Err(reason) = runs(&staged, min_version).or_else(|_| runs(&staged, min_version)) {
+        log::warn!("[node-install] the official Node.js does not run here: {reason}");
+        UNFIT.store(true, Ordering::Relaxed);
+        return Err(Failure::Unsupported);
+    }
+    let usable = |path: &Path| path.is_file() && runs(path, min_version).is_ok();
+    Ok(publish(&staged, &target(&root), &usable)?)
 }
 
 fn get(
@@ -141,7 +299,7 @@ fn get(
     file: &str,
 ) -> Result<reqwest::blocking::Response, String> {
     client
-        .get(format!("{DIST}/{file}"))
+        .get(format!("{DIST}/v{VERSION}/{file}"))
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|error| format!("{file}: {error}"))
@@ -181,7 +339,7 @@ fn download(
         }
     }
     if format!("{:x}", hash.finalize()) != release.sha256 {
-        return Err("the download does not match its published checksum".into());
+        return Err("the download does not match the expected checksum".into());
     }
     Ok(())
 }
@@ -233,7 +391,9 @@ fn write_executable(source: &mut impl Read, target: &Path) -> Result<(), String>
         std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755))
             .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    output
+        .sync_all()
+        .map_err(|error| format!("{}: {error}", target.display()))
 }
 
 #[cfg(test)]

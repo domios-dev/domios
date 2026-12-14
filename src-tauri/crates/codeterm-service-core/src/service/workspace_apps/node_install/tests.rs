@@ -1,35 +1,90 @@
 use super::*;
 
 #[test]
-fn release_list_yields_only_the_build_for_this_computer() {
-    let sha = "a1".repeat(32);
-    let sums = format!(
-        "{other}  node-v22.14.0-darwin-arm64.tar.gz\n{other}  node-v22.14.0-win-x64.7z\n{sha}  node-v22.14.0-win-x64.zip\n{other}  win-x64/node.exe\n",
-        other = "b2".repeat(32),
-    );
-    assert_eq!(
-        release(&sums, "win-x64.zip"),
-        Some(Release {
-            version: "22.14.0".into(),
-            archive: "node-v22.14.0-win-x64.zip".into(),
-            sha256: sha,
-        })
-    );
-    assert_eq!(release(&sums, "linux-x64.tar.gz"), None);
-    assert_eq!(
-        release("short  node-v22.14.0-win-x64.zip", "win-x64.zip"),
-        None
-    );
-    assert_eq!(archive_suffix("freebsd", "x86_64"), None);
+fn every_supported_computer_has_its_own_pinned_checksum() {
+    let mut seen = std::collections::HashSet::new();
+    for os in ["windows", "macos", "linux"] {
+        for arch in ["x86_64", "aarch64"] {
+            let (release, loader) = build(os, arch).unwrap();
+            assert_eq!(release.sha256.len(), 64);
+            assert!(release.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(seen.insert(release.sha256), "{os} {arch}");
+            assert_eq!(loader.is_some(), os == "linux");
+        }
+    }
+    assert_eq!(build("freebsd", "x86_64"), None);
+}
+
+#[test]
+fn a_second_start_follows_the_running_download_and_gets_its_result() {
+    for result in [Ok(PathBuf::from("node")), Err(Failure::Unsupported)] {
+        let slot: Slot = Mutex::new(None);
+        let (started, leader_started) = std::sync::mpsc::channel();
+        let (joined, follower_joined) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let (slot, outcome) = (&slot, &result);
+            let leader = scope.spawn(move || {
+                share(slot, &|_| (), |progress| {
+                    progress(40);
+                    started.send(()).unwrap();
+                    follower_joined.recv().unwrap();
+                    outcome.clone()
+                })
+            });
+            leader_started.recv().unwrap();
+            let seen = Mutex::new(Vec::new());
+            let followed = share(
+                slot,
+                &|percent| {
+                    seen.lock().push(percent);
+                    joined.send(()).unwrap();
+                },
+                |_| panic!("a second download must not start"),
+            );
+            assert_eq!(*seen.lock(), [40]);
+            assert_eq!(followed, result);
+            assert_eq!(leader.join().unwrap(), result);
+        });
+        assert!(slot.lock().is_none());
+    }
+}
+
+#[test]
+fn a_copy_another_domios_published_first_is_used_as_it_is() {
+    let root = tempfile::tempdir().unwrap();
+    let staged = root.path().join("staged");
+    let target = root.path().join("v1").join("node");
+    let usable = |path: &Path| std::fs::read(path).is_ok_and(|body| body == b"good");
+
+    std::fs::write(&staged, b"good").unwrap();
+    assert_eq!(publish(&staged, &target, &usable).unwrap(), target);
+    assert!(!staged.exists());
+
+    std::fs::write(&staged, b"other").unwrap();
+    publish(&staged, &target, &usable).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"good");
+}
+
+#[test]
+fn only_abandoned_downloads_are_swept() {
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join(format!("{STAGING}left"));
+    let copy = root.path().join(format!("v{VERSION}"));
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::create_dir(&copy).unwrap();
+    sweep(root.path(), SystemTime::now());
+    assert!(staging.exists());
+    sweep(root.path(), SystemTime::now() + 3 * LIMIT);
+    assert!(!staging.exists());
+    assert!(copy.exists());
 }
 
 #[test]
 fn only_the_node_executable_leaves_the_archive() {
     let root = tempfile::tempdir().unwrap();
     let release = |archive: &str| Release {
-        version: "22.14.0".into(),
         archive: archive.into(),
-        sha256: String::new(),
+        sha256: "",
     };
 
     let tarball = root.path().join("node.tar.gz");

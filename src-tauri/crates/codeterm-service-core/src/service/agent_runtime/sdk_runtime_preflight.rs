@@ -94,6 +94,11 @@ pub(crate) fn missing_host_runtime_diagnostic(agent: &str) -> String {
     format!("{agent} needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again.")
 }
 
+/// For a system no official Node.js build runs on. The interface recognises this sentence too.
+pub(crate) fn unsupported_host_runtime_diagnostic(agent: &str, min_version: &str) -> String {
+    format!("{agent} needs Node.js {min_version} or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.")
+}
+
 pub(crate) fn verify_min_runtime_version(
     raw_output: &str,
     min_version: &str,

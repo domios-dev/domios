@@ -18,6 +18,20 @@ fn node_admission_requires_minimum_release() {
 }
 
 #[test]
+fn the_persons_own_recent_node_wins_over_a_private_copy() {
+    let (own, private) = (PathBuf::from("own"), PathBuf::from("private"));
+    let pick = |own: Option<&PathBuf>, recent: bool, private: Option<&PathBuf>| {
+        preferred(own.cloned(), |_| recent, || private.cloned())
+    };
+    assert_eq!(pick(Some(&own), true, Some(&private)), Some(own.clone()));
+    assert_eq!(pick(Some(&own), false, Some(&private)), Some(private.clone()));
+    assert_eq!(pick(None, false, Some(&private)), Some(private));
+    // An old one is still reported, so the card can name its version.
+    assert_eq!(pick(Some(&own), false, None), Some(own));
+    assert_eq!(pick(None, false, None), None);
+}
+
+#[test]
 fn requirement_contract_keeps_missing_version_null() {
     assert_eq!(
         serde_json::to_value(requirement(None)).unwrap(),

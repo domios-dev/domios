@@ -10,10 +10,7 @@ use codeterm_plugin::{js_runtime::BinResolution, provider::AgentProvider};
 use parking_lot::Mutex;
 
 use super::{engine, model::RuntimeFailure, sdk_runtime_preflight};
-use crate::service::{
-    workspace_apps::{node_install, node_runtime},
-    ServiceContext,
-};
+use crate::service::{workspace_apps::node_install, ServiceContext};
 
 const NODE: &str = "node";
 const NOTE_STEP: u8 = 5;
@@ -43,7 +40,7 @@ impl Drop for Note<'_> {
 
 /// Domios' own copy of the declared host runtime, when it has one.
 fn managed(binary: &str) -> Option<PathBuf> {
-    (binary == NODE).then(node_runtime::managed).flatten()
+    (binary == NODE).then(node_install::installed).flatten()
 }
 
 /// The first usable host runtime and its version: the one found on this computer, then Domios' copy.
@@ -121,13 +118,21 @@ pub(super) async fn prepare(
         show(0);
         node_install::ensure(min_version, &show)
             .map(|_| ())
-            .map_err(|reason| {
-                log::warn!("[host-runtime] Node.js download failed: {reason}");
-                let summary =
-                    sdk_runtime_preflight::missing_host_runtime_diagnostic(adapter.display_name());
-                RuntimeFailure::SpawnFailed {
-                    reason: format!("{summary} ({reason})"),
-                }
+            .map_err(|failure| {
+                log::warn!("[host-runtime] no Node.js copy: {failure:?}");
+                let reason = match failure {
+                    node_install::Failure::Unsupported => {
+                        sdk_runtime_preflight::unsupported_host_runtime_diagnostic(
+                            &name,
+                            min_version,
+                        )
+                    }
+                    node_install::Failure::Failed(reason) => format!(
+                        "{} ({reason})",
+                        sdk_runtime_preflight::missing_host_runtime_diagnostic(&name)
+                    ),
+                };
+                RuntimeFailure::SpawnFailed { reason }
             })
     })
     .await
