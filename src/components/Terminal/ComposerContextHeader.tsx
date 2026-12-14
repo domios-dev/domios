@@ -177,7 +177,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const eligibleBackgroundItems = useVisibleBackgroundWork(tabId, backgroundWork.bindingKey, backgroundWork.items);
   const backgroundBubble = composerBackgroundWorkBubble(eligibleBackgroundItems);
   const backgroundItems = backgroundBubble?.items ?? [];
-  const liveItems = backgroundItems.filter(isRunningWork);
+  const liveItems = backgroundItems.filter(item => isRunningWork(item) && !item.unmatched);
   const commandCount = backgroundBubble?.commandCount ?? 0;
   const subagentCount = backgroundBubble?.subagentCount ?? 0;
   const unknownCommandCount = backgroundBubble?.unknownCommandCount ?? 0;

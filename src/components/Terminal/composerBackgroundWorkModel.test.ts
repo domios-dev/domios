@@ -34,9 +34,12 @@ test("observed processes join the provider's commands instead of adding to the c
   assert.deepEqual(one.map(item => [item.rawId, item.processes?.map(member => member.osPid)]), [["a", [1, 2]]]);
   assert.equal(one[0].helperCount, 1);
 
-  // With several commands only a match decides; an unplaced process is neither counted nor misattributed.
+  // With several commands only a match decides; an unplaced process is listed for stopping, not counted or misattributed.
   const two = work([observed(1, "npm run dev"), observed(2, "node child.js")], { a: "sleep 600", b: "npm run dev" });
-  assert.deepEqual(two.map(item => [item.rawId, item.processes?.map(member => member.osPid)]), [["a", undefined], ["b", [1]]]);
+  assert.deepEqual(two.map(item => [item.rawId ?? item.processId, item.processes?.map(member => member.osPid), item.unmatched ?? false]),
+    [["a", undefined, false], ["b", [1], false], ["os:2:1", [2], true]]);
+  const twoBubble = composerBackgroundWorkBubble(two);
+  assert.deepEqual([twoBubble?.count, twoBubble?.commandCount, twoBubble?.items.length], [2, 2, 3]);
 
   const withUnknown = composerBackgroundWorkBubble(work([], { a: "sleep 600" }, { lost: "make" }));
   assert.deepEqual([withUnknown?.commandCount, withUnknown?.unknownCommandCount], [1, 1]);

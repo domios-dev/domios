@@ -79,6 +79,7 @@ function rowState(
   if (stopping) return { tone: "stopping", text: "stopping…" };
   if (unconfirmed || item.stopUnconfirmed) return { tone: "unconfirmed", text: "stop not confirmed" };
   if (item.stopping) return { tone: "stopping", text: "stopping…" };
+  if (item.unmatched) return { tone: "running", text: "unmatched process" };
   return { tone: "running", text: item.elapsed ? `for ${item.elapsed}` : "running" };
 }
 

@@ -38,6 +38,8 @@ export interface ComposerBackgroundWorkItem {
   osPid?: number | null;
   processes?: readonly BackgroundProcessMember[];
   helperCount?: number;
+  /** An observed process that fits none of the running commands: listed so it can be stopped, never counted. */
+  unmatched?: boolean;
   memberProcessIds?: readonly string[];
   memberItemIds?: readonly string[];
   /** Set when the provider gave nothing readable. */
@@ -592,7 +594,8 @@ export function isRunningWork(item: ComposerBackgroundWorkItem): boolean {
 }
 
 export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundWorkItem[]): ComposerBackgroundWorkBubble | null {
-  const running = items.filter(isRunningWork);
+  const unmatched = items.filter((item) => item.unmatched);
+  const running = items.filter((item) => isRunningWork(item) && !item.unmatched);
   const unknown = items.filter((item) => item.status === "unknown");
   const commandCount = running.filter((item) => item.kind === "terminal" || item.kind === "shell").length;
   const subagentCount = running.filter((item) => item.kind === "agent").length;
@@ -606,13 +609,13 @@ export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundW
     unknownCount,
     unknownCommandCount: unknown.filter((item) => item.kind === "terminal" || item.kind === "shell").length,
     unknownOnly: count === 0 && unknownCount > 0,
-    items: [...running, ...unknown],
+    items: [...running, ...unknown, ...unmatched],
   };
 }
 
 /**
  * While the provider reports its own running commands, processes the host observes belong to them. They join the
- * command they match, or the only one running; with several and no match they are left out rather than misplaced.
+ * command they match, or the only one running; with several and no match they are listed as unmatched.
  */
 function foldObservedProcesses(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
   const isObserved = (item: ComposerBackgroundWorkItem) =>
@@ -620,12 +623,16 @@ function foldObservedProcesses(items: ComposerBackgroundWorkItem[]): ComposerBac
   const commands = items.filter((item) => item.kind === "shell" && isRunningWork(item));
   if (commands.length === 0 || !items.some(isObserved)) return items;
   const folded = new Map(commands.map((item) => [item.id, item]));
+  const unmatched: ComposerBackgroundWorkItem[] = [];
   for (const observed of items.filter(isObserved)) {
     const text = normalizeComparableCommand(observed.command);
     const open = [...folded.values()];
     const owner = open.find((item) => !item.processes && text !== null && normalizeComparableCommand(item.command) === text)
       ?? (open.length === 1 ? open[0] : undefined);
-    if (!owner) continue;
+    if (!owner) {
+      unmatched.push({ ...observed, unmatched: true });
+      continue;
+    }
     const held = owner.processes ?? [];
     const processes = [...held, ...(observed.processes ?? []).map((member) => held.length ? { ...member, role: "helper" as const } : member)];
     folded.set(owner.id, {
@@ -637,7 +644,7 @@ function foldObservedProcesses(items: ComposerBackgroundWorkItem[]): ComposerBac
       memberItemIds: [...(owner.memberItemIds ?? []), ...(observed.memberItemIds ?? [])],
     });
   }
-  return items.filter((item) => !isObserved(item)).map((item) => folded.get(item.id) ?? item);
+  return [...items.filter((item) => !isObserved(item)).map((item) => folded.get(item.id) ?? item), ...unmatched];
 }
 
 function numberUnnamedSubagents(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
