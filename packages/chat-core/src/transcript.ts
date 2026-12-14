@@ -1,7 +1,7 @@
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
+import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
 import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
@@ -30,6 +30,8 @@ export interface TranscriptSegment {
   placement?: "oldest";
   /** Holds history the user paged in behind a gap; the retention bound never trims it. */
   pinned?: boolean;
+  /** Live rows the server ordered ahead of a row another segment holds: row id to that row's id. */
+  precedes?: ReadonlyMap<string, string>;
   rows: NormalizedChatMessage[];
 }
 
@@ -130,6 +132,74 @@ function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   });
 }
 
+/** A live user row keeps its send id and names the stored copy of the same message. */
+function storedTwinId(row: NormalizedChatMessage): string | undefined {
+  return row.type === "user" && row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id
+    ? row.runtimeSourceItemId : undefined;
+}
+
+/** Notes which of `kept` the server put ahead of a held row; `ordered` is one batch in server order. */
+function placementBeforeHeld(
+  ordered: readonly NormalizedChatMessage[],
+  kept: readonly NormalizedChatMessage[],
+  isHeld: (id: string) => boolean,
+  previous?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> | undefined {
+  const next = new Map<string, string>();
+  let following: string | undefined;
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    const row = ordered[index];
+    const twin = storedTwinId(row);
+    if (isHeld(row.id)) following = row.id;
+    else if (twin && isHeld(twin)) following = twin;
+    if (following) next.set(row.id, following);
+  }
+  const precedes = new Map<string, string>();
+  for (const row of kept) {
+    const before = next.get(row.id) ?? previous?.get(row.id);
+    if (before) precedes.set(row.id, before);
+  }
+  return precedes.size > 0 ? precedes : undefined;
+}
+
+function placeLiveRows(
+  rows: NormalizedChatMessage[],
+  segments: readonly TranscriptSegment[],
+): NormalizedChatMessage[] {
+  const isLive = (segment: TranscriptSegment) => segment.range == null && segment.placement !== "oldest";
+  const live = segments.filter(isLive);
+  if (live.length === 0 || live.length === segments.length) return rows;
+  const held = segmentRowIds(segments.filter(segment => !isLive(segment)));
+  const slots = new Map(rows.map((row, index) => [row.id, index]));
+  const target = new Map<string, number>();
+  for (const segment of live) {
+    let following = Number.POSITIVE_INFINITY;
+    for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      const own = held.has(row.id) ? row.id : twin && held.has(twin) ? twin : undefined;
+      if (own) {
+        following = slots.get(own) ?? following;
+        if (own !== row.id) target.set(row.id, following);
+        continue;
+      }
+      // A row whose noted successor was evicted is older than everything still loaded.
+      const before = segment.precedes?.get(row.id);
+      const slot = Math.min(following, before === undefined ? Number.POSITIVE_INFINITY : slots.get(before) ?? -1);
+      if (Number.isFinite(slot)) target.set(row.id, slot);
+    }
+  }
+  if (target.size === 0) return rows;
+  const placed = new Map<number, NormalizedChatMessage[]>();
+  const rest: Array<{ row: NormalizedChatMessage; slot: number }> = [];
+  rows.forEach((row, slot) => {
+    const at = target.get(row.id);
+    if (at === undefined) rest.push({ row, slot });
+    else placed.set(at, [...(placed.get(at) ?? []), row]);
+  });
+  return [...(placed.get(-1) ?? []), ...rest.flatMap(({ row, slot }) => [...(placed.get(slot) ?? []), row])];
+}
+
 const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 const orderedRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 
@@ -142,10 +212,10 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = mergeBatchesById(
+  const rows = placeLiveRows(mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  );
+  ), segments);
   sourceRowsCache.set(state, rows);
   return rows;
 }
@@ -254,9 +324,12 @@ function applyUnrangedRows(
   if (targetIncoming.length === 0) return updatedSegments;
   const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
+  const previous = new Map(state.segments.filter(isTarget).flatMap((segment) => [...(segment.precedes ?? [])]));
+  const precedes = placement === "oldest" ? undefined
+    : placementBeforeHeld(inServerOrder(incoming), merged, (id) => externalIds.has(id), previous);
   return [
     ...updatedSegments.filter((segment) => !isTarget(segment)),
-    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}) },
+    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}), ...(precedes ? { precedes } : {}) },
   ];
 }
 
@@ -295,7 +368,8 @@ function stripUnrangedCovered(
       continue;
     }
     const rows = segment.rows.filter((row) => !coveredIds.has(row.id));
-    if (rows.length > 0) out.push({ ...segment, rows });
+    const precedes = placementBeforeHeld(segment.rows, rows, (id) => coveredIds.has(id), segment.precedes);
+    if (rows.length > 0) out.push({ ...segment, rows, ...(precedes ? { precedes } : {}) });
   }
   return out;
 }
@@ -342,8 +416,15 @@ function collectUnsupersededLiveTail(
     evicted = rows.length - limit;
     rows = rows.slice(evicted);
   }
+  const precedes = placementBeforeHeld(
+    mergeBatchesById([mismatchedRows, liveRows]), rows, (id) => coveredIds.has(id),
+    new Map(unrangedLive.flatMap((segment) => [...(segment.precedes ?? [])])),
+  );
   return {
-    segment: { kind: "delta", range: null, rows, ...(hasPinned ? { pinned: true } : {}) },
+    segment: {
+      kind: "delta", range: null, rows,
+      ...(hasPinned ? { pinned: true } : {}), ...(precedes ? { precedes } : {}),
+    },
     evicted,
   };
 }
