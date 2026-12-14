@@ -548,7 +548,7 @@ async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
 export function failChatSendRequest(tabId: string, id: string, reason?: unknown): void {
   const current = readChatSends(tabId);
   const next = current.map((send) => (send.id === id || send.correlationId === id) && deliveryState(send) !== "delivered"
-    ? { ...send, requestFailed: true, requestError: chatSendFailureReason(reason ?? send.requestError) } : send);
+    ? { ...send, requestFailed: true, requestUncertain: false, admissionSettled: true, requestError: chatSendFailureReason(reason ?? send.requestError) } : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 

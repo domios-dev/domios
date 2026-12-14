@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
+import { fullRestartError } from "./useRestartTab";
 
 export async function startNewTabSession(tabId: string): Promise<void> {
   await invoke("restart_agent_tab", { tabId, fresh: true });
@@ -20,7 +21,7 @@ export function useStartNewSession(
     try {
       await request(tabId);
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(fullRestartError(error));
     } finally {
       inFlight.current = false;
       setStarting(false);

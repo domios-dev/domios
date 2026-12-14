@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import type { DeliveryState } from "./chatDeliveryModel";
 
@@ -31,15 +32,38 @@ const FAILURE_COPY: Record<string, string> = {
   [WITHDRAWN_UNREAD]: NOT_READ,
 };
 
+const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
+
+function sanitizeFailureReason(trimmedError: string): string | null {
+  if (!trimmedError) return null;
+  if (parseMissingFolderFailure(trimmedError)) return "Not sent — the folder of this chat is gone.";
+  if (FAILURE_COPY[trimmedError]) return FAILURE_COPY[trimmedError];
+  if (RAW_TRANSPORT_PATTERN.test(trimmedError)) return "Not sent.";
+  return trimmedError;
+}
+
+function visibleNotSentText(reason: string): string {
+  if (parseMissingFolderFailure(reason)) return "Not sent — the folder of this chat is gone.";
+  if (FAILURE_COPY[reason]) return FAILURE_COPY[reason];
+  if (/^not sent\b/i.test(reason)) return reason;
+  return "Not sent";
+}
+
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
  *  Only a message proven unread is resent in one click: any other may arrive twice, so it returns to the composer. */
-export function UnreadMessageNotice({ state, error, onResend, onEdit }: {
-  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void;
+export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailure = false }: {
+  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; quietFailure?: boolean;
 }) {
   const reason = error?.trim() ?? "";
   const withdrawn = state === "failed" && reason === WITHDRAWN_UNREAD;
+  const provenNotSent = state === "failed" && !quietFailure && !withdrawn && Boolean(reason);
   // Without a reason the message may simply be waiting for the agent's next step.
-  if (!withdrawn && (state !== "uncertain" || !reason)) return null;
+  if (!withdrawn && !provenNotSent && (state !== "uncertain" || !reason)) return null;
+  if (provenNotSent) {
+    return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
+      <span>{visibleNotSentText(reason)}</span>
+    </div>;
+  }
   const kept = reason.startsWith(KEPT_BY_AGENT);
   const unproven = reason.startsWith(MAY_HAVE_READ);
   const text = withdrawn ? NOT_READ : kept ? "Not read yet; the agent may still read it"
@@ -66,7 +90,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
       ? EXPIRED_NOT_DELIVERED : null;
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
-    ? FAILURE_COPY[trimmedError] || trimmedError || "Message was not sent; the failure reason is unavailable." : null;
+    ? sanitizeFailureReason(trimmedError) || "Message was not sent; the failure reason is unavailable." : null;
   const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"

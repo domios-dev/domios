@@ -281,7 +281,7 @@ export function TabContent({
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>
           <div ref={bodyRef} className="min-h-0 flex-1" inert={showRestore || undefined} aria-hidden={showRestore || undefined}>{body}</div>
           {!chatOwnsStartup && <DeferredPresence present={showRestore && isVisible} className="absolute inset-0 z-20">{restorePanel}</DeferredPresence>}
-          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
+          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} tab={tab} workspaceId={workspaceId} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
           <RecoveryDock fallback />
         </div>
         </RecoveryScope>
