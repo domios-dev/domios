@@ -12,12 +12,6 @@ pub const DOMIOS_HOST_OWNED_CAPABILITIES: provider::HostOwnedCapabilities =
         questions: true,
         todos: true,
     };
-/// Structured runtimes route native questions through Domios' own prompt flow.
-pub const DOMIOS_RUNTIME_HOST_OWNED_CAPABILITIES: provider::HostOwnedCapabilities =
-    provider::HostOwnedCapabilities {
-        questions: false,
-        todos: true,
-    };
 pub mod interactive_prompt;
 pub mod kpi;
 pub mod kpi_ledger;
