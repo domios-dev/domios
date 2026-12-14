@@ -235,6 +235,8 @@ fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> Run
         model_info: confirmed.model_info.or_else(|| previous.model_info.clone()),
         model: confirmed.model.or_else(|| previous.model.clone()),
         effort: confirmed.effort.or_else(|| previous.effort.clone()),
+        chosen_model: None,
+        chosen_effort: None,
         mode: confirmed.mode.or_else(|| previous.mode.clone()),
         plan_return_mode: confirmed
             .plan_return_mode

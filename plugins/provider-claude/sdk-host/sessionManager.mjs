@@ -158,7 +158,7 @@ export class ClaudeSdkSessionManager {
     if (!this.initialized) this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime is not initialized");
   }
 
-  #emitSessionUpdated() {
+  #emitSessionUpdated(extra = {}) {
     if (!this.session || this.closed) return;
     const { mode, ...settings } = shownSettings(this.session);
     const planReturnMode = mode === "plan" && normalizeSdkModeToRuntime(this.session.modeBeforePlan);
@@ -167,6 +167,8 @@ export class ClaudeSdkSessionManager {
       sessionId: this.session.sessionId, ...settings,
       ...(mode ? { mode } : {}), permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
+      ...(extra?.chosenModel ? { chosenModel: true } : {}),
+      ...(extra?.chosenEffort ? { chosenEffort: true } : {}),
     }));
   }
 
@@ -726,6 +728,7 @@ export class ClaudeSdkSessionManager {
           else void Promise.resolve(queryHandle.interrupt?.({ cancelQueued: true })).catch(() => {});
         },
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
+        onModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
           this.#endQuestionsOfEndedWork();
@@ -800,9 +803,11 @@ export class ClaudeSdkSessionManager {
       emit: this.emit, session: this.session, secrets: this.secrets,
       handleGeneration, knownCommands: () => this.cachedCommands,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
-      onSessionUpdated: () => this.#emitSessionUpdated(),
+      liveModels: () => this.liveModels,
+      onSessionUpdated: (extra) => this.#emitSessionUpdated(extra),
       ...(reusable ? {
         onObservedRuntimeState: reusable.noteObservedState,
+        onAdoptedSettings: reusable.adoptSettings,
         isChangingSettings: reusable.isChanging,
         onUnchosenFullAccess: () => { void leaveFullAccess(reusable, this.session, this.emit); },
       } : {}),
