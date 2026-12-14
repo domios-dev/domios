@@ -60,6 +60,7 @@ mod command_port_impl;
 pub mod context_feed;
 pub mod cron;
 
+pub mod data_dir_writes;
 pub mod delivery_error;
 pub mod diagnostics;
 pub mod general_agent;

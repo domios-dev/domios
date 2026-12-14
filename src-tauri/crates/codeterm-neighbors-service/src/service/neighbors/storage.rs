@@ -136,7 +136,11 @@ impl Metadata {
             if bytes.len() > 1024 * 1024 {
                 return Err(Error::CursorStore);
             }
-            codeterm_util::private_file::write_atomic(&path, &bytes).map_err(|_| Error::CursorStore)
+            crate::service::data_dir_writes::admit(&path, || {
+                codeterm_util::private_file::write_atomic(&path, &bytes)
+            })
+            .and_then(std::io::Result::ok)
+            .ok_or(Error::CursorStore)
         })
         .await
         .map_err(|_| Error::CursorStore)?

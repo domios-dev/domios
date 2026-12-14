@@ -76,10 +76,13 @@ impl ServiceContext {
     pub async fn installation_id(&self) -> Result<codeterm_account::InstallationId, String> {
         let root = self.account_data_root()?;
         tokio::task::spawn_blocking(move || {
-            codeterm_account::Account::installation_id(
-                &codeterm_account::FileInstallationStore::new(root),
-            )
-            .map_err(|error| format!("Installation identity unavailable: {error}"))
+            super::data_dir_writes::admit(&root, || {
+                codeterm_account::Account::installation_id(
+                    &codeterm_account::FileInstallationStore::new(root.clone()),
+                )
+                .map_err(|error| format!("Installation identity unavailable: {error}"))
+            })
+            .unwrap_or_else(|| Err("Installation identity unavailable: data closed".into()))
         })
         .await
         .map_err(|error| error.to_string())?
