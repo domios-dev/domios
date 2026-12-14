@@ -3,7 +3,10 @@ import { nativeBridge, nativeFolderDialog } from "../../lib/nativeBridge";
 import type { Workspace } from "../../lib/types";
 import { useMultiplexer } from "../../store/multiplexer/hooks";
 
-export function useFolderRecovery(workspace: Workspace, onRelocate?: (path: string) => Promise<unknown>) {
+export function useFolderRecovery(
+  workspace: Pick<Workspace, "id" | "name"> & Partial<Pick<Workspace, "cwd">>,
+  onRelocate?: (path: string) => Promise<unknown>,
+) {
   const { setWorkspaceCwd } = useMultiplexer();
   const [busy, setBusy] = useState(false);
   const [remotePicker, setRemotePicker] = useState(false);

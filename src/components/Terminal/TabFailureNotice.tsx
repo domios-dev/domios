@@ -1,7 +1,7 @@
 import type { Tab, Workspace } from "../../lib/types";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { tabFailureDescription, type TabFailure } from "../../lib/tabFailure";
-import { describeError } from "../../lib/describeError";
+import { describeError, findMissingFolderFailure, parseMissingFolderFailure } from "../../lib/describeError";
 import { useMuxSelector } from "../../store/multiplexer/selectorStore";
 import { paneStateModel } from "../shared/paneStateModel";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
@@ -28,25 +28,43 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   }, restart, fresh);
   const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
     : failure.recovery === "restart" ? { primary: view.primary, secondary: view.secondary } : { primary: view.secondary };
-  if (!readOnly && workspace && paneStateModel(detail).actions.includes("choose-folder")) {
-    return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={detail} restart={actions.primary} />;
+  const missingFolder = findMissingFolderFailure([detail, restart.error, fresh.actionError], tab.cwd ?? workspace?.cwd)
+    ?? (paneStateModel(detail).actions.includes("choose-folder") ? { path: tab.cwd ?? workspace?.cwd ?? null } : null);
+  if (missingFolder) {
+    return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={[restart.error, fresh.actionError, detail].filter(Boolean).join("\n\n")}
+      missingPath={missingFolder.path} readOnly={readOnly} fresh={failure.recovery === "start_new_session"}
+      restart={actions.primary ? { ...actions.primary, label: "Try again" } : undefined} />;
   }
   return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
     primary={actions.primary} secondary={actions.secondary} />;
 }
 
-export function FolderRecoveryNotice({ tab, workspace, detail, restart }: {
+export function FolderRecoveryNotice({ tab, workspace, detail, missingPath, restart, rank = 4, readOnly = false, fresh = false, onAfterRelocate }: {
   tab: Tab;
-  workspace: Workspace;
+  workspace?: Workspace | null;
   detail: string | null;
+  missingPath?: string | null;
   restart?: RecoveryAction;
+  rank?: number;
+  readOnly?: boolean;
+  fresh?: boolean;
+  onAfterRelocate?: () => void;
 }) {
-  const recovery = useFolderRecovery(workspace, path => relocateTabFolder(tab.id, path));
+  const target = workspace ?? { id: tab.workspace_id ?? "", name: tab.title || "this chat", cwd: tab.cwd };
+  const recovery = useFolderRecovery(target, async (path) => {
+    await relocateTabFolder(tab.id, path, fresh);
+    onAfterRelocate?.();
+  });
+  const folderPath = missingPath ?? parseMissingFolderFailure(detail, tab.cwd)?.path ?? tab.cwd ?? workspace?.cwd ?? null;
+  const title = folderPath ? `The folder of this chat is gone: ${folderPath}` : "The folder of this chat is gone";
+  const secondary = !readOnly && restart ? { ...restart, label: "Try again" } : undefined;
   return <>
-    <RecoveryNotice cause="runtime" severity="red" rank={4} testId="folder-recovery-notice" title="This session's folder is missing"
-      detail={recovery.error != null ? "That folder couldn't be used. Choose another." : tab.cwd}
+    <RecoveryNotice cause="runtime" severity="red" rank={rank} testId="folder-recovery-notice" title={title}
+      detail={recovery.error != null ? "That folder couldn't be used. Choose another." : null}
       details={[detail, recovery.error != null ? String(recovery.error) : ""].filter(Boolean).join("\n\n")}
-      primary={{ label: "Choose folder", disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }} secondary={restart} />
-    {recovery.remotePicker && <RemoteFolderPicker title={`Choose folder for ${workspace.name}`} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
+      busy={recovery.busy || Boolean(secondary?.loading)}
+      primary={readOnly ? undefined : { label: "Choose folder", disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }}
+      secondary={secondary} />
+    {recovery.remotePicker && <RemoteFolderPicker title={`Choose folder for ${target.name}`} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
   </>;
 }

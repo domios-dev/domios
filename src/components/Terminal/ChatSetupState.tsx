@@ -9,7 +9,7 @@ import type { LockedView } from "../billing/freeLimitModel";
 import { LockedOverlay } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabRecovery } from "./useTabRecovery";
-import { describeError, describeRuntimeConnectionError, isMissingRuntimeConversation, MISSING_CONVERSATION_TITLE } from "../../lib/describeError";
+import { describeError, describeRuntimeConnectionError, findMissingFolderFailure, isMissingRuntimeConversation, MISSING_CONVERSATION_TITLE } from "../../lib/describeError";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { freshSessionAction, restartRecovery } from "./recovery/restartRecovery";
 import { FolderRecoveryNotice } from "./TabFailureNotice";
@@ -223,6 +223,31 @@ export const ChatSetupState = memo(function ChatSetupState({
       primary={isReadOnlyTab(tab) ? undefined : freshSessionAction(fresh)} />;
   }
   if (view.kind === "attach_failed") {
+    const missingFolder = findMissingFolderFailure(
+      [recovery.error, fresh.actionError, view.reason, activeBootFailureReason(tab), tab?.agent_runtime_state?.reason],
+      tab?.cwd ?? workspace?.cwd,
+    );
+    if (tab && missingFolder) {
+      const failureKind = tabFailure({
+        bootStage: tab.boot_stage, runtime: tab.agent_runtime_state, launched: tabLaunched(tab),
+        chatBacked: tab.backing?.kind === "chat_backend", runtimeDeclared,
+      }).recovery;
+      const startFresh = failureKind === "start_new_session";
+      const tryAgain = {
+        label: "Try again",
+        ariaLabel: "Try again",
+        loading: recovery.restarting || recovery.retryInSeconds !== null,
+        run: () => {
+          void recovery.restart(startFresh ? { fresh: true } : undefined).then((ok) => {
+            if (ok) onRetry?.();
+          });
+        },
+      };
+      const combinedDetail = [recovery.error, fresh.actionError, activeBootFailureReason(tab), view.reason].filter(Boolean).join("\n\n");
+      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={combinedDetail || null}
+        missingPath={missingFolder.path} rank={5} readOnly={isReadOnlyTab(tab)} fresh={startFresh}
+        onAfterRelocate={onRetry} restart={tryAgain} />;
+    }
     const failure = describeRuntimeConnectionError(view.reason);
     return <RecoveryNotice cause="runtime" severity="red" testId="chat-recovery-error" title="Chat didn't connect" detail={failure.title}
       details={failure.raw} primary={onRetry ? { label: "Try again", testId: "chat-retry", run: onRetry } : undefined} />;
@@ -231,14 +256,22 @@ export const ChatSetupState = memo(function ChatSetupState({
     const waiting = waitingMessages > 0 ? `${waitingMessages} ${waitingMessages === 1 ? "message is" : "messages are"} waiting for this tab to start.` : null;
     const notInstalled = parseProviderNotInstalled(view.reason);
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
-      onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => recovery.restart()} />;
+      onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => { void recovery.restart(); }} />;
     const description = chatLaunchFailureDescription(tab, view.reason) ?? describeError(view.reason, { operation: "starting this tab", cwd: tab?.cwd });
     const awaitsTerminal = description.actions.includes("open-terminal");
     const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: awaitsTerminal ? (description.cause || waiting) : (waiting ?? description.cause), details: view.reason }, recovery, fresh);
     const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend", runtimeDeclared }).recovery;
     const recoveryAction = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
-    if (tab && workspace && !isReadOnlyTab(tab) && paneStateModel(view.reason).actions.includes("choose-folder")) {
-      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={recoveryAction} />;
+    const missingFolder = findMissingFolderFailure(
+      [recovery.error, fresh.actionError, view.reason, activeBootFailureReason(tab), tab?.agent_runtime_state?.reason],
+      tab?.cwd ?? workspace?.cwd,
+    ) ?? (paneStateModel(view.reason).actions.includes("choose-folder") ? { path: tab?.cwd ?? workspace?.cwd ?? null } : null);
+    if (tab && missingFolder) {
+      const startFresh = kind === "start_new_session";
+      const combinedDetail = [recovery.error, fresh.actionError, view.reason, activeBootFailureReason(tab)].filter(Boolean).join("\n\n");
+      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={combinedDetail || null}
+        missingPath={missingFolder.path} rank={5} readOnly={isReadOnlyTab(tab)} fresh={startFresh}
+        onAfterRelocate={onRetry} restart={recoveryAction} />;
     }
     const terminal = onOpenTerminal && tab?.backing?.kind !== "chat_backend" ? { label: "Open terminal", ariaLabel: "Open terminal", run: onOpenTerminal } : undefined;
     const openTerminalFirst = Boolean(terminal && !launch.busy && awaitsTerminal);
