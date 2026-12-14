@@ -61,24 +61,12 @@ function setupDom() {
   const window = new Window({ url: "http://localhost/" });
   Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 900 });
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
-  Object.defineProperty(globalThis, "document", { value: window.document, configurable: true });
-  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
-  Object.defineProperty(globalThis, "HTMLElement", { value: window.HTMLElement, configurable: true });
-  Object.defineProperty(globalThis, "HTMLButtonElement", { value: window.HTMLButtonElement, configurable: true });
-  Object.defineProperty(globalThis, "HTMLTextAreaElement", { value: window.HTMLTextAreaElement, configurable: true });
-  Object.defineProperty(globalThis, "SVGElement", { value: window.SVGElement, configurable: true });
-  Object.defineProperty(globalThis, "Element", { value: window.Element, configurable: true });
-  Object.defineProperty(globalThis, "Node", { value: window.Node, configurable: true });
-  Object.defineProperty(globalThis, "Event", { value: window.Event, configurable: true });
-  Object.defineProperty(globalThis, "CustomEvent", { value: window.CustomEvent, configurable: true });
-  Object.defineProperty(globalThis, "KeyboardEvent", { value: window.KeyboardEvent, configurable: true });
-  Object.defineProperty(globalThis, "InputEvent", { value: window.InputEvent, configurable: true });
+  for (const name of ["document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "SVGElement",
+    "Element", "Node", "Event", "CustomEvent", "KeyboardEvent", "InputEvent"] as const) {
+    Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
+  }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    configurable: true,
-    value: (callback: FrameRequestCallback) => {
-      callback(0);
-      return 0;
-    },
+    configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 0; },
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
   class StubResizeObserver {

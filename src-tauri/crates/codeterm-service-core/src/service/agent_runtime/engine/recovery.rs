@@ -69,11 +69,7 @@ impl Control {
 
     /// How long this start may take to bring the stored chat back.
     pub(in crate::service::agent_runtime) fn opening_limit(&self) -> Duration {
-        if self.may_be_large.load(Ordering::Acquire) {
-            LARGE_CHAT_TIMEOUT
-        } else {
-            ATTEMPT_TIMEOUT
-        }
+        self.reply_limit(ATTEMPT_TIMEOUT)
     }
 
     /// How long the agent may take for one reply that has `usual` outside of such a start.
