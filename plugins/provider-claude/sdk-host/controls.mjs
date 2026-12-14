@@ -478,6 +478,8 @@ export function buildTurnQueryOptions({
     ...(session.allowedTools.length > 0 ? { allowedTools: [...session.allowedTools] } : {}),
     systemPrompt: session.systemPrompt || undefined,
     ...sessionBindingOptions,
+    // Background work has its own stop button, so Stop ends the turn only, as in the terminal.
+    perTaskStopAffordance: true,
     persistSession: true,
     replayUserMessages: true,
     extraArgs: { "replay-user-messages": null },
