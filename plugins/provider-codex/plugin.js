@@ -2554,20 +2554,34 @@ function nextCursor(value, previous) {
   if (next && (next.length > 4096 || next === previous)) failure("History RPC cursor did not advance");
   return next;
 }
-function finish(op, items, openItems, questions, next) {
-  return { kind: "complete", result: {
-    kind: "historyPage",
-    threadId: op.threadId,
-    order: "desc",
-    items,
-    openItems,
-    ...questions.length ? { questions } : {},
-    ...next ? { nextCursor: encode(next) } : {}
-  } };
+function finish(op, items, openItems, questions, next, ended) {
+  return {
+    kind: "complete",
+    result: {
+      kind: "historyPage",
+      threadId: op.threadId,
+      order: "desc",
+      items,
+      openItems,
+      ...questions.length ? { questions } : {},
+      ...next ? { nextCursor: encode({ ...next, ended: void 0 }) } : {}
+    },
+    ...ended ? { events: [{ kind: "turnState", threadId: op.threadId, turnId: ended.id, state: "idle", ...ended.detail ? { detail: ended.detail } : {} }] } : {}
+  };
 }
-function pagedHistoryResponse(op, raw, reply) {
+function endedTurn(state, turn, activeTurnId) {
+  if (state.cursor !== null || !activeTurnId || turn.id !== activeTurnId || !["completed", "interrupted", "failed"].includes(String(turn.status))) return void 0;
+  const detail = turnOutcome(turn);
+  return { id: activeTurnId, ...detail ? { detail } : {} };
+}
+function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   const state = raw;
   if (state.thread !== op.threadId) failure("History checkpoint differs from bound thread");
+  if (state.confirm) {
+    const thread = reply.kind === "success" ? object2(object2(reply.value).thread) : {};
+    const idle = thread.id === op.threadId && threadStatus(thread.status)?.state === "idle";
+    return { kind: "continue", plan: pagedHistoryPlan({ ...op, cursor: encode({ ...state, confirm: void 0, ended: idle ? state.ended : void 0 }) }) };
+  }
   if (reply.kind === "error") {
     const smaller = object2(reply.error.data).historyPageLimit;
     if (state.stage === "items" && reply.error.code === -32097 && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < (state.historyItemLimit ?? 16)) {
@@ -2596,6 +2610,11 @@ function pagedHistoryResponse(op, raw, reply) {
       nextTurn: next,
       turn: { id: String(turn.id), status: turn.status === "inProgress" ? "inProgress" : "completed", startedAt: typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null }
     };
+    const ended = endedTurn(state, turn, activeTurnId);
+    if (ended) return { kind: "continue", plan: {
+      action: { kind: "request", call: { method: "thread/read", params: { threadId: op.threadId, includeTurns: false } } },
+      state: { ...position2, ended, confirm: true }
+    } };
     return { kind: "continue", plan: pagedHistoryPlan({ ...op, cursor: encode(position2) }) };
   }
   if (value.data.length > (state.historyItemLimit ?? 16)) failure("History item page exceeds requested limit");
@@ -2610,14 +2629,14 @@ function pagedHistoryResponse(op, raw, reply) {
     const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
-    if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index });
+    if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
     bytes2 += used;
     items.unshift(...rows2);
     openItems.unshift(...opened);
     questions = nextQuestions;
   }
   const position = next ? { ...state, cursor: next, offset: 0 } : { pager: 1, thread: op.threadId, stage: state.nextTurn ? "turns" : "goal", cursor: state.nextTurn ?? null };
-  return finish(op, items, openItems, questions, position);
+  return finish(op, items, openItems, questions, position, state.ended);
 }
 
 // plugins/provider-codex/src/runtimeLogin.ts
@@ -4154,9 +4173,9 @@ function respondOperation(ctx, op, raw, reply) {
     return { kind: "complete", result: { kind: "historyPage", threadId: op.threadId, items: [], openItems: [], ...op.order ? { order: op.order } : {} } };
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && ["turns", "items"].includes(String(state.stage)))
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm && ["turns", "items"].includes(String(state.stage)))
       return historyComplete(op, { items: [], openItems: [] });
-    return pagedHistoryResponse(op, state, reply);
+    return pagedHistoryResponse(op, state, reply, ctx.activeTurnId);
   }
   if (reply.kind === "error") {
     const model = op.kind === "openThread" && state.stage === "thread/start" || op.kind === "resumeThread" && state.stage === "thread/resume" || op.kind === "submitTurn" && state.stage === "turn/start" ? op.settings.model : void 0;

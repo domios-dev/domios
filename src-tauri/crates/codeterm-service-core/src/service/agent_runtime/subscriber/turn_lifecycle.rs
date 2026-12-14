@@ -118,6 +118,12 @@ pub(super) fn prepare(
             }
         }
     } else if root {
+        // A reply or a history read may report an end that its own event already reported.
+        if turn_id.as_deref().is_some_and(|turn| {
+            current != Some(turn) && session.completions.lock().contains(thread_id, turn)
+        }) {
+            return false;
+        }
         let include_unscoped =
             super::super::model::accepts_turn_transition(current, turn_id.as_deref(), state);
         settle_tools(

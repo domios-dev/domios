@@ -114,6 +114,27 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(turnPlan.action.kind, "request");
   assert.equal(turnPlan.action.call.method, "turn/start");
 
+  // The prompt's reply proves the end of its turn; a reply without an outcome proves nothing.
+  {
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const { turnId } = turnPlan.state as { turnId: string };
+    const events = (status?: string) => {
+      const step = runtimeResponse(boundCtx, op, turnPlan.state, {
+        kind: "success", value: { threadId: "sess-1", turnId, sendId: "send-1", ...(status ? { status } : {}) },
+      });
+      assert.equal(step.kind, "complete");
+      return step.events;
+    };
+    const end = { kind: "turnState", threadId: "sess-1", turnId, state: "idle" };
+    assert.deepEqual(events("completed"), [end]);
+    assert.deepEqual(events("interrupted"), [{ ...end, detail: "interrupted" }]);
+    assert.deepEqual(events("failed"), [{ ...end, detail: "failed" }]);
+    assert.equal(events(), undefined);
+  }
+
   // Input for the running turn joins it; a queued reply names no turn, and a decline stays with the host.
   {
     const running = { ...boundCtx, activeTurnId: "turn-1" };

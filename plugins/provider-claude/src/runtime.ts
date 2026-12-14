@@ -717,6 +717,8 @@ export function runtimeResponse(
         return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
       }
       const turnId = asText(value.turnId) ?? asText(state.turnId);
+      const status = asText(value.status);
+      const ended = status === "completed" || status === "interrupted" || status === "failed";
       return {
         kind: "complete",
         result: {
@@ -725,6 +727,16 @@ export function runtimeResponse(
           sendId: op.sendId,
           ...(turnId ? { turnId } : {}),
         },
+        // The SDK host answers a prompt only after its turn; the host drops an end it already has.
+        ...(turnId && ended ? {
+          events: [{
+            kind: "turnState" as const,
+            threadId: op.threadId,
+            turnId,
+            state: "idle" as const,
+            ...(status === "completed" ? {} : { detail: status }),
+          }],
+        } : {}),
       };
     }
     case "interrupt":

@@ -16,6 +16,7 @@ pub(super) struct Probe {
     pub history: Mutex<Vec<String>>,
     pub history_orders: Mutex<Vec<Option<HistoryOrder>>>,
     pub history_thread: Mutex<Option<String>>,
+    pub history_events: Mutex<Vec<Value>>,
 }
 
 fn params(frame: &RuntimeFrame) -> &Value {
@@ -199,7 +200,13 @@ impl AgentProvider for Adapter {
                     } => self.history_page(thread_id, cursor.as_deref(), *order),
                     _ => RuntimeResult::Done,
                 },
-                events: None,
+                events: matches!(operation, RuntimeOperation::ReadHistory { .. }).then(|| {
+                    let events = self.0.history_events.lock();
+                    events
+                        .iter()
+                        .map(|event| serde_json::from_value(event.clone()).unwrap())
+                        .collect()
+                }),
                 notification: None,
             },
             RpcReply::Error { .. } => RuntimeStep::Refused {

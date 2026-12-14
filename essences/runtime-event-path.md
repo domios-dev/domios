@@ -123,14 +123,23 @@ This contract introduces the broadcast floor and the total serialized budget: th
 
 A bookkeeping failure is a frame fault, a failed hook call, a state, value, or scratch overflow, or a lagged broadcast. The first failure in an epoch produces a visible warning on the runtime tab. Each failure triggers a resync. The provider process stays up. The turn continues.
 
-Resync runs the reload the host already uses for a bound thread: `ResumeThread` for that thread, then `ReadHistory` until the history page ends. Maps reconcile from those pages. Scratch is unchanged when the whole call fails, and rolled back to the pre-frame value when one frame faults. The failed batch is not applied and not replayed.
+Resync reads history newest first and stops at the last row the chat already held. It does not reload the thread. Maps reconcile from those pages. Scratch is unchanged when the whole call fails, and rolled back to the pre-frame value when one frame faults. A rejected batch is split, so one bad frame costs only itself.
+
+A failure can also swallow the report that a turn ended. The end is then recovered from the provider's own proof, and one turn never ends twice:
+
+| Provider | Proof of a lost turn end |
+|---|---|
+| Claude, ACP | The reply to the prompt, which arrives only after the turn |
+| Codex | The newest turn record is terminal and the thread reports idle |
+| OpenCode v2 | The session is absent from the active sessions |
+| OpenCode v1 | None. The turn stays shown as running until Stop, a new turn, or the process exit |
 
 One failed hook call is one batch failure, including when the batch held many frames. A frame fault inside a successful `mapFrames` call leaves the other frames applicable. Repeated bookkeeping failures never close the provider process.
 
 The process closes only when:
 
 - the provider process exits
-- the transport fails as a protocol: a frame cannot be decoded, or stdin, stdout, or the event stream breaks
+- the transport fails as a protocol: stdin or stdout breaks, or an unreadable line may have been a reply the host still waits for and cannot name
 
 Close unloads that epoch, keeps a visible reason, and offers Retry. The first bookkeeping failure does not close the process. A lag of the frames the queue could not deliver is a warning and a resync.
 

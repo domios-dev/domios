@@ -112,6 +112,23 @@ async fn a_turn_end_behind_a_rejected_frame_still_ends_the_turn() {
 }
 
 #[tokio::test]
+async fn a_lost_turn_end_is_recovered_from_the_history_read_exactly_once() {
+    let mut scene = fixtures::scene();
+    scene.session.context.lock().active_turn_id = Some("turn".into());
+    let idle = json!({"kind":"turnState","threadId":"thread","turnId":"turn","state":"idle"});
+    scene.probe.history_events.lock().push(idle.clone());
+    // The rejected frame carried the turn end, so only the provider's own status can report it.
+    run(&mut scene, vec![poison()], false, 1).await;
+    assert!(scene.session.context.lock().active_turn_id.is_none());
+    assert!(scene.session.completions.lock().contains("thread", "turn"));
+    assert!(alive(&scene));
+
+    let recorded = scene.session.completions.lock().sequence();
+    run(&mut scene, vec![event(idle)], false, 0).await;
+    assert_eq!(scene.session.completions.lock().sequence(), recorded);
+}
+
+#[tokio::test]
 async fn a_failed_approval_stays_pending_and_is_not_refused() {
     let mut scene = fixtures::scene();
     *scene.session.hook_state.lock() = json!({"keep": 1});
