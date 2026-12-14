@@ -3,7 +3,9 @@ use super::{
     events,
     model::{ItemCache, RuntimeFailure, REREADABLE_CACHE_ROWS},
 };
-use crate::service::tab_chat::chatbackend_history::{self, ChatBackendHistory};
+use crate::service::tab_chat::chatbackend_history::{
+    self, retained::RetainedRows, ChatBackendHistory,
+};
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeContext};
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -284,42 +286,88 @@ pub(super) fn durable_rows(
     }
 }
 
-/// Every retained row of one host-kept session: the rotated log, the restart
-/// snapshot and the current log, newest record winning. `None` when none exists.
-pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    merged_logs(&[
+/// Where one host-kept session's rows are, oldest file first: the rotated log, the
+/// restart snapshot and the current log.
+fn retained_paths(provider: &str, thread: &str) -> [PathBuf; 3] {
+    [
         chatbackend_history::archive_rotated_path(provider, thread),
         chatbackend_history::runtime_path(provider, thread),
         chatbackend_history::archive_path(provider, thread),
-    ])
-    .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
+    ]
+}
+
+/// Every retained row of one host-kept session, newest record winning. `None` when none exists.
+pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
+    merged_logs(&retained_paths(provider, thread))
+        .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
 }
 
 fn merged_logs(paths: &[PathBuf]) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    let mut found = false;
-    let mut rows = std::collections::HashMap::new();
-    for path in paths {
-        match chatbackend_history::read_log(path) {
-            Ok(messages) => {
-                found = true;
-                for row in messages {
-                    rows.insert(row.id.clone(), row);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    if !found {
-        return Ok(None);
-    }
-    let mut rows: Vec<ChatMsg> = rows.into_values().collect();
-    rows.sort_by(|left, right| {
-        left.seq
-            .cmp(&right.seq)
-            .then_with(|| left.id.cmp(&right.id))
+    RetainedRows::open(paths)?
+        .map(RetainedRows::all)
+        .transpose()
+}
+
+const OLDER_PAGE_ROWS: usize = 200;
+
+/// One page of rows a restart left out of the cache, read from the session log.
+pub struct OlderRows {
+    pub messages: Vec<ChatMsg>,
+    pub more: bool,
+    /// The page ends at the oldest row this host still has, which is not the first of the chat.
+    pub lost: bool,
+}
+
+/// The page ending `skip` rows above the first `loaded` row.
+pub(super) fn older_rows(
+    paths: &[PathBuf; 3],
+    loaded: &[ChatMsg],
+    skip: usize,
+) -> std::io::Result<OlderRows> {
+    // Only a log that rotated, or a snapshot cut to its limit, can have dropped rows.
+    let dropped = paths[0].is_file() || loaded.len() >= REREADABLE_CACHE_ROWS;
+    let page = RetainedRows::open(paths)?
+        .map(|rows| {
+            rows.page_before(
+                loaded,
+                skip,
+                OLDER_PAGE_ROWS,
+                chatbackend_history::PAGE_BYTES,
+            )
+        })
+        .transpose()?;
+    let first_loaded = loaded.first().map_or(0, |row| row.seq);
+    let (messages, more, oldest) = page.map_or((Vec::new(), false, None), |page| {
+        (page.messages, page.more, page.oldest_seq)
     });
-    Ok(Some(rows))
+    Ok(OlderRows {
+        messages: settle_restored_rows(messages, now_ms()),
+        more,
+        // Rows are numbered from zero, so a higher first number means earlier ones existed.
+        lost: !more && dropped && oldest.unwrap_or(first_loaded) > 0,
+    })
+}
+
+pub(super) fn older_thread_rows(
+    provider: &str,
+    thread: &str,
+    loaded: &[ChatMsg],
+    skip: usize,
+) -> std::io::Result<OlderRows> {
+    older_rows(&retained_paths(provider, thread), loaded, skip)
+}
+
+/// Takes back a row shown for a message that never reached the agent, from the session log too.
+pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
+    session.cache.lock().withdraw(id);
+    let worker = session.clone();
+    let id = id.to_owned();
+    drop(tokio::task::spawn_blocking(move || {
+        let mut writer = worker.transcript_io.archive.lock();
+        if let Some(current) = writer.as_mut() {
+            current.log.remove(&id);
+        }
+    }));
 }
 
 fn archive_now(worker: &Session) {
@@ -388,6 +436,18 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
         };
         let path = chatbackend_history::runtime_path(&worker.provider, thread);
         let mut rows = worker.transcript_io.read_rows(&path, &context.tab_id);
+        if rows.is_empty() {
+            // A first turn that never settled left no snapshot; its rows are only in the session log.
+            match older_thread_rows(&worker.provider, thread, &[], 0) {
+                Ok(page) => rows = page.messages,
+                Err(error) => warn_once(
+                    &worker.transcript_io.read_failed,
+                    &context.tab_id,
+                    "restore",
+                    error,
+                ),
+            }
+        }
         bootstrap_origin::hydrate(&context, &worker.provider, &mut rows);
         let current = {
             let current = worker.context.lock();

@@ -135,7 +135,7 @@ export function useChatWindowView({
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
   const initialFillRef = useRef(false);
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
-  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "limit" | "interrupted" | "stalled_cursor" | null>(null);
+  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "interrupted" | "stalled_cursor" | null>(null);
   const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
 
   useLayoutEffect(() => {
@@ -526,6 +526,7 @@ export function useChatWindowView({
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice("exhausted");
+      else if (end === "lost") setBackfillNotice("lost");
       else if (end === "silent" && gained === 0) setBackfillNotice("limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");

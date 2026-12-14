@@ -830,6 +830,66 @@ pub struct AttachedTranscript {
     pub binding_nonce: Option<String>,
 }
 
+/// Item offset of the first loaded row when older ones lie in this host's session log. Log rows
+/// count down from here, newest first, so neither a rotated log nor a new row moves an offset.
+const LOGGED_ROWS_END: u64 = 1 << 40;
+
+impl AttachedTranscript {
+    pub fn first_offset(&self, svc: &ServiceContext, tab: &str) -> u64 {
+        let host_kept = || {
+            let provider = svc.mux.read().get_tab(tab)?.agent_type.clone()?;
+            svc.agent_registry
+                .with_provider(&provider, |adapter| adapter.agent_runtime())
+                .flatten()
+        };
+        // Rows are numbered from zero, so a higher first number means older ones existed.
+        if self.messages.first().is_some_and(|row| row.seq > 0)
+            && host_kept().is_some_and(|capability| super::transcript::enabled(&capability))
+        {
+            LOGGED_ROWS_END
+        } else {
+            0
+        }
+    }
+}
+
+/// The page of logged rows ending `skip` rows above what `attached` holds.
+pub fn older_transcript(
+    svc: &ServiceContext,
+    tab: &str,
+    attached: &AttachedTranscript,
+    skip: usize,
+) -> Result<super::transcript::OlderRows, String> {
+    let target = || {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab)?;
+        Some((
+            target.agent_type.clone()?,
+            target.agent_session_id.clone()?,
+            target.session_binding_nonce.clone(),
+            target.cwd.clone().unwrap_or_default(),
+        ))
+    };
+    let bound = target().ok_or("Tab has no transcript")?;
+    let (provider, thread, nonce, cwd) = &bound;
+    if attached.thread_id.as_ref() != Some(thread) || &attached.binding_nonce != nonce {
+        return Err("Transcript binding changed during history read".into());
+    }
+    let mut page = super::transcript::older_thread_rows(provider, thread, &attached.messages, skip)
+        .map_err(|error| format!("Session log unreadable: {error}"))?;
+    crate::service::tab_chat::runtime_stored::bootstrap_origin::restore(
+        tab,
+        provider,
+        thread,
+        cwd,
+        &mut page.messages,
+    );
+    if target().as_ref() != Some(&bound) {
+        return Err("Transcript binding changed during history read".into());
+    }
+    Ok(page)
+}
+
 /// Reading history never needs a live runtime: when this tab's runtime cannot
 /// load, the rows come from what this host kept for the tab's bound session.
 pub fn attach_transcript(svc: &ServiceContext, tab: &str) -> Result<AttachedTranscript, String> {

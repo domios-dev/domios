@@ -214,6 +214,7 @@ fn chat_start_inner(
                     return Err(stored_failure.unwrap_or(runtime_error));
                 }
             };
+        let first = attached.first_offset(svc, &tab_id);
         let total = attached.messages.len();
         let start = total.saturating_sub(200);
         log::debug!(
@@ -225,8 +226,8 @@ fn chat_start_inner(
             file_length: None,
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
-            start_offset: start as u64,
-            offset: total as u64,
+            start_offset: first + start as u64,
+            offset: first + total as u64,
             pending: false,
             messages: Some(attached.messages.into_iter().skip(start).collect()),
             archived_messages: None,
@@ -817,15 +818,36 @@ pub fn chat_backfill_core(
         let attached = codeterm_service_core::service::agent_runtime::transport::attach_transcript(
             svc, &tab_id,
         )?;
-        let end = usize::try_from(before_offset)
+        let first = attached.first_offset(svc, &tab_id);
+        if before_offset <= first && first > 0 {
+            let skip = usize::try_from(first - before_offset).unwrap_or(usize::MAX);
+            let page = codeterm_service_core::service::agent_runtime::transport::older_transcript(
+                svc, &tab_id, &attached, skip,
+            )?;
+            return Ok(ChatBackfillResult {
+                text: String::new(),
+                offset_kind: ChatOffsetKind::Items,
+                start_offset: if page.more {
+                    before_offset.saturating_sub(page.messages.len() as u64)
+                } else {
+                    0
+                },
+                end_offset: before_offset,
+                messages: page.messages,
+                source_session_id: attached.thread_id,
+                session_binding_nonce: attached.binding_nonce,
+                older_lost: page.lost,
+            });
+        }
+        let end = usize::try_from(before_offset.saturating_sub(first))
             .unwrap_or(usize::MAX)
             .min(attached.messages.len());
         let start = end.saturating_sub(200);
         return Ok(ChatBackfillResult {
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
-            start_offset: start as u64,
-            end_offset: end as u64,
+            start_offset: first + start as u64,
+            end_offset: first + end as u64,
             messages: attached
                 .messages
                 .into_iter()
@@ -834,6 +856,7 @@ pub fn chat_backfill_core(
                 .collect(),
             source_session_id: attached.thread_id,
             session_binding_nonce: attached.binding_nonce,
+            older_lost: false,
         });
     }
     let (provider_id, cwd, session_id, session_binding_nonce) = {
@@ -910,6 +933,7 @@ pub(crate) fn backfill_page(
         ),
         source_session_id: None,
         session_binding_nonce: None,
+        older_lost: false,
     })
 }
 

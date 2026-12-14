@@ -492,6 +492,7 @@ export function useChatSession({
         consumedBytes: offsetKind === "items" ? 0 : Math.min(beforeOffset, res.end_offset) - res.start_offset,
         rows: page.length,
         messages: page,
+        olderLost: res.older_lost,
       } : null;
     } catch (e) {
       if (isCurrentOlderRead(generationAtRequest, signal)) onErrorRef.current?.(e instanceof Error ? e.message : String(e));

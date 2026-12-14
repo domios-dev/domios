@@ -117,13 +117,10 @@ pub(super) async fn fail_unwritten(
         .retain(|claim| claim.send_id != pending.send_id);
     session.maps.lock().forget_input_claim(&pending.send_id);
     // The row shown at the write would otherwise stay as a message the agent never received.
-    session
-        .cache
-        .lock()
-        .withdraw(&super::super::events::RuntimeMaps::written_input_id(
-            &thread,
-            &pending.send_id,
-        ));
+    super::super::transcript::withdraw(
+        session,
+        &super::super::events::RuntimeMaps::written_input_id(&thread, &pending.send_id),
+    );
     session
         .capacity_retry
         .lock()

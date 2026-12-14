@@ -25,6 +25,8 @@ export interface ChatHistoryTopSentinelProps {
   resting?: boolean;
   /** The reader paged all the way back to the first message. */
   beginning?: boolean;
+  /** The reader paged back to the oldest message still kept; earlier ones are gone. */
+  olderLost?: boolean;
   olderMessageLabel: string;
   progressLabel?: string;
   sessionKey: string;
@@ -89,6 +91,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   stalled,
   resting = false,
   beginning = false,
+  olderLost = false,
   olderMessageLabel,
   progressLabel = "Loading earlier messages",
   sessionKey,
@@ -135,8 +138,12 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     target.focus({ preventScroll: true });
   }, [scrollRef, showHistoryRail]);
 
-  if (railsVisible && !hasMore && beginning) {
-    return <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">Beginning of the conversation</p>;
+  if (railsVisible && !hasMore && (beginning || olderLost)) {
+    return (
+      <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
+        {olderLost ? "Older messages are no longer available" : "Beginning of the conversation"}
+      </p>
+    );
   }
   if (!showHistoryRail && !stalled) return null;
 

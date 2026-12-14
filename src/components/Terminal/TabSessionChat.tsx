@@ -1083,7 +1083,7 @@ function TabSessionChatBody({
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
           stalled={backfillNotice === "stalled_cursor"} resting={backfillNotice === "limit" || backfillNotice === "interrupted"}
-          beginning={backfillNotice === "exhausted"}
+          beginning={backfillNotice === "exhausted"} olderLost={backfillNotice === "lost"}
           olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}
           onLoadOlder={handleLoadOlder}

@@ -16,11 +16,14 @@ export interface OlderChatPage {
   consumedBytes: number;
   rows: number;
   messages?: NormalizedChatMessage[];
+  /** Earlier messages existed and are no longer kept anywhere. */
+  olderLost?: boolean;
 }
 
-/** `beginning`: the first message is loaded; `silent`: a long stretch held nothing to show; `paused`: more is there for
- *  the next step; `stalled`: the source did not move back; `dropped`: the page no longer belongs to this chat. */
-export type OlderChatStepEnd = "enough" | "beginning" | "silent" | "paused" | "stalled" | "dropped";
+/** `beginning`: the first message is loaded; `lost`: the oldest one still kept is, earlier ones are gone; `silent`: a long
+ *  stretch held nothing to show; `paused`: more is there for the next step; `stalled`: the source did not move back;
+ *  `dropped`: the page no longer belongs to this chat. */
+export type OlderChatStepEnd = "enough" | "beginning" | "lost" | "silent" | "paused" | "stalled" | "dropped";
 
 /** One step into older history, the same for every provider: page by page, until `onPage` has enough rows.
  *  `onPage` gets each page as it arrives and answers how many conversation rows the step has gained. */
@@ -40,7 +43,7 @@ export async function readOlderChatStep({ before, wanted, loadPage, onPage, read
     if (page.cursor < 0 || page.cursor >= cursor) return "stalled";
     cursor = page.cursor;
     const total = onPage(page);
-    if (cursor === 0) return "beginning";
+    if (cursor === 0) return page.olderLost ? "lost" : "beginning";
     if (total >= wanted) return "enough";
     silentPages = total > gained ? 0 : silentPages + 1;
     silentBytes = total > gained ? 0 : silentBytes + page.consumedBytes;

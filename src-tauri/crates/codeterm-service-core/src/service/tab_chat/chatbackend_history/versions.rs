@@ -69,6 +69,31 @@ pub(super) fn message_id(line: &str) -> io::Result<String> {
     }
 }
 
+/// A record's id and the order number it states; a version that leaves the number alone states none.
+pub(super) fn placement(line: &str) -> io::Result<(String, Option<i64>)> {
+    #[derive(serde::Deserialize)]
+    struct Placed {
+        id: String,
+        #[serde(default)]
+        seq: i64,
+    }
+    if !line.starts_with(VERSION_PREFIX) {
+        let row = serde_json::from_str::<Placed>(line).map_err(io::Error::other)?;
+        return Ok((row.id, Some(row.seq)));
+    }
+    let version = serde_json::from_str::<Envelope>(line)
+        .map_err(io::Error::other)?
+        ._version;
+    let seq = version.edits.iter().find_map(|edit| match edit {
+        Edit::Set { path, value } => match path.as_slice() {
+            [Key::Field(field)] if field == "seq" => value.as_i64(),
+            _ => None,
+        },
+        _ => None,
+    });
+    Ok((version.id, seq))
+}
+
 pub(super) fn base(line: &str) -> io::Result<Option<u64>> {
     if !line.starts_with(VERSION_PREFIX) {
         return Ok(None);

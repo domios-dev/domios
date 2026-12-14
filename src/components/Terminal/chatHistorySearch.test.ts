@@ -53,6 +53,11 @@ test("reaching the first message ends the step, with or without rows", async () 
   assert.equal((await step(1, () => 100)).result, "beginning");
 });
 
+test("the oldest message still kept is not called the beginning", async () => {
+  assert.equal(await readOlderChatStep({ before: 100, wanted: 100, onPage: () => 5,
+    loadPage: async () => ({ cursor: 0, consumedBytes: 0, rows: 5, olderLost: true }) }), "lost");
+});
+
 for (const cursor of [100, 101, -1]) {
   test(`a source that does not move back (${cursor}) is an error without another request`, async () => {
     let requests = 0;

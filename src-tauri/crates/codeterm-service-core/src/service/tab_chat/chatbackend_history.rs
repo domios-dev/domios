@@ -403,6 +403,7 @@ type HistoryRegistry = HashMap<(String, String), RegisteredHistory>;
 
 static SHARED: LazyLock<Mutex<HistoryRegistry>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub mod retained;
 mod storage;
 mod versions;
 

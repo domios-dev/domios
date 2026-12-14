@@ -489,6 +489,7 @@ pub fn backfill(
             messages: window.messages,
             source_session_id: Some(window.session),
             session_binding_nonce: window.nonce,
+            older_lost: false,
         }),
     )
 }

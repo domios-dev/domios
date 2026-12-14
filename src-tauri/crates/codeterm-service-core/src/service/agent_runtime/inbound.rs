@@ -827,7 +827,7 @@ pub(super) async fn confirm_digest_members(
         let members = session.maps.lock().take_digest(head);
         for member in members {
             if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
-                session.cache.lock().withdraw(&member);
+                super::transcript::withdraw(session, &member);
                 emit_status(svc, status);
                 let owner = svc.clone();
                 let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
