@@ -9,7 +9,6 @@ import type {
 import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
@@ -41,6 +40,7 @@ import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
 import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import { COMMAND_OUTPUT_TAG, CommandOutput, commandOutputText } from "./CommandOutput";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
@@ -443,10 +443,13 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     }
 
     // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
-    const originHeader = effectiveOrigin ? (() => {
+    const commandOutput = effectiveOrigin?.kind === "command" && !message.content.trim() ? commandOutputText(effectiveOrigin.commands) : null;
+    if (commandOutput !== null) return <CommandOutput text={commandOutput} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
+
+    // The bubble already names the command, so a header above it would draw it twice.
+    const originHeader = effectiveOrigin && effectiveOrigin.kind !== "command" ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
         Send;
@@ -455,11 +458,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
-        effectiveOrigin.kind === "command" ? (
-          effectiveOrigin.commands.length === 1
-            ? effectiveOrigin.commands[0].name
-            : `${effectiveOrigin.commands.length} commands`
-        ) :
         `${effectiveOrigin.service} · ${effectiveOrigin.userId.slice(0, 12)}`;
       return (
         <button
@@ -708,6 +706,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );
+    }
+    if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
+      return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
     }
     const label = message.tagName || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
