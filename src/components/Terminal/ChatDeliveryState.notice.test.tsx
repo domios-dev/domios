@@ -46,6 +46,7 @@ test("resending a message the agent still holds warns on the action itself", asy
   const root = createRoot(host);
   const actions = async (error: string) => {
     await act(async () => root.render(<ChatDeliveryState key={error} state="uncertain" error={error} onRetry={() => {}} onEdit={() => {}} onRemove={() => {}} />));
+    assert.ok(host.querySelector('[role="status"]')?.getAttribute("aria-label")?.endsWith("opaque"));
     await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
     return [...document.querySelectorAll('[role="dialog"] button')].map(button => button.textContent);
   };

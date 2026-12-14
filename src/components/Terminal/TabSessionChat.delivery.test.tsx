@@ -683,26 +683,24 @@ test("runtime image capability refusal is visible inside its retained bubble", a
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-for (const marker of ["agent_refused_while_busy", "agent_kept_unread"]) {
-test(`an unconfirmed prompt noted ${marker} says why without offering Retry`, async () => {
-  const tabId = `runtime-${marker}`;
+test("a written prompt the agent refused while busy says so without offering Retry", async () => {
+  const tabId = "runtime-busy-refusal";
   const { host, root, dispatch } = await renderChat(tabId);
   try {
     await act(async () => addChatSend(tabId, { id: "busy-refused", correlationId: "busy-refused",
       content: "opaque-busy-message", sentAtMs: Date.now() }));
     const reason = "opaque-refusal-reason";
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "busy-refused", correlationId: "busy-refused",
-      state: "submit_unconfirmed", error: `${marker}: ${reason}`, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
+      state: "submit_unconfirmed", error: `agent_refused_while_busy: ${reason}`, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubble = host.querySelector('[data-testid="chat-message"][data-message-role="user"]');
     const status = bubble?.querySelector('[role="status"]');
-    assert(status?.getAttribute("data-state") === "uncertain", "the written prompt stays unconfirmed");
-    assert(status?.getAttribute("aria-label")?.includes(reason), "the reason reaches the accessible status");
-    assert(status?.textContent === "", "the send has no visible label");
+    assert(status?.getAttribute("data-state") === "uncertain", "the refused written prompt stays unconfirmed");
+    assert(status?.getAttribute("aria-label")?.includes(reason), "the refusal reason reaches the accessible status");
+    assert(status?.textContent === "", "the refused send has no visible label");
     assert(![...(bubble?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Retry"),
       "written input never offers Retry");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-}
 
 for (const pty of [true, false]) {
   test(`an own ${pty ? "queued" : "steered"} send keeps one row through delivery release and transcript handoff`, () => withChatToolClock(async (timers) => {
