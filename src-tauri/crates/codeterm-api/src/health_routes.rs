@@ -8,6 +8,8 @@ use crate::routes::AppState;
 use codeterm_service_core::ports::socket::REMOTE_TASK_DISPATCH_FEATURE;
 use codeterm_service_core::service::team_template_remote::TEMPLATE_HOSTING_FEATURE;
 
+mod mux_watch;
+
 #[derive(Clone)]
 pub struct NativeDiagnosticsPort(pub std::sync::Arc<dyn Fn() -> Option<u16> + Send + Sync>);
 
@@ -123,6 +125,22 @@ pub async fn health(AxumState(state): AxumState<AppState>) -> Json<serde_json::V
             "apiVersion": codeterm_service_core::frontend_bundle_api_version::API_VERSION,
         })),
     }
+}
+
+/// `/api/health`: the health body, with 503 while the workspace lock cannot be read.
+pub async fn liveness(
+    AxumState(state): AxumState<AppState>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let waited = mux_watch::MuxWatch::of(&state.svc).stalled(&state.svc, std::time::Instant::now());
+    let mut body = health(AxumState(state)).await;
+    let Some(waited) = waited else {
+        return (StatusCode::OK, body);
+    };
+    body["status"] = serde_json::json!("stalled");
+    body["stalled_secs"] = serde_json::json!(waited.as_secs());
+    body["message"] =
+        serde_json::json!("Domios has stopped responding. Quit Domios and start it again.");
+    (StatusCode::SERVICE_UNAVAILABLE, body)
 }
 
 pub async fn identify(
