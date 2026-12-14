@@ -391,7 +391,10 @@ impl ServiceContext {
                             super::agent_runtime::engine::ensure(self, id),
                         ) {
                             Ok(_) => Ok(()),
-                            Err(error) if super::agent_runtime::engine::is_person_stop(&error) => {
+                            Err(error)
+                                if super::agent_runtime::engine::person_stopped(id)
+                                    && super::agent_runtime::engine::is_person_stop(&error) =>
+                            {
                                 if let Some(tab) = self.mux.write().get_tab_mut(id) {
                                     tab.agent_booting = false;
                                     if tab.boot_stage.is_some_and(|stage| {

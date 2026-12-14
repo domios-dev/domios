@@ -66,7 +66,7 @@ pub(super) fn send(
         if status.state == ChatSendState::Pending {
             svc.wake_user_owner(
                 tab,
-                crate::service::parked_user_delivery::UserWake::Admission,
+                crate::service::parked_user_delivery::UserWake::Readiness,
             );
         }
         record_write(svc, &status)?;

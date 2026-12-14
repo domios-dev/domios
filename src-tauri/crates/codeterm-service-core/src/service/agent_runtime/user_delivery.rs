@@ -342,11 +342,12 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
-                let pending_reason = if engine::is_person_stop(&reason) {
-                    "awaiting_agent_ready".to_owned()
-                } else {
-                    reason.to_string()
-                };
+                let pending_reason =
+                    if engine::person_stopped(tab) && engine::is_person_stop(&reason) {
+                        "awaiting_agent_ready".to_owned()
+                    } else {
+                        reason.to_string()
+                    };
                 for record in store.queued(tab)? {
                     trace_stage(
                         &record.send_id,
