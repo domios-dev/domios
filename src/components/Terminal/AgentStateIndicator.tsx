@@ -71,6 +71,8 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   const isWorking = activity.canStop;
   const isQuiet = activity.quiet;
   const isQuestion = activity.kind === "waiting-on-user";
+  const stopsQuestion = isQuestion && !onCancel;
+  const stoppable = isWorking || stopsQuestion;
   const phase = activity.phase;
   const work = useComposerBackgroundWorkStatus();
   const background = backgroundOwnsTool(activeTool, work.items);
@@ -172,17 +174,17 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
           {dots}
         </>
       )}
-      {onStop && (!isQuiet && !isQuestion) && (
+      {onStop && (!isQuiet && (!isQuestion || stopsQuestion)) && (
         <button
           type="button"
-          data-testid={isWorking ? "agent-stop" : "agent-stop-slot"}
-          onClick={isWorking ? onStop : undefined}
-          disabled={!isWorking}
-          aria-hidden={!isWorking || undefined}
-          tabIndex={isWorking ? undefined : -1}
-          className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${isWorking ? "" : " invisible"}`}
+          data-testid={stoppable ? "agent-stop" : "agent-stop-slot"}
+          onClick={stoppable ? onStop : undefined}
+          disabled={!stoppable}
+          aria-hidden={!stoppable || undefined}
+          tabIndex={stoppable ? undefined : -1}
+          className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${stoppable ? "" : " invisible"}`}
           aria-label="Stop the agent"
-          title={isWorking ? "Stop the agent" : undefined}
+          title={stoppable ? "Stop the agent" : undefined}
         >
           <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           <span className="ct-agent-stop__label">Stop</span>
