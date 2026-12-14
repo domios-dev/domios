@@ -1,6 +1,7 @@
 use super::{
     engine::{self, Session},
     model::{self, RuntimeFailure},
+    prompt_notices::Opened,
 };
 use crate::service::{tab::RespondPromptOutcome, ServiceContext};
 use codeterm_plugin::agent_runtime::{PromptAnswer, RpcId, RuntimeContext, RuntimeOperation};
@@ -8,7 +9,7 @@ use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind};
 use parking_lot::Mutex;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 #[derive(Clone)]
@@ -22,6 +23,8 @@ struct Entry {
     detail: Option<serde_json::Value>,
     claimed: bool,
     notice: Option<String>,
+    /// Kept while the person had the tab in front of them, so leaving it can still interrupt.
+    quiet: Option<Arc<Opened>>,
 }
 
 impl Entry {
@@ -54,19 +57,39 @@ pub(super) fn is_open(tab: &str, token: &str) -> bool {
         .is_some_and(|queue| queue.iter().any(|entry| has_token(entry, token)))
 }
 
-/// False when the request closed before its notification existed.
-pub(super) fn attach_notice(tab: &str, token: &str, notice: &str) -> bool {
+/// Returns the notice to close: the one this replaces, or this one when the
+/// request closed before its notification existed.
+pub(super) fn attach_notice(opened: &Arc<Opened>, notice: String, quiet: bool) -> Option<String> {
     let mut prompts = PROMPTS.lock();
-    let entry = prompts
+    let entry = prompts.get_mut(&opened.tab_id).and_then(|queue| {
+        queue
+            .iter_mut()
+            .find(|entry| has_token(entry, &opened.token))
+    });
+    let Some(entry) = entry else {
+        return Some(notice);
+    };
+    entry.quiet = quiet.then(|| opened.clone());
+    entry
+        .notice
+        .replace(notice.clone())
+        .filter(|replaced| *replaced != notice)
+}
+
+/// The open requests that interrupted nobody yet; a second call finds none.
+/// One being answered stays: it either closes or comes back in `release_claim`.
+pub(super) fn take_quiet(tab: &str) -> Vec<Arc<Opened>> {
+    PROMPTS
+        .lock()
         .get_mut(tab)
-        .and_then(|queue| queue.iter_mut().find(|entry| has_token(entry, token)));
-    match entry {
-        Some(entry) => {
-            entry.notice = Some(notice.to_owned());
-            true
-        }
-        None => false,
-    }
+        .map(|queue| {
+            queue
+                .iter_mut()
+                .filter(|entry| !entry.claimed)
+                .filter_map(|entry| entry.quiet.take())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The open request a report named, or `None` once it is closed.
@@ -156,12 +179,13 @@ pub fn publish_with_detail(
                 detail: detail.clone(),
                 claimed: false,
                 notice: None,
+                quiet: None,
             });
         }
         let opened = newly_inserted
             .then(|| {
                 let identity = PromptIdentity::new(kind, &prompt);
-                super::prompt_notices::Opened::new(
+                Opened::new(
                     &context.tab_id,
                     tab_title,
                     token,
@@ -612,6 +636,7 @@ async fn respond_inner(
                 if matches!(&error, RuntimeFailure::ReplyRefused { .. }) {
                     // The provider took nothing, so the same request can still be answered.
                     release_claim(tab, &entry);
+                    super::prompt_notices::renotify_if_unwatched(svc, tab);
                     return Err(error.to_string());
                 }
                 session.state.lock().degrade(captured.epoch, &error);

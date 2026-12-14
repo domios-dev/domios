@@ -56,6 +56,7 @@ fn exact_request_identity_rejects_epoch_binding_and_typed_id_changes() {
         detail: None,
         claimed: false,
         notice: None,
+        quiet: None,
     };
     assert!(matching_entry(&entry, &context, &identity));
     assert!(!matching_entry(
@@ -271,48 +272,93 @@ fn pending_requests_cancelled_before_interrupt_and_prompts_resolved() {
     });
 }
 
+const ANSWERING: &str = r#"module.exports = {
+    runtimePlan(ctx, op) {
+        return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{text:op.answer.text}}},state:null};
+    },
+    runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+    runtimeReduce() { return {state:null,events:[]}; }
+};"#;
+
+fn ask(svc: &ServiceContext, session: &Session, id: &str) -> RpcId {
+    let request = RpcId::String(id.into());
+    let shown: PendingPrompt =
+        serde_json::from_value(serde_json::json!({"question":"Which?","options":[]})).unwrap();
+    session.prompts.lock().insert(
+        request.clone(),
+        engine::OutstandingRequest {
+            request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                request_id: request.clone(),
+                method: "question/request".into(),
+                params: serde_json::json!({"threadId":"own-thread"}),
+            },
+            prompt: Some(shown.clone()),
+            permission: None,
+        },
+    );
+    publish_with_detail(
+        svc,
+        session,
+        request.clone(),
+        shown,
+        PromptKind::Structured,
+        None,
+        Some(
+            serde_json::json!({"mode":"questions","message":"Which?","questions":[
+            {"id":"q","question":"Which?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}),
+        ),
+    );
+    request
+}
+
+#[test]
+fn a_question_interrupts_once_and_only_after_the_person_leaves_its_tab() {
+    use super::super::{prompt_notices::person_left, tab_watch};
+    use codeterm_notification_core::contract::NotifyLevel;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let open = || -> Vec<Option<NotifyLevel>> {
+            let store = svc.notif.lock();
+            store
+                .list(false)
+                .into_iter()
+                .filter(|notice| notice.tab_id.as_deref() == Some(tab.as_str()) && !notice.resolved)
+                .map(|notice| notice.level)
+                .collect()
+        };
+
+        tab_watch::enter(&tab);
+        let answered = ask(svc, &session, "answered-in-front");
+        assert_eq!(open(), [None], "the bell keeps it, nothing interrupts");
+        resolve(svc, &session, &answered);
+        let waiting = ask(svc, &session, "left-open");
+        assert_eq!(open(), [None]);
+
+        assert!(tab_watch::leave(&tab));
+        person_left(svc, &tab)
+            .expect("the open question interrupts")
+            .join()
+            .unwrap();
+        assert_eq!(open(), [Some(NotifyLevel::ActionNeeded)]);
+        assert!(person_left(svc, &tab).is_none(), "once");
+        resolve(svc, &session, &waiting);
+        assert!(open().is_empty());
+
+        ask(svc, &session, "nobody-there");
+        assert_eq!(open(), [Some(NotifyLevel::ActionNeeded)]);
+    });
+}
+
 #[test]
 fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused() {
     use codeterm_notification_core::contract::NotificationAction;
-    use codeterm_plugin::agent_runtime::PendingRuntimeRequest;
     crate::async_runtime::block_on(async {
-        let source = r#"module.exports = {
-            runtimePlan(ctx, op) {
-                return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{text:op.answer.text}}},state:null};
-            },
-            runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
-            runtimeReduce() { return {state:null,events:[]}; }
-        };"#;
-        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(source);
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
-        let request = RpcId::String("question-1".into());
-        let shown: PendingPrompt =
-            serde_json::from_value(serde_json::json!({"question":"Which?","options":[]})).unwrap();
-        session.prompts.lock().insert(
-            request.clone(),
-            engine::OutstandingRequest {
-                request: PendingRuntimeRequest {
-                    request_id: request.clone(),
-                    method: "question/request".into(),
-                    params: serde_json::json!({"threadId":"own-thread"}),
-                },
-                prompt: Some(shown.clone()),
-                permission: None,
-            },
-        );
-        publish_with_detail(
-            svc,
-            &session,
-            request,
-            shown,
-            PromptKind::Structured,
-            None,
-            Some(
-                serde_json::json!({"mode":"questions","message":"Which?","questions":[
-                {"id":"q","question":"Which?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}),
-            ),
-        );
+        ask(svc, &session, "question-1");
         let (notice, value, identity) = {
             let store = svc.notif.lock();
             let notice = store

@@ -24,7 +24,7 @@ describe("carrier liveness after a wake", () => {
 
 describe("mux stream routes", () => {
   it("shares events, startup, output, relay, agent-run and surface streams", () => {
-    for (const path of ["/api/events/stream?since=b:4", "/api/output/stream", "/api/mesh/relay-stream?peer=p", "/api/tabs/t/output/stream?from=3", "/api/surfaces/t/stream"]) expect(isMuxStreamPath(path)).toBe(true);
+    for (const path of ["/api/events/stream?since=b:4", "/api/output/stream", "/api/mesh/relay-stream?peer=p", "/api/tabs/t/output/stream?from=3", "/api/tabs/t/watch", "/api/surfaces/t/stream"]) expect(isMuxStreamPath(path)).toBe(true);
     // Startup readiness must not depend on the carrier that itself waits for startup.
     expect(isMuxStreamPath("/api/startup/events")).toBe(false);
     expect(isDirectDaemonPath("/api/startup/events")).toBe(true);

@@ -340,6 +340,8 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "agent/runtime/goal",
                     ) => WriteTab,
                     (&Method::DELETE, "prompt-suggestion") => WriteTab,
+                    // Watching holds back the owner's notifications, so a guest may not.
+                    (&Method::GET, "watch") => FullAccess,
                     _ => return None,
                 };
                 PeerScope::new(operation, Tab(id))

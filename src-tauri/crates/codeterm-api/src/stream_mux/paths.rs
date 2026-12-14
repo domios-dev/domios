@@ -36,6 +36,7 @@ pub(crate) fn classify_channel_path(path: &str) -> Result<Uri, String> {
             | "/api/events/stream"
             | "/api/startup/events"
     ) || matches!(segments.as_slice(), ["", "api", "tabs", id, "output", "stream"] if !id.is_empty())
+        || matches!(segments.as_slice(), ["", "api", "tabs", id, "watch"] if !id.is_empty())
         || matches!(segments.as_slice(), ["", "api", "surfaces", id, "stream"] if !id.is_empty());
     if allowed {
         Ok(uri)

@@ -45,17 +45,9 @@ fn a_question_reaches_its_owner_and_never_a_run_nobody_watches() {
 }
 
 #[test]
-fn only_recent_activity_in_the_open_tab_counts_as_looking() {
-    assert!(is_looking(Some("tab"), "tab", 1_000, 1_000 + LOOKING_MS));
-    assert!(!is_looking(Some("tab"), "tab", 1_000, 1_001 + LOOKING_MS));
-    assert!(!is_looking(Some("other"), "tab", 1_000, 1_000));
-    assert!(!is_looking(None, "tab", 1_000, 1_000));
-}
-
-#[test]
 fn one_choice_offers_its_options_bound_to_the_exact_request() {
     let opened = opened(
-        json!({ "id": "q", "question": "Pick", "options": [{ "value": "a", "label": "A" }] }),
+        json!({ "id": "q", "question": "Pick", "options": [{ "label": "A", "description": "" }] }),
     );
     let actions = opened.actions();
     let [NotificationAction::RespondPromptOption {
@@ -71,7 +63,7 @@ fn one_choice_offers_its_options_bound_to_the_exact_request() {
 #[test]
 fn an_answer_a_button_cannot_carry_opens_the_tab() {
     for question in [
-        json!({ "id": "q", "question": "Pick", "multiSelect": true, "options": [{ "value": "a", "label": "A" }] }),
+        json!({ "id": "q", "question": "Pick", "multiSelect": true, "options": [{ "label": "A" }] }),
         json!({ "id": "q", "question": "Password?", "secret": true }),
     ] {
         let actions = opened(question).actions();

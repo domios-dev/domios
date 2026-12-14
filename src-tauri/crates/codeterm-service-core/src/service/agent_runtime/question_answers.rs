@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 /// More options than this are read and answered in the tab, not on buttons.
 const MAX_TAP_OPTIONS: usize = 10;
 
+/// Its label is also the answer every provider expects, as in the chat.
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct QuestionOption {
-    pub value: String,
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -80,7 +80,7 @@ pub(super) fn tap_answers(questions: &[Question]) -> Option<Vec<TapAnswer>> {
             .iter()
             .map(|option| TapAnswer {
                 label: option.label.clone(),
-                reply: reply(&question.id, option.value.clone().into()),
+                reply: reply(&question.id, option.label.clone().into()),
             })
             .collect()
     })
@@ -105,7 +105,7 @@ fn option_for<'a>(question: &'a Question, answer: &str) -> Option<&'a QuestionOp
             question
                 .options
                 .iter()
-                .find(|option| option.value == answer)
+                .find(|option| option.label == answer)
         })
         .or_else(|| {
             question
@@ -131,7 +131,7 @@ pub(super) fn reply_for(questions: &[Question], answer: &str) -> Option<String> 
     if question.multi_select {
         let chosen: Option<Vec<String>> = answer
             .split(',')
-            .map(|part| option_for(question, part.trim()).map(|option| option.value.clone()))
+            .map(|part| option_for(question, part.trim()).map(|option| option.label.clone()))
             .collect();
         if let Some(mut chosen) = chosen {
             let mut seen = std::collections::HashSet::new();
@@ -139,7 +139,7 @@ pub(super) fn reply_for(questions: &[Question], answer: &str) -> Option<String> 
             return Some(reply(&question.id, chosen.into()));
         }
     } else if let Some(option) = option_for(question, answer) {
-        return Some(reply(&question.id, option.value.clone().into()));
+        return Some(reply(&question.id, option.label.clone().into()));
     }
     if question.allow_custom == Some(false) {
         return None;

@@ -2,17 +2,15 @@
 //! or the person. Both can answer the exact request from where they read it.
 
 use super::question_answers::{self, Question};
+use super::tab_watch;
 use crate::service::tab_conditions::{condition_owner, nobody_to_ask, ConditionOwner};
 use crate::service::ServiceContext;
 use codeterm_notification_core::contract::{NotificationAction, NotifyLevel};
 use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind};
 use serde_json::Value;
-
-/// How long after their last action in the open tab a person counts as looking at it.
-const LOOKING_MS: u64 = 30_000;
+use std::sync::Arc;
 
 /// One newly opened request, with everything a notice may say about it.
-#[derive(Clone)]
 pub(super) struct Opened {
     pub tab_id: String,
     pub tab_title: String,
@@ -175,10 +173,6 @@ pub(super) fn audience(
     }
 }
 
-pub(super) fn is_looking(focused: Option<&str>, tab: &str, last_ms: u64, now_ms: u64) -> bool {
-    focused == Some(tab) && now_ms.saturating_sub(last_ms) <= LOOKING_MS
-}
-
 /// `automatic` requests are about to be answered by the tab's own setting.
 pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
     let audience = {
@@ -192,7 +186,7 @@ pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
     };
     match audience {
         Audience::Nobody => {}
-        Audience::Person => notify_person(svc, &opened),
+        Audience::Person => notify_person(svc, opened),
         Audience::Agent(_) if automatic => {}
         Audience::Agent(target) => {
             let svc = svc.clone();
@@ -204,7 +198,7 @@ pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
                         opened.tab_id
                     );
                     if super::prompt_answers::is_open(&opened.tab_id, &opened.token) {
-                        notify_person(&svc, &opened);
+                        notify_person(&svc, opened);
                     }
                 }
             });
@@ -212,22 +206,38 @@ pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
     }
 }
 
-fn notify_person(svc: &ServiceContext, opened: &Opened) {
-    let looking = {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let last_ms = svc
-            .ext::<std::sync::Arc<crate::user_last_activity::UserLastActivity>>()
-            .read_ms();
-        is_looking(
-            svc.mux.read().get_focused_tab_id(),
-            &opened.tab_id,
-            last_ms,
-            now_ms,
-        )
-    };
+fn notify_person(svc: &ServiceContext, opened: Opened) {
+    let tab = opened.tab_id.clone();
+    let watched = tab_watch::is_watched(&tab);
+    notify(svc, Arc::new(opened), watched);
+    // The person may have left while the quiet notice was being written.
+    if watched {
+        renotify_if_unwatched(svc, &tab);
+    }
+}
+
+pub(super) fn renotify_if_unwatched(svc: &ServiceContext, tab: &str) {
+    if !tab_watch::is_watched(tab) {
+        person_left(svc, tab);
+    }
+}
+
+/// Every request shown quietly in this tab now interrupts, once.
+pub(super) fn person_left(svc: &ServiceContext, tab: &str) -> Option<std::thread::JoinHandle<()>> {
+    let unseen = super::prompt_answers::take_quiet(tab);
+    if unseen.is_empty() {
+        return None;
+    }
+    let svc = svc.clone();
+    // The window's connection closes on a runtime thread, which must not wait for a channel.
+    Some(std::thread::spawn(move || {
+        for opened in unseen {
+            notify(&svc, opened, false);
+        }
+    }))
+}
+
+fn notify(svc: &ServiceContext, opened: Arc<Opened>, watched: bool) {
     let actions = opened.actions();
     let answerable = actions
         .iter()
@@ -238,11 +248,11 @@ fn notify_person(svc: &ServiceContext, opened: &Opened) {
         opened.body(answerable),
         actions,
         // The bell keeps the question either way; only the interruption is dropped.
-        (!looking).then_some(NotifyLevel::ActionNeeded),
+        (!watched).then_some(NotifyLevel::ActionNeeded),
         format!("runtime-prompt:{}", opened.token),
     );
-    if !super::prompt_answers::attach_notice(&opened.tab_id, &opened.token, &id) {
-        svc.close_runtime_prompt_notice(&id);
+    if let Some(stale) = super::prompt_answers::attach_notice(&opened, id, watched) {
+        svc.close_runtime_prompt_notice(&stale);
     }
 }
 

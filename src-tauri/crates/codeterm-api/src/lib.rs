@@ -97,6 +97,7 @@ pub(crate) mod tab_repair_routes;
 pub mod tab_routes;
 pub(crate) mod tab_sleep_routes;
 mod tab_todo_routes;
+mod tab_watch_routes;
 pub mod task_routes;
 pub mod team_mission_control_routes;
 pub mod team_routes;

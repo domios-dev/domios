@@ -29,7 +29,7 @@ export function isMuxStreamPath(path: string): boolean {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return false;
   const pathname = new URL(path, "http://daemon").pathname;
   return MUX_STREAM_PATHS.has(pathname)
-    || /^\/api\/tabs\/[^/]+\/output\/stream$/.test(pathname)
+    || /^\/api\/tabs\/[^/]+\/(?:output\/stream|watch)$/.test(pathname)
     || /^\/api\/surfaces\/[^/]+\/stream$/.test(pathname);
 }
 

@@ -143,6 +143,7 @@ fn agent_isolated_keeps_agent_scope() {
     let access = AccessLevel::AgentIsolated;
     assert!(check_access(&access, &Method::GET, "/api/tabs"));
     assert!(check_access(&access, &Method::GET, "/api/tabs/abc/text"));
+    assert!(!check_access(&access, &Method::GET, "/api/tabs/abc/watch"));
     assert!(check_access(&access, &Method::POST, "/api/tabs/abc/send"));
     assert!(check_access(&access, &Method::POST, "/api/tabs/abc/exec"));
     assert!(check_access(

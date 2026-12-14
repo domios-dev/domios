@@ -75,6 +75,7 @@ pub(crate) mod rpc;
 mod selections;
 pub mod start_failure;
 mod subscriber;
+pub mod tab_watch;
 pub mod transport;
 mod turn_requests;
 pub(crate) mod user_delivery;

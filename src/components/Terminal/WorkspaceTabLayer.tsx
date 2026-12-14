@@ -60,6 +60,7 @@ import { resolveTabLayerVisibility } from "./tabWindowModel";
 import { EmptyMainPane } from "./EmptyMainPane";
 import { resolveEmptyMainPane } from "./emptyMainPaneModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
+import { useTabWatch } from "./tabWatch";
 import { useTabWindowDrag } from "./useTabWindowDrag";
 
 function currentViewport(): ViewportSize {
@@ -138,6 +139,7 @@ interface WorkspaceTabSurfaceItemProps {
   workspaceViewActive: boolean;
   workspaceCanvasVisible: boolean;
   coveredByOverlay: boolean;
+  mainCovered: boolean;
   mode: SurfaceWindowMode;
   floating: FloatingWindowState;
   edgeAnchor: StickyEdgeAnchor | null;
@@ -164,6 +166,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   workspaceViewActive,
   workspaceCanvasVisible,
   coveredByOverlay,
+  mainCovered,
   mode,
   floating,
   edgeAnchor,
@@ -194,6 +197,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     workspaceCanvasVisible,
     coveredByOverlay,
   });
+  useTabWatch(tabId, inPortal || (!visibility.inert && !(mode === "full" && mainCovered)));
 
   useEffect(() => {
     onFlushPendingFocus(key, mode, visibility.isVisible);
@@ -492,6 +496,8 @@ export interface WorkspaceTabLayerProps {
   workspaceViewActive: boolean;
   workspaceCanvasVisible: boolean;
   coveredByOverlay: boolean;
+  /** Another full view hides the main tab without making it inert. */
+  mainCovered?: boolean;
   onFocusTab: (tabId: string) => void;
   onReturnTabToFull?: (workspaceId: string, tabId: string) => void;
   /** Opens a new tab in the active workspace; offered when the main pane is empty. */
@@ -525,6 +531,7 @@ export function WorkspaceTabLayer({
   workspaceViewActive,
   workspaceCanvasVisible,
   coveredByOverlay,
+  mainCovered = false,
   onFocusTab,
   onReturnTabToFull,
   onNewTab,
@@ -626,6 +633,7 @@ export function WorkspaceTabLayer({
                 workspaceViewActive={workspaceViewActive}
                 workspaceCanvasVisible={workspaceCanvasVisible}
                 coveredByOverlay={coveredByOverlay}
+                mainCovered={mainCovered}
                 mode={mode}
                 floating={entry?.floating ?? DEFAULT_TAB_FLOATING}
                 edgeAnchor={mode === "floating" ? (entry?.edgeAnchor ?? null) : null}

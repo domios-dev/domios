@@ -809,7 +809,10 @@ fn cursor_and_surface_streams_are_relayable() {
     assert!(!is_streamable_relay_path("/api/tabs/abc/send"));
     assert!(!is_streamable_relay_path("/api/config"));
     assert!(is_streamable_relay_path("/api/surfaces/88a2dfa7/stream"));
+    assert!(is_streamable_relay_path("/api/tabs/88a2dfa7/watch"));
     for path in [
+        "/api/tabs//watch",
+        "/api/tabs/a/b/watch",
         "/api/surfaces//stream",
         "/api/surfaces/tab/call",
         "/api/surfaces/a/b/stream",

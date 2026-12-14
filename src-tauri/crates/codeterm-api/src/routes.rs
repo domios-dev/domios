@@ -389,6 +389,7 @@ pub(super) fn create_router_with_preview_admission(
         .merge(plugin_package_routes::router())
         .merge(canvas_board_routes::router())
         .merge(super::client_selection_routes::router())
+        .merge(super::tab_watch_routes::router())
         .route(
             "/api/tabs/{id}/agent/runtime/retry",
             post(web_routes::agent_runtime_retry),
