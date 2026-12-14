@@ -293,3 +293,50 @@ fn unsolicited_fallback_and_effort_choice_during_fallback_keep_launch_model() {
         Some("max")
     );
 }
+
+#[test]
+fn confirming_a_model_clears_only_pending_state_for_that_model() {
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.pending_model_selection = Some(crate::multiplexer::types::PendingModelSelection {
+        model: "model-next".into(),
+        effort: None,
+        confirmation_pending: false,
+    });
+    tab.pending_model_switch_observation =
+        Some(crate::multiplexer::types::PendingModelSwitchObservation {
+            session_id: "thread".into(),
+            launched_model: "model-next".into(),
+            transcript_boundary: Default::default(),
+        });
+
+    crate::service::agent_runtime::selections::apply_chosen_controls(
+        tab,
+        Some("model-first"),
+        Some("model-first"),
+        None,
+        None,
+    );
+    assert_eq!(
+        tab.pending_model_selection
+            .as_ref()
+            .map(|pending| pending.model.as_str()),
+        Some("model-next")
+    );
+    assert_eq!(
+        tab.pending_model_switch_observation
+            .as_ref()
+            .map(|observation| observation.launched_model.as_str()),
+        Some("model-next")
+    );
+
+    crate::service::agent_runtime::selections::apply_chosen_controls(
+        tab,
+        Some("model-next"),
+        Some("model-next"),
+        None,
+        None,
+    );
+    assert!(tab.pending_model_selection.is_none());
+    assert!(tab.pending_model_switch_observation.is_none());
+}

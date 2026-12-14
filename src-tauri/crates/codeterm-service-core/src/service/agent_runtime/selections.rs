@@ -77,6 +77,11 @@ pub(super) fn persist(
     .map_err(RuntimeFailure::Refused)
 }
 
+fn matches_confirmed_model(candidate: &str, requested: &str, confirmed: Option<&str>) -> bool {
+    candidate.eq_ignore_ascii_case(requested)
+        || confirmed.is_some_and(|actual| candidate.eq_ignore_ascii_case(actual))
+}
+
 pub(in crate::service) fn apply_chosen_controls(
     tab: &mut crate::multiplexer::types::Tab,
     requested_model: Option<&str>,
@@ -91,8 +96,24 @@ pub(in crate::service) fn apply_chosen_controls(
         tab.restorable_launch.model = confirmed.clone();
         tab.model_fallback = None;
         tab.model_identity_mismatch = None;
-        tab.pending_model_selection = None;
-        tab.pending_model_switch_observation = None;
+        if tab.pending_model_selection.as_ref().is_some_and(|pending| {
+            matches_confirmed_model(&pending.model, model, confirmed.as_deref())
+                && pending
+                    .effort
+                    .as_deref()
+                    .is_none_or(|effort| confirmed_effort == Some(effort))
+        }) {
+            tab.pending_model_selection = None;
+        }
+        if tab
+            .pending_model_switch_observation
+            .as_ref()
+            .is_some_and(|observation| {
+                matches_confirmed_model(&observation.launched_model, model, confirmed.as_deref())
+            })
+        {
+            tab.pending_model_switch_observation = None;
+        }
         tab.agent_runtime_config
             .get_or_insert_with(|| serde_json::json!({}))["model"] = serde_json::json!(confirmed);
     }
