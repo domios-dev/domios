@@ -1,5 +1,5 @@
 import { normalizeChatText, pendingSendPosition, timestampMs, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
-import { ACTIVE_TURN_HOLD, deliveryState, hostRowOfOtherSend, sendForRow, sendMatchesRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, deliveryState, hostRowOfOtherSend, sendForRow, sendMatchesRow, waitsOnHost, type DeliverySend, type DeliveryState, type HostSendLedger } from "./chatDeliveryModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 export interface DeliveryProjectionMemory {
@@ -35,10 +35,10 @@ function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: numbe
     || ((state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
 }
 
-/** Sends drawn after the running turn's output. Only input still in flight joins, so a
- *  reload never pins settled sends to the tail; one that fails, or stays unconfirmed after
- *  the turn that should have taken it, moves once to its send time and stays there. */
-export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory, nowMs = Date.now()): ReadonlySet<string> {
+/** Sends drawn after the running turn's output. Only input the host still holds, or that this window
+ *  sent and is still in flight, joins, so a reload never pins an old send to the tail; one that fails, or stays
+ *  unconfirmed after the turn that should have taken it, moves once to its send time and stays there. */
+export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory, nowMs = Date.now(), ledger?: HostSendLedger): ReadonlySet<string> {
   const current = new Set(sends.map(send => send.id));
   const turnEnded = memory.turnRunning && !turnRunning;
   memory.turnRunning = turnRunning;
@@ -49,10 +49,11 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   for (const send of sends) {
     if (memory.released.has(send.id)) continue;
     const state = deliveryState(send);
-    const inFlight = state === "sending" || state === "queued";
+    const waiting = waitsOnHost(send, ledger);
     const systemSend = Boolean(send.status?.system_send);
-    if (state === "queued" || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD)
-      || (!systemSend && !memory.seen.has(send.id) && inFlight && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
+    if (waiting || (!systemSend && !send.restored && !memory.seen.has(send.id) && state === "sending" && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
+    // Not a release: the ledger may still be loading and vouch for this hold on its next read.
+    if (state === "queued" && !waiting) memory.queued.delete(send.id);
     if (!memory.queued.has(send.id)) continue;
     const turnEnds = (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
     if (tailWaitEnded(send, state, turnEnds)) {

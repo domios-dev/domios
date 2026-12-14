@@ -325,7 +325,7 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   }
 });
 
-it("shows Outcome unknown chip with zero running count and lets user remove unknown rows", async () => {
+it("shows an icon-only button for work with an unknown outcome and lets user remove unknown rows", async () => {
   configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness" }] as ProviderDescriptor[]);
   const view = harness([], vi.fn(), { running: {}, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { bm76h90j0: "subagent", a2: "subagent", dropped: "subagent" } });
@@ -334,7 +334,7 @@ it("shows Outcome unknown chip with zero running count and lets user remove unkn
     expect(view.host.querySelector('button[aria-label^="0 background work"]')).toBeNull();
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background work, outcome unknown"]');
     expect(chip).not.toBeNull();
-    expect(chip?.textContent).toContain("Outcome unknown");
+    expect(chip?.textContent).toBe("");
     await act(async () => { chip!.click(); });
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(panel.textContent).not.toContain("Ended task");
@@ -746,7 +746,7 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
     await act(async () => renderScene(claudeMessages));
     const chip = host.querySelector<HTMLButtonElement>('button[aria-label="1 background command, 1 sub-agent"]');
     expect(chip).not.toBeNull();
-    expect(chip?.querySelectorAll(".ct-bg-chip__pair")).toHaveLength(2);
+    expect(chip?.textContent).toBe("");
     await act(async () => chip!.click());
     const panel = host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(panel.querySelector('ul[aria-label="Background commands"]')).not.toBeNull();

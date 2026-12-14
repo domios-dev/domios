@@ -169,10 +169,12 @@ it("continues an inline visit gap after returning to the same harness in one tab
   const firstRequests = [`b-first:${gap.id}`];
   const returnRequests = [...firstRequests, `a-return:${gap.id}`];
   expect(requests).toEqual([]);
-  expect(button()).toBeNull();
+  expect(button()).not.toBeNull();
   await approach();
   expect(requests).toEqual(firstRequests);
-  expect(button()).toBeNull();
+  expect(button()?.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => button()!.click());
+  expect(requests).toEqual(firstRequests);
   await switchTo(2, false);
   expect(staleSignal?.aborted).toBe(true);
   expectPage(245, true);

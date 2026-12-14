@@ -105,7 +105,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     await act(async () => root.render(<LocalArtifactScope tabId="restored-tab">
       {rows.map((row) => <MessageBubble key={row.msg.id} message={row.msg} origin={row.origin} />)}
     </LocalArtifactScope>));
-    expect(host.querySelector('[role="status"]')).not.toBeNull();
+    expect(host.querySelector('[role="status"]')).toBeNull();
     const bubble = host.querySelector('[role="group"][aria-label="User message"]')!;
     const chip = bubble.querySelector<HTMLButtonElement>('button[aria-label="Open image image.png"]')!;
     expect(chip).not.toBeNull();

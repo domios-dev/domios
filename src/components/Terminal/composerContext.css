@@ -253,18 +253,10 @@ button.ct-ctx__title:hover .ct-ctx__primary {
 
 @media (max-width: 760px) {
   .ct-ctx-kind__label { display: none; }
-  .ct-ctx-kind[data-kind="background"] .ct-ctx-kind__label {
-    display: inline;
-    max-width: 8rem;
-  }
 }
 
 @container ct-chat (max-width: 680px) {
   .ct-ctx-kind__label { display: none; }
-  .ct-ctx-kind[data-kind="background"] .ct-ctx-kind__label {
-    display: inline;
-    max-width: 8rem;
-  }
 }
 
 .ct-ctx[data-phone] .ct-ctx__strip[data-kind="delayed"] .ct-ctx-bubble:not(.ct-ctx-bubble--add) {

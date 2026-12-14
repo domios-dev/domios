@@ -256,10 +256,6 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   );
   const open = requested && kinds.includes(requested) ? requested : null;
 
-  useEffect(() => {
-    backgroundWork.setPanelOpen(open === "background");
-  }, [open, backgroundWork.setPanelOpen]);
-
   const hasPluginError = removedChatPluginId(pluginError ?? null) !== null;
   const hasNarrowActiveControls = kinds.includes("background") || kinds.includes("delayed") || Boolean(backgroundWork.stopWarning);
   const hasContext = hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0 || queueItems.length > 0;
@@ -421,10 +417,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         {hasPluginError && pluginError && <RemovedPluginBubble error={pluginError} />}
         {kinds.map((kind) => {
           if (kind === "background") {
-            const unknownIcon = backgroundItems.length > 0 && backgroundItems.every(item => item.kind === "agent") ? Bot : SquareTerminal;
-            const SingleIcon = singleLive?.kind === "agent" ? Bot
-              : singleLive?.kind === "shell" || singleLive?.kind === "terminal" ? SquareTerminal : Activity;
-            const UnknownIcon = unknownIcon;
+            const BackgroundIcon = backgroundItems.every(item => item.kind === "agent") ? Bot : SquareTerminal;
             return (
               <ComposerContextChip
                 key={kind}
@@ -435,38 +428,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
                 title={backgroundAriaLabel}
                 onClick={() => toggle(kind)}
               >
-                {unknownOnly ? (
-                  <>
-                    <UnknownIcon size={13} aria-hidden="true" />
-                    <span className="ct-ctx-kind__label">Outcome unknown</span>
-                  </>
-                ) : singleLive ? (
-                  <>
-                    <SingleIcon size={13} aria-hidden="true" />
-                    <span className="ct-ctx-kind__label">{singleLive.name}</span>
-                  </>
-                ) : (
-                  <span className="ct-bg-chip__counts">
-                    {commandCount > 0 && (
-                      <span className="ct-bg-chip__pair">
-                        <SquareTerminal size={13} aria-hidden="true" />
-                        <span className="ct-ctx-kind__count">{commandCount}</span>
-                      </span>
-                    )}
-                    {subagentCount > 0 && (
-                      <span className="ct-bg-chip__pair">
-                        <Bot size={13} aria-hidden="true" />
-                        <span className="ct-ctx-kind__count">{subagentCount}</span>
-                      </span>
-                    )}
-                    {commandCount === 0 && subagentCount === 0 && liveItems.length > 0 && (
-                      <span className="ct-bg-chip__pair">
-                        <Activity size={13} aria-hidden="true" />
-                        <span className="ct-ctx-kind__count">{liveItems.length}</span>
-                      </span>
-                    )}
-                  </span>
-                )}
+                <BackgroundIcon size={13} aria-hidden="true" />
               </ComposerContextChip>
             );
           }

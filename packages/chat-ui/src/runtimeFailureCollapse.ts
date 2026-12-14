@@ -157,13 +157,13 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
   const ownerEchoes = ownerStopEchoIds(rows.map(({ msg }) => msg));
   const dropped = new Set<number>();
   const collapsedByIndex = new Map<number, CollapsedPlacement>();
-  let active: Streak | null = null;
+  // A recovery note lands between two copies of the failure it reports, so each kind keeps its own streak.
+  const streaks = new Map<"failure" | "recovery", Streak>();
 
-  const commit = () => {
-    if (!active || active.indices.length <= 1) {
-      active = null;
-      return;
-    }
+  const commit = (kind: "failure" | "recovery") => {
+    const active = streaks.get(kind);
+    streaks.delete(kind);
+    if (!active || active.indices.length <= 1) return;
     const tailIndex = active.indices[active.indices.length - 1]!;
     for (let i = 0; i < active.indices.length - 1; i += 1) {
       dropped.add(active.indices[i]!);
@@ -177,7 +177,6 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
       timestamp: active.latestTimestamp,
       sourceIds: active.sourceIds,
     });
-    active = null;
   };
 
   for (let index = 0; index < rows.length; index += 1) {
@@ -187,6 +186,8 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
     if (classified) {
       const increment = typeof msg.repeatCount === "number" && msg.repeatCount > 1 ? msg.repeatCount : 1;
       const isFailure = classified.severity === "failure";
+      const kind = msg.systemSubtype === "recovery_stopped" ? "recovery" : "failure";
+      const active = streaks.get(kind);
       if (active && active.key === classified.key) {
         active.indices.push(index);
         if (isFailure) {
@@ -198,10 +199,10 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
         active.latestTimestamp = pickLatestTimestamp(active.latestTimestamp, msg.timestamp);
         collectSourceIds(msg, active.sourceIds);
       } else {
-        commit();
+        commit(kind);
         const sourceIds: string[] = [];
         collectSourceIds(msg, sourceIds);
-        active = {
+        streaks.set(kind, {
           key: classified.key,
           indices: [index],
           failureCount: isFailure ? increment : 0,
@@ -209,15 +210,17 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
           latestFailureIndex: isFailure ? index : null,
           latestTimestamp: msg.timestamp,
           sourceIds,
-        };
+        });
       }
       continue;
     }
     if (isSuccessfulAssistantOutput(msg)) {
-      commit();
+      commit("failure");
+      commit("recovery");
     }
   }
-  commit();
+  commit("failure");
+  commit("recovery");
 
   if (dropped.size === 0 && collapsedByIndex.size === 0) return rows as T[];
 

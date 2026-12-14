@@ -17,7 +17,7 @@ const gap: NormalizedChatMessage = {
 let mounted: { host: HTMLElement; root: Root } | null = null;
 const originalIntersectionObserver = globalThis.IntersectionObserver;
 
-async function mount(onLoad?: (message: NormalizedChatMessage) => Promise<void>): Promise<HTMLElement> {
+async function mount(onLoad?: (message: NormalizedChatMessage, automatic: boolean) => Promise<void>): Promise<HTMLElement> {
   globalThis.IntersectionObserver = class {
     private readonly cb: IntersectionObserverCallback;
     constructor(cb: IntersectionObserverCallback) { this.cb = cb; }
@@ -59,13 +59,14 @@ describe("history gap row", () => {
     }
   });
 
-  it("auto-loads the page behind the boundary without a manual load button", async () => {
-    const requested: string[] = [];
-    const host = await mount(async (message) => { requested.push(message.id); });
+  it("auto-loads the page behind the boundary and can be asked again when that read brought nothing", async () => {
+    const requested: Array<[string, boolean]> = [];
+    const host = await mount(async (message, automatic) => { requested.push([message.id, automatic]); });
     const region = host.querySelector('[role="group"][aria-label="Earlier history not loaded"]');
     expect(region).not.toBeNull();
-    expect(region?.querySelector("button")).toBeNull();
-    expect(requested).toEqual(["gap-fixture"]);
+    expect(requested).toEqual([["gap-fixture", true]]);
+    await act(async () => { region!.querySelector("button")!.click(); });
+    expect(requested).toEqual([["gap-fixture", true], ["gap-fixture", false]]);
   });
 
   it("reports a failed load and offers a retry", async () => {

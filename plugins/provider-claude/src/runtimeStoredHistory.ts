@@ -1,6 +1,7 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
 import type { ClaudeEntry } from "./session";
+import { unansweredTurnReplies } from "./syntheticReply";
 
 interface StoredRecord {
   row: number;
@@ -384,6 +385,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
     }
   }
   const eligibleCursors = computeEligibleAssistantCursors(records, sessionId);
+  const isUnansweredTurnReply = unansweredTurnReplies();
 
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
@@ -392,6 +394,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       isSidechainRecord(raw)
       || isImageDisplayMetadata(toClaudeEntry(raw))
       || (isMetaRecord(raw) && !isCompactSummaryRecord(raw))
+      || isUnansweredTurnReply(raw)
     ) continue;
 
     const baseId = asText(raw.uuid) ?? `hist-${row}`;

@@ -179,7 +179,7 @@ function ensureTabHydrated(tabId: string): Promise<void> {
       const persisted = decodeChatSend(record);
       if (!persisted) continue;
       persistedOrder.push(sendId);
-      const merged = after ? mergeChatSendRecord(persisted, before, after) : persisted;
+      const merged = after ? mergeChatSendRecord(persisted, before, after) : { ...persisted, restored: true };
       byId.set(sendId, merged);
     }
     const orderedIds = new Set(persistedOrder);
@@ -616,7 +616,7 @@ export function beginChatSendRetry(tabId: string, id: string): DeliverySend | un
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
   const next = { ...send, requestFailed: false, requestError: undefined, requestUncertain: false, requestHadResponse: undefined, admissionSettled: undefined, status: undefined,
-    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, correlationId: uid() };
+    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId: uid() };
   publish(tabId, current.map((item) => item.id === id ? next : item));
   return next;
 }

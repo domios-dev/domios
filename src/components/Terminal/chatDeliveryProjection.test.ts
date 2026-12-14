@@ -67,6 +67,43 @@ test("an explicit active-turn hold supplies queue placement without transport as
   assert.equal(queuedDeliveryIds([], false, state).size, 0);
 });
 
+test("a send restored from storage keeps its own time while the agent runs, unless the host still holds it", () => {
+  const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
+    rows: [{ id: "before", type: "assistant", content: "opaque", timestamp: String(send.sentAtMs - 1000) },
+      { id: "today", type: "assistant", content: "opaque", timestamp: String(send.sentAtMs + 86_400_000) }] }).state;
+  const status = (state: ChatSendStatus["state"]): ChatSendStatus => ({ tab_id: "tab", send_id: "tx", correlationId: "token", state,
+    sequence: 1, ledger_id: "ledger", retained_from: 1, error: null });
+  const render = (current: DeliverySend, ledger: ReadonlyMap<string, ChatSendStatus>) => {
+    const queued = queuedDeliveryIds([current], true, memory(), undefined, ledger);
+    return projectTranscript(transcript, deliveryProjectionSends([current], null, queued, undefined, ledger)).rows.map(row => row.id);
+  };
+  const ownTime = ["before", "local", "today"];
+  for (const wasHeld of [false, true]) {
+    assert.deepEqual(render({ ...send, restored: true, wasHeld }, new Map()), ownTime);
+    for (const state of ["written", "submit_unconfirmed", "failed", "delivered"] as const) {
+      const current = status(state);
+      assert.deepEqual(render({ ...send, restored: true, wasHeld, status: current }, new Map([["tx", current]])), ownTime, state);
+    }
+  }
+  const held = status("held");
+  assert.deepEqual(render({ ...send, restored: true, status: held }, new Map([["tx", held]])), ["before", "today", "local"]);
+  assert.deepEqual(render({ ...send, restored: true, status: held }, new Map()), ownTime, "a hold the ledger no longer lists is not waiting");
+  const voice = { text: "", attachments: ["/opaque.webm"], recordedVoiceAttachments: ["/opaque.webm"], capsules: {}, reply: null };
+  assert.deepEqual(render({ ...send, restored: true, draft: voice, status: status("submit_unconfirmed") }, new Map()), ownTime);
+});
+
+test("an unlocated claim of an earlier session stays above a later session's rows", () => {
+  const row = (id: string, session: string, offset: number): NormalizedChatMessage => ({ id, type: "assistant", content: "opaque",
+    sourceSessionId: session, timestamp: String(send.sentAtMs + offset),
+    sourceRecord: { kind: "jsonl", incarnation: session, record_start: 100 + offset, record_row: 0 } });
+  const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "new", sessionBindingNonce: "launch" },
+    range: null, rows: [row("old-work", "old", -50), row("new-work", "new", 5000)] }).state;
+  const claimed: DeliverySend = { ...send, restored: true, matchedRow: { ordinal: 1, source: { source_session_id: "old",
+    record: { kind: "jsonl", incarnation: "old", record_start: 100, record_row: 0 } } },
+    status: { tab_id: "tab", send_id: "tx", correlationId: "token", state: "delivered", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null } };
+  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([claimed])).rows.map(item => item.id), ["old-work", "local", "new-work"]);
+});
+
 test("a routed send held for a tool boundary stays under the agent's newer output until it is delivered", () => {
   const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
     rows: [{ id: "output", type: "assistant", content: "still working", timestamp: String(send.sentAtMs + 5000) }] }).state;

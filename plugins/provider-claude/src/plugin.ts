@@ -10,6 +10,7 @@ import { buildClaudeLaunchCommand, buildClaudeLaunchSpec, claudeShellProgram, ho
 
 import { writeClaudeLaunchPrompt } from "./launchPrompt";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { unansweredTurnReplies } from "./syntheticReply";
 import { shouldParseClaudeRecord } from "./recordPrefix";
 import { checkClaudeUpdate } from "./update";
 import { claudeTrustRecord } from "./preTrust";
@@ -852,6 +853,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
   };
   let hadInvalid = false;
   let previousRow = -1;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const {row, value: v} of sessionRecords<ClaudeEntry>(chunk, line => shouldParseClaudeRecord(line, true))) {
     stampRows(previousRow);
     previousRow = row;
@@ -873,6 +875,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
       continue;
     }
     if (isImageDisplayMetadata(v)) continue;
+    if (isUnansweredTurnReply(v)) { emitObservations(); continue; }
     const t = v && v.type;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
@@ -1122,6 +1125,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
 function parseSessionMessages(text: SessionRecordInput): unknown[] {
   const out: unknown[] = [];
   let hadInvalid = false;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const {value: v} of sessionRecords<ClaudeEntry>(text, line => shouldParseClaudeRecord(line, false))) {
     if (!isValidClaudeSessionMessage(v)) {
       if (!hadInvalid) {
@@ -1132,6 +1136,7 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
     }
     const msgType = (v && v.type) || "";
     if (msgType !== "user" && msgType !== "assistant") continue;
+    if (isUnansweredTurnReply(v)) continue;
     const isMeta = !!(v && v.isMeta);
     const msg = v.message;
     if (!msg) continue;
