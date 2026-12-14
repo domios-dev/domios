@@ -81,6 +81,7 @@ import {
   readHistoryPage,
 } from "./transcriptWindow.mjs";
 import { runCompaction } from "./compaction.mjs";
+import { announceLostBackgroundWork, reuseWithSettings } from "./liveSettings.mjs";
 import { changeModel, changeSettings } from "./sessionSettings.mjs";
 import { stopTurn } from "./stopTurn.mjs";
 import { emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
@@ -679,17 +680,16 @@ export class ClaudeSdkSessionManager {
       scopedEnv: queryEnv,
     });
 
-    const reuseCheck = !retainLiveQuery
-      ? { ok: false, reason: "disabled" }
-      : !this.reusableQuery
-        ? { ok: false, reason: "no_query" }
-        : this.reusableQuery.checkReuse(fingerprint);
+    const reuseCheck = retainLiveQuery ? await reuseWithSettings(this.reusableQuery, fingerprint) : { ok: false, reason: "disabled" };
+    if (reuseCheck.refused) this.#fail(RPC_ERROR.INVALID_PARAMS, redactText(reuseCheck.refused, this.secrets));
+    if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     let reusable = null;
     let queryReused = false;
     if (reuseCheck.ok) {
       reusable = this.reusableQuery;
       queryReused = true;
     } else {
+      announceLostBackgroundWork(this.emit, this.session, this.reusableQuery);
       await this.#cancelSuggestionTail();
       const sessionBindingOptions = {};
       if (this.session.persisted) {

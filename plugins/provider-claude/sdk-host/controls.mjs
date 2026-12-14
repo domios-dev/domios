@@ -397,7 +397,8 @@ export function matchesReusablePermissionMode(
   candidateMode,
   candidateAllowBypass,
 ) {
-  if (Boolean(candidateAllowBypass) !== Boolean(liveAllowBypass)) return false;
+  // A process started with Full access can also run without it, never the other way round.
+  if (candidateAllowBypass && !liveAllowBypass) return false;
   const next = candidateMode || "default";
   // Planning starts and ends inside a running process, so only the mode it is in now counts.
   if (observedMode && [liveMode, observedMode, next].includes("plan")) return next === observedMode;

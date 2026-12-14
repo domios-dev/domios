@@ -131,7 +131,7 @@ function createInteractiveQueryHarness({
         gen.initializationResult = async () => ({ commands: [] });
         gen.close = async () => { handle.closed = true; endStream(); handle.onClose.resolve(); };
         gen.interrupt = async () => { handle.interrupted += 1; };
-        gen.setModel = async () => {};
+        // This Claude cannot change its model while it runs, so a change replaces the process.
         gen.setPermissionMode = async () => {};
         return gen;
       },

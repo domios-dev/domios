@@ -1,49 +1,44 @@
+import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import {
   isQuerySettingChange,
   normalizeSdkModeToRuntime,
   resolveNextSettings,
-  validateRequestedModel,
 } from "./controls.mjs";
-import { setSessionMode } from "./planMode.mjs";
+import { applyLiveSettings } from "./liveSettings.mjs";
+import { grantsFullAccess, setSessionMode } from "./planMode.mjs";
 import { RPC_ERROR } from "./protocol.mjs";
 
-export async function changeModel(params, host) {
-  const { session } = host;
-  const checked = validateRequestedModel(params.model);
-  if (!checked.ok) host.fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
-  const queryChanged = !session || isQuerySettingChange(session, host.reusableQuery, {
-    nextModel: checked.model,
-    nextEffort: session.effort,
-    nextSdkMode: session.permissionMode,
-  });
-  if (queryChanged && typeof host.activeQuery()?.setModel === "function") {
-    await host.activeQuery().setModel(checked.model);
-  }
-  if (session) {
-    if (queryChanged) host.dropQuery();
-    session.model = checked.model;
-    host.onChanged();
-  }
-  return { model: checked.model };
+/** A turn whose process ends with it still takes the change for the answer it is writing. */
+async function applyToPassingTurn(query, session, { nextModel, nextSdkMode }) {
+  if (nextModel && nextModel !== session.model) await query?.setModel?.(nextModel);
+  if (nextSdkMode !== session.permissionMode) await query?.setPermissionMode?.(nextSdkMode);
 }
 
 export async function changeSettings(params, host) {
-  const { session } = host;
+  const { session, reusableQuery } = host;
   if (!session) host.fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
   const resolved = resolveNextSettings(session, params);
   if (!resolved.ok) host.fail(RPC_ERROR.INVALID_PARAMS, resolved.reason);
   const { nextModel, nextEffort, nextSdkMode } = resolved;
-  const queryChanged = isQuerySettingChange(session, host.reusableQuery, resolved);
 
-  if (queryChanged && nextModel && nextModel !== session.model && host.activeQuery()?.setModel) {
-    try { await host.activeQuery().setModel(nextModel); }
-    catch (error) { host.fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error)); }
+  if (isQuerySettingChange(session, reusableQuery, resolved)) {
+    let applied = false;
+    try {
+      applied = await applyLiveSettings(reusableQuery, {
+        model: nextModel,
+        effort: nextEffort,
+        permissionMode: nextSdkMode,
+        allowDangerouslySkipPermissions: grantsFullAccess(session, nextSdkMode),
+      });
+      if (!applied && !reusableQuery) await applyToPassingTurn(host.activeQuery(), session, resolved);
+    } catch (error) {
+      host.fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+    }
+    if (!applied && hasLiveBackgroundTasks(session)) {
+      host.fail(RPC_ERROR.INVALID_PARAMS, "Claude has to restart for this change, and that would stop its background work. Wait until the work is done or stop it, then try again.");
+    }
+    if (!applied) host.dropQuery();
   }
-  if (queryChanged && nextSdkMode !== session.permissionMode && host.activeQuery()?.setPermissionMode) {
-    try { await host.activeQuery().setPermissionMode(nextSdkMode); }
-    catch (error) { host.fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error)); }
-  }
-  if (queryChanged) host.dropQuery();
   session.model = nextModel;
   session.effort = nextEffort;
   setSessionMode(session, nextSdkMode);
@@ -53,4 +48,10 @@ export async function changeSettings(params, host) {
     effort: session.effort,
     mode: normalizeSdkModeToRuntime(session.permissionMode),
   };
+}
+
+export async function changeModel(params, host) {
+  if (typeof params.model !== "string" || !params.model.trim()) host.fail(RPC_ERROR.INVALID_PARAMS, "Choose a model first");
+  const { model } = await changeSettings({ model: params.model }, host);
+  return { model };
 }

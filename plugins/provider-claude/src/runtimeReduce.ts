@@ -1085,6 +1085,11 @@ export function runtimeReduce(
         }
         break;
       }
+      case "session/notice": {
+        const message = asText(params.message);
+        if (message) events.push({ kind: "notice", threadId, message: message.slice(0, 4096) });
+        break;
+      }
       case "api/retry": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         state.retryRow ??= { id: `${turnId}:retry:${state.seq + 1}`, turnId };

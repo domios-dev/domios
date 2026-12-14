@@ -555,6 +555,7 @@
         "account/updated",
         "session/updated",
         "session/replaced",
+        "session/notice",
         "turn/started",
         "user/delivered",
         "user/withdrawn",

@@ -346,6 +346,18 @@ export function createReusableQuerySession({
         allowDangerouslySkipPermissions,
       )
     ),
+    runsModel: (model) => matchesReusableModel(fingerprint.model, observed.model, model),
+    liveSettings: () => ({
+      model: observed.model || fingerprint.model,
+      effort: fingerprint.effort,
+      permissionMode: observed.permissionMode || fingerprint.permissionMode,
+      allowDangerouslySkipPermissions: fingerprint.allowDangerouslySkipPermissions,
+    }),
+    adoptSettings: (settings) => {
+      Object.assign(fingerprint, settings);
+      if ("model" in settings) observed.model = null;
+      if ("permissionMode" in settings) observed.permissionMode = settings.permissionMode || null;
+    },
     updateSessionId: (nextSessionId) => {
       if (typeof nextSessionId === "string" && nextSessionId) {
         fingerprint.sessionId = nextSessionId;
