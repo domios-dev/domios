@@ -423,11 +423,6 @@ export function applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled
   return out;
 }
 
-/** A probe or helper query answers nothing with the person's claude.ai connectors, so it never starts them. */
-export function withoutConnectors(scopedEnv) {
-  return { ...scopedEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
-}
-
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
@@ -457,8 +452,11 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
     if (scope.isolatedAccount && !scope.allowInheritedApiKey && CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
       continue;
     }
+    if (upper === "ENABLE_CLAUDEAI_MCP_SERVERS" && scope.connectors !== true) continue;
     out[key] = value;
   }
+  // claude.ai connectors reach the person's mail and documents: only a turn of their own chat gets them.
+  if (scope.connectors !== true) out.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
   // Keep HOME intact per docs/user/providers-claude.md and scope CLAUDE_CONFIG_DIR per launch.
   if (typeof scope.configDir === "string" && scope.configDir.trim()) {
     out.CLAUDE_CONFIG_DIR = scope.configDir.trim();

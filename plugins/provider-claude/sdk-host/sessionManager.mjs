@@ -295,6 +295,7 @@ export class ClaudeSdkSessionManager {
       selectedBillingMethod,
       subscriptionScope,
     };
+    this.ownerChat = this.env.DOMIOS_RUNTIME_OWNER_CHAT === "1";
     this.initialized = true;
 
     const account = await this.readAccount();
@@ -610,6 +611,15 @@ export class ClaudeSdkSessionManager {
     }
   }
 
+  #turnEnv(auth, origin) {
+    return buildScopedSdkEnv(this.env, {
+      ...this.launchScope,
+      effectiveBillingMethod: auth.billingMode,
+      preserveTabIdentity: true,
+      connectors: this.ownerChat && isOwnerOrigin(origin),
+    });
+  }
+
   async startTurn(params = {}) {
     this.#requireInitialized();
     if (!this.session) {
@@ -651,11 +661,7 @@ export class ClaudeSdkSessionManager {
       uuid: userMessageUuid,
       fsPort: this.fsPort,
     });
-    const scopedEnv = buildScopedSdkEnv(this.env, {
-      ...this.launchScope,
-      effectiveBillingMethod: auth.billingMode,
-      preserveTabIdentity: true,
-    });
+    const scopedEnv = this.#turnEnv(auth, params.hostTurnOrigin);
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const requestedPromptSuggestions = params.promptSuggestions === true && isDirectLocalOwner;
@@ -1085,8 +1091,9 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
     }
     const auth = this.authState || (await this.readAccount());
+    const origin = params.hostControlOrigin ?? params.hostTurnOrigin;
     this.#assertTurnScopeAndAuthority(
-      { ...params, hostTurnOrigin: params.hostControlOrigin ?? params.hostTurnOrigin },
+      { ...params, hostTurnOrigin: origin },
       auth,
       "Compaction requires verified account authority",
     );
@@ -1096,11 +1103,7 @@ export class ClaudeSdkSessionManager {
       sdk: this.sdk,
       session: this.session,
       executablePath: this.executablePath,
-      scopedEnv: buildScopedSdkEnv(this.env, {
-        ...this.launchScope,
-        effectiveBillingMethod: auth.billingMode,
-        preserveTabIdentity: true,
-      }),
+      scopedEnv: this.#turnEnv(auth, origin),
       streamContext: this.#streamContext(),
       isClosed: () => this.closed,
       fail: (code, message) => this.#fail(code, message),

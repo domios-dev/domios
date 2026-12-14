@@ -10,6 +10,16 @@ pub(crate) fn is_user_facing(tab: &Tab) -> bool {
     !tab.hidden && tab.audience == TabAudience::User
 }
 
+/// A chat the owner talks to, not a Worker, schedule, helper or Neighbor doing work on their behalf.
+pub(crate) fn is_owner_chat(tab: &Tab) -> bool {
+    is_user_facing(tab)
+        && tab.neighbor_authority.is_none()
+        && tab.role != Some(codeterm_types::pty::AgentRole::Worker)
+        && tab.task_binding.is_none()
+        && tab.worker_id.is_none()
+        && !tab.roleless_tracked
+}
+
 fn owner_prompt_notice_body(tab_id: &str, subject: &str, prompt: &PendingPrompt) -> String {
     let need = match ServiceContext::pending_prompt_blocker_kind(prompt) {
         "free_text" => "free-text input",

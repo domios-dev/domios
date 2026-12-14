@@ -315,7 +315,7 @@ fn resolve_sdk_runtime(
             profile_name.to_owned(),
         );
     }
-    let (account_id, billing_method, subscription_scope) = {
+    let (account_id, billing_method, subscription_scope, owner_chat) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
@@ -329,9 +329,10 @@ fn resolve_sdk_runtime(
                     selected.profile.as_deref(),
                 );
                 let scope = super::login::subscription_scope_for_tab(svc, target);
-                (Some(account), billing, scope)
+                let owner_chat = crate::service::tab_conditions::is_owner_chat(target);
+                (Some(account), billing, scope, owner_chat)
             })
-            .unwrap_or((None, None, "none"))
+            .unwrap_or((None, None, "none", false))
     };
     if let Some(account_id) = account_id {
         selected
@@ -347,6 +348,10 @@ fn resolve_sdk_runtime(
     selected.env.insert(
         "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
         subscription_scope.into(),
+    );
+    selected.env.insert(
+        "DOMIOS_RUNTIME_OWNER_CHAT".into(),
+        if owner_chat { "1" } else { "0" }.into(),
     );
     Ok(binary)
 }

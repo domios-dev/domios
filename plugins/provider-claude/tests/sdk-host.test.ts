@@ -841,8 +841,12 @@ try {
       preserveTabIdentity: true,
     });
     assert.equal(interactiveEnv.CODETERM_API_URL, "http://127.0.0.1:7686");
-    assert.equal(interactiveEnv.ENABLE_CLAUDEAI_MCP_SERVERS, undefined, "the person's claude.ai connectors stay on");
-    assert.equal(buildScopedSdkEnv({ ...baseEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, {}).ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    const connectors = (env: Record<string, string>, scope: object) =>
+      buildScopedSdkEnv({ ...baseEnv, ...env }, scope).ENABLE_CLAUDEAI_MCP_SERVERS;
+    assert.equal(connectors({}, {}), "false", "connectors are off unless the host asks for them");
+    assert.equal(connectors({ enable_claudeai_mcp_servers: "true" }, {}), "false");
+    assert.equal(connectors({}, { connectors: true }), undefined, "Claude Code's own default applies");
+    assert.equal(connectors({ ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, { connectors: true }), "false", "the person's own setting wins");
     assert.equal(interactiveEnv.CODETERM_API_TOKEN, "tok-tab-1");
     assert.equal(interactiveEnv.CODETERM_TAB_ID, "tab-worker-1");
     assert.equal(interactiveEnv.CODETERM_TEAM_ID, "team-1");

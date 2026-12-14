@@ -210,6 +210,28 @@ fn only_a_visible_user_audience_tab_is_owned_by_the_user() {
 }
 
 #[test]
+fn only_a_chat_the_owner_talks_to_is_an_owner_chat() {
+    use crate::multiplexer::types::Tab;
+    use codeterm_types::pty::AgentRole;
+    let accepted = |change: fn(&mut Tab)| {
+        let (mut mux, _, child) = two_tabs();
+        let tab = mux.get_tab_mut(&child).unwrap();
+        change(tab);
+        super::is_owner_chat(tab)
+    };
+    assert!(accepted(|_| {}));
+    assert!(accepted(|tab| tab.role = Some(AgentRole::Manager)));
+    assert!(!accepted(|tab| tab.role = Some(AgentRole::Worker)));
+    assert!(!accepted(|tab| tab.worker_id = Some("worker".into())));
+    assert!(!accepted(|tab| tab.roleless_tracked = true));
+    assert!(!accepted(|tab| tab.hidden = true));
+    assert!(!accepted(|tab| tab.audience = TabAudience::Automation));
+    assert!(!accepted(
+        |tab| tab.audience = TabAudience::UserOwnedAutomation
+    ));
+}
+
+#[test]
 fn non_user_facing_tab_routes_prompt_to_parent() {
     let (mut mux, owner, child) = two_tabs();
     {

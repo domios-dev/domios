@@ -1,4 +1,4 @@
-import { claudeExecutable, withoutConnectors } from "./environment.mjs";
+import { claudeExecutable } from "./environment.mjs";
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
 import {
   MAX_PENDING_REQUESTS,
@@ -1087,7 +1087,7 @@ export async function probeQueryAccountAndCommands({
       cwd,
       persistSession: false,
       ...claudeExecutable(executablePath),
-      env: withoutConnectors(scopedEnv),
+      env: scopedEnv,
       abortController: controller,
     },
   });
