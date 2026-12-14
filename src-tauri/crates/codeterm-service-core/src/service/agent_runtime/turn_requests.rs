@@ -486,7 +486,7 @@ pub(super) async fn run(
                     );
                 }
                 let status = if joined_prompt {
-                    svc.chat_send_ledger.mark_rpc_queued_by_agent(&send_id)
+                    svc.chat_send_ledger.mark_rpc_awaiting_read(&send_id)
                 } else {
                     svc.chat_send_ledger.mark_owned_rpc_written(&send_id)
                 };
@@ -743,7 +743,11 @@ async fn await_reply(
     if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
         events.insert(0, read);
     }
+    let worked_on = !pending.input_only && joined::ended_normally(pending, &events);
     subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
+    if worked_on {
+        joined::note_worked_on(svc, session, pending).await;
+    }
     Ok(result)
 }
 

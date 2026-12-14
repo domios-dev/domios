@@ -200,13 +200,7 @@ async fn report_replaced_failure(
         subscriber::publish_events(svc, session, owner.context.epoch, vec![notice], now()).await;
 }
 
-/// The turn ended normally on this prompt's own reply, which is the proof that it was read.
-pub(super) fn final_prompt_evidence(
-    pending: &PendingTurn,
-    last: Option<&PendingTurn>,
-    events: &[AgentRuntimeEvent],
-) -> Option<AgentRuntimeEvent> {
-    let last = last.filter(|last| !last.observed.load(Ordering::Acquire))?;
+pub(super) fn ended_normally(pending: &PendingTurn, events: &[AgentRuntimeEvent]) -> bool {
     let normal = events.iter().any(|event| {
         matches!(
             event,
@@ -222,12 +216,36 @@ pub(super) fn final_prompt_evidence(
         matches!(event, AgentRuntimeEvent::ChatItem { item, .. }
             if item.system_subtype.as_deref() == Some("turn_stop_reason"))
     });
-    (normal && !stopped_short).then(|| AgentRuntimeEvent::SendEvidence {
+    normal && !stopped_short
+}
+
+/// The turn ended normally on this prompt's own reply, which is the proof that it was read.
+pub(super) fn final_prompt_evidence(
+    pending: &PendingTurn,
+    last: Option<&PendingTurn>,
+    events: &[AgentRuntimeEvent],
+) -> Option<AgentRuntimeEvent> {
+    let last = last.filter(|last| !last.observed.load(Ordering::Acquire))?;
+    ended_normally(pending, events).then(|| AgentRuntimeEvent::SendEvidence {
         thread_id: last.context.thread_id.clone().unwrap_or_default(),
         send_id: last.send_id.clone(),
         turn_id: last.turn.clone(),
         item_id: None,
     })
+}
+
+/// A whole later turn passed without proof: "not read yet" would no longer be true.
+pub(super) async fn note_worked_on(svc: &ServiceContext, session: &Session, turn: &PendingTurn) {
+    for send in late::unproven_before(session, turn) {
+        if let Some(status) = svc.chat_send_ledger.release_rpc_kept(
+            &send,
+            "The agent has worked on since; it may have read this",
+        ) {
+            emit(svc, Some(status));
+            persist(svc, &send).await;
+        }
+    }
+    session.control_changes.send_replace(());
 }
 
 /// Owns one joined prompt from its write to its proof or the end of the turn.
@@ -361,7 +379,14 @@ async fn settle_at_turn_end(
             "[runtime-send] send_id={} joined input never confirmed: {reason}",
             pending.send_id
         );
-        refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
+        if pending.link.prompt && process.ended.borrow().is_some() {
+            emit(
+                svc,
+                svc.chat_send_ledger.note_rpc_unproven(&pending.send_id),
+            );
+        } else {
+            refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
+        }
     } else if pending.link.accepted_after().is_some()
         && !*pending.cancelled.borrow()
         && process.ended.borrow().is_none()
@@ -373,7 +398,11 @@ async fn settle_at_turn_end(
                 .note_rpc_kept_by_agent(&pending.send_id),
         );
     }
-    let (owner, send) = (svc.clone(), pending.send_id.clone());
+    persist(svc, &pending.send_id).await;
+}
+
+async fn persist(svc: &ServiceContext, send_id: &str) {
+    let (owner, send) = (svc.clone(), send_id.to_owned());
     if let Err(reason) = tokio::task::spawn_blocking(move || {
         super::super::inbound::persist_outcome(&owner, &send);
     })

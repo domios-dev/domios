@@ -42,6 +42,13 @@ pub(crate) const RPC_REFUSED_WHILE_BUSY: &str = "agent_refused_while_busy";
 /// Marks a message the agent took into a turn that ended before it showed it had read it.
 pub(crate) const RPC_KEPT_BY_AGENT: &str = "agent_kept_unread";
 
+/// Marks such a message once the agent worked on or ended without proof either way; the rest says which.
+pub(crate) const RPC_MAY_HAVE_READ: &str = "agent_may_have_read";
+const RPC_PROCESS_ENDED: &str = "The agent stopped before it showed it had read this";
+
+/// Pending reason of a message written into a running turn: the row the host drew for it is no proof.
+pub(crate) const RPC_AWAITS_READ: &str = "awaiting_agent_read";
+
 /// Fails a send the agent gave back with proof that the model never read it.
 pub(crate) const RPC_WITHDRAWN_UNREAD: &str = "withdrawn_unread";
 
@@ -55,6 +62,7 @@ fn rpc_refusal_note(error: Option<String>) -> Option<String> {
         [
             RPC_REFUSED_WHILE_BUSY,
             RPC_KEPT_BY_AGENT,
+            RPC_MAY_HAVE_READ,
             RPC_TURN_UNANSWERED,
         ]
         .iter()

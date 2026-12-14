@@ -14,6 +14,8 @@ struct RetainedInput {
     after_sequence: Option<u64>,
     written: bool,
     handed_off: bool,
+    /// Only a prompt the agent took in can be read in a later turn; a refused one has none.
+    accepted_after: Option<u64>,
 }
 
 impl RetainedInput {
@@ -30,7 +32,7 @@ impl RetainedInput {
             after_sequence: self.after_sequence,
             written: self.written,
             handed_off: self.handed_off,
-            accepted_after_sequence: None,
+            accepted_after_sequence: self.accepted_after,
         }
     }
 }
@@ -85,6 +87,7 @@ pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingT
             after_sequence: pending.witness.after_sequence(),
             written: pending.witness.written(),
             handed_off: pending.witness.handed_off(),
+            accepted_after: pending.link.accepted_after(),
         });
         retained
             .0
@@ -113,6 +116,24 @@ pub(super) fn window(
         .iter()
         .filter(|entry| entry.matches(context))
         .map(RetainedInput::witness)
+        .collect()
+}
+
+/// Messages the agent took in during an earlier turn that this turn's output did not prove read.
+pub(super) fn unproven_before(session: &Session, turn: &PendingTurn) -> Vec<String> {
+    session
+        .maps
+        .lock()
+        .late_inputs
+        .0
+        .iter()
+        .filter(|entry| {
+            entry.matches(&turn.context)
+                && entry.accepted_after.is_some()
+                && entry.turn != turn.turn
+                && entry.order < turn.order
+        })
+        .map(|entry| entry.send.clone())
         .collect()
 }
 

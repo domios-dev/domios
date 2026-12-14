@@ -1,7 +1,7 @@
 use super::{
     rpc_refusal_note, ChatSendLedger, ChatSendState, ChatSendStatus, SendLiveBinding,
-    REJECTED_BEFORE_WRITE, RPC_KEPT_BY_AGENT, RPC_REFUSED_WHILE_BUSY, RPC_TURN_UNANSWERED,
-    RPC_WITHDRAWN_UNREAD,
+    REJECTED_BEFORE_WRITE, RPC_AWAITS_READ, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ,
+    RPC_PROCESS_ENDED, RPC_REFUSED_WHILE_BUSY, RPC_TURN_UNANSWERED, RPC_WITHDRAWN_UNREAD,
 };
 
 impl ChatSendLedger {
@@ -86,6 +86,19 @@ impl ChatSendLedger {
         let status = self.mark_rpc_written(send_id, false)?;
         self.state.lock().written_deadlines.remove(send_id);
         Some(status)
+    }
+
+    /// The same for a prompt whose row the host draws at the write, so the window must not take
+    /// that row for delivery while this reason stands.
+    pub(crate) fn mark_rpc_awaiting_read(&self, send_id: &str) -> Option<ChatSendStatus> {
+        self.mark_rpc_queued_by_agent(send_id)?;
+        let mut state = self.state.lock();
+        let status = state.by_id.get_mut(send_id)?;
+        if status.state == ChatSendState::Written {
+            status.pending_reason = Some(RPC_AWAITS_READ.into());
+        }
+        let status = status.clone();
+        Some(Self::with_retention_window(&state, status))
     }
 
     pub(crate) fn mark_owned_rpc_written(&self, send_id: &str) -> Option<ChatSendStatus> {
@@ -214,6 +227,30 @@ impl ChatSendLedger {
         ))
     }
 
+    /// Replaces "not read yet" once it stopped being true; any other reason stands.
+    pub(crate) fn release_rpc_kept(&self, send_id: &str, reason: &str) -> Option<ChatSendStatus> {
+        let mut state = self.state.lock();
+        let status = state.by_id.get_mut(send_id)?;
+        if status.state != ChatSendState::Unknown
+            || !status
+                .error
+                .as_ref()
+                .is_some_and(|error| error.starts_with(RPC_KEPT_BY_AGENT))
+        {
+            return None;
+        }
+        status.error = Some(format!("{RPC_MAY_HAVE_READ}: {reason}"));
+        let status = status.clone();
+        Some(Self::with_retention_window(&state, status))
+    }
+
+    /// The agent ended with this prompt unproven: it holds nothing any more.
+    pub(crate) fn note_rpc_unproven(&self, send_id: &str) -> Option<ChatSendStatus> {
+        let marked = self.mark_rpc_uncertain(send_id);
+        self.note_rpc_uncertain(send_id, format!("{RPC_MAY_HAVE_READ}: {RPC_PROCESS_ENDED}"))
+            .or(marked)
+    }
+
     fn note_rpc_uncertain(&self, send_id: &str, note: String) -> Option<ChatSendStatus> {
         let mut state = self.state.lock();
         if !state.rpc_by_id.contains_key(send_id) {
@@ -308,7 +345,10 @@ impl ChatSendLedger {
                 .collect::<Vec<_>>()
         };
         ids.iter()
-            .filter_map(|id| self.mark_rpc_uncertain(id))
+            .filter_map(|id| {
+                self.mark_rpc_uncertain(id)
+                    .or_else(|| self.release_rpc_kept(id, RPC_PROCESS_ENDED))
+            })
             .collect()
     }
 
