@@ -4,6 +4,7 @@ import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../../packages/plugin-sdk/src/agentRuntime";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import { agentModelForBadge } from "../../lib/agentLabel";
+import { findCatalogueModel } from "../../lib/agentModelName";
 import { reasoningEffortsForModel, resolveEffort } from "../../lib/newSessionChoice";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 import type { ModelInfo, ProviderDescriptor, ReasoningEffortInfo, Tab } from "../../lib/types";
@@ -97,12 +98,12 @@ function sameDeclaredModel(
   const b = right.trim().toLowerCase();
   if (!a || !b) return false;
   if (a === b) return true;
-  const entry = descriptor?.available_models.find((model) => matchesModel(model, a));
-  return entry ? matchesModel(entry, b) : false;
+  const entry = findCatalogueModel(descriptor?.available_models, a);
+  return entry !== undefined && entry === findCatalogueModel(descriptor?.available_models, b);
 }
 
-function declaredModelLabel(descriptor: ProviderDescriptor | undefined, modelId: string): string {
-  return descriptor?.available_models.find((model) => matchesModel(model, modelId))?.display_name || modelId;
+export function declaredModelLabel(descriptor: ProviderDescriptor | undefined, modelId: string): string {
+  return findCatalogueModel(descriptor?.available_models, modelId)?.display_name || modelId;
 }
 
 /**
@@ -183,7 +184,7 @@ export function currentModelId(
   candidates: Array<string | null | undefined>,
 ): string | undefined {
   const candidate = candidates.find((candidate) => candidate?.trim() && !/^(unknown model|default)$/i.test(candidate.trim()))?.trim();
-  const model = descriptor?.available_models.find((entry) => matchesModel(entry, candidate));
+  const model = findCatalogueModel(descriptor?.available_models, candidate);
   return model?.id ?? candidate;
 }
 

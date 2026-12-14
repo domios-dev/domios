@@ -15,13 +15,41 @@ import type { ProviderDescriptor } from "./types";
 
 export type ModelDisplayCatalogue = readonly Pick<ProviderDescriptor, "id" | "available_models">[];
 
+const nameTokens = (value: string) => value.toLowerCase().split(/[-_.\s]+/).filter(Boolean);
+
+/**
+ * A catalogue may list a model under an alias while the running session reports its full id:
+ * `vendor-family-5-5-20260101` is the entry named `Family 5.5`. The name must carry a version,
+ * so an undated alias never claims another release.
+ */
+export function namesFullModelId(displayName: string, modelId: string): boolean {
+  if (/[/[]/.test(modelId)) return false;
+  const name = nameTokens(displayName);
+  const id = nameTokens(modelId);
+  if (/^\d{8}$/.test(id[id.length - 1] ?? "")) id.pop();
+  return name.some((token) => /^\d+$/.test(token))
+    && id.length - name.length <= 1
+    && name.every((token, index) => id[id.length - name.length + index] === token);
+}
+
+/** The catalogue entry of a model, by its exact id or name first, else by the full id a session reports. */
+export function findCatalogueModel<T extends { id: string; display_name: string }>(
+  models: readonly T[] | undefined,
+  candidate: string | null | undefined,
+): T | undefined {
+  const needle = candidate?.trim().toLowerCase();
+  if (!needle) return undefined;
+  return models?.find((model) => model.id.toLowerCase() === needle || model.display_name.toLowerCase() === needle)
+    ?? models?.find((model) => namesFullModelId(model.display_name, needle));
+}
+
 export function resolveModelDisplayName(
   catalogue: ModelDisplayCatalogue,
   providerId: string | null,
   modelId: string,
 ): string {
   const provider = catalogue.find((entry) => entry.id === providerId);
-  return provider?.available_models.find((model) => model.id === modelId)?.display_name || modelId;
+  return findCatalogueModel(provider?.available_models, modelId)?.display_name || modelId;
 }
 
 /** Catalogue aliases and family tokens, lowercased. */
