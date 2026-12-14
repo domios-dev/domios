@@ -42,10 +42,16 @@ const readers: Record<string, readonly any[]> = {
   host: mapHistoryMessages(records.map((record) => withQueuedPrompt(record)), { expectedSessionId: SID }),
   stored: runtimeStoredHistory(SID, records.map((record) => JSON.stringify(record)).join("\n")),
 };
+// A stored window keeps a result whose call is in an older one; the notice beside it follows.
+const besideAt = expected.findIndex(([id]) => id === "beside:interrupted");
+const expectedRows: Record<string, unknown[][]> = {
+  host: expected,
+  stored: expected.toSpliced(besideAt, 0, ["t:result", "tool_result", undefined, ""]),
+};
 for (const [reader, rows] of Object.entries(readers)) {
-  assert.deepEqual(rows.map((row) => [row.id, row.type, row.systemSubtype, row.content]), expected, reader);
+  assert.deepEqual(rows.map((row) => [row.id, row.type, row.systemSubtype, row.content]), expectedRows[reader], reader);
   assert.deepEqual(rows.find((row) => row.id === "stopped-tool")?.toolInput, { reason: "tool use" }, reader);
-  assert.deepEqual(rows.map((row) => row.seq), expected.map((_, index) => index + 1), reader);
+  assert.deepEqual(rows.map((row) => row.seq), expectedRows[reader].map((_, index) => index + 1), reader);
 }
 
 // The transcript reader applies the same rule.

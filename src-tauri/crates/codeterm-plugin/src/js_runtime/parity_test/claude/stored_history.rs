@@ -145,6 +145,7 @@ fn notices_the_cli_wrote_read_the_same_natively_and_in_js_and_quotes_stay_messag
             ("quote", "user"),
             ("stopped", "system"),
             ("typed-stop", "user"),
+            ("t:result", "tool_result"),
             ("beside:interrupted", "system"),
         ]
     );
