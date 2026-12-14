@@ -580,6 +580,11 @@ export function isQuerySettingChange(session, reusable, { nextModel, nextEffort,
     || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
 }
 
+// A plain string replaces Claude Code's own prompt and an absent one drops it; only the preset keeps it.
+function claudeCodePrompt(append) {
+  return { type: "preset", preset: "claude_code", ...(append ? { append } : {}) };
+}
+
 export function buildTurnQueryOptions({
   session,
   sessionBindingOptions,
@@ -599,7 +604,7 @@ export function buildTurnQueryOptions({
     ...(session.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
     ...(session.disallowedTools.length > 0 ? { disallowedTools: [...session.disallowedTools] } : {}),
     ...(session.allowedTools.length > 0 ? { allowedTools: [...session.allowedTools] } : {}),
-    systemPrompt: session.systemPrompt || undefined,
+    systemPrompt: claudeCodePrompt(session.systemPrompt),
     ...sessionBindingOptions,
     persistSession: true,
     replayUserMessages: true,
