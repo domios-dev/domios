@@ -230,8 +230,9 @@ fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
     assert!(svc
         .change_composer_send_queue_with_origin(
             &tab,
-            QueuedSendAction::Cancel {
+            QueuedSendAction::Append {
                 key: direct_key.clone(),
+                text: "extra".into(),
             },
             WorkOrigin::Owner,
         )
@@ -249,7 +250,7 @@ fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
     assert!(matches!(
         svc.change_composer_send_queue_with_origin(
             &tab,
-            QueuedSendAction::Cancel { key: owner_key },
+            QueuedSendAction::Cancel { key: direct_key },
             WorkOrigin::Owner,
         )
         .unwrap(),
@@ -258,8 +259,8 @@ fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
     assert!(matches!(
         svc.change_composer_send_queue_with_origin(
             &tab,
-            QueuedSendAction::Cancel { key: direct_key },
-            WorkOrigin::DirectOwner,
+            QueuedSendAction::Cancel { key: owner_key },
+            WorkOrigin::Owner,
         )
         .unwrap(),
         QueuedSendOutcome::Cancelled

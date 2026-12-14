@@ -258,7 +258,11 @@ impl UserSendStore {
                         == key.version
             }));
         };
-        check_queue_origin(&record, origin)?;
+        require_owner_for_local_record(
+            &record,
+            origin,
+            "Only the owner of this computer can cancel their message.",
+        )?;
         let mut next = loaded.index.clone();
         next.records
             .retain(|current| current.send_id != record.send_id);
@@ -313,12 +317,13 @@ fn append_suffix(previous: &str, next: &str) -> Result<String, String> {
     Ok(text)
 }
 
-fn check_queue_origin(record: &UserSendRecord, origin: WorkOrigin) -> Result<(), String> {
+fn require_owner_for_local_record(
+    record: &UserSendRecord,
+    origin: WorkOrigin,
+    message: &str,
+) -> Result<(), String> {
     if record.input_provenance.is_local() && !origin.is_owner() {
-        return Err("Only the owner of this computer can change their queued message.".into());
-    }
-    if record.direct_local_owner && !origin.is_direct_owner() {
-        return Err("Only the person at this computer can change their queued message.".into());
+        return Err(message.into());
     }
     Ok(())
 }
@@ -383,7 +388,17 @@ impl crate::service::ServiceContext {
                 let Some(record) = store.queue_edit_target(tab_id, &key)? else {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
-                check_queue_origin(&record, origin)?;
+                require_owner_for_local_record(
+                    &record,
+                    origin,
+                    "Only the owner of this computer can add to their message.",
+                )?;
+                if record.direct_local_owner && !origin.is_direct_owner() {
+                    return Err(
+                        "Queued direct local owner sends can only be edited by the direct local owner."
+                            .into(),
+                    );
+                }
                 if self
                     .chat_send_ledger
                     .status(&key.send_id)
