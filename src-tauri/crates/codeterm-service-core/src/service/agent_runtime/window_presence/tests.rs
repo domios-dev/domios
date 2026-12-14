@@ -35,6 +35,20 @@ fn a_report_that_arrives_late_changes_nothing() {
 }
 
 #[test]
+fn a_window_over_the_limit_is_not_counted_and_the_known_ones_go_on() {
+    let mut presence = Presence::default();
+    let now = Instant::now();
+    for index in 0..MAX_WINDOWS {
+        presence.report(&format!("window-{index}"), 1, tabs(["a"]), now);
+    }
+    presence.report("one-more", 1, tabs(["b"]), now);
+    assert_eq!(presence.windows.len(), MAX_WINDOWS);
+    assert!(!presence.shows("b", now), "its questions are pushed");
+    presence.report("window-0", 2, tabs(["b"]), now);
+    assert!(presence.shows("b", now));
+}
+
+#[test]
 fn a_silent_window_is_gone_after_its_lease_and_a_repeat_extends_it() {
     let mut presence = Presence::default();
     let start = Instant::now();

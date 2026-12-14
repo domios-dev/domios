@@ -13,6 +13,9 @@ use std::{
 /// How long one report counts. Windows repeat theirs every 10 seconds.
 const LEASE: Duration = Duration::from_secs(30);
 
+/// More than one person has open. A further window is not counted, so its questions are pushed.
+const MAX_WINDOWS: usize = 64;
+
 static PRESENCE: LazyLock<Mutex<Presence>> = LazyLock::new(Mutex::default);
 
 struct Window {
@@ -43,7 +46,9 @@ impl Presence {
         now: Instant,
     ) -> Vec<String> {
         let known = self.windows.get(window);
-        if known.is_some_and(|known| known.sequence >= sequence) {
+        if known.is_some_and(|known| known.sequence >= sequence)
+            || (known.is_none() && self.windows.len() >= MAX_WINDOWS)
+        {
             return Vec::new();
         }
         let next = Window {

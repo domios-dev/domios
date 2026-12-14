@@ -1138,7 +1138,7 @@ function AppInner() {
               chatPortal={mainView === "settings" ? guideChatMount : null}
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
-              mainCovered={!!cronSelection || workspaceMapWorkspaceId !== null || (canvasFocusOpen && canvasFocusTarget !== null)}
+              mainCovered={(phoneViewport && sidebarShown) || !!cronSelection || workspaceMapWorkspaceId !== null || (canvasFocusOpen && canvasFocusTarget !== null)}
               onFocusTab={setFocusedTab}
               onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
               onNewTab={handleNewTab}

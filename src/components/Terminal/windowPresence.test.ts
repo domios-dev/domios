@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWindowPresence, IDLE_MS, REPEAT_MS, tabInView, windowInFront } from "./windowPresence";
+import { createWindowPresence, IDLE_MS, REPEAT_MS, tabInView, tabsCovered, windowInFront } from "./windowPresence";
 
 const front = { visible: true, focused: true, focusInFrame: false, nativeFocused: null };
 
@@ -29,7 +29,7 @@ test("no tab is in view under Settings or another view, however it is placed", (
 
 function harness() {
   const sent: string[] = [];
-  const state = { now: 0, inFront: true };
+  const state = { now: 0, inFront: true, unreachable: "" };
   let timers: { at: number; run: () => void }[] = [];
   const sequences: number[] = [];
   const presence = createWindowPresence({
@@ -40,7 +40,11 @@ function harness() {
       return () => { timers = timers.filter((item) => item !== timer); };
     },
     inFront: () => state.inFront,
-    send: (peerId, sequence, tabs) => { sequences.push(sequence); sent.push(`${peerId ?? "here"}:${tabs.join("+")}`); },
+    send: async (peerId, sequence, tabs) => {
+      sequences.push(sequence);
+      sent.push(`${peerId ?? "here"}:${tabs.join("+")}`);
+      if (peerId === state.unreachable) throw new Error("unreachable");
+    },
   });
   const advance = (ms: number) => {
     const end = state.now + ms;
@@ -100,6 +104,69 @@ test("the person is gone after a minute without input and back with the next key
   sent();
   advance(IDLE_MS - 1);
   assert.ok(sent().every((report) => report === "here:a"), "input keeps the window in use");
+});
+
+test("a closing page says goodbye and speaks again when the browser brings it back", async () => {
+  const { presence, sent } = harness();
+  presence.show("a");
+  await settled();
+  sent();
+  presence.pageClosed(true);
+  presence.input();
+  assert.deepEqual(sent(), ["here:"]);
+  presence.pageClosed(false);
+  assert.deepEqual(sent(), ["here:a"]);
+});
+
+test("the next key shows the tab again after a dialog closed without a focus change", async () => {
+  const { presence, state, sent } = harness();
+  presence.show("a");
+  await settled();
+  state.inFront = false;
+  presence.windowChanged();
+  sent();
+  state.inFront = true;
+  presence.input();
+  assert.deepEqual(sent(), ["here:a"]);
+});
+
+test("a machine that does not answer is asked ever less often, the others as before", async () => {
+  const { presence, state, advance, sent } = harness();
+  state.unreachable = "p";
+  presence.show("a");
+  presence.show("mesh:p/r1");
+  await settled();
+  const reports: string[] = [];
+  const repeat = async (times: number) => {
+    for (let index = 0; index < times; index += 1) {
+      presence.input();
+      advance(REPEAT_MS);
+      await new Promise((resolve) => setImmediate(resolve));
+      reports.push(...sent());
+    }
+    const counted = (who: string) => reports.filter((report) => report === who).length;
+    const result = { here: counted("here:a"), peer: counted("p:r1") };
+    reports.length = 0;
+    return result;
+  };
+  const silent = await repeat(60);
+  assert.equal(silent.here, 61);
+  assert.ok(silent.peer >= 3 && silent.peer <= 8, `${silent.peer} tries in ten minutes`);
+  state.unreachable = "";
+  presence.reconnected();
+  const back = await repeat(6);
+  assert.equal(back.peer, 7, "back to every ten seconds at once");
+});
+
+test("a dialog on screen covers the tabs, Settings with its own tab does not", () => {
+  const root = (rects: number) => ({
+    querySelectorAll: (selector: string) => {
+      assert.match(selector, /aria-modal/);
+      return [{ getClientRects: () => ({ length: rects }) }];
+    },
+  }) as unknown as ParentNode;
+  assert.equal(tabsCovered(root(1)), true);
+  assert.equal(tabsCovered(root(0)), false, "a closed one that stays mounted");
 });
 
 test("leaving the window is reported at once", async () => {

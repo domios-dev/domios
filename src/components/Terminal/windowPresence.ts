@@ -47,8 +47,11 @@ export interface PresencePorts {
   after(ms: number, run: () => void): () => void;
   inFront(): boolean;
   /** Tells one machine, null being this one, which of its tabs the window shows; none when the person left. */
-  send(peerId: string | null, sequence: number, tabIds: string[]): void;
+  send(peerId: string | null, sequence: number, tabIds: string[]): Promise<unknown>;
 }
+
+/** A machine that does not answer is asked less and less often, at most this rarely. */
+const SILENT_MS = 300_000;
 
 /** One window's word on the tabs a person has in front of them. */
 export function createWindowPresence(ports: PresencePorts) {
@@ -58,8 +61,23 @@ export function createWindowPresence(ports: PresencePorts) {
   let sequence = 0;
   let cancelTimer: (() => void) | null = null;
   let queued = false;
+  let closed = false;
+  const silent = new Map<string | null, { misses: number; until: number }>();
 
-  const attended = () => ports.inFront() && ports.now() - lastInput < IDLE_MS;
+  const attended = () => !closed && ports.now() - lastInput < IDLE_MS && ports.inFront();
+  const deliver = (peerId: string | null, tabIds: string[]) => {
+    if (ports.now() < (silent.get(peerId)?.until ?? 0)) return;
+    sequence += 1;
+    ports.send(peerId, sequence, tabIds).then(
+      () => { silent.delete(peerId); },
+      () => {
+        const misses = (silent.get(peerId)?.misses ?? 0) + 1;
+        // The first miss costs nothing: one lost report is expected now and then.
+        const wait = misses > 1 ? Math.min(REPEAT_MS * 2 ** (misses - 1), SILENT_MS) : 0;
+        silent.set(peerId, { misses, until: ports.now() + wait });
+      },
+    );
+  };
 
   const publish = (repeat: boolean) => {
     const groups = new Map<string | null, string[]>([...told.keys()].map((peerId) => [peerId, []]));
@@ -75,8 +93,7 @@ export function createWindowPresence(ports: PresencePorts) {
       if (!repeat && told.get(peerId) === key) continue;
       if (tabIds.length) told.set(peerId, key);
       else told.delete(peerId);
-      sequence += 1;
-      ports.send(peerId, sequence, tabIds);
+      deliver(peerId, tabIds);
     }
     if (!told.size) {
       cancelTimer?.();
@@ -105,14 +122,29 @@ export function createWindowPresence(ports: PresencePorts) {
       };
     },
     input() {
-      const away = !attended();
+      // Every move of the pointer ends here, so the window itself is asked only after an absence.
+      const away = !told.size || ports.now() - lastInput >= IDLE_MS;
       lastInput = ports.now();
       if (away) publish(false);
     },
     windowChanged: () => publish(false),
+    /** The page goes away or comes back from the browser's cache. */
+    pageClosed(value: boolean) {
+      closed = value;
+      publish(false);
+    },
     /** The daemon may have restarted and forgotten this window. */
-    reconnected: () => publish(true),
+    reconnected() {
+      silent.clear();
+      publish(true);
+    },
   };
+}
+
+/** A dialog lies over the tabs. Settings is one too, but the only tab in view then is the one inside it. */
+export function tabsCovered(root: ParentNode): boolean {
+  return [...root.querySelectorAll('[aria-modal="true"]:not([data-shows-tab])')]
+    .some((element) => element.getClientRects().length > 0);
 }
 
 type WindowPresence = ReturnType<typeof createWindowPresence>;
@@ -133,13 +165,11 @@ function windowPresence(): WindowPresence {
       focused: document.hasFocus(),
       focusInFrame: document.activeElement instanceof HTMLIFrameElement,
       nativeFocused,
-    }),
+    }) && !tabsCovered(document),
     // A lost report needs no retry: the next one replaces it, and silence counts as gone.
-    send: (peerId, sequence, tabs) => {
-      void daemonTransportForPeer(peerId ?? undefined)
-        .json("POST", "/api/presence", { window: id, sequence, tabs }, { timeoutMs: REPEAT_MS })
-        .catch(() => {});
-    },
+    send: (peerId, sequence, tabs) => daemonTransportForPeer(peerId ?? undefined)
+      // The goodbye of a closing page has to outlive the page.
+      .json("POST", "/api/presence", { window: id, sequence, tabs }, { timeoutMs: REPEAT_MS, keepalive: !tabs.length }),
   });
   current = presence;
   const pointer = { x: -1, y: -1 };
@@ -168,6 +198,10 @@ function windowPresence(): WindowPresence {
   });
   window.addEventListener("blur", presence.windowChanged);
   document.addEventListener("visibilitychange", presence.windowChanged);
+  // A dialog takes the focus when it opens and gives it back when it closes.
+  document.addEventListener("focusin", presence.windowChanged);
+  window.addEventListener("pagehide", () => presence.pageClosed(true));
+  window.addEventListener("pageshow", () => presence.pageClosed(false));
   window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, presence.reconnected);
   return presence;
 }
