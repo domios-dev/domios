@@ -1,3 +1,5 @@
+mod limited_peer;
+
 use super::{engine, model::RuntimePhase, transport};
 use crate::service::{
     parked_user_delivery::UserDrain,
@@ -27,12 +29,15 @@ fn resumes_interrupted_turn(
 }
 
 /// While recovery owns the runtime only its continuation may go: held sends follow the turn it resumes.
+/// A limited peer's message that has to wait never holds up the owner's next one.
 fn next_queued(
     records: Vec<crate::service::pending_delivery_payloads::user_sends::UserSendRecord>,
     recovering: bool,
+    limited_peers_wait: bool,
 ) -> Option<crate::service::pending_delivery_payloads::user_sends::UserSendRecord> {
     records
         .into_iter()
+        .filter(|record| !limited_peers_wait || !limited_peer::waits(record))
         .find(|record| !recovering || resumes_interrupted_turn(record))
 }
 
@@ -311,7 +316,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     if svc.hold_queued_for_switch(tab)? {
         return Ok(UserDrain::Idle);
     }
-    if next_queued(queued, svc.runtime_recovery_owns_sends(tab)).is_none() {
+    if next_queued(queued, svc.runtime_recovery_owns_sends(tab), false).is_none() {
         hold_for_recovery(svc, tab)?;
         return Ok(UserDrain::Idle);
     }
@@ -368,7 +373,12 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     let ensure_us = ensure_started.elapsed().as_micros();
     for _ in 0..MAX_UNSETTLED {
         let recovering = svc.runtime_recovery_owns_sends(tab);
-        let Some(mut record) = next_queued(store.queued(tab)?, recovering) else {
+        let queued = store.queued(tab)?;
+        let peer_hold = limited_peer::hold(svc, tab, &session);
+        if let Some(reason) = peer_hold {
+            limited_peer::mark(svc, tab, &session, &queued, reason);
+        }
+        let Some(mut record) = next_queued(queued, recovering, peer_hold.is_some()) else {
             break;
         };
         svc.chat_send_ledger.restore_user_record(&record);

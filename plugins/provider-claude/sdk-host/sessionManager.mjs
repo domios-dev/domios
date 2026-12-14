@@ -591,6 +591,10 @@ export class ClaudeSdkSessionManager {
     if (this.activeTurn) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     }
+    // Such a message runs in a process of its own, which would end the owner's background work.
+    if (params.hostTurnOrigin === LIMITED_PEER_ORIGIN && hasLiveBackgroundTasks(this.session)) {
+      this.#fail(RPC_ERROR.BACKPRESSURE, "This message waits for the background work to end");
+    }
     const auth = this.authState || (await this.readAccount());
     this.#assertTurnScopeAndAuthority(
       params,
