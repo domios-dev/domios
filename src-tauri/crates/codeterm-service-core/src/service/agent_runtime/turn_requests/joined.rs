@@ -273,9 +273,15 @@ pub(super) async fn drive(
         emit(&svc, ledger.mark_rpc_uncertain(&pending.send_id));
         emit(&svc, ledger.note_rpc_refused_while_busy(&pending.send_id));
     }
+    let disconnected = matches!(
+        &reply,
+        Err(RuntimeFailure::PipeEof
+            | RuntimeFailure::PipeFailure { .. }
+            | RuntimeFailure::ProcessExited { .. })
+    );
     pending.link.reply.send_replace(Some(reply));
     if departed {
-        settle_at_turn_end(&svc, &session, &process, &pending).await;
+        settle_at_turn_end(&svc, &session, &process, &pending, disconnected).await;
     }
     release(&svc, &session, &pending);
 }
@@ -357,7 +363,7 @@ pub(in crate::service::agent_runtime) fn await_evidence(
     }
     let (owner, runtime, process) = (svc.clone(), session.clone(), process.clone());
     tokio::spawn(async move {
-        settle_at_turn_end(&owner, &runtime, &process, &pending).await;
+        settle_at_turn_end(&owner, &runtime, &process, &pending, false).await;
         release(&owner, &runtime, &pending);
     });
 }
@@ -367,30 +373,30 @@ async fn settle_at_turn_end(
     session: &Arc<Session>,
     process: &Process,
     pending: &PendingTurn,
+    disconnected: bool,
 ) {
     let result = wait_for_completion(svc, session, process, pending).await;
+    // A lost connection fails the turn, which completes it before the process reports its exit.
+    let gone = disconnected
+        || process.ended.borrow().is_some()
+        || process.client.ended().borrow().is_some();
     if pending.observed.load(Ordering::Acquire) {
         log::debug!(
             "[runtime-send] send_id={} joined input confirmed",
             pending.send_id
+        );
+    } else if pending.link.prompt && gone {
+        emit(
+            svc,
+            svc.chat_send_ledger.note_rpc_unproven(&pending.send_id),
         );
     } else if let Err(reason) = result {
         log::debug!(
             "[runtime-send] send_id={} joined input never confirmed: {reason}",
             pending.send_id
         );
-        if pending.link.prompt && process.ended.borrow().is_some() {
-            emit(
-                svc,
-                svc.chat_send_ledger.note_rpc_unproven(&pending.send_id),
-            );
-        } else {
-            refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
-        }
-    } else if pending.link.accepted_after().is_some()
-        && !*pending.cancelled.borrow()
-        && process.ended.borrow().is_none()
-    {
+        refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
+    } else if pending.link.accepted_after().is_some() && !*pending.cancelled.borrow() {
         // A live agent keeps the prompt it took in and may read it in its next turn.
         emit(
             svc,
