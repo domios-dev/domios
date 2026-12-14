@@ -626,6 +626,7 @@ export function runtimeResponse(
           ...(asText(value.binaryVersion) ? { binaryVersion: asText(value.binaryVersion) } : {}),
           ...(asText(value.agentName) ? { agentName: asText(value.agentName) } : {}),
           midTurnInput: value.midTurnInput === true,
+          ...(value.midTurnInput === true ? { midTurnReply: "queued" as const } : {}),
           sessionCapabilities: {
             compact: caps.compact === true,
             ...(asText(caps.compactCommand) ? { compactCommand: asText(caps.compactCommand) } : {}),

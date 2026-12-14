@@ -450,11 +450,14 @@ pub fn validate_runtime_step(
                 return Err(mismatch("descendant history cannot publish side effects"));
             }
             if let Some(events) = events {
-                if events
-                    .iter()
-                    .any(|event| matches!(event, AgentRuntimeEvent::SendEvidence { .. }))
-                {
-                    return Err(mismatch("correlated response cannot confirm delivery"));
+                if events.iter().any(|event| {
+                    matches!(
+                        event,
+                        AgentRuntimeEvent::SendEvidence { .. }
+                            | AgentRuntimeEvent::SendWithdrawn { .. }
+                    )
+                }) {
+                    return Err(mismatch("correlated response cannot settle delivery"));
                 }
                 if events.len() > MAX_RUNTIME_BATCH {
                     return Err(RuntimeFailure::new(
@@ -959,6 +962,21 @@ pub fn validate_runtime_reduction(
                         .any(|claim| &claim.send_id == send_id && &claim.thread_id == thread_id)
                 {
                     return Err(mismatch("send evidence has no live claim"));
+                }
+                thread_id
+            }
+            AgentRuntimeEvent::SendWithdrawn {
+                thread_id,
+                send_id,
+                turn_id,
+            } => {
+                if !identifier(turn_id)
+                    || !ctx
+                        .claimed_sends
+                        .iter()
+                        .any(|claim| &claim.send_id == send_id && &claim.thread_id == thread_id)
+                {
+                    return Err(mismatch("withdrawn send has no live claim"));
                 }
                 thread_id
             }

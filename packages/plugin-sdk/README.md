@@ -421,6 +421,9 @@ reply that ends the turn, and reports in `streamWindow.turnRequests` the sequenc
 after which each joined prompt was accepted (`acceptedAfterSequence`). Acceptance is
 not reading. In both modes the send has no deadline: without evidence the end of the
 turn leaves it unconfirmed, and it is never resent.
+When a stop makes the agent give written input back, emit `sendWithdrawn` before the
+turn's end, but only with proof that the model never read it. The send then fails as
+`withdrawn_unread` and Chat offers to send it again.
 
 For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
 acknowledges admission only. Original execution completion retires the live

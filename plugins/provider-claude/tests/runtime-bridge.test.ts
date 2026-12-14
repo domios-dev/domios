@@ -136,6 +136,19 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     const late = runtimeResponse(running, op, plan.state, { kind: "error", error: { code: -32096, message: "opaque" } });
     assert.equal(late.kind, "refused");
     assert.equal(late.beforeAcceptance, true);
+    // Read or given back unread settles a claimed send once; whichever comes first stands.
+    const claimed = { ...running, claimedSends: [{ sendId: "send-1", threadId: "sess-1", input: op.input }] };
+    const frame = (method: string, sendId = "send-1") => ({
+      kind: "notification", method, params: { threadId: "sess-1", turnId: "turn-1", sendId, itemId: "row-1" },
+    }) as const;
+    const kinds = (...frames: any[]) => runtimeReduce(claimed, null, frames).events.map((event) => event.kind);
+    assert.deepEqual(runtimeReduce(claimed, null, [frame("user/withdrawn")]).events, [
+      { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
+    ]);
+    assert.deepEqual(kinds(frame("user/delivered"), frame("user/withdrawn")), ["chatItem", "sendEvidence"]);
+    assert.deepEqual(kinds(frame("user/withdrawn", "foreign")), []);
+    const declared = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")).capabilities.agentRuntime;
+    for (const method of ["user/delivered", "user/withdrawn"]) assert.ok(declared.notificationMethods.includes(method));
   }
 
   // Entitlement-blocked error refuses before acceptance.

@@ -512,3 +512,46 @@ fn rpc_uncertain_without_correlated_refusal_stays_non_retryable() {
     );
     assert_eq!(ledger.status(&send.send_id).unwrap().error, None);
 }
+
+#[test]
+fn a_withdrawn_send_fails_for_good_and_never_undoes_a_delivery() {
+    for stage in ["pending", "written", "uncertain"] {
+        let ledger = ChatSendLedger::default();
+        let send = started(&ledger, "nonce-a");
+        if stage != "pending" {
+            ledger.mark_rpc_queued_by_agent(&send.send_id).unwrap();
+        }
+        if stage == "uncertain" {
+            ledger.mark_rpc_uncertain(&send.send_id).unwrap();
+        }
+        for (thread, nonce) in [("foreign", "nonce-a"), ("thread-a", "foreign")] {
+            assert!(ledger
+                .withdraw_rpc_send("tab-a", thread, nonce, &send.send_id)
+                .is_none());
+        }
+        let withdrawn = ledger
+            .withdraw_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id)
+            .unwrap();
+        assert_eq!(withdrawn.state, ChatSendState::Failed);
+        assert_eq!(withdrawn.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+        assert!(ledger.mark_rpc_queued_by_agent(&send.send_id).is_none());
+        assert!(ledger.mark_rpc_uncertain(&send.send_id).is_none());
+        assert_eq!(
+            ledger
+                .finish(&send.send_id, Ok(()))
+                .unwrap()
+                .error
+                .as_deref(),
+            Some(RPC_WITHDRAWN_UNREAD)
+        );
+    }
+    let ledger = ChatSendLedger::default();
+    let send = started(&ledger, "nonce-a");
+    ledger.mark_rpc_queued_by_agent(&send.send_id).unwrap();
+    ledger
+        .confirm_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id, None)
+        .unwrap();
+    assert!(ledger
+        .withdraw_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id)
+        .is_none());
+}

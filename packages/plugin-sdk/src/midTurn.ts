@@ -5,6 +5,14 @@
  */
 export type RuntimeMidTurnReply = "delivered" | "queued" | "turn";
 
+/** Written input the agent gave back, with proof that the model never read it. Only the person resends it. */
+export interface RuntimeSendWithdrawn {
+  kind:"sendWithdrawn";
+  threadId:string;
+  sendId:string;
+  turnId:string;
+}
+
 /** The agent versions that read a prompt sent during a turn inside that turn. */
 export interface RuntimeMidTurnPrompt {
   /** First release, as the agent reports itself at initialize, that behaves this way. */

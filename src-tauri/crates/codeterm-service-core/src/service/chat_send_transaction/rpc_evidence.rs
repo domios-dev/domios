@@ -1,6 +1,6 @@
 use super::{
     rpc_refusal_note, ChatSendLedger, ChatSendState, ChatSendStatus, SendLiveBinding,
-    RPC_KEPT_BY_AGENT, RPC_REFUSED_WHILE_BUSY,
+    RPC_KEPT_BY_AGENT, RPC_REFUSED_WHILE_BUSY, RPC_WITHDRAWN_UNREAD,
 };
 
 impl ChatSendLedger {
@@ -135,6 +135,43 @@ impl ChatSendLedger {
             None => None,
         };
         self.confirm_send_with_row(client_id, source.as_ref())
+    }
+
+    /// Settles a send the agent proved unread. It may still be pending here: the proof can be
+    /// applied before the reply that accounts for its write.
+    pub(crate) fn withdraw_rpc_send(
+        &self,
+        tab: &str,
+        thread: &str,
+        nonce: &str,
+        send_id: &str,
+    ) -> Option<ChatSendStatus> {
+        let mut state = self.state.lock();
+        let binding = state.rpc_by_id.get(send_id)?;
+        if binding.session_id.as_deref() != Some(thread)
+            || binding.binding_nonce.as_deref() != Some(nonce)
+        {
+            return None;
+        }
+        let status = state.by_id.get_mut(send_id)?;
+        if status.tab_id != tab
+            || matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
+        {
+            return None;
+        }
+        status.state = ChatSendState::Failed;
+        status.error = Some(RPC_WITHDRAWN_UNREAD.into());
+        status.pending_reason = None;
+        let status = status.clone();
+        state.written_deadlines.remove(send_id);
+        state.terminal_failures.insert(send_id.into());
+        state
+            .latest_failure_by_tab
+            .insert(status.tab_id.clone(), send_id.into());
+        let status = Self::with_retention_window(&state, status);
+        drop(state);
+        self.wake_owner(&status.tab_id);
+        Some(status)
     }
 
     pub fn mark_rpc_uncertain(&self, send_id: &str) -> Option<ChatSendStatus> {

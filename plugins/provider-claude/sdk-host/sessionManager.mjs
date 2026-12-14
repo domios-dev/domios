@@ -305,7 +305,7 @@ export class ClaudeSdkSessionManager {
       sdkPackage: expectedPackage,
       sdkVersion: this.sdkVersion,
       nodeVersion: this.nodeVersion,
-      midTurnInput: false,
+      midTurnInput: true,
       sessionCapabilities: {
         compact: true,
         compactCommand: "compact",

@@ -551,6 +551,7 @@
         "session/updated",
         "turn/started",
         "user/delivered",
+        "user/withdrawn",
         "turn/completed",
         "item/started",
         "item/delta",

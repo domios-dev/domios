@@ -849,6 +849,12 @@ pub enum AgentRuntimeEvent {
         send_id: String,
         turn_id: String,
     },
+    /// The agent gave written input back, with proof that the model never read it.
+    SendWithdrawn {
+        thread_id: String,
+        send_id: String,
+        turn_id: String,
+    },
     Usage {
         thread_id: String,
         usage: TokenUsage,

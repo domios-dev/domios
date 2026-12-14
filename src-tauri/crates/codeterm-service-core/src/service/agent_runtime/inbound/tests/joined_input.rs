@@ -1,7 +1,8 @@
 //! Input that joins a running turn and stays open until its own proof.
 
 use super::*;
-use crate::service::chat_send_transaction::RPC_KEPT_BY_AGENT;
+use crate::service::chat_send_transaction::{RPC_KEPT_BY_AGENT, RPC_WITHDRAWN_UNREAD};
+use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
 
 fn source() -> String {
@@ -266,4 +267,59 @@ fn a_queued_reply_proves_the_write_and_only_later_evidence_the_delivery() {
         assert!(status.error.is_none());
         assert!(queued(svc, &tab).is_empty());
     }
+}
+
+#[test]
+fn input_the_agent_gave_back_unread_fails_durably_and_is_not_resent() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let (release, joined, _next, _server) = steering_turn_server(peer, json!("injected"));
+    let session = submit_busy_turn(svc, &tab);
+    {
+        let mut state = session.state.lock();
+        state.mid_turn_input = true;
+        state.mid_turn_reply = RuntimeMidTurnReply::Queued;
+    }
+    let record = join(svc, &tab, "opaque withdrawn");
+    crate::async_runtime::block_on(joined).unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    crate::async_runtime::block_on(subscriber::publish_events(
+        svc,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::SendWithdrawn {
+            thread_id: thread,
+            send_id: record.send_id.clone(),
+            turn_id: "busy".into(),
+        }],
+        now(),
+    ))
+    .unwrap();
+    release.send(()).unwrap();
+    until(
+        &session,
+        "the turn end leaves the withdrawn send alone",
+        || session.turn_requests.lock().is_empty(),
+    );
+    let status = svc.chat_send_ledger.status(&record.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert_eq!(status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+    assert!(session
+        .context
+        .lock()
+        .claimed_sends
+        .iter()
+        .all(|claim| claim.send_id != record.send_id));
+    let receipts = svc
+        .pending_delivery_payloads
+        .user_sends
+        .receipts(&tab)
+        .unwrap();
+    assert!(receipts.iter().any(
+        |receipt| receipt.send_id == record.send_id && receipt.state == ReceiptState::Withdrawn
+    ));
+    assert!(queued(svc, &tab).is_empty());
 }

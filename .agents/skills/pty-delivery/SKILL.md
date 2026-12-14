@@ -118,7 +118,11 @@ Claimed or uncertain records remain held and are never replayed.
   owned by `agent_runtime/inbound.rs`. An agent whose initialize declared
   `midTurnInput` takes it through a submit aimed at the running turn; the reply
   to that exact request is the evidence, and a proven decline returns it to the
-  queue. Otherwise a durable claim rides the tab's own host tool result, or the
+  queue. `midTurnReply` can narrow what that reply proves: under `queued` it proves
+  the write only, the send has no deadline, and the agent's own echo delivers it
+  where the model read it. Without that echo the end of the turn leaves it
+  `submit_unconfirmed`. A Stop fails it as `withdrawn_unread` only when the agent
+  proved it never read it; the person may resend it, the host never does. Otherwise a durable claim rides the tab's own host tool result, or the
   human output of a CLI command whose stdout and stdin are both terminals, so no
   pipe, capture or redirect can swallow it. Only the writer's acknowledgement
   after the write confirms it; that proves the write, not that the model read it.
@@ -245,4 +249,4 @@ Expected turn evidence and the Chat reader follow the same rule.
 | Closed-chat append-window evidence scan | `service/chat_send_evidence.rs` |
 | Live transcript deltas (evidence source) | `service/tab_chat/` sinks |
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

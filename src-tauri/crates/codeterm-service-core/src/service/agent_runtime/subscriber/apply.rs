@@ -27,6 +27,51 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     publish_with_origin(svc, session, epoch, events, at, true).await
 }
 
+/// Input the agent gave back unread: it failed for good, so only the person sends it again.
+async fn settle_withdrawn(
+    svc: &ServiceContext,
+    session: &Session,
+    context: &RuntimeContext,
+    thread_id: &str,
+    send_id: &str,
+    turn_id: &str,
+) {
+    if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+        return;
+    }
+    let Some(status) = svc.chat_send_ledger.withdraw_rpc_send(
+        &context.tab_id,
+        thread_id,
+        &context.binding_nonce,
+        send_id,
+    ) else {
+        return;
+    };
+    session
+        .context
+        .lock()
+        .claimed_sends
+        .retain(|claim| claim.send_id != send_id);
+    session.maps.lock().forget_input_claim(send_id);
+    svc.ui.emit(
+        "chat-send-status",
+        serde_json::to_value(status).unwrap_or_default(),
+    );
+    log::info!(
+        "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread",
+        context.tab_id
+    );
+    let (owner, send) = (svc.clone(), send_id.to_owned());
+    if let Err(reason) = tokio::task::spawn_blocking(move || {
+        super::super::inbound::persist_outcome(&owner, &send);
+    })
+    .await
+    {
+        log::error!("[runtime-send] withdrawn outcome task failed: {reason}");
+    }
+    session.control_changes.send_replace(());
+}
+
 async fn publish_with_origin(
     svc: &ServiceContext,
     session: &Arc<Session>,
@@ -61,6 +106,15 @@ async fn publish_with_origin(
             return Err(RuntimeFailure::Superseded);
         }
         engine::validate_binding(svc, session)?;
+        if let AgentRuntimeEvent::SendWithdrawn {
+            thread_id,
+            send_id,
+            turn_id,
+        } = &event.event
+        {
+            settle_withdrawn(svc, session, &context, thread_id, send_id, turn_id).await;
+            continue;
+        }
         if matches!(&event.event, AgentRuntimeEvent::SendEvidence { send_id, item_id, .. } if !evidence.contains(&(send_id.clone(), item_id.clone())))
         {
             continue;
