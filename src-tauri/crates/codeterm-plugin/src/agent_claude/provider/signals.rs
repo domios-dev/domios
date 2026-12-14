@@ -12,15 +12,15 @@ pub(super) fn probe() -> AuthStatusProbe {
     }
 }
 
-/// Clouds whose sign-in lives outside Claude, so the CLI reports no account of its own.
+/// Clouds whose sign-in lives outside this agent, so the CLI reports no account of its own.
 fn external_provider(record: &Value) -> Option<&'static str> {
     Some(match record["apiProvider"].as_str()? {
         "bedrock" => "Amazon Bedrock",
         "vertex" => "Google Vertex AI",
         "foundry" => "Microsoft Foundry",
         "gateway" => "Gateway",
-        "anthropicAws" => "Claude on AWS",
-        "anthropicGoogleCloud" => "Claude on Google Cloud",
+        "anthropicAws" => "Anthropic on AWS",
+        "anthropicGoogleCloud" => "Anthropic on Google Cloud",
         "mantle" => "Mantle",
         _ => return None,
     })
