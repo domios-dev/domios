@@ -57,6 +57,7 @@ import { readLiveModels } from "./liveModels.mjs";
 import {
   createSessionRecord,
   createTurnStreamState,
+  flushHeldErrorItems,
   handleIdleMessage,
   normalizeCommandsList,
   processTurnMessage,
@@ -953,6 +954,7 @@ export class ClaudeSdkSessionManager {
       }
 
       if (!this.closed && emittedTurnStarted) {
+        flushHeldErrorItems(this.emit, streamState);
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
@@ -982,6 +984,7 @@ export class ClaudeSdkSessionManager {
       const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
       if (!this.closed && emittedTurnStarted) {
+        flushHeldErrorItems(this.emit, streamState);
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
