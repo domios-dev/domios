@@ -51,6 +51,7 @@ impl ChatSendLedger {
         state
             .held_before_readiness_by_id
             .insert(send_id.to_string(), current.clone());
+        state.address(send_id, current);
         true
     }
 

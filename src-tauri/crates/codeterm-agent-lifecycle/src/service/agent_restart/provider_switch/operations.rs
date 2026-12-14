@@ -424,6 +424,8 @@ impl ProviderSwitchOperationsExt for ServiceContext {
             outcome: None,
             error: None,
         };
+        // Held from acceptance, so a message sent right after it cannot start a source turn.
+        let sends = self.hold_sends_for_provider_switch(&tab)?;
         let operation = Arc::new(Operation {
             source: source.clone(),
             authorized_binding: Mutex::new(None),
@@ -474,6 +476,7 @@ impl ProviderSwitchOperationsExt for ServiceContext {
                             .into(),
                     ),
                 };
+                drop(sends);
                 complete(&svc, &operation, result);
             })
             .await;

@@ -1,8 +1,26 @@
 use super::*;
 use crate::service::chat_send_transaction::{ChatSendState, ChatSendStatus};
 
+pub(super) enum HeldSendEnd {
+    /// Every held send ends, and so does one still being admitted under this launch nonce.
+    Launch(Option<String>),
+    /// Only sends accepted before this ledger sequence end.
+    QueuedBefore(u64),
+}
+
 impl super::super::ServiceContext {
     pub fn end_held_user_sends_for_fresh_restart(&self, tab_id: &str) -> Result<(), String> {
+        let binding_nonce = self.mux.read().get_tab(tab_id).and_then(|tab| {
+            tab.session_binding_nonce.clone().or_else(|| {
+                tab.prior_session_binding_nonces
+                    .last()
+                    .map(|prior| prior.nonce.clone())
+            })
+        });
+        self.end_held_user_sends(tab_id, HeldSendEnd::Launch(binding_nonce))
+    }
+
+    pub(super) fn end_held_user_sends(&self, tab_id: &str, end: HeldSendEnd) -> Result<(), String> {
         let store = &self.pending_delivery_payloads.user_sends;
         let possibly_written = store
             .records(tab_id)?
@@ -13,16 +31,17 @@ impl super::super::ServiceContext {
             })
             .map(|record| record.send_id)
             .collect::<Vec<_>>();
-        let binding_nonce = self.mux.read().get_tab(tab_id).and_then(|tab| {
-            tab.session_binding_nonce.clone().or_else(|| {
-                tab.prior_session_binding_nonces
-                    .last()
-                    .map(|prior| prior.nonce.clone())
-            })
-        });
-        for record in store.end_held_for_fresh_restart(tab_id, binding_nonce, &possibly_written)? {
+        let ended = match end {
+            HeldSendEnd::Launch(nonce) => {
+                store.end_held_for_fresh_restart(tab_id, nonce, &possibly_written)?
+            }
+            HeldSendEnd::QueuedBefore(sequence) => {
+                store.end_held_before(tab_id, sequence, &possibly_written)?
+            }
+        };
+        for record in ended {
             log::debug!(
-                "[chat-send] explicit fresh restart settled held send tab={tab_id} send_id={}",
+                "[chat-send] ended launch settled held send tab={tab_id} send_id={}",
                 record.send_id
             );
             self.chat_send_ledger.restore_user_record(&record);

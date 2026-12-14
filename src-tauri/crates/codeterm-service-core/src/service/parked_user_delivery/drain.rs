@@ -15,6 +15,9 @@ impl super::super::ServiceContext {
             return super::super::agent_runtime::user_delivery::drain(self, tab_id);
         }
         if self.tab_chat_backing(tab_id).is_some() {
+            if self.hold_queued_for_switch(tab_id)? {
+                return Ok(UserDrain::Idle);
+            }
             return self.drain_chatbackend_inbound(tab_id);
         }
         let owner = self.pending_delivery_payloads.user_sends.tab(tab_id);
@@ -76,6 +79,13 @@ impl super::super::ServiceContext {
                 return Ok(UserDrain::Idle);
             }
             self.chat_send_ledger.restore_user_record(&head);
+            // Checked after the read: a send made during a switch is never seen without its hold.
+            if self.hold_queued_for_switch(tab_id)? {
+                return Ok(UserDrain::Idle);
+            }
+            if let Some(carried) = self.carry_switched_user_send(&head)? {
+                head = carried;
+            }
             match self.user_head_launch(&head) {
                 UserHeadLaunch::Wait(reason) => {
                     self.pending_user_send(&head, reason);

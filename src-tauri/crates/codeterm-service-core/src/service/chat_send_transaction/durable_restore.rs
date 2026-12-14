@@ -68,6 +68,7 @@ impl ChatSendLedger {
         state
             .owned
             .insert(record.send_id.clone(), (record.authority.clone(), false));
+        state.address(&record.send_id, &record.authority);
         if record.held_before_readiness {
             state
                 .held_before_readiness_by_id
@@ -226,6 +227,12 @@ impl ChatSendLedger {
             state
                 .latest_failure_by_tab
                 .insert(receipt.tab_id.clone(), receipt.send_id.clone());
+        }
+        if let Some(provider) = &receipt.provider_id {
+            state.recipient_by_id.insert(
+                receipt.send_id.clone(),
+                (provider.clone(), receipt.session_id.clone()),
+            );
         }
         state.by_id.insert(receipt.send_id.clone(), status);
         Self::prune_terminal(&mut state);

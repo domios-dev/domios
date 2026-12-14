@@ -17,6 +17,8 @@ Clients can also pass `expected_source: {provider, session_id, nonce}` from the 
 
 The optional `stage` records host-owned progress: `preflight`, `source_retirement`, `target_launch`, `target_binding`, `target_ready`, then `handoff`. A status-wait deadline leaves the operation running. A launch observer deadline records uncertainty and preserves a surviving target; late exact binding may update that same operation to target ready, but an unsent handoff remains failed and is never replayed. Inspect the exact operation and its retained source transcript before choosing recovery.
 
+A message sent to the tab while it switches is held, then delivered once and in order after the new provider accepts the handoff. If the switch is refused before the old provider retires, that provider receives it. If it fails later, the message ends as not sent and can be retried; it never opens a conversation that lacks the handoff. Messages already queued before the switch end as not sent.
+
 Read a returned handoff archive with `GET /api/tabs/{id}/agent/provider-history?file=PATH`. It accepts only an inbox archive within that tab's own pad and returns transcript message rows. In the app, earlier turns stay visible in the tab's chat.
 
-<!-- revision: 6 -->
+<!-- revision: 7 -->

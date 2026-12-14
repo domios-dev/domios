@@ -226,6 +226,10 @@ Expected turn evidence and the Chat reader follow the same rule.
   Never add payload retries or provider-id branches. Exact claimed-session transcript evidence
   classifies a send and may stop its current key schedule; it never gates the
   next post-ready send.
+- A provider switch holds every send made from its acceptance until the target accepts the handoff
+  turn (`service/parked_user_delivery/switch_hold.rs`). Each drain checks the hold after reading a
+  record. Release carries the unwritten sends to the target in order; without an accepted handoff
+  they end as `launch_ended_before_write`, and before source retirement they stay with the source.
 - Do not "fix" a delivery bug by adding a retry that re-writes the payload.
 - Launch/bootstrap input never routes through the public post-ready send gate
   (see AGENTS.md "Agent launch delivery").
@@ -241,4 +245,4 @@ Expected turn evidence and the Chat reader follow the same rule.
 | Closed-chat append-window evidence scan | `service/chat_send_evidence.rs` |
 | Live transcript deltas (evidence source) | `service/tab_chat/` sinks |
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

@@ -56,6 +56,8 @@ fn receipts_ledger_and_in_flight_admissions_are_never_reported_absent() {
                 ledger_sequence: 1,
                 state: continuity::ReceiptState::Delivered,
                 queue_edit: None,
+                provider_id: None,
+                session_id: None,
             });
     }
     tab.admissions

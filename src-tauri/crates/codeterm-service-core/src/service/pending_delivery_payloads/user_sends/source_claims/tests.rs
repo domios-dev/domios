@@ -66,6 +66,8 @@ fn old_jsonl_claim_without_incarnation_loads_receipts_and_discards_only_the_clai
         ledger_sequence: 1,
         state: continuity::ReceiptState::Delivered,
         queue_edit: None,
+        provider_id: None,
+        session_id: None,
     };
     let mut index = serde_json::to_value(UserIndex::default()).unwrap();
     index["receipts"] = serde_json::json!([receipt]);

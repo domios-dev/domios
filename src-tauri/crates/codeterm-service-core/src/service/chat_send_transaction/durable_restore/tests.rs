@@ -8,6 +8,8 @@ fn receipt(id: &str, sequence: u64) -> UserSendReceipt {
         ledger_sequence: sequence,
         state: ReceiptState::Failed,
         queue_edit: None,
+        provider_id: None,
+        session_id: None,
     }
 }
 
