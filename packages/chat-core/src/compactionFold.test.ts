@@ -100,3 +100,40 @@ test("plain compaction marker without summary stays non-expandable and unrelated
   assert.deepEqual(rows.map((row) => row.id), ["c-1", "cost-cmd", "cost-out"]);
   assert.equal(rows[0].isCompactSummary, undefined);
 });
+
+test("idle or button compaction after reopening omits the CLI-generated /compact row", () => {
+  const rows = shown([
+    { id: "m-before", type: "assistant", content: "before", timestamp: ts(0), seq: 1 },
+    {
+      id: "b-auto",
+      type: "system",
+      systemSubtype: "compact_boundary",
+      fromContext: "auto_compact",
+      content: "Context compacted",
+      timestamp: ts(10),
+      seq: 2,
+    },
+    { id: "s-auto", type: "system", systemSubtype: "compact_summary", content: "Idle summary.", collapsed: true, timestamp: ts(11), seq: 3 },
+    { id: "u-auto", type: "user", content: compactCommandRecord(), timestamp: ts(12), seq: 4 },
+    { id: "o-auto", type: "user", content: "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>", timestamp: ts(13), seq: 5 },
+    { id: "m-after", type: "assistant", content: "after", timestamp: ts(20), seq: 6 },
+  ]);
+  assert.deepEqual(rows.map((row) => row.id), ["m-before", "b-auto", "m-after"]);
+  assert.equal(rows[1].timelineMarker?.kind, "context_compaction");
+  assert.equal(rows[1].isCompactSummary, true);
+  assert.equal(rows[1].content, "Idle summary.");
+});
+
+test("slow live typed /compact merged with stored CLI record still yields exactly one /compact row", () => {
+  const rows = shown([
+    { id: "compact-live:user", type: "user", content: "/compact", timestamp: ts(0), seq: 1 },
+    { id: "b-slow", type: "system", systemSubtype: "compact_boundary", content: "Context compacted", timestamp: ts(90), seq: 2 },
+    { id: "s-slow", type: "system", systemSubtype: "compact_summary", content: "Slow summary.", collapsed: true, timestamp: ts(91), seq: 3 },
+    { id: "u-slow", type: "user", content: compactCommandRecord(), timestamp: ts(92), seq: 4 },
+    { id: "o-slow", type: "user", content: "<local-command-stdout>Compacted</local-command-stdout>", timestamp: ts(93), seq: 5 },
+  ]);
+  assert.deepEqual(rows.map((row) => row.id), ["compact-live:user", "b-slow"]);
+  assert.equal(rows[0].type, "user");
+  assert.equal(rows[1].timelineMarker?.kind, "context_compaction");
+  assert.equal(rows[1].content, "Slow summary.");
+});

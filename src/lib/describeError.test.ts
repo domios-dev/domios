@@ -338,4 +338,18 @@ test("refused /clear and /compact map typed codes to one plain line without gene
   assert.equal(providerRefusal.title, "Not enough messages to compact. Nothing was lost.");
   assert.equal(providerRefusal.cause, "");
   assert.equal(providerRefusal.raw, "");
+
+  const sendRouteCompactRefusal = describeError(
+    `/api/tabs/tab-1/send -> HTTP 409: ${JSON.stringify({
+      ok: false,
+      error: {
+        code: "tab_busy_refused",
+        reason: "compact_agent_working",
+        message: "The agent is working. Stop it or wait, then compact.",
+      },
+    })}`,
+  );
+  assert.equal(sendRouteCompactRefusal.title, "The agent is working. Stop it or wait, then compact.");
+  assert.equal(sendRouteCompactRefusal.cause, "");
+  assert.equal(sendRouteCompactRefusal.raw, "");
 });

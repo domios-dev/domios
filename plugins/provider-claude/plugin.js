@@ -3834,7 +3834,12 @@ function runtimePlan(ctx, op) {
         return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
-        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
+        const typed = Boolean(op.value && typeof op.value === "object" && op.value.typed === true);
+        return rpcRequest(
+          "session/compact",
+          { threadId: op.threadId ?? ctx.threadId, ...typed ? { typed: true } : {} },
+          { stage: "compact" }
+        );
       }
       if (op.action === "commands") {
         return rpcRequest("commands/list", {}, { stage: "commands" });

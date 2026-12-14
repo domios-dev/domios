@@ -59,7 +59,9 @@ async function readStoredCompactionSummary(scopedEnv, session, sessionId, bounda
 }
 
 /** Runs /compact in a query of its own on an idle session and waits for the CLI to confirm it. */
-export async function runCompaction({ sdk, session, executablePath, scopedEnv, streamContext, isClosed, fail }) {
+export async function runCompaction({
+  sdk, session, executablePath, scopedEnv, streamContext, isClosed, fail, typed = false,
+}) {
   const controller = new AbortController();
   const startedAt = new Date().toISOString();
   const compactTurnId = `compact-${Date.now().toString(36)}`;
@@ -119,16 +121,18 @@ export async function runCompaction({ sdk, session, executablePath, scopedEnv, s
         );
       }
       const completedAt = new Date().toISOString();
-      streamContext.emit(makeRpcNotification("item/completed", {
-        threadId: expectedSessionId,
-        turnId: compactTurnId,
-        item: {
-          id: `${compactTurnId}:user`,
-          type: "user",
-          content: "/compact",
-          timestamp: startedAt,
-        },
-      }));
+      if (typed) {
+        streamContext.emit(makeRpcNotification("item/completed", {
+          threadId: expectedSessionId,
+          turnId: compactTurnId,
+          item: {
+            id: `${compactTurnId}:user`,
+            type: "user",
+            content: "/compact",
+            timestamp: startedAt,
+          },
+        }));
+      }
       streamContext.emit(makeRpcNotification("item/completed", {
         threadId: expectedSessionId,
         turnId: compactTurnId,
@@ -139,6 +143,7 @@ export async function runCompaction({ sdk, session, executablePath, scopedEnv, s
           timelineMarker: { kind: "context_compaction" },
           content: summaryText || "Context compacted",
           ...(summaryText ? { isCompactSummary: true, collapsed: true } : {}),
+          ...(!typed ? { fromContext: "auto_compact" } : {}),
           timestamp: completedAt,
         },
       }));

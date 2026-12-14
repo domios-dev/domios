@@ -14,6 +14,8 @@ pub struct Request {
     pub binding_nonce: String,
     pub epoch: Option<u64>,
     pub operation_id: String,
+    #[serde(default)]
+    pub typed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -22,15 +24,58 @@ pub enum Action {
     Compact,
 }
 
-fn typed_error(code: &str, message: &str) -> String {
-    json!({
-        "ok": false,
-        "error": {
-            "code": code,
-            "message": message,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactRefusal {
+    pub code: Option<&'static str>,
+    pub message: String,
+}
+
+impl CompactRefusal {
+    fn coded(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code),
+            message: message.into(),
         }
-    })
-    .to_string()
+    }
+
+    fn plain(message: impl Into<String>) -> Self {
+        Self {
+            code: None,
+            message: message.into(),
+        }
+    }
+
+    pub fn to_http_json(&self) -> String {
+        match self.code {
+            Some(code) => json!({
+                "ok": false,
+                "error": {
+                    "code": code,
+                    "message": self.message,
+                }
+            })
+            .to_string(),
+            None => self.message.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for CompactRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for CompactRefusal {
+    fn from(message: String) -> Self {
+        Self::plain(message)
+    }
+}
+
+impl From<&str> for CompactRefusal {
+    fn from(message: &str) -> Self {
+        Self::plain(message)
+    }
 }
 
 fn normalize_slash_command(raw: &str) -> Option<String> {
@@ -98,12 +143,23 @@ pub async fn operate_current_runtime(
     tab: &str,
     source_tab: Option<&str>,
 ) -> Result<Value, String> {
+    operate_current_runtime_typed(svc, tab, source_tab, false)
+        .await
+        .map_err(|error| error.message)
+}
+
+pub async fn operate_current_runtime_typed(
+    svc: &ServiceContext,
+    tab: &str,
+    source_tab: Option<&str>,
+    typed: bool,
+) -> Result<Value, CompactRefusal> {
     svc.require_managed_send_allowed(tab, source_tab)?;
     let (thread_id, binding_nonce) = {
         let mux = svc.mux.read();
         let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
         if matches!(target.backing, TabBacking::Pty) || !target.launch_session_authenticated() {
-            return Err(typed_error(
+            return Err(CompactRefusal::coded(
                 "compact_not_ready",
                 "Runtime session is not ready for compaction",
             ));
@@ -113,7 +169,7 @@ pub async fn operate_current_runtime(
             .clone()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| {
-                typed_error(
+                CompactRefusal::coded(
                     "compact_not_ready",
                     "Runtime session is not ready for compaction",
                 )
@@ -123,7 +179,7 @@ pub async fn operate_current_runtime(
             .clone()
             .filter(|nonce| !nonce.is_empty())
             .ok_or_else(|| {
-                typed_error(
+                CompactRefusal::coded(
                     "compact_not_ready",
                     "Runtime session is not ready for compaction",
                 )
@@ -134,7 +190,7 @@ pub async fn operate_current_runtime(
         Some(
             engine::for_tab(tab)
                 .map(|session| session.context.lock().epoch)
-                .ok_or("Runtime unavailable")?,
+                .ok_or_else(|| CompactRefusal::coded("compact_not_ready", "Runtime unavailable"))?,
         )
     } else {
         None
@@ -149,12 +205,23 @@ pub async fn operate_current_runtime(
             binding_nonce,
             epoch,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            typed,
         },
     )
     .await
 }
 
 pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
+    operate_typed(svc, tab, request)
+        .await
+        .map_err(|error| error.message)
+}
+
+pub async fn operate_typed(
+    svc: &ServiceContext,
+    tab: &str,
+    request: Request,
+) -> Result<Value, CompactRefusal> {
     operate_with_source(svc, tab, None, request).await
 }
 
@@ -175,10 +242,10 @@ async fn operate_with_source(
     tab: &str,
     source_tab: Option<&str>,
     request: Request,
-) -> Result<Value, String> {
+) -> Result<Value, CompactRefusal> {
     svc.require_managed_send_allowed(tab, source_tab)?;
     uuid::Uuid::parse_str(&request.operation_id)
-        .map_err(|_| "Compaction requires an operation UUID")?;
+        .map_err(|_| CompactRefusal::plain("Compaction requires an operation UUID"))?;
     let backing = {
         let mux = svc.mux.read();
         let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
@@ -186,7 +253,7 @@ async fn operate_with_source(
             || target.agent_session_id.as_deref() != Some(&request.thread_id)
             || target.session_binding_nonce.as_deref() != Some(&request.binding_nonce)
         {
-            return Err(typed_error(
+            return Err(CompactRefusal::coded(
                 "compact_conversation_moved",
                 "Compaction belongs to a different session binding",
             ));
@@ -198,7 +265,7 @@ async fn operate_with_source(
         let tab = tab.to_owned();
         return tokio::task::spawn_blocking(move || compact_pty(&svc, &tab, request))
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| CompactRefusal::plain(error.to_string()))?;
     }
     if let TabBacking::ChatBackend {
         plugin_id,
@@ -209,26 +276,33 @@ async fn operate_with_source(
             let svc = svc.clone();
             let tab = tab.to_owned();
             return crate::service::blocking::run(move || {
-                compact_chatbackend(&svc, &tab, &plugin_id, &session_id, request)
+                Ok(compact_chatbackend(
+                    &svc,
+                    &tab,
+                    &plugin_id,
+                    &session_id,
+                    request,
+                ))
             })
-            .await;
+            .await
+            .map_err(CompactRefusal::plain)?;
         }
     }
     let session = engine::for_tab(tab)
-        .ok_or_else(|| typed_error("compact_not_ready", "Runtime unavailable"))?;
+        .ok_or_else(|| CompactRefusal::coded("compact_not_ready", "Runtime unavailable"))?;
     if !session.prompts.lock().is_empty() {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_waiting_for_answer",
             "Answer the question first, then compact.",
         ));
     }
     let _permit = session.gate.try_acquire().map_err(|_| {
-        typed_error(
+        CompactRefusal::coded(
             "compact_agent_working",
-            "Runtime operation already in progress",
+            "The agent is working. Stop it or wait, then compact.",
         )
     })?;
-    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
+    engine::validate_binding(svc, &session).map_err(|error| CompactRefusal::plain(error.to_string()))?;
     let context = session.context.lock().clone();
     if !session
         .thread_loaded
@@ -238,7 +312,7 @@ async fn operate_with_source(
             super::model::RuntimePhase::Ready
         )
     {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_not_ready",
             "Runtime session is not ready for compaction",
         ));
@@ -247,13 +321,13 @@ async fn operate_with_source(
         || context.binding_nonce != request.binding_nonce
         || Some(context.epoch) != request.epoch
     {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_conversation_moved",
             "Compaction belongs to a different runtime session",
         ));
     }
     if context.active_turn_id.is_some() {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_agent_working",
             "The agent is working. Stop it or wait, then compact.",
         ));
@@ -272,7 +346,7 @@ async fn operate_with_source(
                 })
         });
     if !supported {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_unsupported",
             "Native context compaction is unsupported by this runtime",
         ));
@@ -281,12 +355,14 @@ async fn operate_with_source(
         .process
         .lock()
         .clone()
-        .ok_or_else(|| typed_error("compact_not_ready", "Runtime unavailable"))?;
-    session
-        .compaction
-        .lock()
-        .claim_request(context.epoch, &request.operation_id)
-        .map_err(|reason| typed_error("compact_already_running", &reason))?;
+        .ok_or_else(|| CompactRefusal::coded("compact_not_ready", "Runtime unavailable"))?;
+    {
+        let mut compaction = session.compaction.lock();
+        compaction
+            .claim_request(context.epoch, &request.operation_id)
+            .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
+        compaction.note_request_typed(context.epoch, request.typed);
+    }
     let (result, _) = engine::run_submit_with_origin(
         svc,
         &session,
@@ -294,7 +370,7 @@ async fn operate_with_source(
         RuntimeOperation::Control {
             thread_id: Some(request.thread_id),
             action: "compact".into(),
-            value: Value::Null,
+            value: json!({ "typed": request.typed }),
         },
         compaction_origin(svc, source_tab),
     )
@@ -304,14 +380,14 @@ async fn operate_with_source(
         | super::model::RuntimeFailure::PrewriteRefused(reason)
         | super::model::RuntimeFailure::ProtocolError {
             message: reason, ..
-        } => typed_error("compact_refused", &reason),
-        other => typed_error(
+        } => CompactRefusal::coded("compact_refused", reason),
+        other => CompactRefusal::coded(
             "compact_unconfirmed",
-            &format!("Compaction request was not confirmed: {other}; do not replay"),
+            format!("Compaction request was not confirmed: {other}; do not replay"),
         ),
     })?;
     if !matches!(result, RuntimeResult::Done) {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_unconfirmed",
             "Runtime did not acknowledge the compaction request; do not replay",
         ));
@@ -325,9 +401,11 @@ fn compact_chatbackend(
     plugin_id: &str,
     session_id: &str,
     request: Request,
-) -> Result<Value, String> {
+) -> Result<Value, CompactRefusal> {
     if request.epoch.is_some() {
-        return Err("Runtime compaction cannot target a chatBackend session".into());
+        return Err(CompactRefusal::plain(
+            "Runtime compaction cannot target a chatBackend session",
+        ));
     }
     let current = svc.mux.read().get_tab(tab).is_some_and(|target| {
         target.launch_session_authenticated()
@@ -342,14 +420,20 @@ fn compact_chatbackend(
             )
     });
     if !current {
-        return Err("Compaction belongs to a different session binding".into());
+        return Err(CompactRefusal::coded(
+            "compact_conversation_moved",
+            "Compaction belongs to a different session binding",
+        ));
     }
     let bound = svc.chatbackend_bound_session(plugin_id, session_id)?;
     if bound.tab_id != tab || bound.binding_nonce != request.binding_nonce {
-        return Err("Compaction belongs to a different session binding".into());
+        return Err(CompactRefusal::coded(
+            "compact_conversation_moved",
+            "Compaction belongs to a different session binding",
+        ));
     }
     if !bound.provider.supports_compact() {
-        return Err(typed_error(
+        return Err(CompactRefusal::coded(
             "compact_unsupported",
             "Context compaction is unsupported by this chat backend",
         ));
@@ -360,7 +444,7 @@ fn compact_chatbackend(
     let receipt = bound
         .provider
         .compact_session(session_id, None)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| CompactRefusal::plain(error.to_string()))?;
     let mut response = json!({
         "ok": true,
         "status": "completed",
@@ -373,11 +457,13 @@ fn compact_chatbackend(
     Ok(response)
 }
 
-fn compact_pty(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
+fn compact_pty(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, CompactRefusal> {
     use crate::service::messenger::{AgentInput, HumanInput};
     use crate::service::pty_io::submit_transaction;
     if request.epoch.is_some() {
-        return Err("Runtime compaction cannot target a PTY".into());
+        return Err(CompactRefusal::plain(
+            "Runtime compaction cannot target a PTY",
+        ));
     }
     let _owner = svc.pty_ownership.acquire(tab)?;
     let delivery =
@@ -393,7 +479,12 @@ fn compact_pty(svc: &ServiceContext, tab: &str, request: Request) -> Result<Valu
         .ok_or("Provider unavailable")?;
     let command = command
         .filter(|command| !command.trim().is_empty())
-        .ok_or("Context compaction is unsupported by this provider")?;
+        .ok_or_else(|| {
+            CompactRefusal::coded(
+                "compact_unsupported",
+                "Context compaction is unsupported by this provider",
+            )
+        })?;
     let check_svc = svc.clone();
     let check_tab = tab.to_owned();
     let expected = request.clone();

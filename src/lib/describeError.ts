@@ -251,7 +251,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
   if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
-  const commandRefusal = describeCommandRefusal(kind, context.providerName, message);
+  const commandRefusal = describeCommandRefusal(kind, context.providerName, message)
+    ?? describeCommandRefusal((unpacked.reason ?? "").toLowerCase(), context.providerName, message);
   if (commandRefusal) return { title: commandRefusal, cause: "", actions: [], raw: "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);

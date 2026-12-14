@@ -66,7 +66,8 @@ function flushCluster(cluster: CompactionCluster, output: NormalizedChatMessage[
     }
   }
 
-  if (cluster.command) {
+  const autoCompacted = cluster.boundary?.fromContext === "auto_compact";
+  if (cluster.command && !autoCompacted) {
     output.push({
       ...cluster.command,
       ...(earliestTs !== undefined ? { timestamp: earliestTs } : {}),
@@ -141,6 +142,17 @@ export function foldCompactionRows(rows: NormalizedChatMessage[]): NormalizedCha
 
     if (cluster) {
       const sameSession = cluster.sessionId === row.sourceSessionId;
+      // A slow live /compact (> 60s) can coexist with the CLI's stored <command-name>/compact record.
+      const duplicateCommandEcho = command
+        && sameSession
+        && cluster.command !== null
+        && (cluster.boundary !== null || cluster.summary !== null)
+        && typedCommandText(cluster.command.content) === null
+        && typedCommandText(row.content) !== null;
+      if (duplicateCommandEcho) {
+        cluster.rows.push(row);
+        continue;
+      }
       const startsNext = !sameSession
         || (command && cluster.command !== null)
         || (summary && cluster.summary !== null)

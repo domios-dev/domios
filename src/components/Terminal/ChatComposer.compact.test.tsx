@@ -265,6 +265,7 @@ describe("ChatComposer /compact routing", () => {
         threadId: "ses_123",
         bindingNonce: "nonce-1",
         epoch: 4,
+        typed: true,
         operationId: "op",
       });
       expect(typeof req.operationId).toBe("string");

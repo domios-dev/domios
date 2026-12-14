@@ -65,8 +65,20 @@ export function compactTarget(tab: Tab, descriptor: ProviderDescriptor | null | 
   return descriptor?.compact_command?.trim() ? { threadId, bindingNonce } : null;
 }
 
-export function compactRuntime(tabId: string, target: CompactTarget): Promise<unknown> {
-  return invoke("agent_runtime_controls", { tabId, request: { action: "compact", ...target, operationId: crypto.randomUUID() } });
+export function compactRuntime(
+  tabId: string,
+  target: CompactTarget,
+  options?: { typed?: boolean },
+): Promise<unknown> {
+  return invoke("agent_runtime_controls", {
+    tabId,
+    request: {
+      action: "compact",
+      ...target,
+      ...(options?.typed ? { typed: true } : {}),
+      operationId: crypto.randomUUID(),
+    },
+  });
 }
 
 /** Allows once the blocked action in row `messageId`, as the host recorded it; `retry` says that no turn is left to try it again. */
@@ -180,7 +192,7 @@ export function resolveComposerCommand(
   const compact = resolveComposerCompactCommand(tab, descriptor, draft);
   if (compact.kind === "refused") return compact;
   if (compact.kind === "clear") return { kind: "run", run: () => clearConversation(tab!.id, compact.threadId) };
-  if (compact.kind === "compact") return { kind: "run", run: () => compactRuntime(tab!.id, compact.target) };
+  if (compact.kind === "compact") return { kind: "run", run: () => compactRuntime(tab!.id, compact.target, { typed: true }) };
   const review = /^\s*\/review(?:\s+([\s\S]*))?$/i.exec(draft.text);
   const methods = descriptor?.agent_runtime?.requestMethods as Record<string, readonly string[]> | undefined;
   if (!tab || !review || tab.backing?.kind !== "chat_backend" || !methods?.control?.includes("review/start")) return { kind: "none" };

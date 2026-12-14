@@ -70,7 +70,27 @@ const failed = runCompaction({
 await assert.rejects(failed, /Not enough messages to compact\. Nothing was lost/);
 assert.equal(failedEvents.filter((e) => e.method === "item/completed").length, 0);
 
-// Successful compaction emits the user's /compact row and one context_compaction row carrying the summary.
+// Automatic or button compaction (typed: false) emits ONLY the context_compaction row, never a fake /compact user row.
+const autoEvents: any[] = [];
+await runCompaction({
+  sdk: { query: () => (async function* () {
+    yield { type: "system", subtype: "compact_boundary", uuid: "cmp-auto-1", session_id: SID, compact_metadata: { post_tokens: 400 } };
+    yield { type: "user", isCompactSummary: true, session_id: SID, message: { role: "user", content: "Auto summary body." } };
+    yield { type: "result", subtype: "success", is_error: false, session_id: SID };
+  })() },
+  session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
+  executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => autoEvents.push(frame), secrets: [] }, isClosed: () => false,
+  fail: (_code: number, message: string) => { throw new Error(message); },
+} as any);
+const autoItems = autoEvents.filter((e) => e.method === "item/completed").map((e) => e.params.item);
+assert.equal(autoItems.length, 1);
+assert.equal(autoItems[0].id, "cmp-auto-1");
+assert.equal(autoItems[0].timelineMarker?.kind, "context_compaction");
+assert.equal(autoItems[0].fromContext, "auto_compact");
+assert.equal(autoItems[0].isCompactSummary, true);
+assert.equal(autoItems[0].content, "Auto summary body.");
+
+// Typed /compact emits the user's /compact row and one context_compaction row carrying the summary.
 const okEvents: any[] = [];
 await runCompaction({
   sdk: { query: () => (async function* () {
@@ -81,6 +101,7 @@ await runCompaction({
   session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
   executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => okEvents.push(frame), secrets: [] }, isClosed: () => false,
   fail: (_code: number, message: string) => { throw new Error(message); },
+  typed: true,
 } as any);
 const compactItems = okEvents.filter((e) => e.method === "item/completed").map((e) => e.params.item);
 assert.equal(compactItems.length, 2);
@@ -88,6 +109,7 @@ assert.equal(compactItems[0].type, "user");
 assert.equal(compactItems[0].content, "/compact");
 assert.equal(compactItems[1].id, "cmp-live-1");
 assert.equal(compactItems[1].timelineMarker?.kind, "context_compaction");
+assert.equal(compactItems[1].fromContext, undefined);
 assert.equal(compactItems[1].isCompactSummary, true);
 assert.equal(compactItems[1].content, "Live summary body.");
 
