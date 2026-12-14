@@ -875,10 +875,16 @@ fn enqueue_agent_turn(
         let worker_id_blocking = worker_id_task.clone();
         let title = format!("plugin:{intent}");
         let spawn_result = tokio::task::spawn_blocking(move || {
+            let model = crate::service::spawn::background_helper_model(
+                &svc_blocking.configuration(),
+                &svc_blocking.agent_registry,
+                &provider,
+                model,
+            );
             let spec = plugin_worker_spawn_spec(
                 crate::service::SpawnAgentParams {
                     agent: Some(provider),
-                    model: (!model.is_empty()).then_some(model),
+                    model,
                     task: Some(task),
                     title: Some(title),
                     workspace_id,

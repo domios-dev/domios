@@ -920,7 +920,7 @@ pub async fn ensure_locked(
         })
         && crate::config::provider_config_from(&svc.configuration(), provider)
             .default_model
-            .is_none();
+            .is_none_or(|model| model.trim().is_empty());
     super::model_unavailable::apply_remembered(svc, session, implicit).await?;
     let context = session.context.lock().clone();
     let requested_settings = context.settings.clone();

@@ -24,6 +24,7 @@ mod spawn_model;
 #[path = "spawn_model_catalogue.rs"]
 pub(crate) mod spawn_model_catalogue;
 pub use spawn_model::attach_planned_model;
+pub(crate) use spawn_model::background_helper_model;
 pub use spawn_model::normalize_session_model;
 pub use spawn_model::persist_model_launch_identity;
 pub use spawn_model::resolve_fresh_agent_model;

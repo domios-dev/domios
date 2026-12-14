@@ -31,6 +31,7 @@ fn fallback_config_environment_isolates_selected_home_and_preserves_additive_inp
     let isolated_provider = ModelCatalogueCapability {
         authority: ModelCatalogueAuthority::Authoritative,
         live_discovery_required: true,
+        harness_default: false,
         config_files: Vec::new(),
         config_file_environments: vec![ModelCatalogueConfigFileEnvironment {
             variable: "FIXTURE_HOME".into(),
@@ -104,6 +105,7 @@ fn fallback_config_environment_isolates_selected_home_and_preserves_additive_inp
     let additive_provider = ModelCatalogueCapability {
         authority: ModelCatalogueAuthority::Authoritative,
         live_discovery_required: true,
+        harness_default: false,
         config_files: vec![
             "~/.additive/base.json".into(),
             "relative/extra.json".into(),

@@ -318,7 +318,7 @@ export type SettingField = import("../../gen/SettingField").SettingField;
 
 export type ProviderAvailability = import("../../gen/ProviderAvailability").ProviderAvailability;
 
-export type ModelCatalogueCapability = Pick<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability, "authority" | "liveDiscoveryRequired"> & Partial<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability>;
+export type ModelCatalogueCapability = Pick<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability, "authority" | "liveDiscoveryRequired"> & Partial<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability> & { harnessDefault?: boolean };
 
 export type ModelSwitchMode = import("../../gen/ModelSwitchMode").ModelSwitchMode;
 

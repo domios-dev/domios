@@ -58,7 +58,7 @@ export function choiceForSessionSection(
   if (allowedNewSessionModes(section).includes(choice.mode) || choice.mode === "single") return choice;
   if (choice.mode === "terminal") {
     const provider = firstSelectableProvider(providers, disabledProviderIds);
-    const modelId = resolveProviderModel(provider);
+    const modelId = launchModel(provider);
     return {
       mode: "single",
       providerId: provider?.id ?? "",
@@ -129,6 +129,25 @@ export function resolveProviderModel(
   return models[0]?.id;
 }
 
+/** Nobody chose a model for this harness, so its own setting decides. */
+function usesHarnessDefault(provider: Pick<ProviderDescriptor, "model_catalogue"> | undefined): boolean {
+  return provider?.model_catalogue?.harnessDefault === true;
+}
+
+/** The model a new session is started with; undefined leaves the person's own CLI default in charge. */
+export function launchModel(provider: ProviderDescriptor | undefined, selectedModelId?: string): string | undefined {
+  const model = resolveProviderModel(provider, selectedModelId);
+  return usesHarnessDefault(provider) && model !== selectedModelId ? undefined : model;
+}
+
+/** Lists "Default" first where a session can start without a model; its id is empty. */
+export function withHarnessDefault(provider: ProviderDescriptor): ProviderDescriptor {
+  const models = provider.available_models;
+  if (!usesHarnessDefault(provider) || models.length === 0) return provider;
+  const primary = models.some((model) => model.primary === true);
+  return { ...provider, available_models: [{ id: "", display_name: "Default", featured: true, ...(primary ? { primary } : {}) }, ...models] };
+}
+
 export function resolveEffort(
   provider: ProviderDescriptor | undefined,
   modelId?: string,
@@ -140,6 +159,7 @@ export function resolveEffort(
     (candidate) => candidate.id.toLowerCase() === modelId?.toLowerCase(),
   );
   if (efforts.some((effort) => effort.id === selectedEffortId)) return selectedEffortId;
+  if (!modelId && usesHarnessDefault(provider)) return undefined;
   if (efforts.some((effort) => effort.id === model?.default_reasoning_effort)) {
     return model?.default_reasoning_effort;
   }
@@ -162,7 +182,7 @@ export function reasoningEffortsForModel(
 
 /** A picker opened for one provider starts on a model that can launch, never an unavailable default. */
 export function initialProviderChoice(provider: ProviderDescriptor): NewSessionChoice {
-  const modelId = resolveProviderModel(provider);
+  const modelId = launchModel(provider);
   return { mode: "single", providerId: provider.id, modelId, effortId: resolveEffort(provider, modelId) };
 }
 
@@ -172,7 +192,7 @@ export function defaultNewSessionChoice(
 ): NewSessionChoice {
   const provider = firstSelectableProvider(providers, disabledProviderIds);
   const providerId = provider?.id ?? "";
-  const modelId = resolveProviderModel(provider);
+  const modelId = launchModel(provider);
   return {
     mode: "pair",
     orchestratorProviderId: providerId,
@@ -194,7 +214,7 @@ export function resolvePersistedChoice(
   }
   if (choice.mode === "single") {
     const provider = resolveProvider(providers, choice.providerId, disabledProviderIds);
-    const modelId = resolveProviderModel(provider, choice.modelId);
+    const modelId = launchModel(provider, choice.modelId);
     return {
       mode: "single",
       ...(choice.preset && provider?.id === choice.providerId && modelId === choice.modelId ? { preset: choice.preset } : {}),
@@ -205,8 +225,8 @@ export function resolvePersistedChoice(
   }
   const orchestrator = resolveProvider(providers, choice.orchestratorProviderId, disabledProviderIds);
   const planner = resolveProvider(providers, choice.plannerProviderId, disabledProviderIds);
-  const orchestratorModelId = resolveProviderModel(orchestrator, choice.orchestratorModelId);
-  const plannerModelId = resolveProviderModel(planner, choice.plannerModelId);
+  const orchestratorModelId = launchModel(orchestrator, choice.orchestratorModelId);
+  const plannerModelId = launchModel(planner, choice.plannerModelId);
   return {
     mode: "pair",
     orchestratorProviderId: orchestrator?.id ?? "",

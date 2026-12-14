@@ -11,6 +11,7 @@ import { SELECT_TRIGGER } from "../shared/DropdownMenu";
 import { FormDialog } from "../shared/FormDialog";
 import { BusySpinner } from "../shared/BusyState";
 import { describeError } from "../../lib/describeError";
+import { withHarnessDefault } from "../../lib/newSessionChoice";
 import { providerSwitchStatusView } from "./providerSwitchStatusModel";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 
@@ -81,7 +82,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
     </p>
     <HarnessPicker
-      providers={switchingTarget ? [switchingTarget.provider] : ordered}
+      providers={switchingTarget ? [switchingTarget.provider] : ordered.map((entry) => entry.id === tab.agent_type ? entry : withHarnessDefault(entry))}
       providerId={providerId}
       modelId={(switchingTarget ? switchingTarget.model : model) ?? ""}
       effortId={switchingTarget ? switchingTarget.effort : effort}

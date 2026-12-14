@@ -631,6 +631,7 @@
   "modelCatalogue": {
     "authority": "authoritative",
     "liveDiscoveryRequired": true,
+    "harnessDefault": true,
     "configFileEnvironments": [
       {
         "variable": "CODEX_HOME",

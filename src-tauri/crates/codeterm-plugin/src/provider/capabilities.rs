@@ -168,6 +168,9 @@ impl ModelCatalogueConfigFileEnvironment {
 pub struct ModelCatalogueCapability {
     pub authority: ModelCatalogueAuthority,
     pub live_discovery_required: bool,
+    /// With no model chosen, a session starts without one, so the person's own
+    /// CLI default applies instead of the declared default model.
+    pub harness_default: bool,
     /// Config files whose change voids a cached model snapshot (e.g. the
     /// provider's own model registry). Fingerprint-only, never a sandboxed read.
     pub config_files: Vec<String>,
@@ -179,6 +182,7 @@ impl ModelCatalogueCapability {
         Self {
             authority: ModelCatalogueAuthority::Authoritative,
             live_discovery_required: false,
+            harness_default: false,
             config_files: Vec::new(),
             config_file_environments: Vec::new(),
         }
@@ -188,6 +192,7 @@ impl ModelCatalogueCapability {
         Self {
             authority: ModelCatalogueAuthority::Authoritative,
             live_discovery_required: true,
+            harness_default: false,
             config_files: Vec::new(),
             config_file_environments: Vec::new(),
         }

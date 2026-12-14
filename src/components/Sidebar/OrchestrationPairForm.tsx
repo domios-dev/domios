@@ -4,7 +4,7 @@ import { AgentIcon } from "../AgentIcon";
 import { ListChecks, Workflow } from "lucide-react";
 import { DropdownSelect, TOUCH_SELECT_HEIGHT, type DropdownSelectOption } from "../shared/DropdownMenu";
 import { pickerModelGroups } from "../Terminal/statusLinePickerModel";
-import { reasoningEffortsForModel, resolveEffort } from "../../lib/newSessionChoice";
+import { launchModel, reasoningEffortsForModel, resolveEffort, withHarnessDefault } from "../../lib/newSessionChoice";
 import { RoleModelButton } from "./RoleModelButton";
 
 /** A 70+ model catalog scrolls inside this bound instead of spilling down the
@@ -60,6 +60,8 @@ interface RoleRowProps {
   providerDescribedBy?: string;
   showCurrentModel?: boolean;
   showEffortLabel?: boolean;
+  /** Offers "Default", which starts the harness without a model. */
+  harnessDefault?: boolean;
 }
 
 export function OrchestrationRoleRow({
@@ -67,6 +69,7 @@ export function OrchestrationRoleRow({
   unavailableModels,
   modelControls = true,
   compact = false,
+  harnessDefault = false,
   heading,
   modelSlot,
   details,
@@ -90,7 +93,8 @@ export function OrchestrationRoleRow({
   showCurrentModel,
   showEffortLabel,
 }: RoleRowProps) {
-  const descriptor = providers.find((p) => p.id === providerId);
+  const listed = providers.find((p) => p.id === providerId);
+  const descriptor = listed && harnessDefault ? withHarnessDefault(listed) : listed;
   const provider = descriptor && unavailableModels?.length ? {
     ...descriptor,
     available_models: descriptor.available_models.map(model => unavailableModels.includes(model.id)
@@ -249,7 +253,7 @@ export function OrchestrationPairForm({
     return resolveEffort(provider, modelId);
   };
   const handleOrchestratorProviderChange = (id: string) => {
-    const modelId = providers.find((p) => p.id === id)?.default_model ?? "";
+    const modelId = launchModel(providers.find((p) => p.id === id)) ?? "";
     onChange({
       ...values,
       orchestratorProviderId: id,
@@ -258,7 +262,7 @@ export function OrchestrationPairForm({
     });
   };
   const handlePlannerProviderChange = (id: string) => {
-    const modelId = providers.find((p) => p.id === id)?.default_model ?? "";
+    const modelId = launchModel(providers.find((p) => p.id === id)) ?? "";
     onChange({
       ...values,
       plannerProviderId: id,
@@ -292,6 +296,7 @@ export function OrchestrationPairForm({
       })}
       onEffortChange={(effortId) => onChange({ ...values, orchestratorEffortId: effortId })}
       compact={compact}
+      harnessDefault
       onSelectionChange={(modelId, effortId) => onChange({ ...values, orchestratorModelId: modelId, orchestratorEffortId: effortId })}
       providerTestId={roleTestIds?.orchestratorProvider}
       modelTestId={roleTestIds?.orchestratorModel}
@@ -324,6 +329,7 @@ export function OrchestrationPairForm({
       })}
       onEffortChange={(effortId) => onChange({ ...values, plannerEffortId: effortId })}
       compact={compact}
+      harnessDefault
       onSelectionChange={(modelId, effortId) => onChange({ ...values, plannerModelId: modelId, plannerEffortId: effortId })}
       providerTestId={roleTestIds?.plannerProvider}
       modelTestId={roleTestIds?.plannerModel}

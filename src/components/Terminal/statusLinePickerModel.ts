@@ -224,7 +224,7 @@ export function pickerModelGroups(
     id: model.id,
     label: model.display_name || model.id,
     badge: model.badge ?? undefined,
-    current: matchesModel(model, currentModel),
+    current: model.id ? matchesModel(model, currentModel) : !currentModel?.trim(),
     unavailable: isUnavailable(model),
   });
   const declared = groupOptionsByLabel(models);

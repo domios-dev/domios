@@ -8,7 +8,7 @@ import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { useTabActivity } from "../../lib/useTabActivity";
 import { isProviderSelectable } from "../../lib/providerAvailability";
 import { describeError } from "../../lib/describeError";
-import { resolveEffort, resolveProviderModel } from "../../lib/newSessionChoice";
+import { launchModel, resolveEffort, resolveProviderModel } from "../../lib/newSessionChoice";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { getTabProviderApi } from "./tabProviderApi";
 import { getTabModelApi } from "./tabModelApi";
@@ -39,7 +39,8 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
   const profileSelection = useLaunchProfileSelection(sameHarness || !profileSupported ? undefined : provider, "switch-profile");
   // On the current harness the picker starts on the model that runs now, so nothing changes by accident.
   const [selectedModel, setModel] = useState<string | undefined>(initialProviderId === tab.agent_type ? tab.agent_session_model ?? undefined : undefined);
-  const model = profileSelection.profile ? profileSelection.model || undefined : resolveProviderModel(provider, selectedModel) ?? selectedModel;
+  const model = profileSelection.profile ? profileSelection.model || undefined
+    : sameHarness ? resolveProviderModel(provider, selectedModel) ?? selectedModel : launchModel(provider, selectedModel);
   const [selectedEffort, setEffort] = useState<string>();
   const effort = profileSelection.profile ? profileSelection.effort || undefined : resolveEffort(provider, model, selectedEffort);
   const activity = useTabActivity(tab.id, tab);

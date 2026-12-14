@@ -263,12 +263,18 @@ fn spawn_worker(
             let worker_cwd = crate::paths::data_dir().join("workers");
             std::fs::create_dir_all(&worker_cwd)
                 .map_err(|error| format!("create worker directory: {error}"))?;
+            let model = crate::service::spawn::background_helper_model(
+                &svc_blocking.configuration(),
+                &svc_blocking.agent_registry,
+                &agent_for_spawn,
+                model_for_spawn,
+            );
             let spec = worker_spawn_spec::build_mem_worker_spawn_spec(
                 svc_blocking.chatbackend_registry.as_ref(),
                 worker_cwd,
                 worker_spawn_spec::MemWorkerSpawnInputs {
                     agent_provider: agent_for_spawn,
-                    model: model_for_spawn,
+                    model: model.unwrap_or_default(),
                     task,
                     worker_id: worker_id_blocking,
                     spawned_by: spawned_by_for_spawn,

@@ -326,13 +326,22 @@ pub fn resolve_fresh_agent_model_with_notice(
             warning,
         };
     }
+    if model_catalogue_capability(registry, provider_id).harness_default
+        && configured_default_model(config, provider_id).is_none()
+    {
+        return FreshAgentModelResolution {
+            model: None,
+            provider_resolved_model: None,
+            requested_model: None,
+            fallback_notice: None,
+            restore_notification: None,
+            warning: None,
+        };
+    }
     if let Some(resolution) = resolve_authoritative_live_default(config, registry, provider_id) {
         return resolution;
     }
-    if let Some(model) = crate::config::provider_config_from(config, provider_id)
-        .default_model
-        .and_then(non_empty_model)
-    {
+    if let Some(model) = configured_default_model(config, provider_id) {
         let resolved = crate::agent::model_catalog::resolve_model(provider_id, Some(&model));
         if !resolved.fell_back {
             return FreshAgentModelResolution {
@@ -365,6 +374,33 @@ pub fn resolve_fresh_agent_model_with_notice(
         restore_notification: None,
         warning: None,
     }
+}
+
+fn configured_default_model(
+    config: &crate::config::schema::AppConfig,
+    provider_id: &str,
+) -> Option<String> {
+    crate::config::provider_config_from(config, provider_id)
+        .default_model
+        .and_then(non_empty_model)
+}
+
+/// The model for a hidden background helper. With none set it keeps the provider's declared
+/// default, so a person's own, possibly expensive, CLI default never runs unseen work.
+pub(crate) fn background_helper_model(
+    config: &crate::config::schema::AppConfig,
+    registry: &AgentRegistry,
+    provider_id: &str,
+    model: String,
+) -> Option<String> {
+    non_empty_model(model).or_else(|| {
+        (model_catalogue_capability(registry, provider_id).harness_default
+            && configured_default_model(config, provider_id).is_none())
+        .then(|| registry.with_provider(provider_id, |provider| provider.default_model()))
+        .flatten()
+        .flatten()
+        .and_then(non_empty_model)
+    })
 }
 
 fn live_catalogue_missing(registry: &AgentRegistry, provider_id: &str) -> bool {
@@ -459,9 +495,7 @@ fn resolve_authoritative_live_default(
     {
         return None;
     }
-    let configured_default = crate::config::provider_config_from(config, provider_id)
-        .default_model
-        .and_then(non_empty_model);
+    let configured_default = configured_default_model(config, provider_id);
     let provider_default = registry
         .with_provider(provider_id, |provider| provider.default_model())
         .flatten()

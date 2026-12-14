@@ -5,11 +5,13 @@ import {
   NEW_SESSION_CHOICE_STORAGE_KEY,
   defaultNewSessionChoice,
   initialProviderChoice,
+  launchModel,
   resolveEffort,
   reasoningEffortsForModel,
   readPersistedNewSessionChoice,
   resolvePersistedChoice,
   reconcilePresetSelection,
+  withHarnessDefault,
   writePersistedNewSessionChoice,
 } from "./newSessionChoice";
 import type { ModelInfo, ProviderDescriptor } from "./types";
@@ -55,6 +57,21 @@ const PROVIDERS = [
 ];
 
 setupDom();
+
+test("a harness with its own default starts without a model or effort until one is chosen", () => {
+  const efforts = [{ id: "low", display_name: "Low" }, { id: "high", display_name: "High" }];
+  const own = { ...provider("own", [{ id: "model-a", display_name: "Model A" }, { id: "model-b", display_name: "Model B" }]),
+    reasoning_efforts: efforts, default_reasoning_effort: "high",
+    model_catalogue: { authority: "authoritative", liveDiscoveryRequired: false, harnessDefault: true } } as ProviderDescriptor;
+  const fresh = initialProviderChoice(own);
+  assert(fresh.mode === "single" && fresh.modelId === undefined && fresh.effortId === undefined, "nothing is chosen for the person");
+  const kept = resolvePersistedChoice([own], { mode: "single", providerId: "own", modelId: "model-b", effortId: "low" });
+  assert(kept.mode === "single" && kept.modelId === "model-b" && kept.effortId === "low", "a chosen model and effort stay");
+  assert(launchModel(own, "gone") === undefined, "a model that is gone falls back to the harness default");
+  assert(launchModel(PROVIDERS[0]) === "model-a", "other harnesses keep their declared default");
+  assert(withHarnessDefault(own).available_models[0].id === "", "the default is listed first");
+  assert(withHarnessDefault(PROVIDERS[0]) === PROVIDERS[0], "other harnesses list only their models");
+});
 
 test("a picker opened for a provider never starts on a model that cannot launch", () => {
   const expired = provider("provider-x", [
