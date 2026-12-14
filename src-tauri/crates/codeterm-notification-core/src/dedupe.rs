@@ -170,14 +170,17 @@ pub enum TabCondition {
     AgentExited,
     /// The tab's agent is blocked on an interactive prompt.
     PendingPrompt,
+    /// One question of a running agent. Several may be open, and none outlives its process.
+    AgentQuestion,
     ProviderAccessLost,
     ProviderTurnError,
 }
 
 impl TabCondition {
-    pub const ALL: [TabCondition; 4] = [
+    pub const ALL: [TabCondition; 5] = [
         TabCondition::AgentExited,
         TabCondition::PendingPrompt,
+        TabCondition::AgentQuestion,
         TabCondition::ProviderAccessLost,
         TabCondition::ProviderTurnError,
     ];
@@ -186,6 +189,7 @@ impl TabCondition {
         match self {
             Self::AgentExited => "agent-exited",
             Self::PendingPrompt => "pending-prompt",
+            Self::AgentQuestion => "agent-question",
             Self::ProviderAccessLost => "provider-access-lost",
             Self::ProviderTurnError => "provider-turn-error",
         }

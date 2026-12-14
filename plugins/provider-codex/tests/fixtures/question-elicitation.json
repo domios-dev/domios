@@ -1,0 +1,48 @@
+{
+  "params": {
+    "threadId": "thread",
+    "turnId": "turn",
+    "itemId": "item",
+    "questions": [
+      {
+        "id": "target",
+        "header": "Target",
+        "question": "Where to deploy?",
+        "isOther": true,
+        "isSecret": false,
+        "options": [
+          {
+            "label": "Staging",
+            "description": "Safe to break"
+          },
+          {
+            "label": "Production",
+            "description": ""
+          }
+        ]
+      }
+    ]
+  },
+  "elicitation": {
+    "mode": "questions",
+    "message": "Where to deploy?",
+    "questions": [
+      {
+        "id": "target",
+        "header": "Target",
+        "question": "Where to deploy?",
+        "multiSelect": false,
+        "options": [
+          {
+            "label": "Staging",
+            "description": "Safe to break"
+          },
+          {
+            "label": "Production",
+            "description": ""
+          }
+        ]
+      }
+    ]
+  }
+}

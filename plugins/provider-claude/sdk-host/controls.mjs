@@ -1,9 +1,9 @@
-import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
+import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
+import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
+import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
-  makeRpcNotification,
-  makeRpcRequest,
   redactText,
 } from "./protocol.mjs";
 
@@ -13,6 +13,7 @@ const RUNTIME_TO_SDK_MODE = Object.freeze({
   "approval-required": "default",
   "auto-accept-edits": "acceptEdits",
   "auto": "auto",
+  "plan": "plan",
   "full-access": "bypassPermissions",
   "default": "default",
   "acceptEdits": "acceptEdits",
@@ -23,18 +24,9 @@ const SDK_TO_RUNTIME_MODE = Object.freeze({
   "default": "approval-required",
   "acceptEdits": "auto-accept-edits",
   "auto": "auto",
+  "plan": "plan",
   "bypassPermissions": "full-access",
 });
-
-const KNOWN_MODEL_PREFIXES = [
-  "opus",
-  "sonnet",
-  "haiku",
-  "fable",
-  "best",
-  "opusplan",
-  "claude-",
-];
 
 export function normalizeRuntimeModeToSdk(mode) {
   if (typeof mode !== "string" || !mode.trim()) return "default";
@@ -49,15 +41,9 @@ export function normalizeSdkModeToRuntime(mode) {
 export function validateRequestedModel(model) {
   if (typeof model !== "string") return { ok: false, reason: "Model id must be a string" };
   const trimmed = model.trim();
-  if (!trimmed || trimmed.length > 128 || /[\s\r\n\0]/.test(trimmed)) {
+  // Which models exist is Claude's to say: gateways and Bedrock use names of their own.
+  if (!trimmed || trimmed.length > 256 || trimmed.startsWith("-") || /[\s\0]/.test(trimmed)) {
     return { ok: false, reason: "Model id is invalid" };
-  }
-  const lower = trimmed.toLowerCase();
-  const known = KNOWN_MODEL_PREFIXES.some((prefix) =>
-    prefix.endsWith("-") ? lower.startsWith(prefix) : lower === prefix || lower === `${prefix}[1m]`,
-  );
-  if (!known) {
-    return { ok: false, reason: `Unsupported Claude model '${trimmed}'` };
   }
   return { ok: true, model: trimmed };
 }
@@ -103,13 +89,8 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
     }
   }
 
-  if (toolName === "ExitPlanMode") {
-    return {
-      behavior: "deny",
-      message: "Plan exit requires explicit owner confirmation.",
-      ...(toolUseID ? { toolUseID } : {}),
-    };
-  }
+  // A plan is always put to a person, whatever the allow rules or the mode say.
+  if (isPlanApproval(toolName)) return null;
 
   const allowed = Array.isArray(session?.allowedTools) ? session.allowedTools : [];
   for (const rule of allowed) {
@@ -131,84 +112,6 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
   }
 
   return null;
-}
-
-export function buildPermissionRequestParams({
-  threadId,
-  turnId,
-  requestId,
-  toolName,
-  input,
-  options,
-  secrets = [],
-}) {
-  const { permissionAction, toolArgs } = summarizeToolCall(toolName, input);
-  const fileDiffs = computeToolDiffs(toolName, input, null);
-  const suggestions = Array.isArray(options?.suggestions) ? options.suggestions : [];
-  const redactedArgs = toolArgs ? redactText(toolArgs, secrets) : "";
-  const summary = redactedArgs ? `${toolName}: ${redactedArgs}` : `Allow ${toolName}?`;
-  return {
-    threadId,
-    turnId,
-    requestId,
-    ...(typeof options?.toolUseID === "string" ? { toolUseId: options.toolUseID } : {}),
-    toolName,
-    action: permissionAction,
-    summary: summary.slice(0, 2000),
-    allowAlways: suggestions.length > 0,
-    ...(fileDiffs?.length ? { fileDiffs } : {}),
-    input: input && typeof input === "object" ? input : {},
-  };
-}
-
-export function parsePermissionReply(result, error, { input, toolUseID, suggestions, toolName, session }) {
-  if (error || !result || typeof result !== "object") {
-    return {
-      behavior: "deny",
-      message: "Permission request was cancelled or refused.",
-      ...(toolUseID ? { toolUseID } : {}),
-    };
-  }
-  const decision = typeof result.decision === "string" ? result.decision : "";
-  const updatedInput = input && typeof input === "object" ? input : {};
-  const denyMessage = typeof result.message === "string" && result.message.trim()
-    ? result.message.trim().slice(0, 512)
-    : "Denied by owner.";
-
-  switch (decision) {
-    case "allow_once":
-      return {
-        behavior: "allow",
-        updatedInput,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-    case "allow_always":
-      if (session && Array.isArray(session.allowedTools) && (!suggestions || !suggestions.length)) {
-        if (!session.allowedTools.includes(toolName)) session.allowedTools.push(toolName);
-      }
-      return {
-        behavior: "allow",
-        updatedInput,
-        ...(toolUseID ? { toolUseID } : {}),
-        ...(Array.isArray(suggestions) && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}),
-      };
-    case "reject_always":
-      if (session && Array.isArray(session.disallowedTools) && !session.disallowedTools.includes(toolName)) {
-        session.disallowedTools.push(toolName);
-      }
-      return {
-        behavior: "deny",
-        message: denyMessage,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-    case "reject_once":
-    default:
-      return {
-        behavior: "deny",
-        message: denyMessage,
-        ...(toolUseID ? { toolUseID } : {}),
-      };
-  }
 }
 
 export function normalizeAskUserQuestions(input) {
@@ -328,16 +231,8 @@ export function parseQuestionReply(result, error, { input, questions, toolUseID 
   };
 }
 
-export function createCanUseToolHandler({
-  turnId,
-  controller,
-  getSession,
-  isClosed,
-  pendingControls,
-  secrets,
-  controlTimeoutMs,
-  emit,
-}) {
+export function createCanUseToolHandler(ports) {
+  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {} } = ports;
   return async (toolName, input, options) => {
     const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
     if (toolName !== "AskUserQuestion") {
@@ -347,7 +242,8 @@ export function createCanUseToolHandler({
         session: getSession(),
         toolUseID,
       });
-      if (immediate) return immediate;
+      // An action Auto mode could not check needs a person, so no standing rule allows it.
+      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow")) return immediate;
     }
 
     if (pendingControls.size >= MAX_PENDING_REQUESTS) {
@@ -358,11 +254,14 @@ export function createCanUseToolHandler({
       };
     }
 
-    const isQuestion = toolName === "AskUserQuestion";
-    const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const isPlan = isPlanApproval(toolName);
+    const isQuestion = isPlan || toolName === "AskUserQuestion";
+    const requestId = newRequestId(isQuestion ? "q" : "perm");
     const threadId = getSession()?.sessionId || "";
 
-    const requestParams = isQuestion
+    const requestParams = isPlan
+      ? buildPlanApprovalRequest({ threadId, turnId, requestId, input, toolUseID, session: getSession() })
+      : isQuestion
       ? buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID })
       : buildPermissionRequestParams({
           threadId,
@@ -371,6 +270,7 @@ export function createCanUseToolHandler({
           toolName,
           input,
           options,
+          session: getSession(),
           secrets,
         });
 
@@ -382,84 +282,50 @@ export function createCanUseToolHandler({
       };
     }
 
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (decision) => {
-        if (settled) return;
-        settled = true;
-        controller.signal.removeEventListener("abort", onAbort);
-        options?.signal?.removeEventListener("abort", onAbort);
-        clearTimeout(timer);
-        pendingControls.delete(requestId);
-        resolve(decision);
-      };
-
-      const emitResolved = (reason) => {
-        const session = getSession();
-        if (!isClosed() && session) {
-          emit(makeRpcNotification("request/resolved", {
-            threadId: session.sessionId,
-            requestId,
-            reason,
-          }));
-        }
-      };
-
-      const onAbort = () => {
-        emitResolved("aborted");
-        finish({
-          behavior: "deny",
-          message: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
-          ...(toolUseID ? { toolUseID } : {}),
-        });
-      };
-
-      const timer = setTimeout(() => {
-        emitResolved("expired");
-        finish({
-          behavior: "deny",
-          message: isQuestion ? "Question timed out before answer." : "Permission request expired.",
-          ...(toolUseID ? { toolUseID } : {}),
-        });
-      }, controlTimeoutMs);
-
-      controller.signal.addEventListener("abort", onAbort, { once: true });
-      options?.signal?.addEventListener("abort", onAbort, { once: true });
-
-      pendingControls.set(requestId, {
-        kind: isQuestion ? "question" : "permission",
-        timer,
-        settleFromClient: (result, error) => {
-          const decision = isQuestion
-            ? parseQuestionReply(result, error, {
-                input,
-                questions: requestParams.questions,
-                toolUseID,
-              })
-            : parsePermissionReply(result, error, {
-                input,
-                toolUseID,
-                suggestions: options?.suggestions,
-                toolName,
-                session: getSession(),
-              });
-          finish(decision);
-        },
-        cancel: (reason) => {
-          finish({
-            behavior: "deny",
-            message: reason,
-            ...(toolUseID ? { toolUseID } : {}),
-          });
-        },
-      });
-
-      emit(makeRpcRequest(
-        requestId,
-        isQuestion ? "question/request" : "permission/request",
-        requestParams,
-      ));
+    const words = {
+      aborted: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
+      expired: isQuestion ? "Nobody was there to answer this question." : "Permission request expired.",
+    };
+    return askPerson({
+      ...ports,
+      requestId,
+      kind: isQuestion ? "question" : "permission",
+      method: isQuestion ? "question/request" : "permission/request",
+      params: turnId === null ? { ...requestParams, outlivesTurn: true } : requestParams,
+      stillWorks: turnId === null ? () => worksOn(getSession(), options?.agentID) : null,
+      signal: options?.signal,
+      parseReply: (result, error) => {
+        if (isPlan) return parsePlanReply(result, error, { input, toolUseID, session: getSession() });
+        if (isQuestion) return parseQuestionReply(result, error, { input, questions: requestParams.questions, toolUseID });
+        return parsePermissionReply(result, error, { input, toolUseID, options });
+      },
+      refused: (cause, reason) => ({
+        behavior: "deny",
+        message: reason ?? words[cause],
+        ...(toolUseID ? { toolUseID } : {}),
+      }),
+      onAnswered: (decision) => {
+        const chosen = decision.updatedPermissions?.find((update) => update.type === "setMode");
+        if (chosen) onModeChosen(chosen.mode);
+      },
     });
+  };
+}
+
+/** The live query's callbacks, answered by whichever turn runs when Claude asks. */
+export function liveAnswerHandlers(getQuery, getSession) {
+  return {
+    // A background agent works on after the answer that started it, so its questions belong to the process.
+    canUseTool: async (toolName, input, options) => {
+      const query = getQuery();
+      const handler = worksOn(getSession(), options?.agentID) ? query?.agentToolHandler : query?.activeToolHandler;
+      return handler?.(toolName, input, options) ?? { behavior: "deny", message: "No active turn for tool approval" };
+    },
+    onElicitation: async (...request) => {
+      const query = getQuery();
+      const handler = query?.activeElicitationHandler ?? query?.agentElicitationHandler;
+      return handler?.(...request) ?? { action: "cancel" };
+    },
   };
 }
 
@@ -527,8 +393,11 @@ export function matchesReusablePermissionMode(
   candidateMode,
   candidateAllowBypass,
 ) {
-  if (Boolean(candidateAllowBypass) !== Boolean(liveAllowBypass)) return false;
+  // A process started with Full access can also run without it, never the other way round.
+  if (candidateAllowBypass && !liveAllowBypass) return false;
   const next = candidateMode || "default";
+  // Planning starts and ends inside a running process, so only the mode it is in now counts.
+  if (observedMode && [liveMode, observedMode, next].includes("plan")) return next === observedMode;
   if (next === (liveMode || "default")) return true;
   if (observedMode && next === observedMode) return true;
   return false;
@@ -566,23 +435,6 @@ export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
   return { ok: true, reason: "none" };
 }
 
-export function isQuerySettingChange(session, reusable, { nextModel, nextEffort, nextSdkMode }) {
-  if (!session) return true;
-  const nextAllowBypass = nextSdkMode === "bypassPermissions";
-  if (reusable && typeof reusable.matchesSettings === "function") {
-    return !reusable.matchesSettings({
-      model: nextModel,
-      effort: nextEffort,
-      permissionMode: nextSdkMode,
-      allowDangerouslySkipPermissions: nextAllowBypass,
-    });
-  }
-  return nextModel !== session.model
-    || nextEffort !== session.effort
-    || nextSdkMode !== session.permissionMode
-    || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
-}
-
 export function buildTurnQueryOptions({
   session,
   sessionBindingOptions,
@@ -591,7 +443,9 @@ export function buildTurnQueryOptions({
   scopedEnv,
   abortController,
   canUseTool,
+  onElicitation = null,
   onStderr = null,
+  keepsQuery = false,
 }) {
   return {
     ...(onStderr ? { stderr: onStderr } : {}),
@@ -604,6 +458,9 @@ export function buildTurnQueryOptions({
     ...(session.allowedTools.length > 0 ? { allowedTools: [...session.allowedTools] } : {}),
     systemPrompt: session.systemPrompt || undefined,
     ...sessionBindingOptions,
+    // Background work has its own stop button, so Stop ends the turn only, as in the terminal.
+    // Where the process ends with the turn, Claude has to end that work itself.
+    perTaskStopAffordance: keepsQuery,
     persistSession: true,
     replayUserMessages: true,
     extraArgs: { "replay-user-messages": null },
@@ -611,10 +468,13 @@ export function buildTurnQueryOptions({
     ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
     thinking: { type: "adaptive", display: "summarized" },
     settings: { showThinkingSummaries: true },
+    settingsDelivery: "argv",
     pathToClaudeCodeExecutable: executablePath,
     env: scopedEnv,
     abortController,
     canUseTool,
+    askWhenAutoModeCannotCheck: true,
+    ...(onElicitation ? { onElicitation } : {}),
   };
 }
 
@@ -1059,6 +919,7 @@ export async function probeQueryAccountAndCommands({
   emptyPromptStream,
   hasCachedCommands,
   setCommands,
+  setModels,
 }) {
   if (activeQuery) {
     const info = typeof activeQuery.accountInfo === "function"
@@ -1071,6 +932,13 @@ export async function probeQueryAccountAndCommands({
         if (normalized.length > 0) setCommands(normalized);
       } catch {
         // Keep previously cached commands.
+      }
+    }
+    if (typeof activeQuery.supportedModels === "function") {
+      try {
+        setModels(await withTimeout(activeQuery.supportedModels(), timeoutMs, "Query.supportedModels"));
+      } catch {
+        // Keep the models known so far.
       }
     }
     return info;
@@ -1092,6 +960,7 @@ export async function probeQueryAccountAndCommands({
       const init = await withTimeout(probeQuery.initializationResult(), timeoutMs, "Query.initializationResult");
       const normalized = normalizeCommandsList(init?.commands);
       if (normalized.length > 0) setCommands(normalized);
+      setModels(init?.models);
     }
     if (typeof probeQuery?.supportedCommands === "function" && !hasCachedCommands()) {
       try {

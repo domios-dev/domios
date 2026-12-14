@@ -1082,13 +1082,20 @@ pub struct RuntimeQuestionAnswerBody {
 
 pub async fn agent_runtime_answer_question(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path((tab_id, item_id)): Path<(String, String)>,
     Json(body): Json<RuntimeQuestionAnswerBody>,
 ) -> Result<
     Json<codeterm_service_core::service::chat_send_transaction::ChatSendStatus>,
     (StatusCode, String),
 > {
+    crate::auth::authorize_prompt_answer(
+        &state,
+        &headers,
+        &tab_id,
+        codeterm_service_core::service::prompt_authority::AskedFor::Answer,
+    )
+    .await?;
     codeterm_service_core::service::agent_runtime::answer_question(
         &state.svc,
         &tab_id,

@@ -4,7 +4,8 @@ use crate::secrets::{SaveRequest, SecretError, SecretString as VaultSecretString
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
 
-use super::{SecureInputDeliveryResult, VAULT_SAVE_TIMEOUT_SECS};
+use super::retry::CODE_ALREADY_EXISTS;
+use super::{scrub_secret, SecureInputDeliveryResult, VAULT_SAVE_TIMEOUT_SECS};
 
 pub(super) async fn deliver_vault_slot(
     svc: &ServiceContext,
@@ -29,16 +30,14 @@ pub(super) async fn deliver_vault_slot(
                 }
                 SecureInputDeliveryResult::delivered()
             }
-            Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-                "Vault slot '{name}' already exists; request with --overwrite to replace it"
-            )),
+            Ok(Err(SecretError::AlreadyExists)) => already_exists(name),
             Ok(Err(SecretError::BadRequest { message })) => {
                 SecureInputDeliveryResult::refused(message)
             }
-            Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-                "Host secret save failed ({})",
-                other.redacted().kind()
-            )),
+            Ok(Err(other)) => {
+                log::warn!("secure input host save failed: {}", other.redacted().kind());
+                SecureInputDeliveryResult::refused("Domios could not write it to this computer.")
+            }
         };
     }
     let store = svc.secrets.read().await.clone();
@@ -61,21 +60,45 @@ pub(super) async fn deliver_vault_slot(
             "Vault write timed out; outcome is uncertain — verify the slot before retrying",
         ),
         Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
-        Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
+        Ok(Err(error)) => save_failed(name, error, value.as_str()),
+    }
+}
+
+/// `submitted` is only used to strip the value from a store's own message.
+pub(super) fn save_failed(
+    name: &str,
+    error: SecretError,
+    submitted: &str,
+) -> SecureInputDeliveryResult {
+    match error {
+        SecretError::WriteUncertain { .. } => SecureInputDeliveryResult::uncertain(
             "Vault write outcome was uncertain; verify the slot before retrying",
         ),
-        Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-            "Vault slot '{name}' already exists; request with --overwrite to replace it"
-        )),
-        Ok(Err(SecretError::Locked)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is locked")
+        SecretError::AlreadyExists => already_exists(name),
+        SecretError::Locked => SecureInputDeliveryResult::refused(
+            "The secret store is locked. Unlock it in Settings > Secrets, then try again.",
+        ),
+        SecretError::LoggedOut => SecureInputDeliveryResult::refused(
+            "The secret store is signed out. Sign in to it in Settings > Secrets, then try again.",
+        ),
+        SecretError::BadRequest { message } => {
+            SecureInputDeliveryResult::refused(scrub_secret(&message, submitted))
         }
-        Ok(Err(SecretError::LoggedOut)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is logged out")
+        other => {
+            log::warn!(
+                "secure input vault save failed: {}",
+                other.redacted().kind()
+            );
+            SecureInputDeliveryResult::refused(
+                "The secret store could not save it. Check it in Settings > Secrets, then try again.",
+            )
         }
-        Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-            "Vault save failed ({})",
-            other.redacted().kind()
-        )),
     }
+}
+
+fn already_exists(name: &str) -> SecureInputDeliveryResult {
+    SecureInputDeliveryResult::refused_with_code(
+        CODE_ALREADY_EXISTS,
+        format!("A secret named {name} is already saved. Ask the agent to request a replacement (--overwrite)."),
+    )
 }

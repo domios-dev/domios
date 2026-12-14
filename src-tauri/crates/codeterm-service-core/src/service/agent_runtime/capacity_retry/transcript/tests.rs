@@ -124,7 +124,7 @@ fn transcript_retry_cap_is_visible_and_success_resets_count() {
         .0
         .lock()
         .iter()
-        .any(|(_, value)| value.to_string().contains("Automatic recovery stopped:")));
+        .any(|(_, value)| value.to_string().contains(RECOVERY_STOPPED_SUBTYPE)));
     let success = RichMessage {
         provider_session_id: Some("own".into()),
         uuid: Some("success".into()),
@@ -144,6 +144,68 @@ fn transcript_retry_cap_is_visible_and_success_resets_count() {
         123,
     );
     assert_eq!(states().lock()[&tab].retry.attempts, 1);
+    retire(svc, &tab);
+}
+
+#[test]
+fn a_refused_sign_in_is_one_dated_line_and_its_notice_ends_with_the_next_good_turn() {
+    let (fixture, tab, path) = scene();
+    let svc = &fixture.service;
+    let mut refused = failure("refused", 7);
+    {
+        let observation = refused.provider_observations.as_mut().unwrap();
+        observation.api_error = Some(codeterm_provider_signals::ApiErrorKind::Authentication);
+        observation.retry_error.as_mut().unwrap().retryable_kind = None;
+    }
+    observe_at(svc, &tab, "own", "nonce", &[refused.clone()], 123);
+    let lines = || {
+        let events = fixture.ui.0.lock();
+        events
+            .iter()
+            .map(|(_, value)| value.to_string())
+            .filter(|value| value.contains(RECOVERY_STOPPED_SUBTYPE))
+            .collect::<Vec<_>>()
+    };
+    let open = || {
+        let store = svc.notif.lock();
+        let open: Vec<_> = store
+            .list(false)
+            .into_iter()
+            .filter(|notice| !notice.resolved && notice.tab_id.as_deref() == Some(&tab))
+            .cloned()
+            .collect();
+        open
+    };
+    assert_eq!(lines().len(), 1);
+    assert!(lines()[0].contains(StopCause::SignIn.reason()));
+    assert!(lines()[0].contains("1970-01-01T00:00:00.123+00:00"));
+    assert!(lines()[0].contains("capacity-retry:refused"));
+    assert_eq!(open().len(), 1);
+    let body = open()[0].body.clone().unwrap();
+    assert!(body.contains(StopCause::SignIn.next_step()));
+    assert!(!body.contains(&tab));
+
+    // A restart forgets the retry state and registers the file at its current end.
+    retire(svc, &tab);
+    std::fs::write(&path, "opaque\nrefused\n").unwrap();
+    register(svc, &tab, "own", "nonce", &path);
+    observe_at(svc, &tab, "own", "nonce", &[refused], 456);
+    assert_eq!(lines().len(), 1);
+    assert_eq!(open().len(), 1);
+
+    let success = RichMessage {
+        provider_session_id: Some("own".into()),
+        uuid: Some("success".into()),
+        record_start: Some(15),
+        provider_observations: Some(SessionObservations {
+            retry_succeeded: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    observe_at(svc, &tab, "own", "nonce", &[success], 789);
+    assert!(open().is_empty());
+    assert_eq!(lines().len(), 1);
     retire(svc, &tab);
 }
 

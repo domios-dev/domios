@@ -1,6 +1,6 @@
 use super::client_bridge::gate::{self, Access, Decision, Kind, SessionGrants};
 use super::engine::{self, Session};
-use super::model::RuntimeFailure;
+use super::model::{RuntimeFailure, RuntimeMode};
 use crate::multiplexer::types::HostApprovalChoice;
 use crate::service::{MuxEmitCause, ServiceContext};
 use codeterm_plugin::agent_runtime::{
@@ -323,6 +323,17 @@ pub(super) fn decide(
     })
 }
 
+/// A tab launched with full access and since switched to a host mode that asks must ask: the shown
+/// mode is the promise. Modes an agent declares itself are judged by [`full_access_in_effect`].
+fn asks_in_live_mode(settings: &RuntimeSettings) -> bool {
+    settings.offered_modes().is_empty()
+        && settings
+            .mode
+            .as_ref()
+            .and_then(|mode| serde_json::from_value::<RuntimeMode>(mode.as_str().into()).ok())
+            .is_some_and(|mode| mode != RuntimeMode::FullAccess)
+}
+
 /// Answers an agent permission request from the tab's launch policy; false leaves it to the user.
 pub(super) fn answer(
     svc: &ServiceContext,
@@ -338,6 +349,9 @@ pub(super) fn answer(
     let Ok(access) = gate::access(svc, &context) else {
         return false;
     };
+    if matches!(access, Access::Full) && asks_in_live_mode(&context.settings) {
+        return false;
+    }
     let Some(value) = decide(access, permission, prompt) else {
         return false;
     };

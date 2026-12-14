@@ -400,17 +400,14 @@ check("rate limits merge sparse updates without token counts",()=> {
 check("async question retains native values and formats ordinary input",()=> {
   const frame:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:ctx.threadId!,turnId:"turn-a",item:{type:"agentMessage",id:"async",delivery:"async",text:"Choose",questions:[{id:"q",title:"Pick",options:[{id:"native-value",label:"Display label"},"Exact string"]}]}}};
   const result=hooks.runtimeReduce(ctx,null,[frame,frame]);
-  assert.deepEqual(plain(result.events),[{kind:"question",threadId:ctx.threadId!,itemId:"async",questions:[{id:"q",text:"Pick",options:[{value:"native-value",label:"Display label"},{value:"Exact string",label:"Exact string"}]}],response:"message"}]);
+  const said=plain(result.events[0]);
+  assert.equal(said.kind === "chatItem" && said.item.content,"Choose");
+  assert.deepEqual(plain(result.events.slice(1)),[{kind:"question",threadId:ctx.threadId!,itemId:"async",questions:[{id:"q",text:"Pick",options:[{value:"native-value",label:"Display label"},{value:"Exact string",label:"Exact string"}]}],response:"message"}]);
   const operation:Operation={kind:"answerQuestion",threadId:ctx.threadId!,itemId:"async",answers:[{questionId:"q",values:["native-value"]}]};
   const plan=hooks.runtimePlan(ctx,operation);
   assert.equal(plan.action.kind,"questionAnswer");
   if(plan.action.kind === "questionAnswer") assert.deepEqual(JSON.parse(plan.action.input.text),{itemId:"async",answers:[{questionId:"q",values:["native-value"]}]});
-  const restored=hooks.runtimeReduce({...ctx,epoch:2},result.state,[frame]);assert.equal(restored.events[0].kind,"question");
-});
-check("blocking question sends native id instead of display label",()=> {
-  const context={...ctx,pendingRequest:{requestId:"q",method:"item/tool/requestUserInput",params:{questions:[{id:"q1",question:"Choose",options:[{value:"native",label:"Display"}]}]}}};
-  const plan=hooks.runtimePlan(context,{kind:"answer",requestId:"q",answer:{kind:"choice",values:["native"]}});
-  assert.deepEqual(plain(plan.action),{kind:"reply",requestId:"q",result:{kind:"success",value:{answers:{q1:{answers:["native"]}}}}});
+  const restored=hooks.runtimeReduce({...ctx,epoch:2},result.state,[frame]);assert.deepEqual(plain(restored.events.map(event=>event.kind)),["chatItem","question"]);
 });
 check("provider timestamps become epoch ms and receipt time stays host owned",()=> {
   const events=hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"turn/started",params:{threadId:ctx.threadId!,turn:{id:"goal-a",startedAt:100}}},
@@ -833,8 +830,9 @@ check("verified descendant approvals surface on the root without adopting the ch
     assert.equal(prompt.threadId,ctx.threadId);assert.equal(prompt.requestId,37);
     assert.deepEqual(plain(prompt.permission ?? null),method.endsWith("/requestApproval") ? {action:"other",options:[]} : null);
     assert.deepEqual(plain(result.events[1]),{kind:"turnState",threadId:ctx.threadId!,state:"needs_input",detail:method.endsWith("/requestApproval") ? "awaitingApproval" : "awaitingInput",turnId:"root-turn"});
-    const value=method === "item/permissions/requestApproval" ? "deny" : method === "item/tool/requestUserInput" ? "Yes" : "decline";
-    const answer=plain(hooks.runtimePlan({...context,pendingRequest:{requestId:37,method,params}},{kind:"answer",requestId:37,answer:{kind:"choice",values:[value]}}));
+    const given=method === "item/tool/requestUserInput" ? {kind:"text" as const,text:JSON.stringify({action:"answer",answers:{q:"Yes"}})}
+      : {kind:"choice" as const,values:[method === "item/permissions/requestApproval" ? "deny" : "decline"]};
+    const answer=plain(hooks.runtimePlan({...context,pendingRequest:{requestId:37,method,params}},{kind:"answer",requestId:37,answer:given}));
     assert.equal(answer.action.kind,"reply");
     if(answer.action.kind !== "reply")throw new Error("Expected exact reply");
     assert.equal(answer.action.requestId,37);

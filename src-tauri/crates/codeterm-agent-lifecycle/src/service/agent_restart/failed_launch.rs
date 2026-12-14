@@ -202,7 +202,7 @@ impl FailedLaunchExt for ServiceContext {
             // The host assigns this id before launch, so it may name a session that never began.
             let failed_before_start = tab.boot_stage == Some(BootStage::SpawnFailed);
             let claimed_session_exists = failed_before_start
-                && !self.mux.read().tabs.values().any(|other| {
+                && !self.mux.read().all_tabs().any(|other| {
                     other.id != tab.id
                         && other.agent_session_id.is_some()
                         && other.agent_session_id == tab.agent_session_id

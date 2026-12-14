@@ -11,7 +11,7 @@ import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
-import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { TransientTabChatContext } from "./transientTabChat";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
@@ -35,7 +35,7 @@ import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
-import { compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
+import { clearConversation, compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
@@ -56,7 +56,6 @@ import { composerSendPlan, resolveComposerSend } from "./composerSendPlan";
 import { recordDroppedUploads } from "./DroppedUploadNotice";
 import { classifyAttachmentPaths } from "./composerFiles";
 import { ComposerMentions, type ComposerMentionsHandle } from "./ComposerMentions";
-import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { useDsTasksExpander } from "./dsTasks/useDsTasksExpander";
 import { ReplyQuote } from "@codeterm/chat-ui";
 import { inlineReplyText, replyMarker, type ComposerReply } from "./composerReply";
@@ -80,6 +79,8 @@ import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
 import { useComposerPrewriteRefusal, type DraftExtras } from "./useComposerPrewriteRefusal";
+import { OpenQuestionContext, useComposerQuestion } from "./useComposerQuestion";
+import { SlashPicker } from "./SlashPicker";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 declare global {
@@ -101,46 +102,6 @@ export function composerHint(hasCommands: boolean, phone: boolean): string {
   if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
   return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
 }
-
-const SlashPicker = memo(function SlashPicker({
-  suggestions,
-  highlighted,
-  onHighlight,
-  onPick,
-  triggerRef,
-}: {
-  suggestions: SlashCommandSuggestion[];
-  highlighted: number;
-  onHighlight: (index: number) => void;
-  onPick: (cmd: SlashCommandSuggestion) => void;
-  triggerRef: RefObject<HTMLElement | null>;
-}) {
-  if (suggestions.length === 0) return null;
-  return (
-    <AnchoredPopover open anchor={triggerRef} placement="top-start" width="anchor">
-    <div role="listbox" aria-label="Command suggestions" className="ct-menu max-h-56 overflow-y-auto">
-      {suggestions.map((c, i) => (
-        <button
-          key={c.name}
-          type="button"
-          role="option"
-          aria-selected={i === highlighted}
-          data-testid="slash-command-option"
-          data-slash-command={c.name}
-          onMouseDown={(e) => e.preventDefault()}
-          onMouseEnter={() => onHighlight(i)}
-          onClick={() => onPick(c)}
-          className="ct-menu-row"
-        >
-          <span className="shrink-0 font-mono font-medium text-[var(--ct-accent)]">{c.name}</span>
-          {c.argumentHint && <span className="shrink-0 font-mono text-[var(--ct-muted-fg)]">{c.argumentHint}</span>}
-          <span className="ml-auto min-w-0 truncate text-[var(--ct-muted-fg)]">{c.description}</span>
-        </button>
-      ))}
-    </div>
-    </AnchoredPopover>
-  );
-});
 
 function recordComposerRender(tabId: string): void {
   if (typeof window === "undefined") return;
@@ -431,16 +392,20 @@ function ChatComposerImpl({
     });
   }, []);
   const returnedVoiceRef = useRef<string[]>([]);
-  const restoreRefusedDraft = useLatestCallback((portable: string, extras: DraftExtras) => {
+  const restoreText = useLatestCallback((portable: string) => {
     const restored = capsules.fromPortable(portable);
-    returnedVoiceRef.current = extras.voice; setInput(restored); addAttachments(extras.attachments); if (extras.reply) reply.set(extras.reply);
+    setInput(restored);
     if (textareaRef.current && textareaRef.current.value.length === 0) textareaRef.current.value = restored === input ? displayInput : restored;
     lastSendRef.current = { text: "", at: 0 };
     refocusComposer();
     return restored;
   }, []);
+  const restoreRefusedDraft = useLatestCallback((portable: string, extras: DraftExtras) => {
+    returnedVoiceRef.current = extras.voice; addAttachments(extras.attachments); if (extras.reply) reply.set(extras.reply);
+    return restoreText(portable);
+  }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError, held: () => ({ attachments, reply: reply.replyRef.current }) });
-
+  const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreText, prepend: setInput, holdsMore: () => attachments.length > 0 || reply.replyRef.current !== null, remember: recall.remember, resend: (text) => void send([], text) });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -614,19 +579,22 @@ function ChatComposerImpl({
     if (!sendPolicy.allowed) return;
     const draft = buildDraft(extraAttachments, canonical);
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
-    if (!draft) return;
+    if (!draft) { openQuestion.submit(); return; }
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
-    const target = { expectedRecipient: sendPolicy.recipient };
-    const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
-      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
-    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
-    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
+    const control = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
       hasReply: quoted !== null,
     });
-    if (compactAction.kind === "refused") { flagComposerError(compactAction.reason); return; }
-    if (compactAction.kind === "compact") {
+    const routed = openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, control.kind !== "none");
+    if (routed === "taken") { setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer(); }
+    if (routed !== "message") return;
+    const target = { expectedRecipient: sendPolicy.recipient };
+    const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
+      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
+    if (control.kind === "refused") { flagComposerError(control.reason); return; }
+    if (control.kind !== "none") {
       const portable = capsules.toPortable(text);
       setExpandedEditor(false);
       setInput("");
@@ -636,7 +604,7 @@ function ChatComposerImpl({
       reply.clearIfSent(quoted);
       setComposerInvalid(false);
       recall.remember(portable);
-      try { await compactRuntime(tabId, compactAction.target); }
+      try { await (control.kind === "clear" ? clearConversation(tabId, control.threadId) : compactRuntime(tabId, control.target)); }
       catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
       finally { refocusComposer(); }
       return;
@@ -713,7 +681,7 @@ function ChatComposerImpl({
       const status = await sendTrackedChatMessage(tabId, optimisticId, composed, target);
       if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
-      if (status.state !== "failed") onSendAccepted?.();
+      if (status.state !== "failed") { onSendAccepted?.(); openQuestion.passedBy(); }
       recall.remember(portable);
     } catch (e) {
       if (!prewriteRefusal.handleRequestError(optimisticId, e)) {
@@ -1080,7 +1048,7 @@ function ChatComposerImpl({
             ?? (promptSuggestion.offered
               ? ""
               : pendingPrompt
-                ? "Answer the request above to continue."
+                ? openQuestion.placeholder ?? "Answer the request above to continue."
                 : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{
@@ -1151,7 +1119,7 @@ function ChatComposerImpl({
       {!compact && <ProviderCapabilityBadge tabId={tabId} />}
       </div>
       {secureInput.dock}
-      {promptDock}
+      <OpenQuestionContext.Provider value={openQuestion.provide}>{promptDock}</OpenQuestionContext.Provider>
       <div data-testid="composer-row" className="relative">
         {(composerLayout.scrolls || composerLayout.editorPx >= COMPOSER_MAX_HEIGHT) &&
           <ComposerExpandHandle onExpand={() => { setPickerOpen(false); setExpandedEditor(true); }} />}

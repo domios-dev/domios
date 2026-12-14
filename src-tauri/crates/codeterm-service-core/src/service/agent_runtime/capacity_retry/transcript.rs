@@ -204,47 +204,29 @@ fn observe_at(
         }
         state.busy = false;
         state.retry.error = Some((id.into(), signal.clone()));
-        state.retry.reason = Some(
-            if signal.retryable_kind == Some(RuntimeRetryableErrorKind::OutputLimit) {
-                "output limit".into()
-            } else if observation.and_then(|observation| observation.api_error)
-                == Some(codeterm_provider_signals::ApiErrorKind::Billing)
-            {
-                "the provider reported a billing problem".into()
-            } else {
-                row.blocks
-                    .iter()
-                    .filter(|block| block.kind == "text")
-                    .find_map(|block| block.data.get("text").and_then(serde_json::Value::as_str))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        format!(
-                            "provider turn failure: {:?} ({:?})",
-                            observation.and_then(|observation| observation.api_error),
-                            signal.retryable_kind
-                        )
-                    })
-            },
-        );
+        state.retry.cause = Some(StopCause::of(
+            observation.and_then(|observation| observation.api_error),
+            Some(signal),
+        ));
         let decision = state
             .retry
             .finish(id, Some(&RuntimeTurnDetail::Failed), now);
         match apply_decision(svc, tab, Some(session.into()), &mut state.retry, decision) {
-            Ok(Some(line)) => lines.push(line),
+            Ok(Some(line)) => lines.push((id.to_owned(), line)),
             Ok(None) => {}
             Err(error) => log::warn!("[capacity-retry] {error}"),
         }
     }
     drop(states);
     crate::delayed_send::emit_changed(svc, tab);
-    for line in lines {
-        if line.stopped() {
-            super::notice::stopped(svc, tab, nonce, &line.content());
+    for (failure, line) in lines {
+        if let RecoveryLine::Stopped { cause } = &line {
+            super::notice::stopped(svc, tab, nonce, *cause);
         }
         crate::service::tab_chat::structured_sink::emit_chat_msgs(
             svc.ui.as_ref(),
             tab,
-            &[line.chat_item()],
+            &[line.chat_item(&failure, now)],
             None,
             Some(session),
             Some(nonce),

@@ -47,8 +47,21 @@ function isRunningToolCall(row: NormalizedChatMessage): boolean {
     && row.toolInput?.status === "inProgress";
 }
 
+/** A session file holds a call before its result and says nothing in between, whatever status its reader gave it.
+ *  Rows read from that file name themselves as their source; the host's live rows do not. */
+export function isStoredOpenCall(row: NormalizedChatMessage): boolean {
+  return row.type === "tool_call"
+    && row.toolStatus === "completed"
+    && row.runtimeSourceItemId === row.id
+    && row.toolResult == null
+    && row.toolError == null
+    && row.toolPairing == null
+    && row.toolExitCode == null
+    && row.toolCompletedAtMs == null;
+}
+
 function isTerminalToolCall(row: NormalizedChatMessage): boolean {
-  if (row.type !== "tool_call" || isRunningToolCall(row)) return false;
+  if (row.type !== "tool_call" || isRunningToolCall(row) || isStoredOpenCall(row)) return false;
   // Require explicit terminal outcome evidence; bare `toolError === false` alone is not outcome proof.
   return (typeof row.toolStatus === "string" && TERMINAL_TOOL_STATUSES.has(row.toolStatus))
     || (typeof row.toolCompletedAtMs === "number" && Number.isFinite(row.toolCompletedAtMs))
@@ -74,6 +87,11 @@ export function reconcileRow<T extends NormalizedChatMessage>(
   mode: ReconcileMode = "delta",
 ): T {
   const sameAuthority = sameAuthorityRow(previous, incoming);
+  // The live copy knows more than a file without the result: it still runs, or how it ended.
+  if (sameAuthority && isStoredOpenCall(incoming) && previous.type === "tool_call" && previous.toolStatus != null
+    && !isStoredOpenCall(previous)) {
+    return previous.timestamp == null && incoming.timestamp != null ? { ...previous, timestamp: incoming.timestamp } : previous;
+  }
   if (sameAuthority && isTerminalToolCall(previous) && isRunningToolCall(incoming)) {
     const keepTimestamp = previous.timestamp == null && incoming.timestamp != null;
     const keepStart = previous.toolStartedAtMs == null && incoming.toolStartedAtMs != null;

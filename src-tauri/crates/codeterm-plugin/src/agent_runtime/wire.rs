@@ -88,6 +88,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<Vec<RuntimeMode>>,
+    /// The models the CLI offers this account; they go to the catalogue, not to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<codeterm_types::agent::capability_probe::ProbeModel>>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -105,6 +109,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<String>,
+    /// While planning: the mode an approved plan returns to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_return_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_directories: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -314,7 +322,7 @@ impl RuntimeFailure {
 
 impl std::fmt::Display for RuntimeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for RuntimeFailure {}
@@ -895,6 +903,10 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         #[ts(type = "unknown")]
         elicitation: Option<Value>,
+        /// Asked by background work, so it stays open when the turn ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        outlives_turn: Option<bool>,
     },
     PromptResolved {
         thread_id: String,

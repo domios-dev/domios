@@ -477,7 +477,7 @@
       "sdkRuntime": {
         "bundleScript": "sdk-host/index.mjs",
         "sdkPackage": "@anthropic-ai/claude-agent-sdk",
-        "sdkVersion": "0.3.321",
+        "sdkVersion": "0.3.346",
         "minHostRuntimeVersion": "18.14.0",
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
         "requiredCliBinary": "claude",
@@ -563,6 +563,8 @@
       "notificationMethods": [
         "account/updated",
         "session/updated",
+        "session/notice",
+        "turn/compacting",
         "turn/started",
         "user/delivered",
         "user/withdrawn",
@@ -579,7 +581,9 @@
         "usage/updated",
         "rateLimits/updated",
         "request/resolved",
+        "action/denied",
         "prompt/suggestion",
+        "api/retry",
         "error"
       ],
       "runtimeModes": [
@@ -594,6 +598,10 @@
         {
           "id": "auto",
           "displayName": "Auto"
+        },
+        {
+          "id": "plan",
+          "displayName": "Plan"
         },
         {
           "id": "full-access",

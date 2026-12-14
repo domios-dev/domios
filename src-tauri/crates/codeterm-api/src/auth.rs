@@ -13,6 +13,8 @@ use peer_grant::PeerGrant;
 mod relay_agent;
 pub(crate) use relay_agent::{authenticated_agent, authenticated_agent_for_origin, remote_agent};
 mod credential_kind;
+mod prompt_answer;
+pub(crate) use prompt_answer::authorize_prompt_answer;
 mod refusal_log;
 pub(crate) mod remote;
 pub use actor::{ActorHeaders, AgentHeaders, RequestActor};

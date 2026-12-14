@@ -169,7 +169,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     assert.deepEqual(kinds(frame("user/delivered"), frame("user/withdrawn")), ["chatItem", "sendEvidence"]);
     assert.deepEqual(kinds(frame("user/withdrawn", "foreign")), []);
     const declared = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")).capabilities.agentRuntime;
-    for (const method of ["user/delivered", "user/withdrawn"]) assert.ok(declared.notificationMethods.includes(method));
+    for (const method of ["user/delivered", "user/withdrawn", "action/denied"]) assert.ok(declared.notificationMethods.includes(method));
   }
 
   // Entitlement-blocked error refuses before acceptance.

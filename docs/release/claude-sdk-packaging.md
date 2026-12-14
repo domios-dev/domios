@@ -1,6 +1,6 @@
 # Claude SDK Runtime Packaging & Verification (P1–P2)
 
-This document records the packaging architecture, T3 exclusion comparison across Domios Tauri configurations and release scripts, canonical generation commands, and integrated acceptance checks for the `claude` system plugin (`@anthropic-ai/claude-agent-sdk@0.3.321`).
+This document records the packaging architecture, T3 exclusion comparison across Domios Tauri configurations and release scripts, canonical generation commands, and integrated acceptance checks for the `claude` system plugin (`@anthropic-ai/claude-agent-sdk@0.3.346`).
 
 ## Architecture Overview
 
@@ -25,7 +25,7 @@ T3 (`references/t3code-current/scripts/build-desktop-artifact.ts:993,1046-1047`,
 | Packaging surface | Role in Domios | T3 exclusion / SDK runtime disposition |
 |---|---|---|
 | `pnpm-workspace.yaml` | Workspace dependency resolution | Excludes all 8 `@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*` optional packages via pnpm `overrides: "-"`. |
-| `plugins/provider-claude/package.json` | Plugin build-time dependencies | Exact-pins `@anthropic-ai/claude-agent-sdk@0.3.321`, `@anthropic-ai/sdk@0.93.0`, `@modelcontextprotocol/sdk@1.32.2`, `zod@4.6.7`. |
+| `plugins/provider-claude/package.json` | Plugin build-time dependencies | Exact-pins `@anthropic-ai/claude-agent-sdk@0.3.346`, `@anthropic-ai/sdk@0.93.0`, `@modelcontextprotocol/sdk@1.32.2`, `zod@4.6.7`. |
 | `scripts/build-plugin.mjs` | Plugin bundler (`pnpm build:plugin claude`) | Capability-driven `buildSdkRuntime()` verifies exact pins, blocks any resolved/installed `@anthropic-ai/claude-agent-sdk-*` platform package, bundles pure-JS ESM into `sdk-host/vendor/claude-agent-sdk.mjs`, and writes `sdk-host/vendor/claude-agent-sdk.manifest.json` with LF-normalized SHA-256. |
 | `src-tauri/tauri.conf.json` | Base Tauri desktop config | Declares `"resources": { "../dist": "dist", "../skills": "skills" }` (no `node_modules` resource tree). System plugins live inside `domios-server`. |
 | `src-tauri/tauri.windows.conf.json` | Windows x64/arm64 NSIS config | Stages `../target/domios-package/cli`, `domios-server`, `server-component.json`, `conpty`. No `node_modules` or platform SDK binaries shipped; `domios-server.exe` embeds verified `claude` plugin + vendor bundle. Windows spawns use `process_util::no_window_std` (zero visible console). |
@@ -47,7 +47,7 @@ pnpm build:plugin claude
 ```
 
 This regenerates:
-- `pnpm-lock.yaml` (resolving pinned `@anthropic-ai/claude-agent-sdk@0.3.321` + peers with all 8 optional platform binary packages excluded)
+- `pnpm-lock.yaml` (resolving pinned `@anthropic-ai/claude-agent-sdk@0.3.346` + peers with all 8 optional platform binary packages excluded)
 - `plugins/provider-claude/plugin.js`
 - `plugins/provider-claude/sdk-host/vendor/claude-agent-sdk.mjs`
 - `plugins/provider-claude/sdk-host/vendor/claude-agent-sdk.manifest.json`

@@ -258,6 +258,7 @@ pub use blocking::run as blocking_run;
 pub mod browser_runtime;
 pub mod launch_credentials;
 mod machine_identity;
+pub mod prompt_authority;
 pub mod restored_launch;
 pub mod role_sync;
 pub mod store;

@@ -1,17 +1,12 @@
+import { DELIBERATE_ANSWER_SUFFIX } from "../../../packages/plugin-sdk/src/promptAnswers";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
-export function approvalHotkey(prompt: PendingPrompt, code: string): string | undefined {
-  if (
-    prompt.multi_select
-    || prompt.sections?.length
-    || prompt.elicitation?.mode === "form"
-    || prompt.elicitation?.mode === "questions"
-    || !/^Digit[1-9]$/.test(code)
-  ) {
-    return undefined;
-  }
-  return prompt.options[Number(code.slice(5)) - 1]?.value;
+/** The answer behind the button that shows this number; `all` when the rarer answers are unfolded too. An answer that must be deliberate has no number. */
+export function approvalHotkey(prompt: PendingPrompt, digit: number, all: boolean): string | undefined {
+  if (prompt.multi_select || prompt.sections?.length || prompt.elicitation) return undefined;
+  const value = approvalActions(prompt).find((option) => option.hotkey === digit && (all || !option.rare))?.value;
+  return value?.endsWith(DELIBERATE_ANSWER_SUFFIX) ? undefined : value;
 }
 
 export function rememberPrompt(history: readonly string[], text: string): string[] {
@@ -37,6 +32,9 @@ export function approvalActions(prompt: PendingPrompt) {
     reject: { label: "Reject", rank: 2, tone: "danger" },
     decline: { label: "Decline", rank: 2, tone: "danger" },
     reject_always: { label: "Always reject", rank: 3, tone: "danger" },
+    turn: { label: "Allow for this turn", rank: 0, tone: "primary" },
+    session: { label: "Allow for this session", rank: 1, tone: "ghost" },
+    deny: { label: "Decline", rank: 2, tone: "danger" },
     cancel: { label: "Cancel", rank: 3, tone: "ghost" },
   };
   return prompt.options.map((option, index) => {
@@ -49,8 +47,8 @@ export function approvalActions(prompt: PendingPrompt) {
     const label = match && option.label.trim().toLowerCase() === option.value.toLowerCase()
       ? match.label
       : option.label.trim() || match?.label || option.value;
-    return { ...option, label, rank: inferredRank, tone: inferredTone, hotkey: index + 1 };
-  }).sort((a, b) => a.rank - b.rank);
+    return { ...option, label, rank: inferredRank, rare: inferredRank > 2, tone: inferredTone };
+  }).sort((a, b) => a.rank - b.rank).map((option, index) => ({ ...option, hotkey: index + 1 }));
 }
 
 export function mergeRuntimePromptDetail(
@@ -76,6 +74,14 @@ export function permissionHeaderTitle(prompt: PendingPrompt): string {
     return prompt.file_diffs?.length ? "Apply file edit" : "Permission requested";
   }
   return first;
+}
+
+/** The question under its title; next to a diff only the reason and notes remain, since the diff shows the rest. */
+export function permissionDetail(prompt: PendingPrompt): string {
+  const lines = prompt.question.split(/\r?\n/);
+  if (prompt.file_diffs?.length) return lines.filter((line) => /^(Reason|Note): /.test(line)).join("\n");
+  const rest = lines[0]?.trim() === permissionHeaderTitle(prompt) ? lines.slice(1) : lines;
+  return rest.join("\n").trim();
 }
 
 export interface RecallPosition { index: number; draft: string }

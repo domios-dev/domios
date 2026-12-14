@@ -56,6 +56,7 @@ fn coalesced_navigation_always_opens_the_latest_event_target() {
         severity: NotificationSeverity::Info,
         provenance: NotificationProvenance::default(),
         per_scope_limit: 0,
+        sticky: None,
         ask: Ask::offering(Some(vec![NotificationAction::Url {
             label: "Open".into(),
             value: target.into(),
@@ -322,6 +323,7 @@ mod notification_admission {
             severity: NotificationSeverity::Info,
             provenance,
             per_scope_limit,
+            sticky: None,
             ask: Ask::default(),
         }
     }
@@ -747,6 +749,7 @@ mod notification_level_field {
             severity: NotificationSeverity::Info,
             provenance: provenance.clone(),
             per_scope_limit: 50,
+            sticky: None,
             ask: Ask::default(),
         });
         assert_eq!(store.level(fresh.id()), Some(NotifyLevel::Failure));
@@ -760,6 +763,7 @@ mod notification_level_field {
             severity: NotificationSeverity::Info,
             provenance,
             per_scope_limit: 50,
+            sticky: None,
             ask: Ask::default(),
         });
         assert_eq!(superseded.id(), fresh.id(), "supersede reuses the record");

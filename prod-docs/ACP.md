@@ -315,12 +315,13 @@ When the tab status is `question`, inspect the current prompt and numbered optio
 ```bash
 domios tab status --tab TAB_ID
 domios tab inspect TAB_ID
-domios tab respond N --tab TAB_ID
+domios tab respond N --tab TAB_ID --request KEY
 ```
 
 Choose the displayed approve or reject option using its one-based number `N`;
 numbers depend on the agent's declared choices. Do not assume option 1 approves.
-Respond only within your authority. Domios binds the answer to the pending request;
+`KEY` is the request key from the report; without it the command prints the keys of the open
+requests. Respond only within your authority. Domios binds the answer to the pending request;
 raw keys are not the interface. Filesystem and terminal requests use host permission
 gates too; granting a tool request does not bypass host access restrictions.
 
@@ -364,6 +365,9 @@ until later output proves the model had it, or the turn ends normally on that me
 If the turn stops first, the message becomes `submit_unconfirmed` with an
 `agent_kept_unread` reason: it stays in the agent's session and may be read in the next
 turn. Domios does not resend it; sending it again yourself may deliver it twice.
+The next turn's first complete reply in the same agent process proves it was read. A
+turn that ends without that proof, or the agent stopping, changes the reason to
+`agent_may_have_read`: nobody knows whether the agent read it.
 Messages not yet written when you press Stop wait for the next turn. Commands always
 wait for the turn to end.
 
@@ -417,4 +421,4 @@ an agent cannot change its own or another tab's mode this way.
   the current index and refuses unsupported distributions; neither proves agent
   authentication or compatibility.
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->

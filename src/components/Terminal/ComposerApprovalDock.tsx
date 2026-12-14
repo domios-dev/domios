@@ -1,26 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { FileDiffPreview } from "@codeterm/chat-ui/FileDiffCards";
 import { ExternalLink } from "lucide-react";
 import { invoke } from "../../lib/bridge";
 import type { PendingPrompt, PromptElicitation, PromptElicitationField } from "../../lib/types";
+import { useSecretDraft } from "../../lib/usePersistentDraft";
 import { Button } from "../shared/Button";
 import { useApprovalAnswer } from "./useApprovalAnswer";
-import { approvalActions, permissionHeaderTitle } from "./composerModels";
-import { QuestionElicitationDock } from "./QuestionElicitationDock";
+import { approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitle } from "./composerModels";
+import { OpenQuestionContext } from "./openQuestionContext";
+import { PromptDocumentView } from "./PromptDocumentView";
+import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
 
 function shortFileName(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts.length > 1 ? parts.slice(-2).join("/") : path;
 }
 
-function initialFormValues(fields: readonly PromptElicitationField[]): Record<string, string | boolean> {
-  const values: Record<string, string | boolean> = {};
+type FormValues = Record<string, string | boolean | readonly string[]>;
+
+function initialFormValues(fields: readonly PromptElicitationField[]): FormValues {
+  const values: FormValues = {};
   for (const field of fields) {
-    if (field.type === "boolean") {
+    if (field.type === "array") {
+      values[field.name] = Array.isArray(field.default) ? field.default.map(String) : [];
+    } else if (field.type === "boolean") {
       values[field.name] = typeof field.default === "boolean" ? field.default : false;
     } else if (field.default !== undefined && field.default !== null) {
       values[field.name] = String(field.default);
-    } else if (field.type === "string" && field.enum?.length) {
+    } else if (field.type === "string" && field.enum?.length && field.required) {
       values[field.name] = field.enum[0];
     } else {
       values[field.name] = "";
@@ -31,7 +38,7 @@ function initialFormValues(fields: readonly PromptElicitationField[]): Record<st
 
 function validateFormValues(
   fields: readonly PromptElicitationField[],
-  values: Record<string, string | boolean>,
+  values: FormValues,
 ): { ok: true; content: Record<string, unknown> } | { ok: false; error: string } {
   const content: Record<string, unknown> = {};
   for (const field of fields) {
@@ -39,6 +46,15 @@ function validateFormValues(
     const raw = values[field.name];
     if (field.type === "boolean") {
       content[field.name] = Boolean(raw);
+      continue;
+    }
+    if (field.type === "array") {
+      const chosen = Array.isArray(raw) ? raw : [];
+      if (!chosen.length && !field.required) continue;
+      const least = Math.max(field.minItems ?? 0, field.required ? 1 : 0);
+      if (chosen.length < least) return { ok: false, error: `${label} needs at least ${least} ${least === 1 ? "choice" : "choices"}.` };
+      if (field.maxItems !== undefined && chosen.length > field.maxItems) return { ok: false, error: `${label} allows at most ${field.maxItems} ${field.maxItems === 1 ? "choice" : "choices"}.` };
+      content[field.name] = chosen;
       continue;
     }
     const text = typeof raw === "string" ? raw : "";
@@ -86,13 +102,28 @@ function FormElicitationDock({
   busy: boolean;
   onAnswer: (value: string) => Promise<void>;
 }) {
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => initialFormValues(elicitation.fields));
+  const [values, setValues] = useState<FormValues>(() => initialFormValues(elicitation.fields));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setValues(initialFormValues(elicitation.fields));
     setError(null);
   }, [elicitation]);
+
+  const secret = elicitation.fields.some((field) => field.type === "string" && field.format === "password");
+  useSecretDraft(tabId, secret);
+  const setOpenQuestion = useContext(OpenQuestionContext);
+  useLayoutEffect(() => {
+    if (!secret) return;
+    setOpenQuestion({
+      placeholder: "Fill in the form above",
+      keepsBack: () => { setError("This form asks for a password. Type it in the form above; nothing was sent."); return true; },
+      answerText: async () => "refused",
+      submit: () => {},
+      passedBy: () => {},
+    });
+    return () => setOpenQuestion(null);
+  }, [secret, setOpenQuestion]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -115,13 +146,39 @@ function FormElicitationDock({
     >
       <div className="mb-2.5 flex items-center gap-2 text-xs font-medium">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--ct-accent)" }} />
-        <span className="min-w-0 truncate">{elicitation.message}</span>
+        <span className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-words">{elicitation.message}</span>
       </div>
       <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
         {elicitation.fields.map((field) => {
           const inputId = `elicitation-${tabId}-${field.name}`;
           const label = field.title || field.name;
           const value = values[field.name];
+          if (field.type === "array") {
+            const chosen: readonly string[] = Array.isArray(value) ? value : [];
+            return (
+              <fieldset key={field.name} disabled={busy} className="flex min-w-0 flex-col gap-1">
+                <legend className="text-[11px] font-medium" style={{ color: "var(--ct-fg)" }}>
+                  {label}{field.required ? <span style={{ color: "var(--ct-red)" }}> *</span> : null}
+                </legend>
+                {field.enum?.map((option, index) => (
+                  <label key={option} className="inline-flex cursor-pointer items-center gap-2 text-xs" style={{ color: "var(--ct-fg)" }}>
+                    <input
+                      type="checkbox"
+                      checked={chosen.includes(option)}
+                      onChange={(event) => setValues((prev) => ({
+                        ...prev,
+                        [field.name]: event.target.checked ? [...chosen, option] : chosen.filter((entry) => entry !== option),
+                      }))}
+                      className="h-3.5 w-3.5 rounded border"
+                      style={{ accentColor: "var(--ct-accent)", borderColor: "var(--ct-border)" }}
+                    />
+                    <span>{field.enumNames?.[index] ?? option}</span>
+                  </label>
+                ))}
+                {field.description && <p className="text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>{field.description}</p>}
+              </fieldset>
+            );
+          }
           if (field.type === "boolean") {
             return (
               <div key={field.name} className="flex flex-col gap-1">
@@ -236,7 +293,7 @@ function UrlElicitationDock({
     >
       <div className="flex items-center gap-2 text-xs font-medium">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--ct-accent)" }} />
-        <span className="min-w-0 truncate">{elicitation.message}</span>
+        <span className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-words">{elicitation.message}</span>
       </div>
       <div className="my-2 flex items-center gap-2 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
         <span>Target host</span>
@@ -256,7 +313,7 @@ function UrlElicitationDock({
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => void handleOpen()}>
           <ExternalLink aria-hidden="true" size={12} />
-          <span>Open sign-in</span>
+          <span>Open link</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void onAnswer("decline")}>
           Decline
@@ -266,13 +323,22 @@ function UrlElicitationDock({
   );
 }
 
-export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { prompt: PendingPrompt; tabId: string; active: boolean; onRespond: (value: string) => Promise<unknown> }) {
-  const { answer, busy } = useApprovalAnswer(prompt, tabId, active, onRespond);
+export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { prompt: PendingPrompt; tabId: string; active: boolean; onRespond: RespondPrompt }) {
   const [overflow, setOverflow] = useState(false);
+  const { answer, busy } = useApprovalAnswer(prompt, tabId, active, overflow, onRespond);
 
   const actions = useMemo(() => approvalActions(prompt), [prompt]);
-  const primary = actions.filter((option) => option.rank <= 2);
-  const extra = actions.filter((option) => option.rank > 2);
+  const primary = actions.filter((option) => !option.rare);
+  const extra = actions.filter((option) => option.rare);
+  // The numbers work only while the card has the focus, so they show only then.
+  const keyed = (option: (typeof actions)[number]) => (
+    <>
+      {approvalHotkey(prompt, option.hotkey, overflow) !== undefined && (
+        <span aria-hidden="true" className="hidden opacity-70 group-focus-within/card:inline">{option.hotkey}</span>
+      )}
+      {option.label}
+    </>
+  );
 
   if (prompt.elicitation?.mode === "form") {
     return <FormElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
@@ -281,11 +347,15 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
     return <UrlElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
   }
   if (prompt.elicitation?.mode === "questions") {
-    return <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
+    return <>
+      {prompt.elicitation.document && <PromptDocumentView document={prompt.elicitation.document} />}
+      <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} active={active} onRespond={onRespond} />
+    </>;
   }
 
   const diffs = prompt.file_diffs?.length ? prompt.file_diffs : undefined;
   const headerTitle = permissionHeaderTitle(prompt);
+  const detail = permissionDetail(prompt);
   const totalAdditions = diffs ? diffs.reduce((sum, item) => sum + item.additions, 0) : 0;
   const totalDeletions = diffs ? diffs.reduce((sum, item) => sum + item.deletions, 0) : 0;
 
@@ -294,7 +364,8 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
       aria-label="Approval dock"
       data-approval-tab={tabId}
       data-dock-mode={diffs ? "permission-diff" : "permission"}
-      className="mb-2 rounded-lg border px-3.5 py-3"
+      tabIndex={-1}
+      className="group/card mb-2 rounded-lg border px-3.5 py-3"
       style={{ borderColor: "var(--ct-border)", background: "var(--ct-surface)", color: "var(--ct-fg)" }}
     >
       <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
@@ -317,7 +388,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
         )}
       </div>
 
-      {diffs ? (
+      {diffs && (
         <div className="my-2.5 flex flex-col gap-2">
           {diffs.map((item) => (
             <div key={item.path} className="flex flex-col gap-1">
@@ -334,11 +405,12 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             </div>
           ))}
         </div>
-      ) : (
-        <pre className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          {prompt.question}
-        </pre>
       )}
+      {detail ? (
+        <pre className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-muted-fg)" }}>
+          {detail}
+        </pre>
+      ) : !diffs && <div className="h-2" />}
 
       <div className="flex flex-wrap items-center gap-2">
         {primary.map((option) => (
@@ -350,7 +422,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             disabled={busy}
             onClick={() => void answer(option.value)}
           >
-            {option.label}
+            {keyed(option)}
           </Button>
         ))}
         {extra.length > 0 && (
@@ -375,7 +447,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             disabled={busy}
             onClick={() => void answer(option.value)}
           >
-            {option.label}
+            {keyed(option)}
           </Button>
         ))}
       </div>

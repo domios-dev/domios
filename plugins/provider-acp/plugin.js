@@ -2714,6 +2714,38 @@ function decodeElicitationFields(schemaRaw) {
   }
   return { fields: fields2, required: fields2.filter((field) => field.required).map((field) => field.name) };
 }
+function fieldQuestions(message, fields2) {
+  if (!fields2.length || fields2.length > 1 && fields2.some((field) => !field.required)) return void 0;
+  const plain = fields2.every((field) => field.type === "boolean" || field.type === "string" && field.format === void 0 && field.minLength === void 0 && field.maxLength === void 0 && field.default === void 0 && new Set(fieldOptions(field)).size === fieldOptions(field).length);
+  if (!plain) return void 0;
+  return fields2.map((field) => {
+    const title = field.title ?? field.name;
+    return {
+      id: field.name,
+      header: title,
+      question: fields2.length === 1 ? message : field.description ?? title,
+      multiSelect: false,
+      allowCustom: field.type === "string" && !field.enum,
+      options: fieldOptions(field).map((label2) => ({ label: label2 }))
+    };
+  });
+}
+function fieldOptions(field) {
+  return field.type === "boolean" ? ["Yes", "No"] : field.enumNames ?? field.enum ?? [];
+}
+function fieldAnswers(fields2, answers) {
+  if (Object.keys(answers).some((name) => !fields2.some((field) => field.name === name))) fail("Unknown question id");
+  return Object.fromEntries(fields2.map((field) => {
+    const value = answers[field.name];
+    if (typeof value !== "string" || !value.trim()) fail(`Missing answer: ${field.title ?? field.name}`);
+    const index = fieldOptions(field).indexOf(value);
+    if (field.type === "boolean") {
+      if (index < 0) fail(`Field ${field.name} must be Yes or No`);
+      return [field.name, index === 0];
+    }
+    return [field.name, field.enum && index >= 0 ? field.enum[index] : value];
+  }));
+}
 function elicitationPrompt(data) {
   const mode = data.mode === "url" ? "url" : data.mode === void 0 || data.mode === "form" ? "form" : void 0;
   if (!mode) return void 0;
@@ -2735,7 +2767,8 @@ function elicitationPrompt(data) {
   const decoded = decodeElicitationFields(data.requestedSchema);
   if (!decoded) return void 0;
   const question = message || "Input requested";
-  const elicitation = { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
+  const questions = fieldQuestions(question, decoded.fields);
+  const elicitation = questions ? { mode: "questions", message: question, questions, canSkip: true } : { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
   return {
     prompt: {
       question,
@@ -2821,10 +2854,11 @@ function runtimeAnswer(ctx, method, params, _id, answer) {
     }
     const action = parsed.action;
     if (action === "decline" || action === "cancel") return { action };
-    if (action !== "accept") fail("Form elicitation action must be accept, decline, or cancel");
+    if (action !== "accept" && action !== "answer") fail("Form elicitation action must be accept, decline, or cancel");
     const decoded = decodeElicitationFields(data.requestedSchema);
     if (!decoded) fail("Elicitation schema is invalid");
-    return { action: "accept", content: validateElicitationContent(decoded.fields, object3(parsed.content)) };
+    const content = action === "answer" ? fieldAnswers(decoded.fields, object3(parsed.answers)) : object3(parsed.content);
+    return { action: "accept", content: validateElicitationContent(decoded.fields, content) };
   }
   const prompt = request2.prompt;
   if (answer.kind === "cancel") return { outcome: { outcome: "cancelled" } };
@@ -2874,12 +2908,14 @@ function readEvidence(ctx, steering, update, sequence, turnId) {
   if (!boundary && !output || sequence === void 0 || !ctx.threadId) return [];
   const events = [];
   for (const { sendId, turnId: joined, acceptedAfterSequence } of ctx.streamWindow?.turnRequests ?? []) {
-    if (joined !== turnId || acceptedAfterSequence === void 0 || sequence <= acceptedAfterSequence) continue;
+    if (acceptedAfterSequence === void 0 || sequence <= acceptedAfterSequence) continue;
     const progress = steering.reads.get(sendId);
     if (progress === "read" || !ctx.claimedSends.some((claim) => claim.sendId === sendId && claim.threadId === ctx.threadId)) continue;
-    if (progress === "boundary") {
+    if (joined === turnId ? progress === "boundary" : progress === "output" && boundary) {
       steering.reads.set(sendId, "read");
-      events.push({ kind: "sendEvidence", threadId: ctx.threadId, sendId, turnId });
+      events.push({ kind: "sendEvidence", threadId: ctx.threadId, sendId, turnId: joined });
+    } else if (joined !== turnId) {
+      if (output) steering.reads.set(sendId, "output");
     } else if (boundary) steering.reads.set(sendId, "boundary");
   }
   return events;
@@ -3676,6 +3712,7 @@ function runtimeReduce(ctx, raw, frames) {
     if (liveCompaction) cursor.loading = false;
     if (!attributable && projection === null)
       projection = { ...object5(reduceStream(ctx, null, [], cursor).state), turn: 0 };
+    if (state.promptSteering && state.inFlight && attributable && updateKind === "user_message_chunk" && state.promptSend && object5(projection).evidenced?.includes(state.promptSend.sendId)) continue;
     const frameContext = !window ? ctx : { ...ctx, claimedSends: ctx.claimedSends.filter((claim2) => window.turnRequests?.some((request2) => request2.sendId === claim2.sendId && request2.written === true && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)) };
     const claim = frameContext.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && claim2.sendId === state.promptSend?.sendId);
     const reduced = reduceStream(frameContext, projection, [frame], cursor, state.inFlight && attributable && claim ? { sendId: claim.sendId, input: claim.input } : void 0, false, admitImage);

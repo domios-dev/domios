@@ -29,6 +29,7 @@ export type NativeOutputFlowUpdate =
 export interface NativeBridge {
   terminalOutputFlow?: (update: NativeOutputFlowUpdate) => Promise<boolean>;
   terminalOutputFocus?: (handler: (focused: boolean) => void) => NativeUnsubscribe;
+  windowFocus?: (handler: (focused: boolean) => void) => NativeUnsubscribe;
   localRecording?: Record<LocalRecordingCommand, (args: Record<string, unknown>) => Promise<unknown>>;
   window: {
     minimize(): Promise<void>;
@@ -136,6 +137,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
   return {
     terminalOutputFlow: outputFlowEnabled ? (update) => invoke<boolean>("native_terminal_output_flow", { update }) : undefined,
     terminalOutputFocus: outputFlowEnabled ? terminalFocus : undefined,
+    windowFocus: native ? terminalFocus : undefined,
     localRecording: native ? {
       local_recording_status: ({ pluginId }) => recordingSetup("status", { pluginId }),
       local_recording_set_enabled: ({ pluginId, enabled }) => recordingSetup("enable", { pluginId, enabled }),

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { RPC_ERROR, makeRpcNotification, redactText } from "./protocol.mjs";
+import { RPC_ERROR, makeRpcNotification, redactSecrets } from "./protocol.mjs";
 
 const TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 const RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
@@ -27,23 +27,9 @@ function mintRunToken(generation) {
   return `bg_${HOST_INSTANCE_NONCE}_${generation}_${globalRunSeq}`;
 }
 
-const AUTH_HEADER_SECRET_RE = /\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
-const KEY_VALUE_SECRET_RE = /("?[A-Za-z0-9_.-]*(?:token|secret|api[_-]?key|apikey|password|passwd|authorization|credential|cookie|session[_-]?key)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
-const CLI_FLAG_SECRET_RE = /(--(?:[a-z0-9-]*-)?(?:token|secret|api-key|apikey|password|passwd|auth)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>]+)/gi;
-const STANDALONE_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
-
-function redactBackgroundText(value, secrets = []) {
-  let out = redactText(value, secrets);
-  out = out.replace(AUTH_HEADER_SECRET_RE, "$1<redacted>");
-  out = out.replace(KEY_VALUE_SECRET_RE, "$1<redacted>");
-  out = out.replace(CLI_FLAG_SECRET_RE, "$1<redacted>");
-  out = out.replace(STANDALONE_SECRET_RE, "<redacted>");
-  return out;
-}
-
 function boundedText(value, secrets, limit) {
   if (typeof value !== "string") return undefined;
-  const trimmed = redactBackgroundText(value, secrets).trim();
+  const trimmed = redactSecrets(value, secrets).trim();
   if (!trimmed) return undefined;
   return trimmed.length > limit ? trimmed.slice(0, limit) : trimmed;
 }
@@ -51,7 +37,7 @@ function boundedText(value, secrets, limit) {
 function boundedTailUtf8(text, secrets, maxBytes = MAX_OUTPUT_PREVIEW_BYTES) {
   if (typeof text !== "string") return "";
   // Redact before slicing so secrets straddling the tail boundary cannot leak partially.
-  const redacted = redactBackgroundText(text, secrets);
+  const redacted = redactSecrets(text, secrets);
   if (Buffer.byteLength(redacted, "utf8") <= maxBytes) return redacted;
   let slice = redacted.slice(-maxBytes);
   while (Buffer.byteLength(slice, "utf8") > maxBytes && slice.length > 0) {

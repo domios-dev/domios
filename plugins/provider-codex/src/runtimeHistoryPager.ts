@@ -42,6 +42,9 @@ export function pagedHistoryPlan(op:Read):RuntimePlan {
     : {method:"thread/turns/list",params:{...params,itemsView:"notLoaded",limit:1}};
   return {action:{kind:"request",call:{...call,params:call.params as JsonValue}},state:state as unknown as JsonValue};
 }
+export function pagedGoalPlan(op:Read):RuntimePlan {
+  return pagedHistoryPlan({...op,cursor:encode({pager:1,thread:op.threadId,stage:"goal",cursor:null})});
+}
 function nextCursor(value:Record<string,unknown>, previous:string|null):string|null {
   const next = text(value.nextCursor) ?? null;
   if (next && (next.length > 4096 || next === previous)) failure("History RPC cursor did not advance");

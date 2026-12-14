@@ -159,7 +159,8 @@
           "thread/revert",
           "model/list",
           "configRequirements/read",
-          "thread/sample"
+          "thread/sample",
+          "thread/approveGuardianDeniedAction"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",
@@ -196,7 +197,9 @@
         "item/fileChange/patchUpdated",
         "item/mcpToolCall/progress",
         "serverRequest/resolved",
-        "error"
+        "error",
+        "item/autoApprovalReview/completed",
+        "guardianWarning"
       ],
       "login": {
         "methods": [
@@ -276,7 +279,8 @@
             ],
             "in": [
               "session_meta",
-              "event_msg"
+              "event_msg",
+              "response_item"
             ]
           }
         },
@@ -286,12 +290,34 @@
               "type"
             ],
             [
+              "ordinal"
+            ],
+            [
+              "timestamp"
+            ],
+            [
               "payload",
               "type"
             ],
             [
               "payload",
               "id"
+            ],
+            [
+              "payload",
+              "role"
+            ],
+            [
+              "payload",
+              "name"
+            ],
+            [
+              "payload",
+              "call_id"
+            ],
+            [
+              "payload",
+              "client_id"
             ],
             [
               "payload",
