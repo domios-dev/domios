@@ -376,7 +376,6 @@ fn unmapped_request_error(
     let surfaced = events.iter().any(|event| {
         matches!(event,
         AgentRuntimeEvent::Prompt { thread_id, request_id, .. }
-        | AgentRuntimeEvent::ThreadReplaced { thread_id, request_id, .. }
         if Some(thread_id) == context.thread_id.as_ref() && request_id == id)
     });
     (!surfaced).then(|| request_error(-32601))

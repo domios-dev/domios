@@ -292,8 +292,8 @@ export function createCanUseToolHandler(ports) {
       requestId,
       kind: isQuestion ? "question" : "permission",
       method: isQuestion ? "question/request" : "permission/request",
-      params: options?.agentID ? { ...requestParams, outlivesTurn: true } : requestParams,
-      outlivesTurn: () => Boolean(options?.agentID) && worksOn(getSession(), options.agentID),
+      params: turnId === null ? { ...requestParams, outlivesTurn: true } : requestParams,
+      stillWorks: turnId === null ? () => worksOn(getSession(), options?.agentID) : null,
       signal: options?.signal,
       parseReply: (result, error) => {
         if (isPlan) return parsePlanReply(result, error, { input, toolUseID, session: getSession() });
@@ -314,18 +314,16 @@ export function createCanUseToolHandler(ports) {
 }
 
 /** The live query's callbacks, answered by whichever turn runs when Claude asks. */
-export function liveAnswerHandlers(getQuery) {
+export function liveAnswerHandlers(getQuery, getSession) {
   return {
-    // A sub-agent may work on after the answer that started it, so its questions belong to the process.
+    // A background agent works on after the answer that started it, so its questions belong to the process.
     canUseTool: async (toolName, input, options) => {
       const query = getQuery();
-      if (query?.moving) await query.moving;
-      const handler = options?.agentID ? query?.agentToolHandler : query?.activeToolHandler;
+      const handler = worksOn(getSession(), options?.agentID) ? query?.agentToolHandler : query?.activeToolHandler;
       return handler?.(toolName, input, options) ?? { behavior: "deny", message: "No active turn for tool approval" };
     },
     onElicitation: async (...request) => {
       const query = getQuery();
-      if (query?.moving) await query.moving;
       const handler = query?.activeElicitationHandler ?? query?.agentElicitationHandler;
       return handler?.(...request) ?? { action: "cancel" };
     },

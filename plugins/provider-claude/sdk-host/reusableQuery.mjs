@@ -3,7 +3,6 @@ import {
   compareQueryFingerprints,
   matchesReusableModel,
 } from "./controls.mjs";
-import { reportsEarlierWork } from "./conversationReset.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
 import { classifyPromptSuggestionMessage, emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
 import { makeRpcNotification } from "./protocol.mjs";
@@ -83,6 +82,9 @@ function emptyPostResultStats() {
     preResultSuggestions: 0,
   };
 }
+
+const LEFT_CONVERSATION = "Claude left this conversation by itself, so its answer ends here. "
+  + "Send a message to go on here, or type /clear to start fresh.";
 
 export function createReusableQuerySession({
   queryHandle,
@@ -186,7 +188,7 @@ export function createReusableQuerySession({
     if (msg.type !== "prompt_suggestion") {
       if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)) {
         const msgSessionId = extractMsgSessionId(msg);
-        if (msgSessionId === null || msgSessionId === fingerprint.sessionId || reportsEarlierWork(fingerprint.sessionRef, msg)) {
+        if (msgSessionId === null || msgSessionId === fingerprint.sessionId) {
           onIdleTaskMessage?.(msg, fingerprint.sessionId, handleGeneration);
         }
       }
@@ -259,6 +261,12 @@ export function createReusableQuerySession({
   };
 
   const receive = (msg) => {
+    if (msg?.type === "conversation_reset") {
+      // Claude left the conversation the person sees; the next message resumes that one in a new process.
+      finishTurnStream(new Error(LEFT_CONVERSATION));
+      void closeInternal("error");
+      return;
+    }
     const stopped = msg?.type === "user" && stoppedInputs.delete(msg.uuid);
     if (stopped && !currentTurn && bufferedPostResultSuggestion === null) onCliTurn?.();
     if (!currentTurn) {
@@ -331,8 +339,6 @@ export function createReusableQuerySession({
     activeElicitationHandler: null,
     agentToolHandler: null,
     agentElicitationHandler: null,
-    /** Set while the host decides about a move: a question asked meanwhile belongs to the new thread. */
-    moving: null,
     isDead: () => dead,
     stopInputs: (uuids) => { for (const uuid of uuids) stoppedInputs.add(uuid); },
     /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */

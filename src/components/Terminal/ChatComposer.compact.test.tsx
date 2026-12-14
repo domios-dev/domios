@@ -222,6 +222,22 @@ describe("ChatComposer /compact routing", () => {
     }
   });
 
+  it.each(["/clear", "/CLEAR next topic", "/new", "/reset"])("starts a fresh conversation for %s and never sends it as text", async (text) => {
+    const mounted = await mountComposer(nativeRuntimeTab());
+    try {
+      await act(async () => { setComposerValue(mounted.el, `${text} `); });
+      await flush();
+      await act(async () => { pressEnter(mounted.el); });
+      await flush();
+      const controls = mounted.calls.filter((c) => c.command === "agent_runtime_controls");
+      expect(controls.map((c) => c.args?.request)).toEqual([{ action: "clear" }]);
+      expect(mounted.calls.filter((c) => c.command === "chat_send_text")).toHaveLength(0);
+      expect(mounted.optimisticCount()).toBe(0);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it("surfaces a truthful refusal when runtime compact rejects and never falls back to chat_send_text", async () => {
     const mounted = await mountComposer(nativeRuntimeTab(), {
       controlResult: async () => {

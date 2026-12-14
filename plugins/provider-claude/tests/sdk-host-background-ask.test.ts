@@ -31,24 +31,42 @@ test("Stop leaves the question of a background agent open", async () => {
   const t = await withBackgroundAgent();
   const main = t.ask("Bash", { command: "npm test" });
   const agent = t.ask("Bash", { command: "rm -rf build" }, "a1");
-  const nested = t.ask("Bash", { command: "rm -rf dist" }, "a2");
+  const helper = t.ask("Bash", { command: "rm -rf dist" }, "a2");
   await tick();
   await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
   await tick();
-  assert.equal(main.settled.behavior, "deny");
-  assert.equal(t.resolved(main), true);
-  for (const entry of [agent, nested]) {
-    assert.equal(entry.settled, null);
-    assert.equal(t.resolved(entry), false);
-    assert.equal(entry.request().params.outlivesTurn, true);
+  // A sub-agent Claude does not report as background work belongs to the answer.
+  for (const entry of [main, helper]) {
+    assert.equal(entry.settled.behavior, "deny");
+    assert.equal(t.resolved(entry), true);
+    assert.deepEqual([entry.request().params.turnId, entry.request().params.outlivesTurn], ["t1", undefined]);
   }
+  assert.equal(agent.settled, null);
+  assert.equal(t.resolved(agent), false);
+  assert.equal(agent.request().params.outlivesTurn, true);
   t.mgr.handleClientResponse(agent.request().id, { decision: "allow_once" });
   assert.equal((await agent.done).behavior, "allow");
   // Stop without a running answer leaves it open too.
+  const second = t.ask("Bash", { command: "rm -rf out" }, "a1");
+  await tick();
   await t.mgr.handle("turn/interrupt", { threadId: SID });
-  assert.equal(nested.settled, null);
+  assert.equal(second.settled, null);
   await t.mgr.close();
-  assert.equal((await nested.done).behavior, "deny");
+  assert.equal((await second.done).behavior, "deny");
+});
+
+test("the end of a task closes its questions", async () => {
+  const t = await withBackgroundAgent();
+  await t.endFirst();
+  const permission = t.ask("Bash", { command: "rm -rf build" }, "a1");
+  const form = t.live.options.onElicitation({ serverName: "s", message: "Pick", requestedSchema: {} }, { signal: new AbortController().signal });
+  await tick();
+  t.live.emit({ type: "system", subtype: "task_notification", task_id: "a1", status: "stopped", summary: "" });
+  await tick();
+  assert.equal(permission.settled?.behavior, "deny");
+  assert.equal(t.resolved(permission), true);
+  assert.equal((await form).action, "cancel");
+  await t.mgr.close();
 });
 
 test("the person is asked when no answer is running", async () => {

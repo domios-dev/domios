@@ -307,6 +307,16 @@ pub(crate) async fn submit_loaded(
             ),
         });
     }
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && super::clear::is_command(session, &input.text)
+    {
+        return Err(before_write(
+            tab,
+            RuntimeFailure::Refused(
+                "Send /clear alone, from the chat itself, to start fresh.".into(),
+            ),
+        ));
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {

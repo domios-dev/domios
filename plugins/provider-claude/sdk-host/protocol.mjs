@@ -53,7 +53,7 @@ export function redactText(text, secrets = []) {
 const AUTH_HEADER_SECRET_RE = /\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
 const KEY_VALUE_SECRET_RE = /("?[A-Za-z0-9_.-]*(?:token|secret|api[_-]?key|apikey|password|passwd|authorization|credential|cookie|session[_-]?key)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
 const CLI_FLAG_SECRET_RE = /(--(?:[a-z0-9-]*-)?(?:token|secret|api-key|apikey|password|passwd|auth)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>]+)/gi;
-const STANDALONE_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+const STANDALONE_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
 
 /** For text whose author Domios does not know: also takes out what only looks like a credential. */
 export function redactSecrets(value, secrets = []) {
@@ -61,6 +61,7 @@ export function redactSecrets(value, secrets = []) {
   out = out.replace(AUTH_HEADER_SECRET_RE, "$1<redacted>");
   out = out.replace(KEY_VALUE_SECRET_RE, "$1<redacted>");
   out = out.replace(CLI_FLAG_SECRET_RE, "$1<redacted>");
+  out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'<>]+@/gi, "$1<redacted>@");
   out = out.replace(STANDALONE_SECRET_RE, "<redacted>");
   return out;
 }

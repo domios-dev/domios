@@ -213,16 +213,6 @@ pub(super) fn expire(svc: &ServiceContext, session: &Session, context: &RuntimeC
     }
 }
 
-/// A question of background work goes along when the tab moves to a new thread.
-pub(super) fn follow_thread(context: &RuntimeContext, previous: &str) {
-    let mut prompts = PROMPTS.lock();
-    for entry in prompts.get_mut(&context.tab_id).into_iter().flatten() {
-        if entry.thread.as_deref() == Some(previous) {
-            entry.thread = context.thread_id.clone();
-        }
-    }
-}
-
 fn bound(tab: &crate::multiplexer::types::Tab, context: &RuntimeContext) -> bool {
     tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
         && tab.agent_session_id == context.thread_id

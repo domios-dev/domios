@@ -55,6 +55,8 @@ pub trait RuntimeRestartExt {
         retry_refused_start: bool,
         account: Option<&crate::service::agent_lifecycle::AccountRestartTarget>,
     ) -> Result<RestartOutcome, RestartAttemptError>;
+    /// `/clear`: the tab starts a fresh conversation and the old one stays in its history.
+    fn clear_conversation(&self, tab_id: &str) -> Result<(), String>;
 }
 
 impl RuntimeRestartExt for ServiceContext {
@@ -204,6 +206,9 @@ impl RuntimeRestartExt for ServiceContext {
             Some(agent_runtime::restart::RestartSelection::Model(_)) => {
                 super::RestartAdmission::ModelSwitch
             }
+            Some(agent_runtime::restart::RestartSelection::Clear) => {
+                super::RestartAdmission::ExplicitOverride
+            }
             // A dead always-on agent is never held back by the restart cooldown.
             _ if replaces_lost_session || revivable => super::RestartAdmission::ExplicitOverride,
             _ => super::RestartAdmission::Standard,
@@ -319,6 +324,39 @@ impl RuntimeRestartExt for ServiceContext {
                 reason: reason.to_string(),
             }),
         }
+    }
+
+    fn clear_conversation(&self, tab_id: &str) -> Result<(), String> {
+        let task_bound = self
+            .plan_store
+            .transition_worker_is_task_bound_projection(tab_id)
+            .map_err(|error| error.to_string())?;
+        if task_bound {
+            return Err("This chat works on a task and needs its history. Open a new chat.".into());
+        }
+        let turn_open = agent_runtime::engine::for_tab(tab_id)
+            .is_some_and(|session| agent_runtime::restart::model_restart_busy(&session));
+        self.thaw_tab_for_restart(tab_id)?;
+        {
+            let mut mux = self.mux.write();
+            let tab = mux.get_tab_mut(tab_id).ok_or("This chat is closed.")?;
+            if turn_open || !tab.provider_signals.background.running.is_empty() {
+                return Err(agent_runtime::clear::WORKING.into());
+            }
+            // A reopened chat insists on its exact session, which is what the person now leaves.
+            if let Some(restore) = tab.close_restore.as_mut() {
+                restore.exact_session = false;
+            }
+        }
+        self.restart_runtime_agent_with_selection(
+            tab_id,
+            true,
+            true,
+            false,
+            Some(agent_runtime::restart::RestartSelection::Clear),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 }
 

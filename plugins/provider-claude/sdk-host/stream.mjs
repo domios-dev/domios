@@ -10,7 +10,6 @@ import {
   promptCacheTtlMs,
   summarizeToolCall,
   extractMsgSessionId,
-  UUID_RE,
 } from "./messages.mjs";
 import {
   createBackgroundTaskLedger,
@@ -22,10 +21,10 @@ import {
 import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
-import { reportsEarlierWork } from "./conversationReset.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
 import { followMode } from "./planMode.mjs";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Pin root session identity strictly from the guarded initial init,
 // and reject any foreign-session frame before it can mutate state or consume acceptance.
@@ -40,9 +39,7 @@ export function validateAndBindRootSession(session, msg, { onSessionUpdated = ()
     if (changed) onSessionUpdated();
     return { accepted: true, threadId: session.sessionId, msgSessionId };
   }
-  // While a move waits for the host, Claude already writes under the new id.
-  if (msgSessionId !== null && msgSessionId !== session.sessionId && msgSessionId !== session.nextSessionId
-    && !reportsEarlierWork(session, msg)) {
+  if (msgSessionId !== null && msgSessionId !== session.sessionId) {
     return { accepted: false, threadId: session.sessionId, msgSessionId };
   }
   return { accepted: true, threadId: session.sessionId, msgSessionId };
@@ -101,11 +98,10 @@ function isLocalCommandEcho(msg) {
 }
 
 /** Tokens in context after the turn. A local command such as /cost reports none because no model ran, which says
- *  nothing about the context; the same zero after /clear is a real reset. */
+ *  nothing about the context. */
 function resultContextTokens(usage, streamState) {
   const used = streamState.latestContextTokens ?? extractContextTokens(usage);
-  if (used !== 0 || streamState.latestContextTokens === 0) return used;
-  return /^\s*\/(?:clear|new|reset)\b/i.test(streamState.userText) ? 0 : null;
+  return used !== 0 || streamState.latestContextTokens === 0 ? used : null;
 }
 
 function handleStreamEvent(ctx, threadId, turnId, event, streamState) {

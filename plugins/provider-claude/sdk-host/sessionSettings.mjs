@@ -29,7 +29,7 @@ export function requestedSettings(session, params) {
 
 /** The session as it would be with `wanted`, so nothing changes before Claude accepted it. */
 export function sessionWith(session, { model, effort, mode }) {
-  const candidate = { ...session, model, effort, nextMode: null };
+  const candidate = { ...session, model, effort };
   setSessionMode(candidate, mode);
   return candidate;
 }
@@ -37,7 +37,7 @@ export function sessionWith(session, { model, effort, mode }) {
 /** Keeps accepted settings, and tells the person when Claude chose another mode. Returns how to take them back. */
 export function commitSettings(session, wanted, emit, mode = wanted.mode) {
   const { model, effort, permissionMode, modeBeforePlan, allowDangerouslySkipPermissions, nextMode } = session;
-  Object.assign(session, { model: wanted.model, effort: wanted.effort, nextMode: null });
+  Object.assign(session, { model: wanted.model, effort: wanted.effort });
   setSessionMode(session, mode);
   if (mode !== wanted.mode) {
     notify(emit, session, `Claude did not switch to ${MODE_NAMES[wanted.mode] ?? wanted.mode}. It works in ${MODE_NAMES[mode] ?? mode}.`);
@@ -52,6 +52,8 @@ export async function changeSettings(params, host) {
   if (!wanted.ok) host.fail(RPC_ERROR.INVALID_PARAMS, wanted.reason);
 
   // An answer that started without Full access never gets it on the way.
+  const told = session.nextMode === FULL_ACCESS;
+  const leaves = session.permissionMode === FULL_ACCESS && wanted.mode !== FULL_ACCESS;
   const waits = Boolean(activeTurn) && wanted.mode === FULL_ACCESS && session.permissionMode !== FULL_ACCESS;
   const liveForm = (mode) => ({
     model: wanted.model,
@@ -60,16 +62,20 @@ export async function changeSettings(params, host) {
     allowDangerouslySkipPermissions: grantsFullAccess(session, mode),
   });
   const restarts = Boolean(reusableQuery) && !canTakeLive(reusableQuery, liveForm(wanted.mode));
-  if (restarts && hasLiveBackgroundTasks(session)) {
+  if (restarts && !leaves && hasLiveBackgroundTasks(session)) {
     host.fail(RPC_ERROR.INVALID_PARAMS, "Claude has to restart for this change, and that would stop its background work. Wait until the work is done or stop it, then try again.");
   }
 
   const now = waits ? session.permissionMode : wanted.mode;
   let mode = now;
-  if (!restarts || activeTurn) {
+  if (!restarts || activeTurn || leaves) {
+    const running = reusableQuery ?? activeTurn?.reusable;
     try {
-      mode = await applyLiveSettings(reusableQuery ?? activeTurn?.reusable, liveForm(now), host.timeoutMs) ?? now;
+      const applied = await applyLiveSettings(running, liveForm(now), host);
+      if (!applied && activeTurn && !running.isDead()) notify(emit, session, "This change starts with your next message.");
+      mode = applied ?? now;
     } catch (error) {
+      host.onChanged();
       host.fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error));
     }
   } else {
@@ -78,7 +84,7 @@ export async function changeSettings(params, host) {
   commitSettings(session, { ...wanted, mode: now }, emit, mode);
   if (waits) {
     session.nextMode = FULL_ACCESS;
-    notify(emit, session, "Full access starts with your next message. The answer Claude is writing now still asks.");
+    if (!told) notify(emit, session, "Full access starts with your next message. The answer Claude is writing now still asks.");
   }
   host.onChanged();
   return shownSettings(session);

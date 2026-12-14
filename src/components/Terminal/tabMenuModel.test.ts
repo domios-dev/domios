@@ -363,6 +363,7 @@ it("capability-driven composer /compact routes to runtime control, advertises sl
   const descriptor = { ...CURRENT, compact_command: "/compact" };
   expect(runtimeCompactCommand(native, descriptor)).toBe("/compact");
   expect(runtimeSlashCommands(native, descriptor, [])).toEqual([
+    { name: "/clear", description: "Start a fresh conversation" },
     { name: "/compact", description: "Compact the conversation context" },
   ]);
   expect(resolveComposerCompactCommand(native, descriptor, { text: " /COMPACT ", hasAttachments: false, hasReply: false })).toEqual({
@@ -376,6 +377,9 @@ it("capability-driven composer /compact routes to runtime control, advertises sl
     target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
   });
   expect(resolveComposerCompactCommand(native, custom, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  // An agent's own command of that name stays its own.
+  const own = { ...native, agent_runtime_state: { state: "loaded" as const, epoch: 7, controls: { commands: [{ name: "reset", description: "" }] } } };
+  expect(resolveComposerCompactCommand(own, descriptor, { text: "/reset", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
   // Ordinary prose, attachments, or replies never hijack into compact.
   expect(resolveComposerCompactCommand(native, descriptor, { text: "explain /compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
   expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: true, hasReply: false })).toEqual({ kind: "none" });

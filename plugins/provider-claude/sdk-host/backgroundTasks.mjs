@@ -210,7 +210,7 @@ function emitTaskUpdated(emit, threadId, turnId, task, currentGeneration) {
   }));
 }
 
-export function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
+function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
   if (!session || task.kind !== "subagent") return;
   const childId = task.agentId || task.taskId;
   if (!childId || childId === threadId) return;
@@ -261,7 +261,7 @@ export function emitSubagentIfApplicable(emit, session, threadId, turnId, task) 
   }));
 }
 
-export function emitFullSnapshot(emit, session, threadId, turnId, reason) {
+function emitFullSnapshot(emit, session, threadId, turnId, reason) {
   const ledger = session?.backgroundTasks;
   if (!ledger || !threadId) return;
   const tasks = [];

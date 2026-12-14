@@ -1,12 +1,12 @@
-import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import { makeRpcNotification, makeRpcRequest } from "./protocol.mjs";
 
 /**
  * Puts one request to the person and waits for exactly one outcome: their answer, Stop, a closed
  * session, or the time limit of a run with nobody to ask. `refused(cause, reason)` words the last three.
+ * `stillWorks` marks a question of background work: it outlives the answer and ends with that work.
  */
 export function askPerson({
-  requestId, kind, method, params, signal, parseReply, refused, onAnswered = () => {}, outlivesTurn = () => false,
+  requestId, kind, method, params, signal, parseReply, refused, onAnswered = () => {}, stillWorks = null,
   controller, getSession, isClosed, pendingControls, controlTimeoutMs, emit,
 }) {
   return new Promise((resolve) => {
@@ -39,7 +39,7 @@ export function askPerson({
     pendingControls.set(requestId, {
       kind,
       timer,
-      outlivesTurn,
+      stillWorks,
       settleFromClient: (result, error) => {
         const outcome = parseReply(result, error);
         finish(outcome);
@@ -55,9 +55,9 @@ export function newRequestId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Whether an agent works on after the answer ends. One the task list does not know was started by another. */
+/** Whether Claude reports this agent as background work that goes on after the answer ends. */
 export function worksOn(session, agentId) {
   const known = [...(session?.backgroundTasks?.tasks.values() ?? [])]
     .findLast((task) => [task.agentId, task.nativeTaskId, task.taskId].includes(agentId));
-  return hasLiveBackgroundTasks(session) && (!known || (known.status === "running" && known.isBackgrounded));
+  return known?.status === "running" && known.isBackgrounded === true;
 }

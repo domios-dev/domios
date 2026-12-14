@@ -15,11 +15,13 @@ const LOCAL_PATHS = [
 /** The folders of this machine say nothing to the reader; the file name is enough. */
 const withoutFolders = (text) => LOCAL_PATHS.reduce((shown, path) => shown.replace(path, "$1"), text);
 
-function say({ emit, secrets }, threadId, text, { paths = false } = {}) {
+function say({ emit, secrets }, threadId, text, { paths = false, once = false } = {}) {
   if (typeof text !== "string") return;
   const safe = redactSecrets(text, secrets).trim();
   const message = (paths ? safe : withoutFolders(safe)).slice(0, NOTICE_LIMIT);
-  if (message) emit(makeRpcNotification("session/notice", { threadId, message }));
+  // A standing warning keeps one row in the chat, also after a restart.
+  const key = once ? crypto.createHash("sha256").update(message).digest("hex").slice(0, 16) : undefined;
+  if (message) emit(makeRpcNotification("session/notice", { threadId, message, ...(key ? { key } : {}) }));
 }
 
 /** Claude repeats a standing warning with every turn. */
@@ -28,7 +30,7 @@ function sayOnce(ctx, threadId, text, options) {
   if (told.has(text)) return;
   if (told.size >= TOLD_LIMIT) told.delete(told.values().next().value);
   told.add(text);
-  say(ctx, threadId, text, options);
+  say(ctx, threadId, text, { ...options, once: true });
 }
 
 export function compactionFailure(reason) {
