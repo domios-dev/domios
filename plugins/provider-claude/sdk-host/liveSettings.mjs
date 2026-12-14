@@ -1,6 +1,6 @@
 import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import { FULL_ACCESS, reportedMode } from "./planMode.mjs";
-import { makeRpcNotification } from "./protocol.mjs";
+import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
 import { withTimeout } from "./reusableQuery.mjs";
 
 export const SETTINGS_TIMEOUT_MS = 15_000;
@@ -90,7 +90,7 @@ export async function leaveFullAccess(reusable, session, emit) {
 }
 
 export function notify(emit, session, message) {
-  emit(makeRpcNotification("session/notice", { threadId: session.sessionId, message }));
+  emit(makeRpcNotification("session/notice", { threadId: session.sessionId, message: redactSecrets(message) }));
 }
 
 /** A new process ends the background work of the old one, which the person should not have to find out. */

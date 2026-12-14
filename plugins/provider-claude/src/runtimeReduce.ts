@@ -1094,8 +1094,15 @@ export function runtimeReduce(
         break;
       }
       case "session/notice": {
-        const message = asText(params.message);
-        if (message) events.push({ kind: "notice", threadId, message: message.slice(0, 4096) });
+        // At most three bytes a character, and the host takes 4096 bytes.
+        const message = asText(params.message)?.slice(0, 1365);
+        if (!message) break;
+        events.push({ kind: "notice", threadId, message });
+        // The notice above is one slot that the next one takes; the row stays in the conversation.
+        const row = stampSettled(state, {
+          id: `notice:${ctx.epoch}:${state.seq + 1}`, seq: state.seq + 1, type: "system", systemSubtype: "runtime_warning", content: message,
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
       case "api/retry": {

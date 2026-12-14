@@ -1,13 +1,34 @@
+import crypto from "node:crypto";
 import { followMode } from "./planMode.mjs";
-import { makeRpcNotification, redactText } from "./protocol.mjs";
+import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
 
 const NOTICE_LIMIT = 2_000;
 const URGENT = new Set(["high", "immediate"]);
-const OUTPUT_TAG = /^<local-command-(?:stdout|stderr)>([\s\S]*)<\/local-command-(?:stdout|stderr)>$/;
+const TOLD_LIMIT = 64;
+const OUTPUT_TAGS = /<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/g;
+const LOCAL_PATHS = [
+  /\b[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*([^\\\s"'<>|]+)/g,
+  /\b[A-Za-z]:\/(?:[^\s/"'<>|]+\/)*([^\s/"'<>|]+)/g,
+  /(?<![\w:/.~])~?\/(?:[^\s/"'<>|]+\/)+([^\s/"'<>|]+)/g,
+];
 
-function say({ emit, secrets }, threadId, text) {
-  const message = typeof text === "string" ? redactText(text, secrets).trim().slice(0, NOTICE_LIMIT) : "";
+/** The folders of this machine say nothing to the reader; the file name is enough. */
+const withoutFolders = (text) => LOCAL_PATHS.reduce((shown, path) => shown.replace(path, "$1"), text);
+
+function say({ emit, secrets }, threadId, text, { paths = false } = {}) {
+  if (typeof text !== "string") return;
+  const safe = redactSecrets(text, secrets).trim();
+  const message = (paths ? safe : withoutFolders(safe)).slice(0, NOTICE_LIMIT);
   if (message) emit(makeRpcNotification("session/notice", { threadId, message }));
+}
+
+/** Claude repeats a standing warning with every turn. */
+function sayOnce(ctx, threadId, text, options) {
+  const told = ctx.session ? (ctx.session.toldNotices ??= new Set()) : new Set();
+  if (told.has(text)) return;
+  if (told.size >= TOLD_LIMIT) told.delete(told.values().next().value);
+  told.add(text);
+  say(ctx, threadId, text, options);
 }
 
 export function compactionFailure(reason) {
@@ -52,12 +73,12 @@ export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
   switch (msg?.type === "system" ? msg.subtype : null) {
     case "local_command_output": {
       const raw = typeof msg.content === "string" ? msg.content.trim() : "";
-      const content = redactText((OUTPUT_TAG.exec(raw)?.[1] ?? raw).trim(), ctx.secrets);
+      const content = redactSecrets(raw.replace(OUTPUT_TAGS, "$2").trim(), ctx.secrets);
       if (content) {
         ctx.emit(makeRpcNotification("item/completed", {
           threadId,
           ...(turnId ? { turnId } : {}),
-          item: { id: msg.uuid || `${turnId ?? threadId}:command-output`, type: "local_command", tagName: "local-command-stdout", content },
+          item: { id: msg.uuid || `command-output:${crypto.randomUUID()}`, type: "local_command", tagName: "local-command-stdout", content },
         }));
       }
       return true;
@@ -66,11 +87,12 @@ export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
       followStatus(ctx, threadId, turnId, msg);
       return true;
     case "informational":
-      // Claude keeps its `info` level out of the conversation too.
-      if (msg.level !== "info") say(ctx, threadId, msg.content);
+      // A warning names the settings file to repair, so its path stays.
+      if (msg.prevent_continuation === true) say(ctx, threadId, msg.content, { paths: true });
+      else if (msg.level === "warning") sayOnce(ctx, threadId, msg.content, { paths: true });
       return true;
     case "notification":
-      if (URGENT.has(msg.priority)) say(ctx, threadId, msg.text);
+      if (URGENT.has(msg.priority)) sayOnce(ctx, threadId, msg.text);
       return true;
     case "commands_changed": {
       const commands = readCommands(msg.commands);

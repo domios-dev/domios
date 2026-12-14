@@ -18,7 +18,7 @@ export function readLiveModels(raw) {
       id,
       display_name: text(entry.displayName, 256) || null,
       description: text(entry.description, 512) || null,
-      effort_levels: tellsEffort ? levels.filter((level) => text(level, 32)) : null,
+      effort_levels: tellsEffort ? levels.map((level) => text(level, 32)).filter(Boolean) : null,
     });
   }
   return models.length > 0 ? models : null;

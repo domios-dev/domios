@@ -620,7 +620,6 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
 
 /** Between turns only notices and background work are followed. */
 export function handleIdleMessage(ctx, session, threadId, msg, generation) {
-  if (msg?.subtype === "local_command_output") return;
   if (!handleClaudeNotice(ctx, threadId, null, msg, normalizeCommandsList)) {
     routeIdleSdkTaskMessage(ctx, session, threadId, msg, generation);
   }
@@ -698,16 +697,16 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const msgSessionId = extractMsgSessionId(msg);
   if (msg?.type === "stream_event") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
-    streamState.sawSubstantiveOutput = true;
     // A sub-agent has its own model, context and text; its work reaches the chat through its task card.
     if (msg.parent_tool_use_id) return;
+    streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
     if (msg.event?.type === "message_start") reportPromptCache(ctx, threadId, msg);
     return;
   }
   if (msg?.type === "assistant") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
-    streamState.sawSubstantiveOutput = true;
+    if (!msg.parent_tool_use_id) streamState.sawSubstantiveOutput = true;
     handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }

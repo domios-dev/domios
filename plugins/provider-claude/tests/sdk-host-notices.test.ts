@@ -50,7 +50,7 @@ await t.mgr.close();
 
 const ctx = { tabId: "tab", epoch: 1, bindingNonce: "n", threadId: SID, activeTurnId: "t1", claimedSends: [], threadParents: [], activeTurns: [] } as unknown as RuntimeContext;
 const frames = [...compacting, t.events.find((e) => e.method === "session/notice")].map((e) => ({ kind: "notification", ...e }) as any);
-assert.deepEqual(runtimeReduce(ctx, null, frames).events, [
+assert.deepEqual(runtimeReduce(ctx, null, frames).events.filter((e: any) => e.kind !== "chatItem"), [
   { kind: "turnState", threadId: SID, turnId: "t1", state: "working", detail: "compacting" },
   { kind: "turnState", threadId: SID, turnId: "t1", state: "working" },
   { kind: "notice", threadId: SID, message: notices()[0] },
