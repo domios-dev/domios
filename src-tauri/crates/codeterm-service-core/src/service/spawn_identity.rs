@@ -197,7 +197,9 @@ pub(crate) fn task_binding_from_spawn(agent: &AgentSpawnSpec) -> Option<TaskBind
         .get("CODETERM_TASK_ID")
         .filter(|s| !s.trim().is_empty())
         .cloned();
-    if let Some(identity) = super::worker_ack::startup_task_identity_from_env(&agent.extra_env) {
+    if let Some(identity) =
+        crate::service::worker_ack::startup_task_identity_from_env(&agent.extra_env)
+    {
         return Some(TaskBinding {
             plan_id: Some(identity.plan_id),
             task_id: Some(identity.task_id),

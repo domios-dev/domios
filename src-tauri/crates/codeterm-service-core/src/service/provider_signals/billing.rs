@@ -75,8 +75,7 @@ pub(super) fn resolved(svc: &ServiceContext, provider: &str, account: &str) {
     let tabs: Vec<String> = svc
         .mux
         .read()
-        .tabs
-        .values()
+        .all_tabs()
         .filter(|tab| {
             tab.agent_type.as_deref() == Some(provider)
                 && crate::service::provider_accounts::selected_account(tab) == account
