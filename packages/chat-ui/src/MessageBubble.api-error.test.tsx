@@ -81,3 +81,25 @@ it("an archived conversation that cannot be read is one calm line with its raw c
     await act(async () => root.unmount());
   }
 });
+
+it("asks for the next step only while the stop is the current one", async () => {
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const message = { id: "stop", type: "system" as const, systemSubtype: "recovery_stopped", content: "Opaque reason.", toolInput: { continuation: "retry", nextStep: "Opaque step." } };
+  let retries = 0;
+  try {
+    await act(async () => root.render(<MessageBubble showTimestamp={false} message={message} onContinueTurn={() => { retries += 1; }} />));
+    expect(host.textContent).toContain("Opaque reason. Opaque step.");
+    const button = host.querySelector("button")!;
+    await act(async () => button.click());
+    expect(retries).toBe(1);
+
+    await act(async () => root.render(<MessageBubble showTimestamp={false} message={message} />));
+    expect(host.textContent).toContain("Opaque reason.");
+    expect(host.textContent).not.toContain("Opaque step.");
+    expect(host.querySelector("button")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

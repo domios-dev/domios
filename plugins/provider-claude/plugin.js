@@ -689,6 +689,7 @@ function withQueuedPrompt(entry) {
   return {
     ...record3,
     type: "user",
+    ...attachment.commandMode ? { promptSource: "queued" } : {},
     uuid: typeof attachment.source_uuid === "string" && attachment.source_uuid ? attachment.source_uuid : entry.uuid,
     message: { role: "user", content: prompt }
   };
@@ -1653,6 +1654,81 @@ function buildRuntimeAnswerReply(method, params, answer2) {
   fail("unsupported", `Unsupported pending Claude runtime request: ${method}`);
 }
 
+// plugins/provider-claude/sdk-host/cliNotices.mjs
+var WHOLE_NOTIFICATION = /^\s*<task-notification>[\s\S]*<\/task-notification>\s*$/;
+var TURN_INTERRUPTED = /^\[Request interrupted by user(?:[ \t]+for[ \t]+([A-Za-z0-9](?:[A-Za-z0-9 _-]{0,46}[A-Za-z0-9_-])?))?\]$/;
+function namesNoSource(record3) {
+  return typeof record3?.origin?.kind !== "string" && typeof record3?.promptSource !== "string";
+}
+function isTaskNotification(record3, content) {
+  if (record3?.origin?.kind === "task-notification") return true;
+  return namesNoSource(record3) && WHOLE_NOTIFICATION.test(content);
+}
+function isQueuedTaskNotification(attachment, prompt) {
+  if (typeof attachment?.commandMode === "string") return attachment.commandMode === "task-notification";
+  return isTaskNotification(attachment, prompt);
+}
+function taskNotificationLabel(content) {
+  const status = /<status>([\s\S]*?)<\/status>/.exec(content)?.[1].trim();
+  return status ? `Task ${status}` : "Task notification";
+}
+function parseTurnInterruptedText(text2) {
+  const match = TURN_INTERRUPTED.exec(text2.trim());
+  if (!match) return null;
+  return match[1] ? { reason: match[1] } : {};
+}
+function interruptionIn(record3, content) {
+  if (!namesNoSource(record3)) return {};
+  if (typeof content === "string") {
+    const standalone = parseTurnInterruptedText(content);
+    return standalone ? { standalone } : {};
+  }
+  if (!Array.isArray(content)) return {};
+  const texts = [];
+  let hasOther = false;
+  content.forEach((block, index) => {
+    if (!block || typeof block.type !== "string") return;
+    if (block.type !== "text") hasOther = true;
+    else if (typeof block.text === "string" && block.text.trim()) texts.push(index);
+  });
+  if (texts.length !== 1) return {};
+  const event = parseTurnInterruptedText(content[texts[0]].text);
+  if (!event) return {};
+  return hasOther ? { trailing: event, skipIndex: texts[0] } : { standalone: event };
+}
+function interruptedRow(id, event, timestamp2) {
+  return {
+    id,
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "",
+    ...event.reason ? { toolInput: { reason: event.reason } } : {},
+    ...timestamp2
+  };
+}
+function storedNotice(record3, content, id, at) {
+  const timestamp2 = at ? { timestamp: at } : {};
+  if (typeof content === "string" && isTaskNotification(record3, content)) {
+    return { row: {
+      id,
+      type: "status",
+      systemSubtype: "task_notification",
+      content: taskNotificationLabel(content),
+      ...timestamp2
+    } };
+  }
+  const { standalone, trailing, skipIndex } = interruptionIn(record3, content);
+  if (standalone) return { row: interruptedRow(id, standalone, timestamp2) };
+  return trailing ? { skipIndex, after: interruptedRow(`${id}:interrupted`, trailing, timestamp2) } : {};
+}
+function toolResultOutcome(record3, block, resultText) {
+  const failed = block.is_error === true;
+  if (failed && (record3?.toolDenialKind === "interrupted" || record3?.toolCallEnded === "stopped_during_run")) {
+    return { toolStatus: "interrupted", toolInterrupted: true, toolError: false, toolPairing: "paired" };
+  }
+  return { toolStatus: failed ? "error" : "completed", toolResult: resultText, toolError: failed, toolPairing: "paired" };
+}
+
 // plugins/provider-claude/src/runtimeStoredHistory.ts
 var MAX_TOOL_RESULT_CHARS = 32768;
 var NATIVE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1974,6 +2050,11 @@ function projectClaudeRecords(sessionId, records) {
         }
         continue;
       }
+      const notice = storedNotice(raw, msg.content, baseId, timestamp2);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
         rows.push({
@@ -1989,7 +2070,8 @@ function projectClaudeRecords(sessionId, records) {
       const textParts = [];
       const attachments = [];
       let imageIndex = 0;
-      for (const entry of msg.content) {
+      for (const [index, entry] of msg.content.entries()) {
+        if (index === notice.skipIndex) continue;
         const block = asObject3(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -2004,10 +2086,7 @@ function projectClaudeRecords(sessionId, records) {
             };
             rows.push(target);
           }
-          target.toolResult = extractToolResultText(block.content);
-          target.toolError = block.is_error === true;
-          target.toolStatus = block.is_error === true ? "error" : "completed";
-          target.toolPairing = "paired";
+          Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
@@ -2039,6 +2118,7 @@ function projectClaudeRecords(sessionId, records) {
           ...timestamp2 ? { timestamp: timestamp2 } : {}
         });
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
     if (raw.type === "assistant") {
@@ -2965,14 +3045,19 @@ function runtimeReduce(ctx, raw, frames) {
         delete state.lastSuccessfulTurnId;
         const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
         if (message) {
-          const billing = billingRefusal({ error: params.errorKind, message: { content: [{ type: "text", text: message }] } });
+          const refusal = { error: params.errorKind, message: { content: [{ type: "text", text: message }] } };
+          const billing = billingRefusal(refusal);
+          const kind = classifyAccessError(refusal.error, refusal);
           const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
             content: message,
             systemSubtype: "api_error",
-            ...billing ? { toolInput: { apiError: "billing", ...billing.action_url ? { actionUrl: billing.action_url } : {} } } : {}
+            toolInput: {
+              class: billing ? "billing" : kind,
+              ...billing ? { apiError: "billing", ...billing.action_url ? { actionUrl: billing.action_url } : {} } : {}
+            }
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }
@@ -4457,13 +4542,6 @@ function claudeFileDiffs(result) {
 }
 
 // plugins/provider-claude/src/turnInterrupted.ts
-var TURN_INTERRUPTED_RE = /^\[Request interrupted by user(?:[ \t]+for[ \t]+([A-Za-z0-9](?:[A-Za-z0-9 _-]{0,46}[A-Za-z0-9_-])?))?\]$/;
-function parseTurnInterruptedText(text2) {
-  const match = TURN_INTERRUPTED_RE.exec(text2.trim());
-  if (!match) return null;
-  const reason = match[1];
-  return reason ? { reason } : {};
-}
 function turnInterruptedBlock(event) {
   return {
     kind: "text",
@@ -4473,27 +4551,6 @@ function turnInterruptedBlock(event) {
       ...event.reason ? { reason: event.reason } : {}
     }
   };
-}
-function inspectUserContentArrayForInterruption(content) {
-  const nonEmptyTextIndices = [];
-  let hasNonText = false;
-  for (let i = 0; i < content.length; i++) {
-    const block = content[i];
-    if (!block || typeof block.type !== "string") continue;
-    if (block.type === "text") {
-      if (typeof block.text === "string" && block.text.trim()) {
-        nonEmptyTextIndices.push(i);
-      }
-    } else {
-      hasNonText = true;
-    }
-  }
-  if (nonEmptyTextIndices.length !== 1) return {};
-  const index = nonEmptyTextIndices[0];
-  const parsed = parseTurnInterruptedText(content[index]?.text ?? "");
-  if (!parsed) return {};
-  if (!hasNonText) return { standalone: parsed };
-  return { trailing: parsed, skipIndex: index };
 }
 
 // plugins/provider-claude/src/modelCommand.ts
@@ -5793,17 +5850,6 @@ var NOISE_FRAGMENTS = [
   "Monthly spend limit",
   "hold Space"
 ];
-function taskNotificationStatus(content) {
-  const trimmed = content.trim();
-  const start = trimmed.indexOf("<task-notification>");
-  const end = trimmed.indexOf("</task-notification>", start);
-  if (start < 0 || end < 0) {
-    return null;
-  }
-  const block = trimmed.slice(start, end + "</task-notification>".length);
-  const status = xmlTagBody(block, "status");
-  return status ? `Task ${status}` : "Task notification";
-}
 function isCompactSummaryRow(entry, content) {
   if (entry.isCompactSummary === true) return true;
   return entry.isVisibleInTranscriptOnly === true && content.trimStart().startsWith("This session is being continued from a previous conversation");
@@ -6547,9 +6593,10 @@ function* parseSessionDelta(chunk) {
       if (!msg) continue;
       const content = msg.content;
       if (typeof content === "string") {
-        const agentNotice = t === "user" ? yield* subAgentNotificationBlock(content, v) : null;
-        const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
-        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const notification = t === "user" && isTaskNotification(v, content);
+        const agentNotice = notification ? yield* subAgentNotificationBlock(content, v) : null;
+        const taskStatus = notification && !agentNotice ? taskNotificationLabel(content) : null;
+        const interrupted = t === "user" && !notification ? interruptionIn(v, content).standalone : void 0;
         const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
         const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
@@ -6579,7 +6626,7 @@ function* parseSessionDelta(chunk) {
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
-        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        const arrayInterruption = t === "user" ? interruptionIn(v, content) : {};
         if (arrayInterruption.standalone) {
           role = "system";
           sourceSubtype = "turn_interrupted";
@@ -6650,8 +6697,9 @@ function* parseSessionDelta(chunk) {
         emitObservations();
         continue;
       }
-      const agentNotice = yield* subAgentNotificationBlock(att.prompt, v);
-      const taskStatus = agentNotice ? null : att.commandMode === "task-notification" ? taskNotificationStatus(att.prompt) ?? "Task notification" : taskNotificationStatus(att.prompt);
+      const notification = isQueuedTaskNotification(att, att.prompt);
+      const agentNotice = notification ? yield* subAgentNotificationBlock(att.prompt, v) : null;
+      const taskStatus = notification && !agentNotice ? taskNotificationLabel(att.prompt) : null;
       if (agentNotice) {
         role = "assistant";
         blocks.push(agentNotice);
@@ -6755,7 +6803,9 @@ function parseSessionMessages(text2) {
       continue;
     }
     if (!text22 || !text22.trim()) continue;
-    if (msgType === "user" && (parseTurnInterruptedText(text22) || isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
+    const interruption = msgType === "user" ? interruptionIn(v, content) : {};
+    if (interruption.standalone || interruption.trailing) continue;
+    if (msgType === "user" && (isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
     let ts = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

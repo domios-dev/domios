@@ -621,6 +621,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       />;
     }
     if (message.systemSubtype === "recovery_stopped") {
+      // Only the stop the person can act on now asks for a step; an older one is plain history.
+      const nextStep = onContinueTurn && typeof message.toolInput?.nextStep === "string" ? message.toolInput.nextStep : null;
       return (
         <div
           role="status"
@@ -632,9 +634,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <span
             aria-hidden="true"
             className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
+            style={{ background: onContinueTurn ? "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" : "var(--ct-muted-fg)" }}
           />
-          <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          <span className="min-w-0 flex-1 break-words">{message.content}{nextStep && ` ${nextStep}`}</span>
           {message.repeatCount && message.repeatCount > 1 && (
             <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
           )}

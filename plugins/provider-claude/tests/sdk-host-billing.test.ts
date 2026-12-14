@@ -27,10 +27,11 @@ try {
   const pastDue = await failedTurn(refusal.error, text);
   assert.equal(pastDue.params.errorKind, refusal.error);
   assert.equal(pastDue.row.systemSubtype, "api_error");
-  assert.deepEqual(pastDue.row.toolInput, { apiError: "billing", actionUrl: "https://claude.ai/settings/billing" });
+  assert.deepEqual(pastDue.row.toolInput, { class: "billing", apiError: "billing", actionUrl: "https://claude.ai/settings/billing" });
 
-  assert.deepEqual((await failedTurn("billing_error", "opaque")).row.toolInput, { apiError: "billing" });
-  assert.equal((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, undefined);
+  assert.deepEqual((await failedTurn("billing_error", "opaque")).row.toolInput, { class: "billing", apiError: "billing" });
+  assert.deepEqual((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, { class: "authentication" });
+  assert.deepEqual((await failedTurn("rate_limit", "opaque")).row.toolInput, { class: "rate_limit" });
   assert.equal((await failedTurn("billing_error", "opaque", "call-agent")).params.errorKind, undefined);
   console.log("sdk host billing refusal: passed");
 } finally {
