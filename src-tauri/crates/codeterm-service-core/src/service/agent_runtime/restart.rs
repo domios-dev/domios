@@ -454,8 +454,7 @@ async fn restart_inner(
         ));
     }
     // `/clear` leaves a live chat, and a reopened one, on purpose; its own check is above.
-    if let Some((snapshot, force)) =
-        fresh_restart.filter(|_| !matches!(trigger, Trigger::Clear(_)))
+    if let Some((snapshot, force)) = fresh_restart.filter(|_| !matches!(trigger, Trigger::Clear(_)))
     {
         svc.lifecycle_port()
             .require_fresh_restart_allowed(snapshot, force)

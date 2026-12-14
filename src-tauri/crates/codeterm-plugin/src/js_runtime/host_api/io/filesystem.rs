@@ -131,9 +131,10 @@ pub(super) fn execute(
                 .then(|| std::fs::canonicalize(path).ok())
                 .flatten();
             let target = target.as_deref().unwrap_or(path);
-            Ok(json!(
-                codeterm_util::atomic_write::write_atomic(target, contents).is_ok()
-            ))
+            Ok(json!(codeterm_util::atomic_write::write_atomic(
+                target, contents
+            )
+            .is_ok()))
         }
         AppendFile { path, contents } => {
             if !sandbox.can_write(&path) {

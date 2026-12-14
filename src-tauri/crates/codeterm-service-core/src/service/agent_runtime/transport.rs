@@ -312,9 +312,7 @@ pub(crate) async fn submit_loaded(
     {
         return Err(before_write(
             tab,
-            RuntimeFailure::Refused(
-                "Use /clear alone, in the chat itself, to start fresh.".into(),
-            ),
+            RuntimeFailure::Refused("Use /clear alone, in the chat itself, to start fresh.".into()),
         ));
     }
     let _update_input =

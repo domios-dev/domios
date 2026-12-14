@@ -232,9 +232,7 @@ fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> Run
         service_tier_availability: confirmed
             .service_tier_availability
             .or_else(|| previous.service_tier_availability.clone()),
-        model_info: confirmed
-            .model_info
-            .or_else(|| previous.model_info.clone()),
+        model_info: confirmed.model_info.or_else(|| previous.model_info.clone()),
         model: confirmed.model.or_else(|| previous.model.clone()),
         effort: confirmed.effort.or_else(|| previous.effort.clone()),
         mode: confirmed.mode.or_else(|| previous.mode.clone()),

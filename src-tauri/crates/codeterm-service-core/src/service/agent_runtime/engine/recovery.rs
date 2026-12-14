@@ -211,6 +211,10 @@ pub(super) async fn stopped_while_waiting(
     svc: &ServiceContext,
     session: &Arc<Session>,
 ) -> RuntimeFailure {
+    // Whoever holds the tab's turn answers the same Stop.
+    let Ok(_turn) = session.gate.try_acquire() else {
+        return RuntimeFailure::Superseded;
+    };
     let reason = stopped_by_person(svc, session).await;
     let tab = session.context.lock().tab_id.clone();
     let epoch = session.state.lock().epoch;
