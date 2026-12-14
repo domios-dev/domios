@@ -1,17 +1,34 @@
 use super::*;
+use codeterm_service_core::service::messenger::WorkOrigin;
 
 /// Host-verified provenance for `/api/tabs/{id}/chat-send`, derived strictly from
 /// middleware-populated request extensions rather than caller-controlled headers or body.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DirectLocalOwner(pub bool);
+#[derive(Clone, Copy, Debug)]
+pub struct SenderOrigin(pub WorkOrigin);
 
-impl axum::extract::FromRequestParts<AppState> for DirectLocalOwner {
+/// A paired machine with full access is the owner's own; any other one is not.
+pub(super) fn is_limited_peer(caller: &crate::auth::CallerIdentity) -> bool {
+    matches!(
+        caller,
+        crate::auth::CallerIdentity::Peer { access_level, .. }
+            if *access_level != codeterm_service_core::mesh::types::AccessLevel::Full
+    )
+}
+
+impl axum::extract::FromRequestParts<AppState> for SenderOrigin {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if parts
+            .extensions
+            .get::<crate::auth::CallerIdentity>()
+            .is_some_and(is_limited_peer)
+        {
+            return Ok(Self(WorkOrigin::Foreign));
+        }
         let local_identity = matches!(
             parts.extensions.get::<crate::auth::CallerIdentity>(),
             Some(crate::auth::CallerIdentity::Local)
@@ -34,14 +51,14 @@ impl axum::extract::FromRequestParts<AppState> for DirectLocalOwner {
             .is_some_and(|peer| peer.0.ip().is_loopback());
         let remote_peer_header = parts.headers.contains_key("x-codeterm-peer-id")
             || parts.headers.contains_key("x-codeterm-relayed-by");
-        Ok(Self(
+        Ok(Self(WorkOrigin::owner(
             local_identity
                 && owner_origin
                 && !remote_fenced
                 && !tailnet
                 && loopback
                 && !remote_peer_header,
-        ))
+        )))
     }
 }
 

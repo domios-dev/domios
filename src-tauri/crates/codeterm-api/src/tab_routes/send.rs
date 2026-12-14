@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use codeterm_service_core::service::delivery_error::{DeliveryError, PayloadTooLarge, SendOrigin};
 use codeterm_service_core::service::input_transport::{should_prepend_source, TabInputTransport};
+use codeterm_service_core::service::messenger::{HumanInput, WorkOrigin};
 
 use super::AppState;
 
@@ -59,7 +60,7 @@ fn validate_user_client_token(tab: &str, token: Option<&str>) -> Result<(), Send
 pub async fn chat_send_text(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    origin: authority::DirectLocalOwner,
+    origin: authority::SenderOrigin,
     Path(id): Path<String>,
     Json(body): Json<SendTextBody>,
 ) -> Result<Json<codeterm_service_core::service::agent_pad::ChatSendResult>, SendRejection> {
@@ -92,10 +93,12 @@ pub async fn chat_send_text(
     let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
-    let direct_local_owner = origin.0
-        && body.source_tab.is_none()
-        && body.source_peer.is_none()
-        && body.system_context.is_none();
+    let typed_here =
+        body.source_tab.is_none() && body.source_peer.is_none() && body.system_context.is_none();
+    let origin = match origin.0 {
+        WorkOrigin::DirectOwner => WorkOrigin::owner(typed_here),
+        origin => origin,
+    };
     let owner = state.clone();
     let target = tab_id.clone();
     let client_token = body.client_token.clone();
@@ -162,7 +165,7 @@ pub async fn chat_send_text(
         };
         #[cfg(debug_assertions)]
         log::debug!(
-            "[sub-origin] stage=chat_send_route direct_local_owner={direct_local_owner} reserved={}",
+            "[sub-origin] stage=chat_send_route origin={origin:?} reserved={}",
             reservation.is_some()
         );
         Ok::<_, SendRejection>((run_stages, reservation))
@@ -178,13 +181,7 @@ pub async fn chat_send_text(
     let svc = state.svc.clone();
     let send_tab = tab_id.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let human_input = |text: String| {
-            if direct_local_owner {
-                codeterm_service_core::service::messenger::HumanInput::local_owner_composer(text)
-            } else {
-                codeterm_service_core::service::messenger::HumanInput::composer(text)
-            }
-        };
+        let human_input = |text: String| HumanInput::with_origin(text, origin);
         if let Some(reservation) = reservation {
             svc.prepare_and_admit_user_send(
                 reservation,
@@ -593,8 +590,12 @@ pub async fn send_text(
         })?;
     authority::bind_source(&state, &headers, &mut body, svc_token_match.is_some())?;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
+    let caller = crate::auth::authenticated_request(&state, &headers);
+    let limited_peer = caller
+        .as_ref()
+        .is_ok_and(|(identity, _)| authority::is_limited_peer(identity));
     let local_tab = matches!(
-        crate::auth::authenticated_request(&state, &headers),
+        caller,
         Ok((CallerIdentity::Tab(_), AuthenticatedOrigin::Agent))
             | Ok((CallerIdentity::Local, AuthenticatedOrigin::Owner))
     ) && body.source_peer.is_none()
@@ -1057,6 +1058,7 @@ pub async fn send_text(
 
     let raw_text = body.text.unwrap_or_default();
     if transport == TabInputTransport::ChatBackend
+        && !limited_peer
         && body.source_peer.is_none()
         && body.system_context.is_none()
         && body.pad_attachments.is_empty()
@@ -1087,6 +1089,7 @@ pub async fn send_text(
     }
     let mut envelope = source_envelope.unwrap_or_default();
     envelope.require_agent = body.require_agent;
+    envelope.from_limited_peer = limited_peer;
     let router_tab = envelope
         .from_transcript_router
         .then(|| envelope.from_tab.clone());

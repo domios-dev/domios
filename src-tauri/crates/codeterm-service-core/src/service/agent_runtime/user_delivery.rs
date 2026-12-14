@@ -74,7 +74,7 @@ fn restore_input_with_epoch(
     text: &str,
     current_epoch: bool,
 ) -> Result<crate::service::messenger::AgentInput, String> {
-    use crate::service::messenger::{AgentInput, HumanInput, Messenger};
+    use crate::service::messenger::{AgentInput, HumanInput, Messenger, WorkOrigin};
     if record
         .client_token
         .as_deref()
@@ -83,6 +83,11 @@ fn restore_input_with_epoch(
         Ok(AgentInput::Framed(
             Messenger::restore_framed_delivery(text)?.with_provenance(record.input_provenance),
         ))
+    } else if !record.input_provenance.is_local() {
+        Ok(AgentInput::Human(HumanInput::with_origin(
+            text,
+            WorkOrigin::Foreign,
+        )))
     } else if record.direct_local_owner && current_epoch {
         Ok(AgentInput::Human(HumanInput::local_owner_composer(text)))
     } else {

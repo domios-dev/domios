@@ -8,14 +8,14 @@ impl crate::service::ServiceContext {
         submit_claim: Option<crate::service::pty_io::submit_transaction::SubmitCycleClaim>,
         client_token: Option<String>,
     ) -> Result<ChatSendStatus, String> {
-        let direct_local_owner = input.is_direct_local_owner();
+        let origin = input.origin();
         self.start_chat_send_with_capture(
             tab_id,
             input.into_string(),
             submit_claim,
             client_token,
             None,
-            direct_local_owner,
+            origin,
         )
     }
 
@@ -32,7 +32,7 @@ impl crate::service::ServiceContext {
             None,
             Some(client_token),
             Some(capture),
-            false,
+            crate::service::messenger::WorkOrigin::Owner,
         )
     }
 
@@ -43,7 +43,7 @@ impl crate::service::ServiceContext {
         submit_claim: Option<crate::service::pty_io::submit_transaction::SubmitCycleClaim>,
         client_token: Option<String>,
         capture: Option<super::super::local_recording::chat::CapturedChat>,
-        direct_local_owner: bool,
+        origin: crate::service::messenger::WorkOrigin,
     ) -> Result<ChatSendStatus, String> {
         self.require_tab_input_allowed(tab_id, None)?;
         self.require_closed_chat_input_ready(tab_id)?;
@@ -88,7 +88,7 @@ impl crate::service::ServiceContext {
             drop(submit_claim);
             let reservation = self.reserve_user_send(tab_id, client_token)?;
             return self
-                .admit_prepared_user_send(reservation, &text, &text, None, direct_local_owner)
+                .admit_prepared_user_send(reservation, &text, &text, None, origin)
                 .map(|(status, _)| status);
         }
         let evidence = self.chat_send_anchor(tab_id);
@@ -136,12 +136,11 @@ impl crate::service::ServiceContext {
                         ),
                     );
                 }
-                let human = if direct_local_owner {
-                    crate::service::messenger::HumanInput::local_owner_composer(text)
-                } else {
-                    crate::service::messenger::HumanInput::composer(text)
-                };
-                svc.send_human_input(&tab_id, human, submit_claim)
+                svc.send_human_input(
+                    &tab_id,
+                    crate::service::messenger::HumanInput::with_origin(text, origin),
+                    submit_claim,
+                )
             });
             if let Some(capture) = &capture {
                 capture
@@ -260,13 +259,13 @@ impl crate::service::ServiceContext {
         input: crate::service::messenger::HumanInput,
         run_stages: bool,
     ) -> Result<super::super::agent_pad::ChatSendResult, String> {
-        let direct_local_owner = input.is_direct_local_owner();
+        let origin = input.origin();
         self.prepare_and_admit_user_send_with_capture(
             reservation,
             input.into_string(),
             run_stages,
             None,
-            direct_local_owner,
+            origin,
         )
     }
 
@@ -281,7 +280,7 @@ impl crate::service::ServiceContext {
             original,
             true,
             Some(capture),
-            false,
+            crate::service::messenger::WorkOrigin::Owner,
         )
     }
 
@@ -291,7 +290,7 @@ impl crate::service::ServiceContext {
         original: String,
         run_stages: bool,
         capture: Option<super::super::local_recording::leases::Capture>,
-        direct_local_owner: bool,
+        origin: crate::service::messenger::WorkOrigin,
     ) -> Result<super::super::agent_pad::ChatSendResult, String> {
         if reservation.wait_existing()? {
             let status = self
@@ -345,7 +344,7 @@ impl crate::service::ServiceContext {
             &prepared,
             body,
             deferred_image_prep,
-            direct_local_owner,
+            origin,
         );
         if result
             .as_ref()
@@ -421,7 +420,7 @@ impl crate::service::ServiceContext {
         original: &str,
         prepared: &str,
         body: Option<PreparedUserBody>,
-        direct_local_owner: bool,
+        origin: crate::service::messenger::WorkOrigin,
     ) -> Result<(ChatSendStatus, Option<std::path::PathBuf>), String> {
         self.admit_prepared_user_send_with_deferred_images(
             reservation,
@@ -429,7 +428,7 @@ impl crate::service::ServiceContext {
             prepared,
             body,
             false,
-            direct_local_owner,
+            origin,
         )
     }
 
@@ -440,7 +439,7 @@ impl crate::service::ServiceContext {
         prepared: &str,
         body: Option<PreparedUserBody>,
         deferred_image_prep: bool,
-        direct_local_owner: bool,
+        origin: crate::service::messenger::WorkOrigin,
     ) -> Result<(ChatSendStatus, Option<std::path::PathBuf>), String> {
         if reservation.wait_existing()? {
             let status = self
@@ -469,7 +468,7 @@ impl crate::service::ServiceContext {
             follow_up,
             held_before_readiness,
             deferred_image_prep,
-            direct_local_owner,
+            origin,
         )?;
         let status = self.chat_send_ledger.admit_user(&record);
         self.record_product_event(codeterm_analytics::Event::ChatMessageSubmitted {});

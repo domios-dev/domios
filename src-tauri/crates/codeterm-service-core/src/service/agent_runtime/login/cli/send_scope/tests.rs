@@ -20,7 +20,9 @@ fn neighbor() -> crate::multiplexer::types::NeighborAuthority {
 
 #[test]
 fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
-    use crate::service::messenger::{AgentInput, InputProvenance, Messenger, WorkOrigin};
+    use crate::service::messenger::{
+        AgentInput, InputProvenance, MessageEnvelope, Messenger, WorkOrigin,
+    };
 
     let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
         engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
@@ -42,8 +44,17 @@ fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
     let owner = AgentInput::Framed(frame()).work_origin();
     let foreign =
         AgentInput::Framed(frame().with_provenance(InputProvenance::Neighbor)).work_origin();
+    let limited_peer = Messenger::from(MessageEnvelope {
+        from_limited_peer: true,
+        ..MessageEnvelope::tab("opaque", "peer")
+    })
+    .framed_delivery("opaque");
     assert_eq!(owner, WorkOrigin::Owner);
     assert_eq!(foreign, WorkOrigin::Foreign);
+    assert_eq!(
+        AgentInput::Framed(limited_peer).work_origin(),
+        WorkOrigin::Foreign
+    );
 
     let scope = verify_send_auth_authority_sync(svc, &session, owner.is_owner())
         .unwrap()
@@ -335,10 +346,45 @@ fn rejected_before_write_recognizes_auth_refusals_so_queued_sends_never_replay()
 
 #[test]
 fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_storage() {
-    use crate::service::pending_delivery_payloads::user_sends::{UserSendAuthority, UserSendStore};
+    use crate::service::messenger::WorkOrigin;
 
     let dir = tempfile::tempdir().unwrap();
-    let store = UserSendStore::open(dir.path()).unwrap();
+    let record = admitted_send(dir.path(), WorkOrigin::DirectOwner);
+    assert!(record.direct_local_owner);
+
+    let mut serialized = serde_json::to_value(&record).unwrap();
+    assert!(serialized.get("direct_local_owner").is_none());
+    serialized["direct_local_owner"] = json!(true);
+    let restored: crate::service::pending_delivery_payloads::user_sends::UserSendRecord =
+        serde_json::from_value(serialized).unwrap();
+    assert!(!restored.direct_local_owner);
+}
+
+#[test]
+fn a_limited_peers_message_stays_foreign_after_a_restart() {
+    use crate::service::agent_runtime::user_delivery::restore_input;
+    use crate::service::messenger::WorkOrigin;
+
+    for (origin, restored) in [
+        (WorkOrigin::Foreign, WorkOrigin::Foreign),
+        (WorkOrigin::Owner, WorkOrigin::Owner),
+        (WorkOrigin::DirectOwner, WorkOrigin::Owner),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let record = admitted_send(dir.path(), origin);
+        let saved = serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        let input = restore_input(&saved, "opaque").unwrap();
+        assert_eq!(input.work_origin(), restored);
+    }
+}
+
+fn admitted_send(
+    data: &std::path::Path,
+    origin: crate::service::messenger::WorkOrigin,
+) -> crate::service::pending_delivery_payloads::user_sends::UserSendRecord {
+    use crate::service::pending_delivery_payloads::user_sends::{UserSendAuthority, UserSendStore};
+
+    let store = UserSendStore::open(data).unwrap();
     let authority = UserSendAuthority {
         tab_id: "tab-1".into(),
         pty_id: None,
@@ -354,7 +400,7 @@ fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_sto
             (uuid::Uuid::new_v4().to_string(), 1)
         })
         .unwrap();
-    let record = store
+    store
         .admit_with_follow_up_deferred_with_origin(
             &reservation,
             "opaque",
@@ -363,15 +409,7 @@ fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_sto
             None,
             true,
             false,
-            true,
+            origin,
         )
-        .unwrap();
-    assert!(record.direct_local_owner);
-
-    let mut serialized = serde_json::to_value(&record).unwrap();
-    assert!(serialized.get("direct_local_owner").is_none());
-    serialized["direct_local_owner"] = json!(true);
-    let restored: crate::service::pending_delivery_payloads::user_sends::UserSendRecord =
-        serde_json::from_value(serialized).unwrap();
-    assert!(!restored.direct_local_owner);
+        .unwrap()
 }

@@ -8,6 +8,8 @@ pub enum InputProvenance {
     #[default]
     Local,
     Neighbor,
+    /// A paired machine without full access; its messages are not the owner's own work.
+    LimitedPeer,
 }
 
 impl InputProvenance {
@@ -36,6 +38,15 @@ impl WorkOrigin {
 
     pub fn is_direct_owner(self) -> bool {
         self == Self::DirectOwner
+    }
+
+    /// How a chat message of this origin is kept, so that it stays the same after a restart.
+    pub(crate) fn chat_provenance(self) -> InputProvenance {
+        if self.is_owner() {
+            InputProvenance::Local
+        } else {
+            InputProvenance::LimitedPeer
+        }
     }
 
     pub fn is_owner(self) -> bool {
@@ -205,11 +216,7 @@ impl Messenger {
             opening_tag: frame.opening_tag,
             body: frame.body,
             suffix: frame.suffix,
-            provenance: if self.envelope.from_neighbor.is_some() {
-                InputProvenance::Neighbor
-            } else {
-                InputProvenance::Local
-            },
+            provenance: self.envelope.provenance(),
         }
     }
 
@@ -235,10 +242,21 @@ impl Messenger {
 #[derive(Debug, Clone)]
 pub struct HumanInput {
     text: String,
-    direct_local_owner: bool,
+    origin: WorkOrigin,
 }
 
 impl HumanInput {
+    pub fn with_origin(text: impl Into<String>, origin: WorkOrigin) -> Self {
+        Self {
+            text: text.into(),
+            origin,
+        }
+    }
+
+    pub(crate) fn origin(&self) -> WorkOrigin {
+        self.origin
+    }
+
     pub(crate) fn into_string(self) -> String {
         self.text
     }
@@ -247,29 +265,16 @@ impl HumanInput {
         &self.text
     }
 
-    pub fn is_direct_local_owner(&self) -> bool {
-        self.direct_local_owner
-    }
-
     pub fn composer(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: false,
-        }
+        Self::with_origin(text, WorkOrigin::Owner)
     }
 
     pub fn local_owner_composer(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: true,
-        }
+        Self::with_origin(text, WorkOrigin::DirectOwner)
     }
 
     pub fn keystrokes(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: false,
-        }
+        Self::with_origin(text, WorkOrigin::Owner)
     }
 }
 
@@ -311,7 +316,7 @@ impl AgentInput {
     pub fn work_origin(&self) -> WorkOrigin {
         match self {
             Self::Framed(frame) if !frame.provenance.is_local() => WorkOrigin::Foreign,
-            Self::Human(input) => WorkOrigin::owner(input.direct_local_owner),
+            Self::Human(input) => input.origin,
             _ => WorkOrigin::Owner,
         }
     }
