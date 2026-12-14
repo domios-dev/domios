@@ -974,8 +974,8 @@ pub(crate) fn holds_new_submit(session: &Session) -> bool {
     active || waiting(session, epoch)
 }
 
-/// Input joins a running turn only when this agent declared it and a prompt of ours owns that turn.
-/// A command starts its own turn, so it waits like any other submit.
+/// Input joins a running turn only when this agent declared it. A prompt of ours must own that turn,
+/// except for queued input, which the turn's end settles. A command waits like any other submit.
 pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
     let declared = session.state.lock().mid_turn_input;
     if text.starts_with('/') || !declared || !submit_owns_turn(session) || joined::stopped(session)
@@ -986,7 +986,8 @@ pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
         let context = session.context.lock();
         (context.active_turn_id.is_some(), context.epoch)
     };
-    active && waiting(session, epoch)
+    let needs_owner = joined::reply_meaning(session) != RuntimeMidTurnReply::Queued;
+    active && (!needs_owner || waiting(session, epoch))
 }
 
 pub(crate) fn holds_submit(session: &Session, text: &str) -> bool {

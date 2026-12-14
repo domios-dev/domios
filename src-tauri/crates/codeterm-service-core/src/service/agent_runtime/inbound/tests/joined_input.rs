@@ -323,3 +323,52 @@ fn input_the_agent_gave_back_unread_fails_durably_and_is_not_resent() {
     ));
     assert!(queued(svc, &tab).is_empty());
 }
+
+#[test]
+fn queued_input_joins_a_turn_the_agent_started_itself_and_that_turns_end_settles_it() {
+    for evidence in [true, false] {
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+        let svc = &fixture.service;
+        svc.bind_user_send_owner();
+        let session = engine::for_tab(&tab).unwrap();
+        {
+            let mut state = session.state.lock();
+            state.mid_turn_input = true;
+            state.mid_turn_reply = RuntimeMidTurnReply::Queued;
+        }
+        publish_turn(svc, &session, "busy", RuntimeTurnState::Working);
+        assert!(session.turn_requests.lock().is_empty());
+        let server = crate::async_runtime::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            let mut line = String::new();
+            peer.read_line(&mut line).await.unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let reply = json!({"id":request["id"],"result":{"outcome":"injected"}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            (peer, request)
+        });
+        let record = join(svc, &tab, "opaque self-started");
+        let (mut peer, request) = crate::async_runtime::block_on(server).unwrap();
+        assert_eq!(request["params"]["sendId"], record.send_id.as_str());
+        if evidence {
+            prove(svc, &session, &record);
+        }
+        publish_turn(svc, &session, "busy", RuntimeTurnState::Idle);
+        until(&session, "the turn end settles the input", || {
+            session.turn_requests.lock().is_empty()
+        });
+        assert_eq!(
+            state(svc, &record),
+            if evidence {
+                ChatSendState::Sent
+            } else {
+                ChatSendState::Unknown
+            }
+        );
+        assert!(queued(svc, &tab).is_empty());
+        assert_nothing_written(&mut peer);
+    }
+}
