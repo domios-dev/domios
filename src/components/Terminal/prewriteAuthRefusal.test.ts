@@ -1,3 +1,4 @@
+import { canRetryChatSend } from "./chatDeliveryModel";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +27,9 @@ import {
   reconcileDeliveryStatuses,
   subscribePrewriteAuthRefusal,
 } from "./chatSendStore";
+
+const draft = { text: "hello", attachments: ["/opaque/photo.png"], recordedVoiceAttachments: [], capsules: {},
+  reply: { label: "Quote", excerpt: "quoted", ref: "row", path: "/opaque/quote.txt" } };
 
 describe("prewrite auth refusal and local-owner subscription readiness", () => {
   beforeEach(() => {
@@ -164,12 +168,13 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("wasn't sent");
   });
 
-  it("removes optimistic bubble and notifies composer on late prewrite refusal without leaving a retry bubble", () => {
+  it("keeps the refused message with all its parts until the composer takes it back", () => {
     const tabId = "general-tab";
     addChatSend(tabId, {
       id: "corr-1",
       correlationId: "corr-1",
       content: "hello claude",
+      draft,
       sentAtMs: 1000,
     });
     const onRefusal = vi.fn();
@@ -186,18 +191,20 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       correlationId: "corr-1",
     });
 
-    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(readChatSends(tabId)).toEqual([expect.objectContaining({ draft, requestFailed: true })]);
+    expect(canRetryChatSend(readChatSends(tabId)[0])).toBe(true);
     expect(onRefusal).toHaveBeenCalledTimes(1);
     expect(onRefusal.mock.calls[0][0].error).toContain("Subscription billing confirmation");
     unsub();
   });
 
-  it("also prunes optimistic bubbles on reconciled prewrite auth refusals without duplicate replay", () => {
+  it("also keeps a refused message that is only learned from a status read", () => {
     const tabId = "general-tab-reconcile";
     addChatSend(tabId, {
       id: "corr-2",
       correlationId: "corr-2",
       content: "draft text",
+      draft,
       sentAtMs: 1000,
     });
     const onRefusal = vi.fn();
@@ -216,7 +223,8 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       },
     ]);
 
-    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(readChatSends(tabId)).toEqual([expect.objectContaining({ draft, requestFailed: true })]);
+    expect(canRetryChatSend(readChatSends(tabId)[0])).toBe(true);
     expect(onRefusal).toHaveBeenCalledTimes(1);
     unsub();
   });
@@ -234,7 +242,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
   it("sends a restored draft again once, and only while the person left it alone", () => {
     const restored = () => {
       const tracker = createPrewriteDraftTracker("hello");
-      trackPrewriteSend(tracker, "first", "hello", "hello", "key", true);
+      trackPrewriteSend(tracker, "first", "hello", "hello", "key");
       syncPrewriteDraftInput(tracker, "");
       resolvePrewriteRefusalDraft(tracker, "first");
       markPrewriteDraftRestored(tracker, "hello");
@@ -254,7 +262,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     syncPrewriteDraftInput(cleared.tracker, "");
     cleared.resume();
     const sentByHand = restored();
-    trackPrewriteSend(sentByHand.tracker, "second", "hello", "hello", "key", true);
+    trackPrewriteSend(sentByHand.tracker, "second", "hello", "hello", "key");
     sentByHand.resume();
     for (const attempt of [edited, cleared, sentByHand]) expect(attempt.resend).not.toHaveBeenCalled();
   });

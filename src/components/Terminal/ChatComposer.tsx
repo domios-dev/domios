@@ -50,7 +50,7 @@ import { ComposerTextInput } from "./ComposerTextInput";
 import { useComposerMentionTokens } from "./useComposerMentionTokens";
 import { useComposerPaste } from "./useComposerPaste";
 import { ComposerMentionHighlight } from "./ComposerMentionHighlight";
-import { capsuleSpans, capsulesInDraft, hasCapsuleTokens } from "./composerCapsules";
+import { capsuleSpans, capsulesInDraft, hasCapsuleTokens, serializeCapsuleDraft } from "./composerCapsules";
 import { replaceTextareaRange, useComposerCapsules, type InlineAttachmentSink } from "./useComposerCapsules";
 import { composerSendPlan, resolveComposerSend } from "./composerSendPlan";
 import { recordDroppedUploads } from "./DroppedUploadNotice";
@@ -79,7 +79,7 @@ import { isPromptSuggestionEnabledForProvider, useCoarsePointer, usePromptSugges
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
-import { useComposerPrewriteRefusal } from "./useComposerPrewriteRefusal";
+import { useComposerPrewriteRefusal, type DraftExtras } from "./useComposerPrewriteRefusal";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 declare global {
@@ -182,7 +182,7 @@ function ChatComposerImpl({
   tabProvider,
   pendingPrompt,
   attachments,
-  removeAttachment,
+  addAttachments, removeAttachment,
   clearAttachments,
   handlePasteEvent,
   onWillSendMessage,
@@ -430,16 +430,16 @@ function ChatComposerImpl({
       if (document.activeElement !== textareaRef.current) focus();
     });
   }, []);
-  const restoreRefusedDraft = useLatestCallback((portable: string) => {
+  const restoreRefusedDraft = useLatestCallback((portable: string, extras: DraftExtras) => {
     const restored = capsules.fromPortable(portable);
-    setInput(restored);
+    setInput(restored); addAttachments(extras.attachments); if (extras.reply) reply.set(extras.reply);
     if (textareaRef.current && textareaRef.current.value.length === 0) textareaRef.current.value = restored === input ? displayInput : restored;
     lastSendRef.current = { text: "", at: 0 };
     refocusComposer();
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError,
-    resend: () => { void send(); } });
+    held: () => ({ attachments, reply: reply.replyRef.current }), resend: voice => { void send(voice); } });
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
@@ -671,7 +671,7 @@ function ChatComposerImpl({
         ? remoteOptimisticContent(text, registry, allAttachments, quoted, keepReplyInline)
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
-    prewriteRefusal.trackSend(optimisticId, portable, !allAttachments.length && !recordedVoiceAttachments.length && !quoted);
+    prewriteRefusal.trackSend(optimisticId, portable, { attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted });
     const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
@@ -693,6 +693,7 @@ function ChatComposerImpl({
       }
       const readyDraft = { ...deliveryDraft, ...resolved, voiceTranscribing: false };
       setChatSendDraft(tabId, optimisticId, readyDraft);
+      prewriteRefusal.trackReady(optimisticId, serializeCapsuleDraft(resolved.text, resolved.capsules));
       composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
         releaseAdmission();

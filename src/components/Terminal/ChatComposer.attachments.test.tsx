@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
@@ -9,6 +9,8 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
+import { addChatSend, readChatSends } from "./chatSendStore";
+import type { AccountAccessIssue } from "./prewriteAuthRefusal";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { replyInComposer } from "./composerReply";
 import { parseAttachmentMarkers } from "@codeterm/chat-core";
@@ -433,4 +435,81 @@ it("delivers an image as a file-path attachment on a chat_backend tab with fileP
   } finally {
     await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
   }
+});
+
+it("gives a refused message back with its attachment and quote, and sends all of it again once", async () => {
+  setAgentDescriptors([{ id: "opaque", attachments: readable } as ProviderDescriptor]);
+  const sent: string[] = [];
+  let refusing = true;
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text));
+      if (refusing) throw new Error("runtime_auth_refused: access_temporary: Couldn't check the account.");
+      return { send_id: "sent", tab_id: "refused", state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (["delayed_send_list", "cron_list"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = { workspaces: [], tabs: { refused: { id: "refused", pty_id: null, tab_type: "Terminal", title: "Composer", cwd: null } }, teams: [], notifications: [], tabStatuses: {}, toasts: [],
+    activeTabIds: {}, generation: 1, pendingCloses: [], active_workspace_id: null, focused_tab_id: null } as ExtendedState;
+  const store = createMuxStateStore(() => state);
+  const issues: (AccountAccessIssue | undefined)[] = [];
+  let held: string[] = [];
+  let ids = 0;
+  let setHeld!: (paths: string[]) => void;
+  const addOptimistic = (content: string) => {
+    const id = `refused-${ids += 1}`;
+    addChatSend("refused", { id, correlationId: id, content, sentAtMs: ids });
+    return id;
+  };
+  const Harness = () => {
+    const [attachments, setAttachments] = useState(["/opaque/photo.png"]);
+    held = attachments; setHeld = setAttachments;
+    return <ChatComposer tabId="refused" tabProvider="opaque" pendingPrompt={null} accountRecheckKey="account"
+      attachments={attachments} addAttachments={paths => setAttachments(now => [...new Set([...now, ...paths])])}
+      removeAttachment={() => {}} clearAttachments={() => setAttachments([])}
+      handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={addOptimistic}
+      updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(_message, access) => issues.push(access)} />;
+  };
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={store}><Harness /></MuxStateStoreContext.Provider>));
+    await act(async () => replyInComposer("refused", { label: "Quote", excerpt: "opaque quote", ref: "row", content: "opaque quote" }));
+    const editor = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    const submit = async () => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "inspect opaque");
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    };
+    await submit();
+    expect(sent).toHaveLength(1);
+    const paths = parseAttachmentMarkers(sent[0]).attachments.map(item => item.path);
+    expect(paths).toHaveLength(2);
+    expect(editor.value).toBe("inspect opaque");
+    expect(held).toEqual(["/opaque/photo.png"]);
+    expect(host.textContent).toContain("opaque quote");
+    expect(readChatSends("refused")).toHaveLength(0);
+
+    await act(async () => setHeld(["/opaque/photo.png", "/opaque/added.png"]));
+    await act(async () => issues.at(-1)!.resume!());
+    expect(sent).toHaveLength(1);
+
+    await act(async () => setHeld(["/opaque/photo.png"]));
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    await act(async () => issues.at(-1)!.resume!());
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toBe(sent[0]);
+    // Refused again after going out by itself: it stays whole, and the next try is the person's.
+    expect(issues.at(-1)!.resume).toBeUndefined();
+    expect(held).toEqual(["/opaque/photo.png"]);
+
+    refusing = false;
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    expect(sent.slice(1)).toEqual([sent[0], sent[0], sent[0]]);
+    expect(held).toEqual([]);
+  } finally { await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]); }
 });
