@@ -93,6 +93,14 @@ function isLocalCommandEcho(msg) {
   return typeof content === "string" && content.startsWith("<local-command-stdout>");
 }
 
+/** Tokens in context after the turn. A local command such as /cost reports none because no model ran, which says
+ *  nothing about the context; the same zero after /clear is a real reset. */
+function resultContextTokens(usage, streamState) {
+  const used = streamState.latestContextTokens ?? extractContextTokens(usage);
+  if (used !== 0 || streamState.latestContextTokens === 0) return used;
+  return /^\s*\/(?:clear|new|reset)\b/i.test(streamState.userText) ? 0 : null;
+}
+
 function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
   if (!event || typeof event !== "object") return;
   const { emit, session, onSessionUpdated } = ctx;
@@ -339,7 +347,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
     }
   }
 
-  if (!isSubagentMessage && inner.usage) {
+  if (!isSubagentMessage && inner.usage && inner.model !== "<synthetic>") {
     const used = extractContextTokens(inner.usage);
     if (used !== null) {
       streamState.latestContextTokens = used;
@@ -532,7 +540,7 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
   }
 }
 
-export function handleSystemMessage(ctx, threadId, turnId, msg) {
+export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = null) {
   const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
@@ -562,6 +570,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
       used_tokens: postTokens,
       window_tokens: session?.lastContextWindow || 0,
     }));
+    if (streamState) streamState.latestContextTokens = postTokens;
     return;
   }
 
@@ -673,7 +682,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   }
   if (msg?.type === "system") {
     if (msg.subtype === "init") streamState.midTurn.noteInit(msg);
-    handleSystemMessage(ctx, threadId, turnId, msg);
+    handleSystemMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
   if (msg?.type === "command_lifecycle") {
@@ -738,7 +747,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       if (totals.window_tokens && session) {
         session.lastContextWindow = totals.window_tokens;
       }
-      const usedTokens = streamState.latestContextTokens ?? extractContextTokens(msg.usage);
+      const usedTokens = resultContextTokens(msg.usage, streamState);
       const windowTokens = totals.window_tokens || session?.lastContextWindow || 0;
       const threshold = session?.lastAutoCompactWindow
         ? compactionThresholdFromWindow(session.lastAutoCompactWindow, windowTokens)
