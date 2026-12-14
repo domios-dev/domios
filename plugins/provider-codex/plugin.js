@@ -2857,19 +2857,38 @@ function resetOutcome(raw) {
 }
 
 // plugins/provider-codex/src/runtimeUsage.ts
-function rateLimitEvents(raw, rawResets) {
-  const limits = object2(raw);
-  if (limits.limitId && limits.limitId !== "codex") return [];
-  const windows = ["primary", "secondary"].flatMap((window) => {
-    const value = object2(limits[window]);
+var MAX_SIDE_WINDOWS = 6;
+function isSideLimit(raw) {
+  const id = object2(raw).limitId;
+  return !!id && id !== "codex";
+}
+function limitWindows(limits, name) {
+  return ["primary", "secondary"].flatMap((slot) => {
+    const value = object2(limits[slot]);
     if (typeof value.usedPercent !== "number" || !Number.isFinite(value.usedPercent)) return [];
     return [{
-      window,
+      window: name(slot),
       usedPercent: Math.max(0, Math.min(100, value.usedPercent)),
       ...typeof value.resetsAt === "number" && value.resetsAt >= 0 ? { resetsAt: value.resetsAt * 1e3 } : {},
       ...typeof value.windowDurationMins === "number" && value.windowDurationMins > 0 ? { windowMinutes: value.windowDurationMins } : {}
     }];
   });
+}
+function sideWindows(raw) {
+  const limits = object2(raw);
+  const name = text2(limits.limitName)?.trim().replace(/#/g, "").slice(0, 80);
+  return isSideLimit(limits) && name ? limitWindows(limits, (slot) => slot === "primary" ? `model:${name}#primary` : `model:${name}`) : [];
+}
+function sideLimitEvents(raw, main) {
+  const windows = sideWindows(raw);
+  const accountCredits = parseAccountCredits(object2(main).credits) ?? parseAccountCredits(object2(raw).credits);
+  return windows.length ? [{ kind: "rateLimits", rateLimits: windows, ...accountCredits ? { accountCredits } : {} }] : [];
+}
+function rateLimitEvents(raw, rawResets, byLimitId) {
+  const limits = object2(raw);
+  if (isSideLimit(limits)) return [];
+  const sides = Object.entries(object2(byLimitId)).sort(([a], [b]) => a < b ? -1 : 1).flatMap(([limitId, side]) => sideWindows({ limitId, ...object2(side) })).slice(0, MAX_SIDE_WINDOWS);
+  const windows = [...limitWindows(limits, (slot) => slot), ...sides];
   const resets = resetCredits(rawResets);
   const accountCredits = parseAccountCredits(limits.credits);
   return windows.length || resets || accountCredits ? [{ kind: "rateLimits", rateLimits: windows, ...resets ? { resets } : {}, ...accountCredits ? { accountCredits } : {} }] : [];
@@ -5031,7 +5050,10 @@ function runtimeReduce(ctx, raw, frames) {
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
       const limits = object2(params.rateLimits);
-      if (limits.limitId && limits.limitId !== "codex") continue;
+      if (isSideLimit(limits)) {
+        events.push(...sideLimitEvents(limits, state.rateLimitSnapshot));
+        continue;
+      }
       state.rateLimitSnapshot = { ...state.rateLimitSnapshot, ...limits };
       events.push(...rateLimitEvents(state.rateLimitSnapshot, params.rateLimitResetCredits));
       continue;
@@ -5528,7 +5550,7 @@ function respondOperation(ctx, op, raw, reply) {
         if (auth.billingMode === "subscription") return continuation(request("account/rateLimits/read", { excludeResetCreditDetails: true }, { ...state, stage: "initializeLimits", auth }));
         return { kind: "complete", result: initializedResult(state), events: [auth] };
       }
-      return { kind: "complete", result: initializedResult(state), events: [state.auth, ...rateLimitEvents(value.rateLimits, value.rateLimitResetCredits)] };
+      return { kind: "complete", result: initializedResult(state), events: [state.auth, ...rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId)] };
     case "openThread": {
       const threadId = userThread(value);
       if (!threadId) return refused("New thread identity unverified");
@@ -5580,10 +5602,10 @@ function respondOperation(ctx, op, raw, reply) {
       }
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
-        return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits) };
+        return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };
       }
       if (op.action === "redeemResetCredit") {
-        if (state.stage === "refreshResetCredits") return { kind: "complete", result: { kind: "resetCreditConsumed", outcome: "reset" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits) };
+        if (state.stage === "refreshResetCredits") return { kind: "complete", result: { kind: "resetCreditConsumed", outcome: "reset" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };
         const outcome2 = resetOutcome(value);
         if (!outcome2) return refused("Unknown reset credit outcome");
         if (outcome2 === "reset") return continuation(request("account/rateLimits/read", { excludeResetCreditDetails: false }, { stage: "refreshResetCredits" }));

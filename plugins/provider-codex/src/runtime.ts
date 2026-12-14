@@ -281,7 +281,7 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
         if (auth.billingMode === "subscription") return continuation(request("account/rateLimits/read",{excludeResetCreditDetails:true}, {...state,stage:"initializeLimits",auth}));
         return {kind:"complete",result:initializedResult(state),events:[auth]};
       }
-      return {kind:"complete",result:initializedResult(state),events:[state.auth as unknown as import("@codeterm/plugin-sdk").AgentEvent,...rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)]};
+      return {kind:"complete",result:initializedResult(state),events:[state.auth as unknown as import("@codeterm/plugin-sdk").AgentEvent,...rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)]};
     case "openThread": {
       const threadId = userThread(value);
       if (!threadId) return refused("New thread identity unverified");
@@ -330,10 +330,10 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       }
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
-        return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)};
+        return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};
       }
       if (op.action === "redeemResetCredit") {
-        if (state.stage === "refreshResetCredits") return {kind:"complete",result:{kind:"resetCreditConsumed",outcome:"reset"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)};
+        if (state.stage === "refreshResetCredits") return {kind:"complete",result:{kind:"resetCreditConsumed",outcome:"reset"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};
         const outcome = resetOutcome(value);
         if (!outcome) return refused("Unknown reset credit outcome");
         if (outcome === "reset") return continuation(request("account/rateLimits/read",{excludeResetCreditDetails:false},{stage:"refreshResetCredits"}));

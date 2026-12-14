@@ -1,6 +1,6 @@
 import { goalIntent } from "./runtimeGoal";
 import type { RuntimeContext, JsonValue, RuntimeFrame, RuntimeReduction, AgentEvent, ChatMsg, TokenUsage } from "@codeterm/plugin-sdk";
-import { rateLimitEvents } from "./runtimeUsage";
+import { isSideLimit, rateLimitEvents, sideLimitEvents } from "./runtimeUsage";
 import { object, text, list, serverRequestMethods } from "./runtimeProtocol";
 import { json, runtimeItem } from "./runtimeMessages";
 import { rerouteWords } from "./runtimeToolWords";
@@ -230,7 +230,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
       const limits = object(params.rateLimits);
-      if (limits.limitId && limits.limitId !== "codex") continue;
+      if (isSideLimit(limits)) {
+        events.push(...sideLimitEvents(limits,state.rateLimitSnapshot));
+        continue;
+      }
       state.rateLimitSnapshot = {...state.rateLimitSnapshot,...limits};
       events.push(...rateLimitEvents(state.rateLimitSnapshot,params.rateLimitResetCredits));
       continue;

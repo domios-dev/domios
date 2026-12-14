@@ -501,7 +501,7 @@ pub async fn rate_limits(
     Ok(())
 }
 
-/// Marks a limit on one model; the rest of the window name is the model to show.
+/// Marks a limit on one model; the rest is the model to show, and after `#` which of its windows.
 const MODEL_WINDOW: &str = "model:";
 
 fn rate_sample(
@@ -517,7 +517,7 @@ fn rate_sample(
         .map(|window| {
             serde_json::json!({
                 "kind": "weekly_scoped",
-                "label": format!("Weekly · {}", &window.window[MODEL_WINDOW.len()..]),
+                "label": limits::scoped_label(&window.window[MODEL_WINDOW.len()..], window.window_minutes),
                 "percent": window.used_percent,
                 "resets_at": window.resets_at,
             })
