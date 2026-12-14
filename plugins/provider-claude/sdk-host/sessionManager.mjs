@@ -181,10 +181,11 @@ export class ClaudeSdkSessionManager {
     return true;
   }
 
-  #cancelPendingControls(reason = "Turn cancelled") {
-    const entries = [...this.pendingControls.entries()];
-    this.pendingControls.clear();
-    for (const [requestId, pending] of entries) {
+  /** Ends every open question, except those of background work when only the answer ends. */
+  #cancelPendingControls(reason, { keepBackground = true } = {}) {
+    for (const [requestId, pending] of [...this.pendingControls]) {
+      if (keepBackground && pending.outlivesTurn()) continue;
+      this.pendingControls.delete(requestId);
       clearTimeout(pending.timer);
       pending.cancel(reason);
       if (!this.closed && this.session) {
@@ -704,6 +705,9 @@ export class ClaudeSdkSessionManager {
         },
       });
       reusable.stderrTail = stderrTail;
+      const agentPorts = this.#answerPorts(null, queryController);
+      reusable.agentToolHandler = createCanUseToolHandler(agentPorts);
+      reusable.agentElicitationHandler = createElicitationHandler(agentPorts);
       if (retainLiveQuery) this.reusableQuery = reusable;
     }
 
@@ -1132,7 +1136,7 @@ export class ClaudeSdkSessionManager {
     this.closed = true;
     this.sessionGeneration += 1;
     await this.#cancelSuggestionTail();
-    this.#cancelPendingControls("Session closed");
+    this.#cancelPendingControls("Session closed", { keepBackground: false });
     if (this.activeTurn) {
       this.activeTurn.controller.abort();
       if (typeof this.activeTurn.query?.interrupt === "function") {

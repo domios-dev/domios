@@ -322,6 +322,8 @@ export function createReusableQuerySession({
     channel,
     activeToolHandler: null,
     activeElicitationHandler: null,
+    agentToolHandler: null,
+    agentElicitationHandler: null,
     isDead: () => dead,
     /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */
     distrust: () => { distrusted = true; },

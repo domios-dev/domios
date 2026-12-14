@@ -14,7 +14,7 @@ import { classifyAccessError, type AccessErrorClass } from "../../provider-share
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
 import { buildElicitationPromptEvent } from "./runtimeElicitation";
-import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
+import { besideTurn, buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
 interface StreamItemState {
@@ -511,6 +511,12 @@ function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduce
   return row;
 }
 
+const PROMPT_EVENTS: Record<string, typeof buildPermissionPromptEvent | undefined> = {
+  "permission/request": buildPermissionPromptEvent,
+  "question/request": buildQuestionPromptEvent,
+  "elicitation/request": buildElicitationPromptEvent,
+};
+
 export function runtimeReduce(
   ctx: RuntimeContext,
   raw: JsonValue,
@@ -535,13 +541,9 @@ export function runtimeReduce(
     const turnId = asText(params.turnId);
 
     if (frame.kind === "request") {
-      if (frame.method === "permission/request") {
-        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "question/request") {
-        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "elicitation/request") {
-        events.push(...buildElicitationPromptEvent(threadId, frame.requestId, params, turnId));
-      }
+      const build = PROMPT_EVENTS[frame.method];
+      const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
+      events.push(...(params.outlivesTurn === true ? besideTurn(prompt) : prompt));
       continue;
     }
 

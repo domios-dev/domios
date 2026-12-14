@@ -7,7 +7,7 @@ use codeterm_plugin::agent_runtime::{PromptAnswer, RpcId, RuntimeContext, Runtim
 use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind};
 use parking_lot::Mutex;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::LazyLock,
 };
 
@@ -186,12 +186,31 @@ pub fn clear(svc: &ServiceContext, context: &RuntimeContext) {
     remove(svc, context, None);
 }
 
+/// The turn ended, and with it every question except those of background work.
 pub(super) fn expire(svc: &ServiceContext, session: &Session, context: &RuntimeContext) {
-    session
-        .prompts
+    let open: HashSet<RpcId> = {
+        let mut prompts = session.prompts.lock();
+        prompts.retain(|_, request| request.prompt.is_none() || request.outlives_turn);
+        prompts
+            .iter()
+            .filter(|(_, request)| request.outlives_turn)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    if open.is_empty() {
+        return clear(svc, context);
+    }
+    let ended: Vec<RpcId> = PROMPTS
         .lock()
-        .retain(|_, request| request.prompt.is_none());
-    clear(svc, context);
+        .get(&context.tab_id)
+        .into_iter()
+        .flatten()
+        .filter(|entry| !open.contains(&entry.request))
+        .map(|entry| entry.request.clone())
+        .collect();
+    for request in &ended {
+        remove(svc, context, Some(request));
+    }
 }
 
 fn bound(tab: &crate::multiplexer::types::Tab, context: &RuntimeContext) -> bool {

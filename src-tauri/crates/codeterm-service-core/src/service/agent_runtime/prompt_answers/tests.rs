@@ -148,6 +148,7 @@ fn a_waiting_permission_request_follows_the_switch_to_allow_all_and_ask_leaves_i
                         },
                     ],
                 }),
+                outlives_turn: false,
             },
         );
         publish(
@@ -223,6 +224,7 @@ fn pending_requests_cancelled_before_interrupt_and_prompts_resolved() {
                     },
                     prompt: Some(shown.clone()),
                     permission: None,
+                    outlives_turn: false,
                 },
             );
             publish(
@@ -298,6 +300,7 @@ fn permission_publishes_single_notification_and_structured_question_stays_indepe
                 },
                 prompt: Some(perm_prompt.clone()),
                 permission: None,
+                outlives_turn: false,
             },
         );
         let before_count = svc.notif.lock().list(false).len();
@@ -331,6 +334,7 @@ fn permission_publishes_single_notification_and_structured_question_stays_indepe
                 },
                 prompt: Some(q_prompt.clone()),
                 permission: None,
+                outlives_turn: false,
             },
         );
         publish_with_detail(
@@ -356,5 +360,60 @@ fn permission_publishes_single_notification_and_structured_question_stays_indepe
         );
         resolve(svc, &session, &q_id);
         assert!(session.state.lock().pending_prompt_detail.is_none());
+    });
+}
+
+#[test]
+fn the_end_of_a_turn_leaves_only_the_questions_of_background_work() {
+    use codeterm_plugin::agent_runtime::PendingRuntimeRequest;
+    crate::async_runtime::block_on(async {
+        let source = r#"module.exports = {
+            runtimePlan() { throw new Error('unused'); },
+            runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+            runtimeReduce(ctx,state,frames) { return {state:null,events:[]}; }
+        };"#;
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(source);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let (main, background) = (RpcId::Number(1), RpcId::Number(2));
+        for (request, outlives_turn) in [(&main, false), (&background, true)] {
+            session.prompts.lock().insert(
+                request.clone(),
+                engine::OutstandingRequest {
+                    request: PendingRuntimeRequest {
+                        request_id: request.clone(),
+                        method: "opaque".into(),
+                        params: serde_json::json!({}),
+                    },
+                    prompt: Some(prompt()),
+                    permission: None,
+                    outlives_turn,
+                },
+            );
+            publish(
+                svc,
+                &session,
+                request.clone(),
+                prompt(),
+                PromptKind::Permission,
+            );
+        }
+        let context = session.context.lock().clone();
+        let shown = || {
+            svc.mux
+                .read()
+                .get_tab(&tab)
+                .unwrap()
+                .pending_prompt
+                .as_ref()
+                .and_then(|prompt| prompt.request_id.clone())
+        };
+        assert_eq!(shown(), Some(request_token(&context, &main)));
+        for _ in 0..2 {
+            expire(svc, &session, &context);
+            assert_eq!(shown(), Some(request_token(&context, &background)));
+            let open = session.prompts.lock().keys().cloned().collect::<Vec<_>>();
+            assert_eq!(open, vec![background.clone()]);
+        }
     });
 }

@@ -102,6 +102,15 @@ function permissionChoices(params: Record<string, unknown>): PermissionChoice[] 
   return deliberate ? [reject, ...allow] : [...allow, reject];
 }
 
+function needsInput(threadId: string, detail: "awaitingApproval" | "awaitingInput", turnId?: string): AgentEvent {
+  return { kind: "turnState", threadId, ...(turnId ? { turnId } : {}), state: "needs_input", detail };
+}
+
+/** Background work asks beside the answer, so its question neither ends with a turn nor changes one. */
+export function besideTurn(events: AgentEvent[]): AgentEvent[] {
+  return events.flatMap((event) => event.kind === "prompt" ? [{ ...event, outlivesTurn: true }] : []);
+}
+
 export function buildPermissionPromptEvent(
   threadId: string,
   requestId: RpcId,
@@ -136,13 +145,7 @@ export function buildPermissionPromptEvent(
       permission,
       ...(fileDiffs ? { fileDiffs } : {}),
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...(turnId ? { turnId } : {}),
-      state: "needs_input",
-      detail: "awaitingApproval",
-    },
+    needsInput(threadId, "awaitingApproval", turnId),
   ];
 }
 
@@ -181,13 +184,7 @@ export function buildQuestionPromptEvent(
       prompt,
       elicitation,
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...(turnId ? { turnId } : {}),
-      state: "needs_input",
-      detail: "awaitingInput",
-    },
+    needsInput(threadId, "awaitingInput", turnId),
   ];
 }
 

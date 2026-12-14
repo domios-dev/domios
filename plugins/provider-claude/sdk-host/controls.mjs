@@ -1,4 +1,4 @@
-import { askPerson, newRequestId } from "./askPerson.mjs";
+import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
@@ -291,7 +291,8 @@ export function createCanUseToolHandler(ports) {
       requestId,
       kind: isQuestion ? "question" : "permission",
       method: isQuestion ? "question/request" : "permission/request",
-      params: requestParams,
+      params: options?.agentID ? { ...requestParams, outlivesTurn: true } : requestParams,
+      outlivesTurn: () => Boolean(options?.agentID) && worksOn(getSession(), options.agentID),
       signal: options?.signal,
       parseReply: (result, error) => {
         if (isPlan) return parsePlanReply(result, error, { input, toolUseID, session: getSession() });
@@ -314,9 +315,17 @@ export function createCanUseToolHandler(ports) {
 /** The live query's callbacks, answered by whichever turn runs when Claude asks. */
 export function liveAnswerHandlers(getQuery) {
   return {
-    canUseTool: async (...request) => getQuery()?.activeToolHandler?.(...request)
-      ?? { behavior: "deny", message: "No active turn for tool approval" },
-    onElicitation: async (...request) => getQuery()?.activeElicitationHandler?.(...request) ?? { action: "cancel" },
+    // A sub-agent may work on after the answer that started it, so its questions belong to the process.
+    canUseTool: async (toolName, input, options) => {
+      const query = getQuery();
+      const handler = options?.agentID ? query?.agentToolHandler : query?.activeToolHandler;
+      return handler?.(toolName, input, options) ?? { behavior: "deny", message: "No active turn for tool approval" };
+    },
+    onElicitation: async (...request) => {
+      const query = getQuery();
+      const handler = query?.activeElicitationHandler ?? query?.agentElicitationHandler;
+      return handler?.(...request) ?? { action: "cancel" };
+    },
   };
 }
 

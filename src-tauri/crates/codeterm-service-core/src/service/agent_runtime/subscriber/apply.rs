@@ -830,6 +830,7 @@ fn apply(
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
             resolved: false,
             ..
         } if owned(&thread_id) => {
@@ -838,6 +839,7 @@ fn apply(
                 if let Some(pending) = prompts.get_mut(&request_id) {
                     pending.prompt = Some(prompt.clone());
                     pending.permission = permission.clone();
+                    pending.outlives_turn = outlives_turn;
                     true
                 } else {
                     false
