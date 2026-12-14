@@ -427,6 +427,11 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           }
           continue;
         }
+        // A review opens with this item, because Codex may not announce its turn.
+        if (rawItem.type === "enteredReviewMode" && turnId && !state.activeTurnId && !state.completed.includes(turnId)) {
+          state.activeTurnId = turnId;
+          events.push({kind:"turnState",threadId,turnId,state:"working"});
+        }
         const compactionId = rawItem.type === "contextCompaction" ? text(rawItem.id) : undefined;
         if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {

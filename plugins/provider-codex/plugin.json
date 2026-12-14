@@ -164,7 +164,8 @@
           "skills/list",
           "mcpServerStatus/list",
           "config/mcpServer/reload",
-          "mcpServer/oauth/login"
+          "mcpServer/oauth/login",
+          "review/start"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",

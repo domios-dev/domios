@@ -1790,6 +1790,29 @@ function namedInputs(parts, message) {
   });
 }
 
+// plugins/provider-codex/src/runtimeReview.ts
+var NO_RESULT = "Reviewer failed to output a response.";
+var REVIEW_COMMAND = {
+  name: "review",
+  description: "Review your uncommitted changes, a branch or a commit",
+  argumentHint: "[branch NAME | commit SHA | your own instructions]"
+};
+function reviewTarget(argument) {
+  const words = argument.trim();
+  if (!words) return { type: "uncommittedChanges" };
+  if (/^branch$/i.test(words)) return "Add the branch to compare with, for example /review branch main";
+  if (/^commit$/i.test(words)) return "Add the commit to review, for example /review commit 1a2b3c4";
+  const branch = /^branch\s+(\S+)$/i.exec(words)?.[1];
+  if (branch) return { type: "baseBranch", branch };
+  const sha = /^commit\s+([0-9a-f]{4,64}|HEAD(?:[~^]\d*)*)$/i.exec(words)?.[1];
+  return sha ? { type: "commit", sha, title: null } : { type: "custom", instructions: words };
+}
+function reviewWords(item) {
+  const said = text2(item.review)?.trim() ?? "";
+  if (item.type === "enteredReviewMode") return said ? `Review started: ${oneLine(said, 300)}` : "Review started";
+  return said === NO_RESULT ? "The review ended without a result" : "Review finished";
+}
+
 // plugins/provider-codex/src/runtimeToolWords.ts
 var ARGUMENT_LIMIT = 4e3;
 function nameWords(name) {
@@ -1972,10 +1995,8 @@ function runtimeItem(raw, seq, previous) {
         content: list(item.fragments).map(object2).map((p) => p.text ?? "").join("\n")
       };
     case "enteredReviewMode":
-    case "exitedReviewMode": {
-      const title = item.type === "enteredReviewMode" ? "Review started" : "Review finished";
-      return { ...row3, type: "system", systemSubtype: String(item.type), toolTitle: title, content: text2(item.review)?.trim() ? String(item.review) : title };
-    }
+    case "exitedReviewMode":
+      return { ...row3, type: "system", systemSubtype: String(item.type), toolTitle: "Review", content: reviewWords(item) };
     case "commandExecution":
       row3.toolKind = "command";
       row3.toolDetail = activityCommand({ toolInput: item });
@@ -5437,6 +5458,10 @@ function runtimeReduce(ctx, raw, frames) {
           }
           continue;
         }
+        if (rawItem.type === "enteredReviewMode" && turnId && !state.activeTurnId && !state.completed.includes(turnId)) {
+          state.activeTurnId = turnId;
+          events.push({ kind: "turnState", threadId, turnId, state: "working" });
+        }
         const compactionId = rawItem.type === "contextCompaction" ? text2(rawItem.id) : void 0;
         if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
@@ -5673,6 +5698,11 @@ function planOperation(ctx, op) {
       if (op.action === "goal") return goalPlan(thread, op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx, thread, op.value);
       if (op.action === "compact") return request("thread/compact/start", { threadId: thread });
+      if (op.action === "review") {
+        if (ctx.activeTurnId) fail3("provider_refused", "Codex is still working. Wait until it finishes or stop it, then send /review again.");
+        const target = reviewTarget(text2(object2(op.value).argument) ?? "");
+        return typeof target === "string" ? fail3("provider_refused", target) : request("review/start", { threadId: thread, target, delivery: "inline" });
+      }
       if (op.action === "approveDenied") {
         const params = approveDeniedParams(thread, ctx.threadParents, op.value);
         return params ? request("thread/approveGuardianDeniedAction", params) : fail3("invalid_schema", "This blocked action is no longer available to approve");
@@ -5754,6 +5784,8 @@ function respondOperation(ctx, op, raw, reply) {
       return continuation(request("turn/start", turnParams(ctx, op)), true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive", { threadId: op.threadId }, { stage: "unarchive", ...state.windowsSandbox === "mxc" ? { windowsSandbox: "mxc" } : {} }));
+    if (op.kind === "submitTurn" && reply.error.message === "cannot steer a review turn")
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.");
     return refused(reply.error.message, op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error, op.activeTurnId));
   }
   const value = object2(reply.value);
@@ -5825,13 +5857,14 @@ function respondOperation(ctx, op, raw, reply) {
         }
         return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
       }
+      if (op.action === "review") return { kind: "complete", result: { kind: "done" } };
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId;
         const next = mcpNextCall(thread, state, value);
         return next ? continuation(request(next.method, next.params, next.stage)) : { kind: "complete", result: mcpResult(ctx, thread, state, value) };
       }
       if (op.action === "commands")
-        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { commands: skillCommands(value) } }] };
+        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { commands: [REVIEW_COMMAND, ...skillCommands(value)] } }] };
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
         return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };

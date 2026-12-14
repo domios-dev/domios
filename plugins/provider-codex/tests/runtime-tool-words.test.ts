@@ -52,7 +52,7 @@ assert.equal((opened.toolRichResult as {action: string}).action,"Open a page");
 
 assert.equal(item({type:"sleep",durationMs:90_000}).toolSummary,"1 minute 30 seconds");
 assert.equal(item({type:"collabAgentToolCall",tool:"listAgents",status:"completed",receiverThreadIds:[]}).toolTitle,"List agents");
-for (const [value,title] of [[{type:"hookPrompt",fragments:[{text:"opaque"}]},"Message from a hook"],[{type:"enteredReviewMode",review:"opaque"},"Review started"],[{type:"exitedReviewMode",review:""},"Review finished"]] as const) {
+for (const [value,title] of [[{type:"hookPrompt",fragments:[{text:"opaque"}]},"Message from a hook"],[{type:"enteredReviewMode",review:"opaque"},"Review"],[{type:"exitedReviewMode",review:""},"Review"]] as const) {
   const row = item({...value});
   assert.equal(row.toolTitle,title);
   assert.ok(row.content);

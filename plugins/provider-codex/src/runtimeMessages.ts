@@ -8,6 +8,7 @@ import { diffEdits } from "./fileDiffs";
 import { parsedCommandFields } from "./commandActions";
 import { oneLine, plainValue } from "./plainText";
 import { namedInputs } from "./runtimeSkills";
+import { reviewWords } from "./runtimeReview";
 import { agentToolWords, nameWords, toolError, toolOutput, valueLines, waitWords, webActionWords, webResults } from "./runtimeToolWords";
 
 export function json(value: unknown): import("@codeterm/plugin-sdk").JsonValue {
@@ -60,10 +61,8 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
     case "hookPrompt":
       return {...row, type:"system", systemSubtype:"hookPrompt", toolTitle:"Message from a hook",
         content:list(item.fragments).map(object).map(p => p.text ?? "").join("\n")};
-    case "enteredReviewMode": case "exitedReviewMode": {
-      const title = item.type === "enteredReviewMode" ? "Review started" : "Review finished";
-      return {...row, type:"system", systemSubtype:String(item.type), toolTitle:title, content:text(item.review)?.trim() ? String(item.review) : title};
-    }
+    case "enteredReviewMode": case "exitedReviewMode":
+      return {...row, type:"system", systemSubtype:String(item.type), toolTitle:"Review", content:reviewWords(item)};
     case "commandExecution":
       row.toolKind = "command"; row.toolDetail = activityCommand({toolInput:item});
       row.toolSummary = activityLabel(row);

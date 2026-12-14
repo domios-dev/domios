@@ -27,6 +27,7 @@ import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtim
 import { liveModels } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
 import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
+import { REVIEW_COMMAND, reviewTarget } from "./runtimeReview";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
@@ -175,6 +176,11 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
       if (op.action === "goal") return goalPlan(thread,op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx,thread,op.value);
       if (op.action === "compact") return request("thread/compact/start",{threadId:thread});
+      if (op.action === "review") {
+        if (ctx.activeTurnId) fail("provider_refused","Codex is still working. Wait until it finishes or stop it, then send /review again.");
+        const target = reviewTarget(text(object(op.value).argument) ?? "");
+        return typeof target === "string" ? fail("provider_refused",target) : request("review/start",{threadId:thread,target,delivery:"inline"});
+      }
       if (op.action === "approveDenied") {
         const params = approveDeniedParams(thread,ctx.threadParents,op.value);
         return params ? request("thread/approveGuardianDeniedAction",params) : fail("invalid_schema","This blocked action is no longer available to approve");
@@ -267,6 +273,8 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived
       && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive",{threadId:op.threadId},{stage:"unarchive",...(state.windowsSandbox === "mxc" ? {windowsSandbox:"mxc"} : {})}));
+    if (op.kind === "submitTurn" && reply.error.message === "cannot steer a review turn")
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.");
     return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error,op.activeTurnId));
   }
   const value = object(reply.value);
@@ -336,13 +344,14 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
         }
         return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
       }
+      if (op.action === "review") return {kind:"complete",result:{kind:"done"}};
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId!;
         const next = mcpNextCall(thread,state,value);
         return next ? continuation(request(next.method,next.params,next.stage)) : {kind:"complete",result:mcpResult(ctx,thread,state,value)};
       }
       if (op.action === "commands")
-        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{commands:skillCommands(value)}}]};
+        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{commands:[REVIEW_COMMAND,...skillCommands(value)]}}]};
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
         return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};

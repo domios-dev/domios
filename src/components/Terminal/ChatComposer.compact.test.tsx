@@ -188,6 +188,34 @@ function pressEnter(el: HTMLTextAreaElement): void {
   el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
 }
 
+describe("ChatComposer /review routing", () => {
+  const reviewer = { agent_runtime: { requestMethods: { control: ["review/start"] } } };
+  const enter = async (tab: Tab, descriptor?: Record<string, unknown>) => {
+    const mounted = await mountComposer(tab, { descriptor });
+    try {
+      await act(async () => { setComposerValue(mounted.el, "/review branch main"); });
+      await flush();
+      await act(async () => { pressEnter(mounted.el); });
+      await flush();
+      const controls = mounted.calls.filter((c) => c.command === "agent_runtime_controls").map((c) => c.args?.request);
+      return { controls, errors: mounted.errors, value: mounted.el.value, bubbles: mounted.optimisticCount() };
+    } finally {
+      await mounted.unmount();
+    }
+  };
+
+  it("starts the provider's review, keeps the draft while the agent works, and sends plain text elsewhere", async () => {
+    expect(await enter(nativeRuntimeTab(), reviewer)).toEqual({
+      controls: [{ action: "review", threadId: "ses_123", bindingNonce: "nonce-1", epoch: 4, argument: "branch main" }],
+      errors: [], value: "", bubbles: 0,
+    });
+    const busy = await enter(nativeRuntimeTab({ agent_state: { state: "working" } as Tab["agent_state"] }), reviewer);
+    expect([busy.controls, busy.errors.length, busy.value]).toEqual([[], 1, "/review branch main"]);
+    const elsewhere = await enter(nativeRuntimeTab());
+    expect([elsewhere.controls, elsewhere.bubbles]).toEqual([[], 1]);
+  });
+});
+
 describe("ChatComposer /compact routing", () => {
   it("routes /compact to agent_runtime_controls without creating a user bubble or calling chat_send_text", async () => {
     const mounted = await mountComposer(nativeRuntimeTab());

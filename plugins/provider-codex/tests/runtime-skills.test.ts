@@ -22,7 +22,7 @@ assert.ok(listed.kind === "complete");
 const confirmed = listed.events?.[0];
 assert.ok(confirmed?.kind === "controlsConfirmed");
 const commands = confirmed.settings.commands!;
-assert.deepEqual(commands.map(command => [command.name,command.description]),[["$deploy","Ship it"],["$team:notes","Long team:notes"]]);
+assert.deepEqual(commands.map(command => [command.name,command.description]),[["review",commands[0].description],["$deploy","Ship it"],["$team:notes","Long team:notes"]]);
 
 const sent = (text: string) => {
   const submit: Operation = {kind:"submitTurn",threadId:"root",sendId:"send",input:{text,attachments:[]},settings:{}};

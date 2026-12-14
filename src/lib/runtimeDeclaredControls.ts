@@ -119,6 +119,33 @@ export function resolveComposerCompactCommand(
   };
 }
 
+export type ComposerCommandResolution =
+  | { kind: "none" }
+  | { kind: "run"; run: () => Promise<unknown> }
+  | { kind: "refused"; reason: string };
+
+/** A draft the host carries out itself instead of sending it as a message. */
+export function resolveComposerCommand(
+  tab: Tab | null | undefined,
+  descriptor: ProviderDescriptor | null | undefined,
+  draft: { text: string; hasAttachments: boolean; hasReply: boolean },
+): ComposerCommandResolution {
+  const compact = resolveComposerCompactCommand(tab, descriptor, draft);
+  if (compact.kind === "refused") return compact;
+  if (compact.kind === "compact") return { kind: "run", run: () => compactRuntime(tab!.id, compact.target) };
+  const review = /^\s*\/review(?:\s+([\s\S]*))?$/i.exec(draft.text);
+  const methods = descriptor?.agent_runtime?.requestMethods as Record<string, readonly string[]> | undefined;
+  if (!tab || !review || tab.backing?.kind !== "chat_backend" || !methods?.control?.includes("review/start")) return { kind: "none" };
+  if (draft.hasAttachments || draft.hasReply) return { kind: "refused", reason: "Send /review without attachments or a quote." };
+  const { agent_session_id: threadId, session_binding_nonce: bindingNonce, agent_runtime_state: state } = tab;
+  if (!threadId || !bindingNonce || tab.reported_session_binding_nonce !== bindingNonce || state?.state !== "loaded")
+    return { kind: "refused", reason: "The agent is still starting. Send /review again in a moment." };
+  if (tab.agent_state?.state === "working" || tab.agent_state?.state === "question")
+    return { kind: "refused", reason: "The agent is still working. Wait until it finishes or stop it, then send /review again." };
+  const request = { action: "review", threadId, bindingNonce, epoch: state.epoch, argument: review[1]?.trim() ?? "" };
+  return { kind: "run", run: () => invoke("agent_runtime_controls", { tabId: tab.id, request }) };
+}
+
 /** The owner's live answer to this tab's permission requests; applies without a restart. */
 export function setHostApprovals(tabId: string, allowAll: boolean): Promise<unknown> {
   return invoke("agent_runtime_host_approvals", { tabId, request: { allowAll } });

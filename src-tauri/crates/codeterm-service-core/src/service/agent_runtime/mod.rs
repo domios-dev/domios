@@ -68,6 +68,7 @@ mod provider_commands;
 mod question_delivery;
 pub mod questions;
 pub mod restart;
+pub mod review;
 pub mod restore;
 pub use restore::all as restore_all;
 mod restore_attempt;
