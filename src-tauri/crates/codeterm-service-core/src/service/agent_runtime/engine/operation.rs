@@ -768,7 +768,15 @@ async fn run_inner(
                 }
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_reply:{}", call.method));
-                reply?
+                let reply = reply?;
+                if matches!(&*operation, RuntimeOperation::SubmitTurn { .. })
+                    && reply.as_ref().is_err_and(super::super::rpc::unreadable)
+                {
+                    return Err(RuntimeFailure::InvalidFrame(
+                        "The agent replied, but its reply could not be read".into(),
+                    ));
+                }
+                reply
             }
             RuntimeAction::Notification { notification } => {
                 if !super::model::permits(&capability, operation, &notification.method) {

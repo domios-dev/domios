@@ -149,7 +149,12 @@ pub(super) async fn final_reply(
             next.link.accepted.store(0, Ordering::Release);
             continue;
         }
-        if let Err(error) = &reply.result {
+        if let Some(error) = reply
+            .result
+            .as_ref()
+            .err()
+            .filter(|error| !rpc::unreadable(error))
+        {
             report_replaced_failure(svc, session, owner, &error.message).await;
         }
         reply = answered;
@@ -406,7 +411,7 @@ pub(in crate::service::agent_runtime) fn written_row(
         .then_some(id)
 }
 
-fn emit(svc: &ServiceContext, status: Option<impl serde::Serialize>) {
+pub(super) fn emit(svc: &ServiceContext, status: Option<impl serde::Serialize>) {
     if let Some(status) = status {
         svc.ui.emit(
             "chat-send-status",

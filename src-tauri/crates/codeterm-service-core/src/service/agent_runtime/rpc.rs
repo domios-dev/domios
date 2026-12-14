@@ -390,10 +390,10 @@ impl Client {
         };
         match origin {
             Origin::Reply(id) => {
-                let waiting = self.0.state.lock().pending.remove(&id);
-                if let Some(reply) = waiting {
-                    let _ = reply.send(Err(reason));
-                }
+                self.ingest(WireFrame::Response {
+                    id,
+                    result: Err(response_unreadable(bytes)),
+                });
             }
             Origin::Unclear if !self.0.state.lock().pending.is_empty() => return Err(reason),
             Origin::Event | Origin::Unclear => self.note_stream_gap(),
@@ -464,7 +464,7 @@ impl Client {
             .map_err(|_| RuntimeFailure::Deadline)?
             .map_err(|_| RuntimeFailure::PipeEof)?;
         drop(pending);
-        result.map(|reply| reply.result)
+        readable(result?.result)
     }
 
     pub(crate) async fn request_with_timeout(
@@ -478,7 +478,7 @@ impl Client {
             .map_err(|_| RuntimeFailure::Deadline)?
             .map_err(|_| RuntimeFailure::PipeEof)?;
         drop(pending);
-        result.map(|reply| reply.result)
+        readable(result?.result)
     }
 
     /// A launch is warm once one of its turn requests was admitted; until then the first prompt
@@ -660,6 +660,40 @@ impl Drop for PendingRequest {
 const EVENT_BUFFER: usize = 8192;
 const OUTBOUND_FRAME_LIMIT: usize = 16 * 1024 * 1024;
 const RESPONSE_TOO_LARGE: i64 = -32010;
+const RESPONSE_UNREADABLE: i64 = -32015;
+
+fn response_unreadable(bytes: usize) -> RpcFailure {
+    RpcFailure {
+        code: RESPONSE_UNREADABLE,
+        message: "Runtime reply could not be read".into(),
+        data: Some(json!({"kind":"response_unreadable","bytes":bytes})),
+    }
+}
+
+/// This host made the error itself: a reply arrived, but its content is lost.
+pub(super) fn unreadable(error: &RpcFailure) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data["kind"].as_str())
+        .is_some_and(|kind| {
+            [
+                "response_unreadable",
+                "response_too_large",
+                "reply_lost_after_evidence",
+            ]
+            .contains(&kind)
+        })
+}
+
+fn readable(reply: Reply) -> Result<Reply, RuntimeFailure> {
+    match reply {
+        Err(error) if error.code == RESPONSE_UNREADABLE && unreadable(&error) => {
+            Err(RuntimeFailure::InvalidFrame(error.message))
+        }
+        reply => Ok(reply),
+    }
+}
 
 fn response_too_large(boundary: &str, limit: usize, message: &str) -> RpcFailure {
     RpcFailure {
