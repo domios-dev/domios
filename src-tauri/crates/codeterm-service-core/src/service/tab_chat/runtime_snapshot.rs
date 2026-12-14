@@ -210,7 +210,7 @@ fn cached(
     let retired_unloaded = session.adapter.lock().is_none()
         && !session.thread_loaded.load(Ordering::Acquire)
         && !fresh_unused
-        && session.cache.lock().rows().len() == 0;
+        && session.cache.lock().retained().0 == 0;
     if retired_unloaded {
         let current = tab.as_ref().is_some_and(|tab| {
             if context.thread_id.is_some() {
