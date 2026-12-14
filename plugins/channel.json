@@ -8,19 +8,19 @@
       "id": "claude",
       "path": "provider-claude",
       "version": "1.15.4",
-      "minCodeterm": "1.24.8"
+      "minCodeterm": "1.24.7"
     },
     {
       "id": "codex",
       "path": "provider-codex",
       "version": "1.14.92",
-      "minCodeterm": "1.24.8"
+      "minCodeterm": "1.24.7"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
       "version": "1.14.50",
-      "minCodeterm": "1.24.8"
+      "minCodeterm": "1.24.7"
     },
     {
       "id": "cursor",
@@ -50,7 +50,7 @@
       "id": "acp",
       "path": "provider-acp",
       "version": "0.1.19",
-      "minCodeterm": "1.24.8"
+      "minCodeterm": "1.24.7"
     }
   ],
   "retired": [
