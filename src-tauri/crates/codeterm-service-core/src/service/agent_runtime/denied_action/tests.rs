@@ -8,7 +8,7 @@ module.exports = {
     return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
   },
   runtimeResponse(ctx, op, state, reply) {
-    if (reply.kind === 'error') return {kind:'refused',reason:{code:'provider_refused',message:reply.error.message}};
+    if (reply.kind === 'error') return {kind:'refused',reason:{code:'provider_refused',message:reply.error.message},beforeAcceptance:true};
     return {kind:'complete',result:{kind:'done'},events:[]};
   },
   runtimeReduce() { return {state:null,events:[]}; }
@@ -85,7 +85,10 @@ async fn two_windows_reach_the_agent_once_with_the_hosts_own_description() {
     ] {
         let server = async {
             let mut line = String::new();
-            peer.read_line(&mut line).await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line))
+                .await
+                .expect("approveDenied request must reach the agent")
+                .unwrap();
             let sent: Value = serde_json::from_str(&line).unwrap();
             let mut reply = reply;
             reply["id"] = sent["id"].clone();
@@ -100,7 +103,11 @@ async fn two_windows_reach_the_agent_once_with_the_hosts_own_description() {
             server
         );
         assert_eq!(sent["params"]["value"]["approval"], approval);
-        assert_eq!(first.is_ok(), accepted);
+        if accepted {
+            assert!(first.is_ok(), "{first:?}");
+        } else {
+            assert_eq!(first, Err("opaque".into()));
+        }
     }
     assert_eq!(
         operate(&fixture.service, &tab, request(&tab, "row")).await,
