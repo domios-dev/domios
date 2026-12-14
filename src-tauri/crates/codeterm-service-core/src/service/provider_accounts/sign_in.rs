@@ -298,6 +298,7 @@ fn context(svc: &ServiceContext, entry: &Entry) -> Option<LoginContext> {
         .read()
         .get_tab(&context.tab)
         .and_then(|tab| tab.agent_runtime_state.clone())
+        .filter(|state| state.is_object())
         .unwrap_or_else(|| json!({"state":"loading","epoch":0,"auth":"unknown"}));
     if entry.phase != Phase::SigningIn {
         state = if entry.phase == Phase::Failed {

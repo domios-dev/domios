@@ -1,9 +1,7 @@
 use super::*;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kpi-usage-{}-{}", name, ulid::Ulid::new()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> crate::agent::kpi::scratch_dir::ScratchDir {
+    crate::agent::kpi::scratch_dir::ScratchDir::new(&format!("kpi-usage-{name}"))
 }
 
 fn claude_fixture() -> &'static str {
@@ -45,8 +43,6 @@ fn claude_fixture_totals_match_precomputed_values() {
     assert_eq!(totals.uncached_input_tokens, 25_600);
     assert_eq!(totals.output_tokens, 1_800, "204 + 88 + 1508");
     assert_eq!(totals.compactions, 1, "one compact_boundary line");
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -66,8 +62,6 @@ fn codex_fixture_totals_are_deltas_of_cumulative_usage() {
     );
     assert_eq!(totals.output_tokens, 500, "164 + 336");
     assert_eq!(totals.compactions, 0, "no compaction marker in Codex logs");
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -81,8 +75,6 @@ fn opencode_sqlite_fixture_totals_match_precomputed_values() {
     assert_eq!(totals.uncached_input_tokens, 2_000, "(279+0) + (21+1700)");
     assert_eq!(totals.output_tokens, 820, "(73+247) + (400+100)");
     assert_eq!(totals.compactions, 0);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -126,8 +118,6 @@ fn sqlite_source_scoped_to_one_session_never_reads_a_sibling() {
 
     assert!(ingestor.ingest(&a).unwrap().is_empty());
     assert!(ingestor.ingest(&b).unwrap().is_empty());
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -164,8 +154,6 @@ fn second_pass_over_unchanged_source_yields_nothing() {
         ingestor.ingest(&opencode).unwrap().is_empty(),
         "unchanged sqlite source re-reads zero rows"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -195,8 +183,6 @@ fn appended_lines_are_read_without_reparsing_the_prefix() {
         "cursor advanced by exactly the appended bytes"
     );
     assert_eq!(first.records.len(), 4);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -217,8 +203,6 @@ fn half_written_trailing_line_is_reread_whole_on_the_next_pass() {
     let batch = ingestor.ingest(&source).unwrap();
     assert_eq!(batch.records.len(), 1);
     assert_eq!(batch.totals().output_tokens, 7);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -239,8 +223,6 @@ fn truncated_source_resets_the_cursor_instead_of_skipping_content() {
     );
     assert_eq!(batch.totals().input_tokens, 700);
     assert_eq!(batch.totals().uncached_input_tokens, 500);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -258,8 +240,6 @@ fn non_usage_lines_and_garbage_are_skipped_without_failing_the_pass() {
     assert_eq!(totals.input_tokens, 8, "1 + 4 (write) + 3 (read)");
     assert_eq!(totals.uncached_input_tokens, 5);
     assert_eq!(totals.output_tokens, 2);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -274,8 +254,6 @@ fn codex_compacted_marker_is_recognized_as_compaction() {
     let batch = UsageIngestor::default().ingest(&source).unwrap();
     assert_eq!(batch.totals().compactions, 1);
     assert!(batch.records[0].tokens.is_none());
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -290,8 +268,6 @@ fn opencode_summary_message_is_recognized_as_compaction() {
     let batch = UsageIngestor::default().ingest(&source).unwrap();
     assert_eq!(batch.totals().compactions, 1);
     assert!(batch.records[0].tokens.is_none());
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -310,8 +286,6 @@ fn opencode_user_message_summary_object_is_not_mistaken_for_compaction() {
         "object-shaped summary on a user row is not a compaction marker"
     );
     assert_eq!(batch.totals().input_tokens, 8);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -340,8 +314,6 @@ fn seed_cursor_resumes_from_a_persisted_watermark_instead_of_byte_zero() {
     let advanced = ingestor.cursor_offset(&source).unwrap();
     ingestor.seed_cursor(&source, UsageCursor::default());
     assert_eq!(ingestor.cursor_offset(&source).unwrap(), advanced);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -359,8 +331,6 @@ fn record_timestamps_come_from_the_provider_line_not_the_ingest_clock() {
             .all(|w| w[0].timestamp <= w[1].timestamp),
         "records stay in provider-log order"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -390,5 +360,4 @@ fn provider_usage_parser_failure_preserves_the_source_cursor() {
         )
         .unwrap();
     assert_eq!(batch.totals().input_tokens, 10);
-    std::fs::remove_dir_all(dir).unwrap();
 }

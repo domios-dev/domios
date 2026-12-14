@@ -53,6 +53,11 @@ fn token_event(
         dedup_key: Some(ulid::Ulid::new().to_string()),
         workspace_id: workspace.map(str::to_string),
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     }
 }
 

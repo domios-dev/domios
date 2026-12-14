@@ -67,6 +67,7 @@ fn usage_cursor_and_owner_aliases_share_one_canonical_write_and_lookup() {
             output: 2,
             total: 22,
         }),
+        input_stamp_ms: None,
     };
     ledger.insert_usage_batch(&[], backslash, state).unwrap();
     assert_eq!(ledger.load_usage_cursor(slash).unwrap(), Some(state));
@@ -104,6 +105,7 @@ fn usage_rebuild_cursor_normalization_is_atomic_and_preserves_cumulative_data() 
             output: 2,
             total: 22,
         }),
+        input_stamp_ms: None,
     };
     ledger.insert_usage_batch(&[], slash, state).unwrap();
     {

@@ -317,6 +317,31 @@ impl UsageStore {
         self.history(provider, since_ms, limit, None, true)
     }
 
+    /// Latest parsed weekly percent at or before `at_ms`.
+    /// `account_id: None` accepts any account of the provider.
+    pub fn weekly_pct_at(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+        at_ms: i64,
+    ) -> Result<Option<f64>, String> {
+        let conn = self.conn.lock();
+        let any_account = account_id.is_none();
+        conn.query_row(
+            "SELECT weekly_pct FROM usage_snapshots
+             WHERE provider = ?1 AND parsed_ok = 1 AND weekly_pct IS NOT NULL
+               AND captured_at <= ?2 AND (?3 OR account_id IS ?4)
+             ORDER BY captured_at DESC LIMIT 1",
+            params![provider, at_ms, any_account, account_id],
+            |row| row.get::<_, f64>(0),
+        )
+        .map(Some)
+        .or_else(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(format!("weekly_pct_at: {other}")),
+        })
+    }
+
     fn history(
         &self,
         provider: &str,

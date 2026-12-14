@@ -79,6 +79,8 @@ fn chatbackend_usage_poll_retry_reload_and_analytics_keep_exact_response_attribu
         target.agent_type = Some("rotterdom".into());
         target.agent_session_id = Some("owned".into());
         target.session_binding_nonce = Some("nonce".into());
+        target.role = Some(crate::multiplexer::types::AgentRole::Worker);
+        target.reasoning_effort_identity.requested = Some("high".into());
         target.backing = TabBacking::ChatBackend {
             plugin_id: "rotterdom".into(),
             session_id: "owned".into(),
@@ -128,14 +130,15 @@ fn chatbackend_usage_poll_retry_reload_and_analytics_keep_exact_response_attribu
     .to_string();
     let snapshot: serde_json::Value =
         serde_json::from_str(&svc.analytics_snapshot_json(&query)).unwrap();
+    // A completed row names no response span, so its fact is a documented duration reject
+    // that analytics never counts; the token row above keeps the exact attribution.
     assert_eq!(
         snapshot["tokens"]["totals"],
-        serde_json::json!({"new_input":12,"generated":6,"read_from_cache":8,"turns":1})
+        serde_json::json!({"new_input":0,"generated":0,"read_from_cache":0,"turns":0})
     );
-    assert_eq!(snapshot["tokens"]["groups"][0]["label"], "Rotterdom");
     assert_eq!(
-        snapshot["tokens"]["groups"][0]["children"][0]["key"]["id"],
-        "actual-model"
+        ledger.usage_reject_counts_by_reason().unwrap(),
+        vec![("duration_ms".to_string(), 1)]
     );
     svc.kpi.rebuild_usage().unwrap();
     assert_eq!(ledger.list_all().unwrap(), recorded);

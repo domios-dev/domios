@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use rusqlite::{params, Connection};
 
-use super::{CumulativeUsage, KpiEventKind, KpiLedger};
+use super::{identity_missing, CumulativeUsage, KpiEventKind, KpiLedger};
 use crate::agent::kpi::usage::{UsageIngestor, UsageSource};
 use crate::agent::kpi::{KpiAttribution, KpiRecorder};
+use crate::multiplexer::types::AgentRole;
 
 const CLAUDE_STREAMED: &str = include_str!("../kpi/usage/fixtures/claude-streamed-responses.jsonl");
 const CUMULATIVE_RESPONSES: &str =
@@ -25,10 +26,8 @@ struct LegacySource<'a> {
     provider: &'a str,
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kpi-rebuild-{}-{}", name, ulid::Ulid::new()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> crate::agent::kpi::scratch_dir::ScratchDir {
+    crate::agent::kpi::scratch_dir::ScratchDir::new(&format!("kpi-rebuild-{name}"))
 }
 
 fn first_lines(body: &str, count: usize) -> String {
@@ -38,6 +37,24 @@ fn first_lines(body: &str, count: usize) -> String {
 fn write(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, body).unwrap();
+}
+
+fn settle_attribution(tab: &str, provider: &str, plan: Option<&str>) -> KpiAttribution {
+    let mut attribution = KpiAttribution::for_tab(tab)
+        .plan(
+            Some(plan.unwrap_or(identity_missing::NO_PLAN).to_string()),
+            None,
+        )
+        .role(Some(AgentRole::Worker), None)
+        .provider(Some(provider.into()))
+        .model(Some("claude-fixture".into()))
+        .workspace(Some("ws-rebuild".into()))
+        .team(Some(identity_missing::NO_TEAM.into()))
+        .effort(Some("high".into()))
+        .work_unit(Some(format!("tab:{tab}")))
+        .duration_ms(Some(1_000));
+    attribution.mark_quota_stamped();
+    attribution
 }
 
 /// A v4 ledger as the line-counting ingestor left it: one keyless row per usage line
@@ -189,8 +206,6 @@ fn kpi_usage_rebuild_restores_ground_truth_and_is_idempotent() {
     assert_eq!(again.legacy_rows_removed, 0);
     assert_eq!(again.unattributed_responses, 0);
     assert_eq!(ledger.list_all().unwrap(), rows);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -228,15 +243,13 @@ fn kpi_usage_rebuild_removes_lines_recorded_twice() {
         .unwrap()
         .iter()
         .all(|row| row.tab_id == "tab-claude"));
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn kpi_usage_rebuild_persists_codex_totals_for_the_next_ingest() {
     let dir = scratch("codex-resume");
     let codex = dir.join("rollout.jsonl");
-    write(&codex, &first_lines(CUMULATIVE_RESPONSES, 6));
+    write(&codex, &first_lines(CUMULATIVE_RESPONSES, 7));
     let db = dir.join("kpi_ledger.db");
     legacy_ledger(
         &db,
@@ -268,15 +281,11 @@ fn kpi_usage_rebuild_persists_codex_totals_for_the_next_ingest() {
 
     // The resumed session re-emits the second turn's totals before its third turn.
     write(&codex, CUMULATIVE_RESPONSES);
-    let attribution = KpiAttribution::for_tab("tab-codex")
-        .plan(Some("pl_codex".into()), None)
-        .provider(Some("codex".into()));
+    let attribution = settle_attribution("tab-codex", "codex", Some("pl_codex"));
     recorder.request_ingest(UsageSource::new(&codex), attribution);
     recorder.drain();
 
     assert_eq!(provider_usage(&ledger, "codex"), (3, 50_000, 10_000, 700));
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -304,8 +313,6 @@ fn kpi_usage_rebuild_counts_a_missing_transcript_and_keeps_its_rows() {
 
     assert_eq!((outcome.sources, outcome.missing_sources), (0, 1));
     assert_eq!(ledger.list_all().unwrap(), before);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -322,7 +329,7 @@ fn kpi_usage_rebuild_skips_providerless_aliases_and_matches_fresh_ingest() {
             transcript.clone(),
         ),
     ));
-    let attribution = KpiAttribution::for_tab("usage-tab").provider(Some("usage-fixture".into()));
+    let attribution = settle_attribution("usage-tab", "usage-fixture", None);
     let source = UsageSource::new(&transcript);
     let fresh = Arc::new(KpiLedger::open(&dir.path().join("fresh")).unwrap());
     let fresh_recorder = KpiRecorder::with_ledger(fresh.clone());
@@ -434,4 +441,76 @@ fn kpi_usage_rebuild_reports_all_skipped_sources_above_one_thousand() {
     assert_eq!(json["missing_sources"], 1003);
     assert_eq!(json["providerless_sources"], 1);
     assert_eq!(ledger.list_usage_cursors().unwrap().len(), 1003);
+}
+
+fn fact_keys(db: &Path) -> Vec<String> {
+    let conn = Connection::open(db).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT session_id || '|' || response_id FROM usage_fact ORDER BY 1")
+        .unwrap();
+    let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn rebuild_usage_regenerates_facts_from_transcripts_and_is_idempotent() {
+    let dir = scratch("facts");
+    let claude = dir.join("claude.jsonl");
+    write(&claude, CLAUDE_STREAMED);
+    let db = dir.join("kpi_ledger.db");
+    let ledger = Arc::new(KpiLedger::open_at(&db).unwrap());
+    let recorder = KpiRecorder::with_ledger(ledger.clone());
+    recorder.request_ingest(
+        UsageSource::new(&claude),
+        settle_attribution("tab-claude", "claude", Some("pl_claude")),
+    );
+    recorder.drain();
+    let ingested = fact_keys(&db);
+    assert!(!ingested.is_empty());
+
+    Connection::open(&db)
+        .unwrap()
+        .execute_batch("DELETE FROM usage_fact; DELETE FROM usage_reject; DELETE FROM unit;")
+        .unwrap();
+    let first = recorder.rebuild_usage().unwrap();
+    assert_eq!(fact_keys(&db), ingested);
+    assert_eq!(first.usage_facts, ingested.len() as u64);
+    let second = recorder.rebuild_usage().unwrap();
+    assert_eq!(fact_keys(&db), ingested);
+    assert_eq!(
+        (second.usage_facts, second.usage_rejects),
+        (first.usage_facts, first.usage_rejects)
+    );
+    assert!(ledger.usage_audit().unwrap().passed);
+}
+
+#[test]
+fn rebuild_usage_rejects_rows_without_a_usable_transcript() {
+    let dir = scratch("rejects");
+    let claude = dir.join("claude.jsonl");
+    let gone = dir.join("gone.jsonl");
+    write(&claude, CLAUDE_STREAMED);
+    write(&gone, SIDECHAIN);
+    let db = dir.join("kpi_ledger.db");
+    let source = |path: &PathBuf| LegacySource {
+        path: path.clone(),
+        tab: "tab-claude",
+        plan: "pl_claude",
+        provider: "claude",
+    };
+    legacy_ledger(&db, &[source(&claude), source(&gone)]);
+    let ledger = Arc::new(KpiLedger::open_at(&db).unwrap());
+    let recorder = KpiRecorder::with_ledger(ledger.clone());
+    std::fs::remove_file(&gone).unwrap();
+    let first = recorder.rebuild_usage().unwrap();
+    assert_eq!(
+        first.usage_facts, 0,
+        "legacy rows carry no complete envelope"
+    );
+    assert!(first.usage_rejects > 0);
+    let reasons = ledger.usage_reject_counts_by_reason().unwrap();
+    assert!(reasons.iter().any(|(reason, _)| reason == "no_transcript"));
+    let second = recorder.rebuild_usage().unwrap();
+    assert_eq!(second.usage_rejects, first.usage_rejects);
+    assert!(ledger.usage_audit().unwrap().passed);
 }

@@ -4,6 +4,9 @@ pub mod cumulative;
 pub mod grouped;
 pub mod nested;
 mod timestamp;
+pub use timestamp::line_stamp_ms;
+mod input;
+pub use input::{line_is_request_input, line_is_resume_boundary, line_retains_across_resume};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TokenCounts {

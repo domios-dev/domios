@@ -573,3 +573,39 @@ fn runtime_snapshots_share_retention_with_probe_snapshots() {
         vec![3000, 2000]
     );
 }
+
+#[test]
+fn weekly_pct_at_uses_the_latest_parsed_row_at_or_before() {
+    let store = UsageStore::open_in_memory().unwrap();
+    let mut early = make_snapshot(1_000);
+    early.account_id = Some("acct".into());
+    early.weekly_pct = Some(10.0);
+    let mut later = make_snapshot(3_000);
+    later.account_id = Some("acct".into());
+    later.weekly_pct = Some(40.0);
+    let mut other = make_snapshot(2_000);
+    other.provider = "codex".into();
+    other.weekly_pct = Some(99.0);
+    store.insert_snapshot(&early).unwrap();
+    store.insert_snapshot(&later).unwrap();
+    store.insert_snapshot(&other).unwrap();
+    store
+        .insert_failure("claude", Some("acct"), Some("bad"), "unparsed", None)
+        .unwrap();
+    assert_eq!(
+        store.weekly_pct_at("claude", Some("acct"), 2_500).unwrap(),
+        Some(10.0)
+    );
+    assert_eq!(
+        store.weekly_pct_at("claude", Some("acct"), 3_000).unwrap(),
+        Some(40.0)
+    );
+    assert_eq!(
+        store.weekly_pct_at("claude", Some("acct"), 999).unwrap(),
+        None
+    );
+    assert_eq!(
+        store.weekly_pct_at("claude", None, 2_500).unwrap(),
+        Some(10.0)
+    );
+}

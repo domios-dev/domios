@@ -11,10 +11,8 @@ const SECOND_TURN_TOTALS: CumulativeUsage = CumulativeUsage {
     total: 38_500,
 };
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kpi-dedupe-{}-{}", name, ulid::Ulid::new()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> crate::agent::kpi::scratch_dir::ScratchDir {
+    crate::agent::kpi::scratch_dir::ScratchDir::new(&format!("kpi-dedupe-{name}"))
 }
 
 fn first_lines(body: &str, count: usize) -> String {
@@ -56,8 +54,6 @@ fn kpi_usage_dedupe_claude_streamed_lines_make_one_record_per_response() {
     // Largest line per response: (8 + 1_896 + 36_329, out 160) and (8 + 2_309 + 38_225, out 447).
     assert_eq!(token_triple(&batch), (78_775, 4_221, 607));
     assert_eq!(batch.records[0].timestamp, batch.records[0].observed[0].0);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -71,14 +67,12 @@ fn kpi_usage_dedupe_codex_repeated_token_count_adds_nothing() {
     assert_eq!(batch.superseded.len(), 3);
     // The final cumulative totals: 50_000 input of which 40_000 cached, 700 output.
     assert_eq!(token_triple(&batch), (50_000, 10_000, 700));
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn kpi_usage_dedupe_codex_resume_from_persisted_totals_counts_only_new_turns() {
     let dir = scratch("codex-resume");
-    let source = write_source(&dir, "rollout.jsonl", &first_lines(CODEX_REPEATED, 6));
+    let source = write_source(&dir, "rollout.jsonl", &first_lines(CODEX_REPEATED, 7));
     let mut first_run = UsageIngestor::default();
     let before = first_run.ingest(&source).unwrap();
     assert_eq!(before.records.len(), 2);
@@ -94,8 +88,6 @@ fn kpi_usage_dedupe_codex_resume_from_persisted_totals_counts_only_new_turns() {
     assert_eq!(after.superseded.len(), 1);
     assert_eq!(token_triple(&after), (12_000, 2_000, 200));
     assert_eq!(token_triple(&before).0 + token_triple(&after).0, 50_000);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -104,8 +96,9 @@ fn kpi_usage_dedupe_watermark_without_totals_counts_only_the_line_itself() {
     let source = write_source(&dir, "rollout.jsonl", CODEX_REPEATED);
     let mut ingestor = UsageIngestor::default();
     let legacy = UsageCursorState {
-        offset: first_lines(CODEX_REPEATED, 7).len() as u64,
+        offset: first_lines(CODEX_REPEATED, 9).len() as u64,
         cumulative: None,
+        input_stamp_ms: None,
     };
     ingestor.seed_cursor(&source, UsageCursor::from_persisted(legacy));
 
@@ -113,8 +106,6 @@ fn kpi_usage_dedupe_watermark_without_totals_counts_only_the_line_itself() {
 
     assert_eq!(batch.records.len(), 1);
     assert_eq!(token_triple(&batch), (12_000, 2_000, 200));
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -132,6 +123,4 @@ fn kpi_usage_dedupe_sqlite_rows_are_keyed_by_their_message_id() {
 
     let keys: Vec<_> = batch.records.iter().map(|r| r.key.as_str()).collect();
     assert_eq!(keys, vec!["usage:response:msg_2", "usage:response:msg_3"]);
-
-    std::fs::remove_dir_all(&dir).ok();
 }

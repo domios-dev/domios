@@ -41,7 +41,7 @@ impl std::fmt::Debug for Secret {
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
-#[ts(rename = "AccountIdentity")]
+#[ts(rename = "CloudAccountIdentity")]
 pub struct Identity {
     pub uid: String,
     pub email: Option<String>,

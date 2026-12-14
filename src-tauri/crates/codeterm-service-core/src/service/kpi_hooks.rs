@@ -277,9 +277,18 @@ impl ServiceContext {
             output: usage.output_tokens,
         };
         let identity = serde_json::json!([provider_id, thread_id, response]);
-        self.kpi.record_session_runtime_usage(
-            attribution.token_event_at(tokens, at_ms / 1000, format!("usage:runtime:{identity}")),
-            thread_id,
+        self.kpi.record_runtime_usage(
+            crate::agent::kpi_ledger::UsageCandidate {
+                event: attribution.token_event_at(
+                    tokens,
+                    at_ms / 1000,
+                    format!("usage:runtime:{identity}"),
+                ),
+                session_id: Some(thread_id.to_string()),
+                response_id: Some(response.to_string()),
+                ts_end_ms: None,
+            },
+            None,
         );
     }
 

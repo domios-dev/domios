@@ -343,6 +343,11 @@ fn ledger_event(plan_id: &str, kind: KpiEventKind, tokens: Option<TokenCounts>) 
         dedup_key: Some(ulid::Ulid::new().to_string()),
         workspace_id: None,
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     }
 }
 

@@ -14,30 +14,69 @@ mod board_queries;
 mod runtime_usage;
 mod source_keys;
 pub use source_keys::normalize_usage_source_key;
+mod usage_fact;
+pub use usage_fact::{
+    CleanHistoryError, CleanHistoryOutcome, TranscriptCoverage, UsageAuditCheck, UsageAuditReport,
+    UsageCandidate, UsageWrite, REASON_NO_TRANSCRIPT, REASON_UNATTRIBUTED,
+};
+mod usage_bindings;
+pub use usage_bindings::UsageBinding;
 mod usage_rows;
 pub use board_queries::DailyTokenUsage;
 
 pub use usage_rows::{CumulativeUsage, RebuiltResponse, UsageCursorState, UsageRebuildOutcome};
 
-const CURRENT_KPI_SCHEMA_VERSION: u32 = 7;
+const CURRENT_KPI_SCHEMA_VERSION: u32 = 10;
 
 const EVENT_COLUMNS: &str = r#"
     schema_version, plan_id, task_id, tab_id, role, provider, model,
     ts, kind, bytes, input_tokens, uncached_input_tokens, output_tokens,
-    dedup_key, workspace_id, tab_kind
+    dedup_key, workspace_id, tab_kind,
+    team_id, effort, quota_weekly_pct, work_unit_id, duration_ms
 "#;
 
-/// Streamed lines of one response report growing usage, so a repeat keeps the largest
-/// figure per field instead of adding a second row.
-const TOKEN_USAGE_CONFLICT: &str = r#"
+/// Streamed lines of one response report growing usage, so a live repeat keeps the
+/// largest figure per field instead of adding a second row. A later partial must not
+/// shrink a larger observation of the same response.
+const TOKEN_USAGE_MERGE: &str = r#"
     ON CONFLICT(dedup_key) WHERE dedup_key IS NOT NULL DO UPDATE SET
         input_tokens = MAX(COALESCE(input_tokens, 0), COALESCE(excluded.input_tokens, 0)),
         uncached_input_tokens =
             MAX(COALESCE(uncached_input_tokens, 0), COALESCE(excluded.uncached_input_tokens, 0)),
         output_tokens = MAX(COALESCE(output_tokens, 0), COALESCE(excluded.output_tokens, 0)),
         bytes = MAX(COALESCE(input_tokens, 0), COALESCE(excluded.input_tokens, 0))
-              + MAX(COALESCE(output_tokens, 0), COALESCE(excluded.output_tokens, 0))
+              + MAX(COALESCE(output_tokens, 0), COALESCE(excluded.output_tokens, 0)),
+        duration_ms = MAX(COALESCE(duration_ms, excluded.duration_ms),
+                          COALESCE(excluded.duration_ms, duration_ms)),
+        quota_weekly_pct = excluded.quota_weekly_pct
 "#;
+
+/// A rebuild re-derives the response from its transcript, so the new figures replace
+/// the stored ones, including a shorter span.
+const TOKEN_USAGE_REPLACE: &str = r#"
+    ON CONFLICT(dedup_key) WHERE dedup_key IS NOT NULL DO UPDATE SET
+        input_tokens = excluded.input_tokens,
+        uncached_input_tokens = excluded.uncached_input_tokens,
+        output_tokens = excluded.output_tokens,
+        bytes = COALESCE(excluded.input_tokens, 0) + COALESCE(excluded.output_tokens, 0),
+        duration_ms = excluded.duration_ms,
+        quota_weekly_pct = excluded.quota_weekly_pct,
+        ts = excluded.ts
+"#;
+
+/// Explicit missing-reason sentinels written into identity columns the fold GROUPs by.
+/// `quota_weekly_pct` stays NULL when unavailable; [`identity_missing::QUOTA_UNAVAILABLE`]
+/// names that reason for writers (no parallel reason column).
+pub mod identity_missing {
+    pub const PROVIDER_NOT_REPORTED: &str = "provider_not_reported";
+    pub const MODEL_NOT_REPORTED: &str = "model_not_reported";
+    pub const EFFORT_NOT_REPORTED: &str = "effort_not_reported";
+    pub const NO_ROLE: &str = "no_role";
+    pub const WORKSPACE_NOT_RECORDED: &str = "workspace_not_recorded";
+    pub const NO_TEAM: &str = "no_team";
+    pub const NO_PLAN: &str = "no_plan";
+    pub const QUOTA_UNAVAILABLE: &str = "quota_unavailable";
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +92,8 @@ pub enum KpiEventKind {
     TokenUsage,
     Compaction,
     TabCreated,
+    /// Executor self-minus for Overview quality (never stores message text).
+    QualityMinus,
 }
 
 impl KpiEventKind {
@@ -69,6 +110,7 @@ impl KpiEventKind {
             KpiEventKind::TokenUsage => "token_usage",
             KpiEventKind::Compaction => "compaction",
             KpiEventKind::TabCreated => "tab_created",
+            KpiEventKind::QualityMinus => "quality_minus",
         }
     }
 
@@ -85,12 +127,13 @@ impl KpiEventKind {
             "token_usage" => Some(KpiEventKind::TokenUsage),
             "compaction" => Some(KpiEventKind::Compaction),
             "tab_created" => Some(KpiEventKind::TabCreated),
+            "quality_minus" => Some(KpiEventKind::QualityMinus),
             _ => None,
         }
     }
 
     /// Drives per-kind aggregation without a `SELECT DISTINCT kind` round trip.
-    pub const ALL: [KpiEventKind; 11] = [
+    pub const ALL: [KpiEventKind; 12] = [
         KpiEventKind::Send,
         KpiEventKind::Report,
         KpiEventKind::Spawn,
@@ -102,7 +145,61 @@ impl KpiEventKind {
         KpiEventKind::TokenUsage,
         KpiEventKind::Compaction,
         KpiEventKind::TabCreated,
+        KpiEventKind::QualityMinus,
     ];
+}
+
+/// Stable identity for one quality-minus record. Effort is optional; never encodes message text.
+pub fn quality_minus_dedup_key(reason: &str, effort: Option<&str>, nonce: &str) -> String {
+    let effort = effort
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("-");
+    format!("quality_minus:{reason}:{effort}:{nonce}")
+}
+
+/// Parse effort from a quality-minus dedup key (`quality_minus:{reason}:{effort}:{nonce}`).
+pub fn quality_minus_effort_from_dedup(dedup_key: &str) -> Option<String> {
+    let mut parts = dedup_key.split(':');
+    if parts.next() != Some("quality_minus") {
+        return None;
+    }
+    let _reason = parts.next()?;
+    let effort = parts.next()?;
+    if effort == "-" || effort.is_empty() {
+        None
+    } else {
+        Some(effort.to_string())
+    }
+}
+
+/// Parse reason from a quality-minus dedup key.
+pub fn quality_minus_reason_from_dedup(dedup_key: &str) -> Option<String> {
+    let mut parts = dedup_key.split(':');
+    if parts.next() != Some("quality_minus") {
+        return None;
+    }
+    parts.next().map(str::to_string)
+}
+
+/// Stable retry key for a plan-review accept/bounce verdict.
+pub fn review_verdict_dedup_key(task_id: &str, review_round: u32, verdict: KpiEventKind) -> String {
+    format!("{task_id}:{review_round}:{}", verdict.label())
+}
+
+/// Round under review when bounce has already bumped `task.review_round`.
+pub fn review_bounce_kpi_round(post_bounce_review_round: u32) -> u32 {
+    post_bounce_review_round.saturating_sub(1)
+}
+
+/// Owner-message Overview unit id — must match `read_owner_message_units`.
+pub fn owner_message_unit_id(send_event_id: i64) -> String {
+    format!("owner:{send_event_id}")
+}
+
+/// Stable retry key for an explicit owner-repeat bounce charged to an owner unit.
+pub fn owner_repeat_bounce_dedup_key(owner_unit_id: &str) -> String {
+    format!("{owner_unit_id}:bounce")
 }
 
 /// Token breakdown for `token_usage` events. `input` counts every input token the
@@ -131,6 +228,16 @@ pub struct KpiEventInput {
     pub workspace_id: Option<String>,
     /// Only `TabCreated` events carry this.
     pub tab_kind: Option<TabCreatedKind>,
+    /// Team charged for the event; may hold [`identity_missing::NO_TEAM`].
+    pub team_id: Option<String>,
+    /// Reasoning effort identity; may hold [`identity_missing::EFFORT_NOT_REPORTED`].
+    pub effort: Option<String>,
+    /// Weekly quota percent for `token_usage`; NULL means [`identity_missing::QUOTA_UNAVAILABLE`].
+    pub quota_weekly_pct: Option<f64>,
+    /// Stable unit the fold COUNTs DISTINCT; always filled by attribution writers.
+    pub work_unit_id: Option<String>,
+    /// Wall duration for `token_usage` (and any kind that carries it).
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +257,11 @@ pub struct KpiEventRecord {
     pub dedup_key: Option<String>,
     pub workspace_id: Option<String>,
     pub tab_kind: Option<TabCreatedKind>,
+    pub team_id: Option<String>,
+    pub effort: Option<String>,
+    pub quota_weekly_pct: Option<f64>,
+    pub work_unit_id: Option<String>,
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +313,7 @@ struct ProviderModelCache {
 
 pub struct KpiLedger {
     conn: Mutex<Connection>,
+    db_path: std::path::PathBuf,
     /// Bumped on every commit so a cached analytics read knows it is stale.
     generation: AtomicU64,
     /// Bumped only when `token_usage` rows change, so non-token writes keep the
@@ -224,9 +337,17 @@ impl KpiLedger {
         let conn = Connection::open(db_path).map_err(|e| format!("open kpi_ledger.db: {}", e))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| format!("set busy_timeout: {}", e))?;
+        // A build older than the file's schema must say so, not fail inside a migration.
+        let found = Self::user_version(&conn).map_err(|e| format!("read kpi schema: {}", e))?;
+        if found > CURRENT_KPI_SCHEMA_VERSION {
+            return Err(format!(
+                "kpi ledger schema v{found} is newer than this build's v{CURRENT_KPI_SCHEMA_VERSION}; refusing to write"
+            ));
+        }
         Self::init_schema(&conn).map_err(|e| format!("init kpi ledger schema: {}", e))?;
         Ok(Self {
             conn: Mutex::new(conn),
+            db_path: db_path.to_path_buf(),
             generation: AtomicU64::new(0),
             token_usage_generation: AtomicU64::new(0),
             analytics_cache: Mutex::default(),
@@ -248,6 +369,7 @@ impl KpiLedger {
             CREATE TABLE IF NOT EXISTS kpi_usage_session_sources (
                 provider TEXT NOT NULL, session_id TEXT NOT NULL, source TEXT NOT NULL,
                 PRIMARY KEY (provider, session_id));")?;
+        conn.execute_batch(usage_bindings::USAGE_BINDINGS_SCHEMA)?;
         Ok(())
     }
 
@@ -289,6 +411,26 @@ impl KpiLedger {
                 6 => {
                     Self::add_v7_hot_read_indexes_and_rollup(conn)?;
                     version = 7;
+                }
+                7 => {
+                    Self::add_v8_identity_envelope(conn)?;
+                    version = 8;
+                }
+                8 => {
+                    conn.execute_batch(&format!(
+                        "BEGIN IMMEDIATE;{}PRAGMA user_version = 9;COMMIT;",
+                        usage_fact::USAGE_FACT_SCHEMA
+                    ))?;
+                    version = 9;
+                }
+                9 => {
+                    conn.execute_batch(
+                        "BEGIN IMMEDIATE;
+                         ALTER TABLE kpi_usage_cursors ADD COLUMN input_stamp_ms INTEGER;
+                         PRAGMA user_version = 10;
+                         COMMIT;",
+                    )?;
+                    version = 10;
                 }
                 CURRENT_KPI_SCHEMA_VERSION => return Ok(()),
                 _ if version > CURRENT_KPI_SCHEMA_VERSION => {
@@ -548,6 +690,25 @@ impl KpiLedger {
         )
     }
 
+    /// Identity envelope columns every kind can carry; `token_usage` also stores
+    /// `quota_weekly_pct` and `duration_ms` beside the existing token fields.
+    pub fn add_v8_identity_envelope(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute_batch(
+            r#"
+            ALTER TABLE kpi_events ADD COLUMN team_id TEXT;
+            ALTER TABLE kpi_events ADD COLUMN effort TEXT;
+            ALTER TABLE kpi_events ADD COLUMN quota_weekly_pct REAL;
+            ALTER TABLE kpi_events ADD COLUMN work_unit_id TEXT;
+            ALTER TABLE kpi_events ADD COLUMN duration_ms INTEGER;
+
+            CREATE INDEX IF NOT EXISTS idx_kpi_events_work_unit
+                ON kpi_events(work_unit_id) WHERE work_unit_id IS NOT NULL;
+
+            PRAGMA user_version = 8;
+            "#,
+        )
+    }
+
     fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
         conn.query_row("PRAGMA user_version", [], |r| {
             let version = r.get::<_, i64>(0)?;
@@ -567,7 +728,7 @@ impl KpiLedger {
     /// Write-once: always appends, unlike OrchestrationLedger's UPSERT-on-report.
     pub fn insert(&self, event: &KpiEventInput) -> Result<(), String> {
         let conn = self.conn.lock();
-        Self::insert_with(&conn, event)?;
+        Self::insert_with(&conn, event, false)?;
         if event.kind == KpiEventKind::TokenUsage {
             self.committed_token_usage();
         } else {
@@ -578,11 +739,18 @@ impl KpiLedger {
 
     /// A colliding `dedup_key` is a retry: coordination kinds ignore it and token usage
     /// merges into its row. Kinds that leave `dedup_key` `None` insert unconditionally.
-    fn insert_with(conn: &Connection, event: &KpiEventInput) -> Result<(), String> {
-        let values =
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)";
+    fn insert_with(conn: &Connection, event: &KpiEventInput, replace: bool) -> Result<(), String> {
+        if usage_fact::before_clean_cutoff(conn, event.timestamp)? {
+            return Ok(());
+        }
+        let values = "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)";
+        let conflict = if replace {
+            TOKEN_USAGE_REPLACE
+        } else {
+            TOKEN_USAGE_MERGE
+        };
         let sql = if event.kind == KpiEventKind::TokenUsage {
-            format!("INSERT INTO kpi_events ({EVENT_COLUMNS}) {values} {TOKEN_USAGE_CONFLICT}")
+            format!("INSERT INTO kpi_events ({EVENT_COLUMNS}) {values} {conflict}")
         } else {
             format!("INSERT OR IGNORE INTO kpi_events ({EVENT_COLUMNS}) {values}")
         };
@@ -605,6 +773,11 @@ impl KpiLedger {
                 event.dedup_key,
                 event.workspace_id,
                 event.tab_kind.map(TabCreatedKind::label),
+                event.team_id,
+                event.effort,
+                event.quota_weekly_pct,
+                event.work_unit_id,
+                event.duration_ms.map(|ms| ms as i64),
             ],
         )
         .map_err(|e| format!("kpi ledger insert: {}", e))?;
@@ -622,7 +795,7 @@ impl KpiLedger {
             .transaction()
             .map_err(|e| format!("kpi ledger transaction: {}", e))?;
         for event in events {
-            Self::insert_with(&tx, event)?;
+            Self::insert_with(&tx, event, false)?;
         }
         tx.commit()
             .map_err(|e| format!("kpi ledger commit: {}", e))?;
@@ -665,7 +838,8 @@ impl KpiLedger {
             r#"
             SELECT id, schema_version, plan_id, task_id, tab_id, role, provider, model,
                    ts, kind, bytes, input_tokens, uncached_input_tokens, output_tokens, dedup_key,
-                   workspace_id, tab_kind
+                   workspace_id, tab_kind,
+                   team_id, effort, quota_weekly_pct, work_unit_id, duration_ms
             FROM kpi_events
             WHERE {}
             ORDER BY ts ASC, id ASC
@@ -715,6 +889,11 @@ impl KpiLedger {
                 .get::<_, Option<String>>(16)?
                 .as_deref()
                 .and_then(TabCreatedKind::parse),
+            team_id: r.get(17)?,
+            effort: r.get(18)?,
+            quota_weekly_pct: r.get(19)?,
+            work_unit_id: r.get(20)?,
+            duration_ms: r.get::<_, Option<i64>>(21)?.map(|ms| ms.max(0) as u64),
         })
     }
 

@@ -82,6 +82,8 @@ impl UsageSource {
 pub struct UsageCursor {
     pub offset: u64,
     pub baseline: CumulativeBaseline,
+    /// Last request-bearing input read, persisted with the offset so a restart keeps it.
+    pub last_input_stamp: Option<u64>,
 }
 
 impl UsageCursor {
@@ -89,6 +91,7 @@ impl UsageCursor {
         Self {
             offset: state.offset,
             baseline: CumulativeBaseline::resumed(state.offset, state.cumulative),
+            last_input_stamp: state.input_stamp_ms,
         }
     }
 
@@ -96,6 +99,7 @@ impl UsageCursor {
         UsageCursorState {
             offset: self.offset,
             cumulative: self.baseline.totals(),
+            input_stamp_ms: self.last_input_stamp,
         }
     }
 }
@@ -297,7 +301,7 @@ fn read_lines_since(
         .map_err(|e| format!("seek {:?}: {}", path, e))?;
 
     let source_key = source.key();
-    let mut collector = ResponseCollector::new(&source_key, start.baseline);
+    let mut collector = ResponseCollector::new(&source_key, start.baseline, start.last_input_stamp);
     let mut reader = BufReader::new(file);
     let mut unreadable_lines = 0u64;
     let mut consumed = start.offset;
@@ -320,16 +324,21 @@ fn read_lines_since(
         }
         let position = consumed;
         consumed += read as u64;
-        match parse_json_line(&line, parser)? {
-            ParsedLine::Usage(parsed) => collector.push(parsed, position),
+        let (parsed, stamp, value) = parse_json_line(&line, parser)?;
+        match parsed {
+            ParsedLine::Usage(parsed) => collector.push_stamped(parsed, position, stamp),
             ParsedLine::NoUsage => {}
             ParsedLine::Unreadable => unreadable_lines += 1,
+        }
+        if let Some(value) = value {
+            note_parsed_line(&mut collector, &value);
         }
     }
     let collected = collector.finish();
     let next = UsageCursor {
         offset: consumed,
         baseline: collected.baseline,
+        last_input_stamp: collected.last_input_stamp,
     };
     let batch = UsageBatch::collected(collected, consumed - start.offset, unreadable_lines);
     Ok((batch, next))
@@ -344,18 +353,44 @@ enum ParsedLine {
     Unreadable,
 }
 
-fn parse_json_line(line: &str, parser: &RecordParser<'_>) -> Result<ParsedLine, String> {
+fn parse_json_line(
+    line: &str,
+    parser: &RecordParser<'_>,
+) -> Result<(ParsedLine, Option<u64>, Option<serde_json::Value>), String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        return Ok(ParsedLine::NoUsage);
+        return Ok((ParsedLine::NoUsage, None, None));
     }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        return Ok(ParsedLine::Unreadable);
+        return Ok((ParsedLine::Unreadable, None, None));
     };
-    Ok(match parser(&value)? {
-        Some(record) => ParsedLine::Usage(record),
-        None => ParsedLine::NoUsage,
-    })
+    let stamp = codeterm_plugin::token_usage::line_stamp_ms(&value);
+    Ok((
+        match parser(&value)? {
+            Some(record) => ParsedLine::Usage(record),
+            None => ParsedLine::NoUsage,
+        },
+        stamp,
+        Some(value),
+    ))
+}
+
+/// The line's own stamp, and the same stamp again when the line is request input.
+fn line_stamps(value: &serde_json::Value) -> (Option<u64>, Option<u64>) {
+    let stamp = codeterm_plugin::token_usage::line_stamp_ms(value);
+    let input = codeterm_plugin::token_usage::line_is_request_input(value)
+        .then_some(stamp)
+        .flatten();
+    (stamp, input)
+}
+
+fn note_parsed_line(collector: &mut ResponseCollector<'_>, value: &serde_json::Value) {
+    let (_, input) = line_stamps(value);
+    let retain = codeterm_plugin::token_usage::line_retains_across_resume(value);
+    collector.note_input(input, retain);
+    if codeterm_plugin::token_usage::line_is_resume_boundary(value) {
+        collector.note_resume_boundary();
+    }
 }
 
 /// A message row's own primary key names its response when the JSON blob omits one.
@@ -410,16 +445,19 @@ fn read_sqlite_since(
         .map_err(|e| format!("query messages: {}", e))?;
 
     let source_key = source.key();
-    let mut collector = ResponseCollector::new(&source_key, cursor.baseline);
+    let mut collector =
+        ResponseCollector::new(&source_key, cursor.baseline, cursor.last_input_stamp);
     let mut unreadable_lines = 0u64;
     let mut last_rowid = cursor.offset;
     for (rowid, row_id, data) in rows.flatten() {
         last_rowid = rowid as u64;
         match serde_json::from_str::<serde_json::Value>(&data) {
             Ok(value) => {
+                let (stamp, _) = line_stamps(&value);
                 if let Some(parsed) = parser(&value)? {
-                    collector.push(with_row_identity(parsed, row_id), last_rowid);
+                    collector.push_stamped(with_row_identity(parsed, row_id), last_rowid, stamp)
                 }
+                note_parsed_line(&mut collector, &value);
             }
             Err(_) => unreadable_lines += 1,
         }
@@ -428,6 +466,7 @@ fn read_sqlite_since(
     let next = UsageCursor {
         offset: last_rowid,
         baseline: collected.baseline,
+        last_input_stamp: collected.last_input_stamp,
     };
     let batch = UsageBatch::collected(
         collected,
@@ -439,6 +478,8 @@ fn read_sqlite_since(
 
 #[cfg(test)]
 mod dedupe_tests;
+#[cfg(test)]
+mod duration_tests;
 #[cfg(test)]
 mod tests;
 

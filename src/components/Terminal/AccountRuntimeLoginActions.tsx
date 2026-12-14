@@ -44,7 +44,9 @@ function NamedAccountLogin({tab,...props}:Props & {tab:Tab}) {
     attempted.current=true;
     void start();
   },[accounts.snapshot,accounts.error,transition.loading,transition.error,changing,start,row?.status]);
-  if(row?.login) return <><RuntimeLoginActions {...props} providerId={provider} tabId={row.login.tabId} state={row.login.state}
+  // A sign-in row can arrive with a null runtime snapshot. Reading `.notice` there
+  // throws through the app crash boundary and the shell never acknowledges root render.
+  if(row?.login?.state) return <><RuntimeLoginActions {...props} providerId={provider} tabId={row.login.tabId} state={row.login.state}
     title={`Sign in to ${props.state.loginProviderName ?? props.state.agentName ?? "the harness"} as ${row.name ?? row.identity ?? "this account"}`}
     hint={failure ?? row.login.state.notice ?? "Finish signing in to update this account."}
     onCancel={()=>{void accounts.onAction({action:"cancelSignIn",accountId:account}).catch(error=>setFailure(String(error)));}} onCheck={accounts.onRefresh}/></>;

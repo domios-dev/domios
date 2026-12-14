@@ -51,6 +51,11 @@ fn token_row(
         dedup_key: Some(ulid::Ulid::new().to_string()),
         workspace_id: workspace.map(str::to_string),
         tab_kind: None,
+        team_id: Some(plan.map_or("no_team", |_| "team_red").to_string()),
+        effort: Some("high".into()),
+        quota_weekly_pct: None,
+        work_unit_id: Some(ulid::Ulid::new().to_string()),
+        duration_ms: Some(1_000),
     }
 }
 

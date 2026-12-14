@@ -114,8 +114,13 @@ pub fn build_service_context(
                 crate::delayed_send::DelayedSendQueue::empty(delayed_send_path)
             });
     let startup_config = states.config.lock().clone();
-    let kpi =
-        crate::agent::kpi::KpiRecorder::from_config(&startup_config, &crate::paths::data_dir());
+    let usage_store =
+        crate::usage::UsageStore::open(&crate::paths::data_dir()).expect("usage.db init");
+    let kpi = crate::agent::kpi::KpiRecorder::from_config_with_quota(
+        &startup_config,
+        &crate::paths::data_dir(),
+        usage_store.clone(),
+    );
     kpi.set_provider_registry(agent_registry.clone());
     {
         let ui = ui.clone();
@@ -131,9 +136,6 @@ pub fn build_service_context(
     let services_store =
         crate::service::store::ServicesStore::open(&crate::paths::data_dir().join("services.db"))
             .expect("services.db init");
-    let usage_store =
-        crate::usage::UsageStore::open(&crate::paths::data_dir()).expect("usage.db init");
-
     drop(phase);
     let phase = crate::startup::StartupStep::debug("service: extensions");
     let mut extensions = crate::service::extensions::ExtensionsBuilder::default();

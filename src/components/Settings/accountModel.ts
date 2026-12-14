@@ -1,4 +1,4 @@
-export type AccountIdentity = Omit<import("../../../gen/AccountIdentity").AccountIdentity, "photo_url"> & Partial<Pick<import("../../../gen/AccountIdentity").AccountIdentity, "photo_url">>;
+export type AccountIdentity = Omit<import("../../../gen/CloudAccountIdentity").CloudAccountIdentity, "photo_url"> & Partial<Pick<import("../../../gen/CloudAccountIdentity").CloudAccountIdentity, "photo_url">>;
 export type SignInStage = import("../../../gen/SignInStage").SignInStage;
 export type SignInError = import("../../../gen/AccountError").AccountError;
 export type TargetMismatch = import("../../../gen/TargetMismatch").TargetMismatch;

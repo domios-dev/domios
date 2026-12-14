@@ -1,14 +1,31 @@
 use super::*;
 
-fn temp_db() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "kpi-ledger-test-{}/kpi_ledger.db",
-        ulid::Ulid::new()
-    ))
+struct TempDb {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
 }
 
-fn cleanup(db: &std::path::Path) {
-    std::fs::remove_dir_all(db.parent().unwrap()).ok();
+impl std::ops::Deref for TempDb {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl AsRef<std::path::Path> for TempDb {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+/// Declared before the ledger, so the directory is deleted after the SQLite handle closes.
+fn temp_db() -> TempDb {
+    let dir = tempfile::Builder::new()
+        .prefix("kpi-ledger-test-")
+        .tempdir()
+        .unwrap();
+    let path = dir.path().join("kpi_ledger.db");
+    TempDb { _dir: dir, path }
 }
 
 fn event(kind: KpiEventKind, plan_id: Option<&str>, tab_id: &str, bytes: u64) -> KpiEventInput {
@@ -26,6 +43,11 @@ fn event(kind: KpiEventKind, plan_id: Option<&str>, tab_id: &str, bytes: u64) ->
         dedup_key: None,
         workspace_id: None,
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     }
 }
 
@@ -39,7 +61,6 @@ fn fresh_db_migrates_to_current_schema_version() {
         CURRENT_KPI_SCHEMA_VERSION
     );
     drop(conn);
-    cleanup(&db);
 }
 
 #[test]
@@ -67,8 +88,6 @@ fn insert_and_list_round_trip_carries_schema_version() {
     assert_eq!(all[0].tab_id, "tab-a");
     assert_eq!(all[1].kind, KpiEventKind::Report);
     assert_eq!(all[1].bytes, 512);
-
-    cleanup(&db);
 }
 
 #[test]
@@ -100,8 +119,6 @@ fn list_for_plan_scopes_and_excludes_unattributed() {
         3,
         "unattributed row still stored"
     );
-
-    cleanup(&db);
 }
 
 /// The exact fixture the task's own test plan calls for: an accepted lifecycle event
@@ -134,8 +151,6 @@ fn retried_events_with_the_same_dedup_key_collapse_to_one_row() {
     assert_eq!(rows[0].kind, KpiEventKind::Accept);
     assert_eq!(rows[0].dedup_key.as_deref(), Some("task_1:0:accept"));
     assert_eq!(rows[1].kind, KpiEventKind::Bounce);
-
-    cleanup(&db);
 }
 
 #[test]
@@ -154,8 +169,6 @@ fn events_without_a_dedup_key_never_collide_with_each_other() {
         3,
         "kinds that leave dedup_key=None insert unconditionally, same as before the column existed"
     );
-
-    cleanup(&db);
 }
 
 #[test]
@@ -172,8 +185,6 @@ fn rows_survive_drop_and_reopen() {
     let rows = reopened.list_all().unwrap();
     assert_eq!(rows.len(), 1, "ledger rows persist across reopen");
     assert_eq!(rows[0].kind, KpiEventKind::Spawn);
-
-    cleanup(&db);
 }
 
 #[test]
@@ -190,6 +201,7 @@ fn usage_cursor_round_trips_through_insert_usage_batch() {
     let first = UsageCursorState {
         offset: 4_096,
         cumulative: None,
+        input_stamp_ms: None,
     };
     ledger
         .insert_usage_batch(
@@ -217,6 +229,7 @@ fn usage_cursor_round_trips_through_insert_usage_batch() {
             output: 20,
             total: 320,
         }),
+        input_stamp_ms: Some(1_700_000_000_123),
     };
     ledger
         .insert_usage_batch(&[], "/sessions/a.jsonl", second)
@@ -225,8 +238,6 @@ fn usage_cursor_round_trips_through_insert_usage_batch() {
         ledger.load_usage_cursor("/sessions/a.jsonl").unwrap(),
         Some(second)
     );
-
-    cleanup(&db);
 }
 
 #[test]
@@ -278,8 +289,6 @@ fn v1_ledger_migrates_to_v2_keeping_existing_rows() {
             output: 40
         })
     );
-
-    cleanup(&db);
 }
 
 #[test]
@@ -327,8 +336,6 @@ fn aggregate_by_kind_counts_totals_and_percentiles() {
         agg.iter().all(|a| a.kind != KpiEventKind::Bounce),
         "kinds with zero events are omitted, not zero-filled"
     );
-
-    cleanup(&db);
 }
 
 #[test]
@@ -346,8 +353,6 @@ fn aggregate_by_kind_scopes_to_plan() {
     let pl1_agg = ledger.aggregate_by_kind(Some("pl_1")).unwrap();
     assert_eq!(pl1_agg.len(), 1);
     assert_eq!(pl1_agg[0].total_bytes, 100);
-
-    cleanup(&db);
 }
 
 #[test]
@@ -376,8 +381,6 @@ fn aggregate_by_plan_rolls_up_unattributed_to_none() {
     let unattributed = agg.iter().find(|a| a.plan_id.is_none()).unwrap();
     assert_eq!(unattributed.count, 1);
     assert_eq!(unattributed.total_bytes, 5);
-
-    cleanup(&db);
 }
 
 /// Config files written before `[kpi]` existed must keep loading, and an explicit
@@ -450,8 +453,6 @@ fn aggregate_by_plan_counts_only_message_payloads_as_bytes() {
     assert_eq!(pl1.turns, 1);
     assert_eq!(pl1.total_bytes, 40);
     assert_eq!(pl1.input_tokens, 146_534);
-
-    cleanup(&db);
 }
 
 #[test]
@@ -585,6 +586,204 @@ fn output_tokens_for_tab_and_provider_model_rollup_cache_stay_exact() {
         agg
     );
     assert_eq!(reopened.output_tokens_for_tab("tab-a").unwrap(), Some(250));
+}
 
-    cleanup(&db);
+#[test]
+fn review_bounce_dedup_key_uses_round_under_review() {
+    assert_eq!(review_bounce_kpi_round(1), 0);
+    assert_eq!(review_bounce_kpi_round(0), 0);
+    assert_eq!(
+        review_verdict_dedup_key(
+            "task_090flv",
+            review_bounce_kpi_round(1),
+            KpiEventKind::Bounce
+        ),
+        "task_090flv:0:bounce"
+    );
+}
+
+#[test]
+fn owner_repeat_bounce_keys_match_overview_unit_id() {
+    assert_eq!(owner_message_unit_id(2580), "owner:2580");
+    assert_eq!(
+        owner_repeat_bounce_dedup_key("owner:2580"),
+        "owner:2580:bounce"
+    );
+}
+
+#[test]
+fn identity_envelope_columns_exist_after_v8_migration() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+    let conn = ledger.conn.lock();
+    assert_eq!(
+        KpiLedger::user_version(&conn).unwrap(),
+        CURRENT_KPI_SCHEMA_VERSION
+    );
+    let mut stmt = conn.prepare("PRAGMA table_info(kpi_events)").unwrap();
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    for col in [
+        "team_id",
+        "effort",
+        "quota_weekly_pct",
+        "work_unit_id",
+        "duration_ms",
+    ] {
+        assert!(
+            names.iter().any(|n| n == col),
+            "kpi_events missing column {col}"
+        );
+    }
+    drop(stmt);
+    drop(conn);
+}
+
+#[test]
+fn insert_and_list_round_trip_preserves_identity_envelope() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+
+    let input = KpiEventInput {
+        team_id: Some(identity_missing::NO_TEAM.into()),
+        effort: Some(identity_missing::EFFORT_NOT_REPORTED.into()),
+        quota_weekly_pct: None,
+        work_unit_id: Some("owner:42".into()),
+        duration_ms: Some(1_250),
+        workspace_id: Some(identity_missing::WORKSPACE_NOT_RECORDED.into()),
+        plan_id: Some(identity_missing::NO_PLAN.into()),
+        role: Some(identity_missing::NO_ROLE.into()),
+        provider: identity_missing::PROVIDER_NOT_REPORTED.into(),
+        model: Some(identity_missing::MODEL_NOT_REPORTED.into()),
+        ..event(KpiEventKind::Send, Some("pl_env"), "tab-env", 64)
+    };
+    // Document the numeric-column unavailable reason (NULL, not a parallel enum).
+    assert_eq!(identity_missing::QUOTA_UNAVAILABLE, "quota_unavailable");
+
+    ledger.insert(&input).unwrap();
+    let rows = ledger.list_all().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.team_id.as_deref(), Some(identity_missing::NO_TEAM));
+    assert_eq!(
+        row.effort.as_deref(),
+        Some(identity_missing::EFFORT_NOT_REPORTED)
+    );
+    assert_eq!(row.quota_weekly_pct, None);
+    assert_eq!(row.work_unit_id.as_deref(), Some("owner:42"));
+    assert_eq!(row.duration_ms, Some(1_250));
+    assert_eq!(
+        row.workspace_id.as_deref(),
+        Some(identity_missing::WORKSPACE_NOT_RECORDED)
+    );
+    assert_eq!(row.plan_id.as_deref(), Some(identity_missing::NO_PLAN));
+    assert_eq!(row.role.as_deref(), Some(identity_missing::NO_ROLE));
+    assert_eq!(row.provider, identity_missing::PROVIDER_NOT_REPORTED);
+    assert_eq!(
+        row.model.as_deref(),
+        Some(identity_missing::MODEL_NOT_REPORTED)
+    );
+}
+
+#[test]
+fn token_usage_round_trip_preserves_quota_duration_and_work_unit() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+
+    let input = KpiEventInput {
+        tokens: Some(TokenCounts {
+            input: 1_200,
+            uncached_input: 800,
+            output: 90,
+        }),
+        dedup_key: Some("usage:resp-envelope".into()),
+        team_id: Some("team_fe2e4c2f".into()),
+        effort: Some("low".into()),
+        quota_weekly_pct: Some(37.5),
+        work_unit_id: Some("task_pke0te".into()),
+        duration_ms: Some(4_200),
+        ..event(
+            KpiEventKind::TokenUsage,
+            Some("pl_h8v6b8"),
+            "tab-worker",
+            1_290,
+        )
+    };
+    ledger.insert(&input).unwrap();
+
+    let rows = ledger.list_all().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.kind, KpiEventKind::TokenUsage);
+    assert_eq!(
+        row.tokens,
+        Some(TokenCounts {
+            input: 1_200,
+            uncached_input: 800,
+            output: 90,
+        })
+    );
+    assert_eq!(row.team_id.as_deref(), Some("team_fe2e4c2f"));
+    assert_eq!(row.effort.as_deref(), Some("low"));
+    assert_eq!(row.quota_weekly_pct, Some(37.5));
+    assert_eq!(row.work_unit_id.as_deref(), Some("task_pke0te"));
+    assert_eq!(row.duration_ms, Some(4_200));
+}
+
+#[test]
+fn recorded_review_bounce_survives_reopen_with_task_id() {
+    let db = temp_db();
+    {
+        let ledger = KpiLedger::open_at(&db).unwrap();
+        let round = review_bounce_kpi_round(1);
+        let mut bounce = event(KpiEventKind::Bounce, Some("pl_h8v6b8"), "tab-orch", 64);
+        bounce.task_id = Some("task_090flv".into());
+        bounce.role = Some("Orchestrator".into());
+        bounce.dedup_key = Some(review_verdict_dedup_key(
+            "task_090flv",
+            round,
+            KpiEventKind::Bounce,
+        ));
+        ledger.insert(&bounce).unwrap();
+        ledger.insert(&bounce).unwrap();
+    }
+
+    let reopened = KpiLedger::open_at(&db).unwrap();
+    let rows = reopened.list_all().unwrap();
+    assert_eq!(rows.len(), 1, "retried bounce collapses on dedup_key");
+    assert_eq!(rows[0].kind, KpiEventKind::Bounce);
+    assert_eq!(rows[0].task_id.as_deref(), Some("task_090flv"));
+    assert_eq!(rows[0].dedup_key.as_deref(), Some("task_090flv:0:bounce"));
+}
+
+#[test]
+fn owner_repeat_bounce_writes_kind_bounce_without_jev() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+    let unit_id = owner_message_unit_id(99);
+    let mut bounce = event(KpiEventKind::Bounce, Some("pl_h8v6b8"), "tab-orch", 32);
+    bounce.task_id = Some(unit_id.clone());
+    bounce.role = Some("Orchestrator".into());
+    bounce.dedup_key = Some(owner_repeat_bounce_dedup_key(&unit_id));
+    ledger.insert(&bounce).unwrap();
+    ledger.insert(&bounce).unwrap();
+
+    let rows = ledger.list_all().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, KpiEventKind::Bounce);
+    assert_eq!(rows[0].task_id.as_deref(), Some("owner:99"));
+    assert_eq!(rows[0].dedup_key.as_deref(), Some("owner:99:bounce"));
+    // Absence of a bounce row is simply empty — writers never invent a 0% rate.
+    assert!(
+        ledger
+            .list_all()
+            .unwrap()
+            .iter()
+            .filter(|row| row.kind == KpiEventKind::Bounce)
+            .count()
+            == 1
+    );
 }
