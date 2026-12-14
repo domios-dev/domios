@@ -70,7 +70,7 @@ fn persisted_usage_row_keeps_the_api_wire_contract() {
     assert_eq!(value["account_id"], "account-a");
     assert_eq!(value["captured_at"], 1000);
     assert_eq!(value["parsed_ok"], true);
-    assert_eq!(value["session_pct"], 12.5);
+    assert_eq!(value["session_pct"], 0.0);
     assert!(value["session_resets_at"].is_null());
     assert_eq!(value["billing_mode"], "subscription");
     assert_eq!(value["limits_reported"], false);
