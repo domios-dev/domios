@@ -8,6 +8,7 @@ import {
   chatChannelLoadingRow,
   chatRailsVisible,
   chatRowsPartial,
+  chatRowVisible,
   placeChatRails,
   railRowCount,
   setupFlowsInLog,
@@ -289,6 +290,35 @@ describe("chatRowsPartial", () => {
     expect(chatRowsPartial(none, attached)).toBe(false);
     expect(chatRowsPartial(none, { ...attached, snapshotReady: false, hasHeldWindow: true })).toBe(false);
     expect(chatRowsPartial(none, { ...attached, snapshotReady: false, firstTurnReady: true })).toBe(false);
+  });
+});
+
+describe("chatRowVisible", () => {
+  const none: ChatBodyView = { kind: "none" };
+  const undeliveredSend = { id: "local-1", correlationId: "tok-1", content: "hello", sentAtMs: 1_000 };
+  const localRow = sendRow(undeliveredSend);
+  const runtimeNotice = { id: "notice:1:1", type: "system" as const, systemSubtype: "runtime_warning", content: "Claude had to restart" };
+  const accountNotice = { id: "account-notice:1", type: "system" as const, systemSubtype: "account_transition", content: "Switched account", timestamp: "900" };
+  const textRow = { id: "a-1", type: "assistant" as const, content: "reply", timestamp: "950" };
+
+  it("hides notices while an undelivered send keeps the body open before the snapshot loads", () => {
+    const frame1 = {
+      setupView: none,
+      showRemoteState: false,
+      snapshotReady: false,
+      hasHeldWindow: false,
+      firstTurnReady: false,
+      localFirstTurnSends: [],
+      undelivered: [undeliveredSend],
+    };
+    expect(chatRowVisible(localRow, frame1)).toBe(true);
+    expect(chatRowVisible(runtimeNotice, frame1)).toBe(false);
+    expect(chatRowVisible(accountNotice, frame1)).toBe(false);
+
+    // Frame 2: once the snapshot lands (or a held window is already present), texts and notices paint together.
+    expect(chatRowVisible(textRow, { ...frame1, snapshotReady: true })).toBe(true);
+    expect(chatRowVisible(runtimeNotice, { ...frame1, snapshotReady: true })).toBe(true);
+    expect(chatRowVisible(accountNotice, { ...frame1, hasHeldWindow: true })).toBe(true);
   });
 });
 

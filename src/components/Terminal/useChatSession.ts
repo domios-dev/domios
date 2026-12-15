@@ -633,7 +633,7 @@ export function useChatSession({
               sourceSessionId: ev.payload.source_session_id,
               sessionBindingNonce: ev.payload.session_binding_nonce,
             };
-            if (attachmentStateRef.current === "attaching") {
+            if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching") {
               pendingLiveEventsRef.current.push(ev.payload);
               return;
             }

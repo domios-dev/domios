@@ -83,6 +83,7 @@ class FakeChatServer {
   listens = 0;
   unlistens = 0;
   statusListeners = 0;
+  onListen: ((handler: ChatHandler) => void) | null = null;
 
   queueStart(factory: StartFactory): void {
     this.startFactories.push(factory);
@@ -100,6 +101,7 @@ class FakeChatServer {
       assert(event === "tab-chat-msg-tab", `unexpected event ${event}`);
       this.listens += 1;
       this.handler = handler;
+      this.onListen?.(handler);
       return () => {
         this.unlistens += 1;
         this.retiredHandlers.push(handler);
@@ -171,6 +173,7 @@ interface Mounted {
   host: HTMLElement;
   render: (sessionId: string | null, nonce: string | null, active: boolean) => Promise<void>;
   attachmentState: () => string;
+  snapshotReady: () => boolean;
   messageIds: () => string[];
 }
 
@@ -198,6 +201,7 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
       "section",
       null,
       createElement("output", { "data-testid": "attachment-state" }, chat.attachmentState),
+      createElement("output", { "data-testid": "snapshot-ready" }, String(chat.snapshotReady)),
       ...chat.allMessages.map((row) =>
         createElement(
           "div",
@@ -224,6 +228,8 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
     render,
     attachmentState: () =>
       host.querySelector('[data-testid="attachment-state"]')?.textContent ?? "",
+    snapshotReady: () =>
+      host.querySelector('[data-testid="snapshot-ready"]')?.textContent === "true",
     // Row ids are byte-range derived, so the rendered row content (which the
     // fixture sets equal to its logical name) is the stable assertion surface.
     messageIds: () =>
@@ -235,6 +241,7 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
 
 async function main(): Promise<void> {
   setupHookDom();
+  await preAttachLiveNoticesDoNotPaintBeforeSnapshot();
   await cachedWindowAttach();
   await mountThenBind();
   clearTranscriptWindows();
@@ -488,6 +495,68 @@ async function mountThenBind(): Promise<void> {
   const remaining: number = server.subscribers.size;
   assert(remaining === 0 && server.handler === null, "fresh Chat leaked its subscription");
   assert(server.statusListeners === 0, "fresh Chat leaked its delivery-status listener");
+}
+
+async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
+  clearTranscriptWindows();
+  const server = new FakeChatServer();
+  const snapshot = deferred<StartResult>();
+  const notices: NormalizedChatMessage[] = [1, 2, 3, 4, 5].map((index) => ({
+    id: `notice:1:${index}`,
+    type: "system",
+    systemSubtype: "runtime_warning",
+    content: `notice-${index}`,
+  }));
+  // Reproduces a live runtime notice burst arriving on tab-chat-msg-* as soon as
+  // the listener registers, before chat_start has returned the stored page.
+  server.onListen = (handler) => {
+    handler({
+      payload: {
+        tab_id: "tab",
+        messages: notices,
+        source_session_id: "sid-live",
+        session_binding_nonce: "nonce-live",
+      },
+    });
+  };
+  server.queueStart(async (subscriptionId) => ({
+    ...await snapshot.promise,
+    subscription_id: subscriptionId,
+  }));
+  const app = await mount(server);
+  try {
+    await app.render("sid-live", "nonce-live", true);
+    assert(
+      !app.snapshotReady(),
+      `pre-attach live notices must not mark snapshotReady before chat_start resolves (rows=${app.messageIds().join(",")})`,
+    );
+    assert(
+      app.messageIds().length === 0,
+      `Frame 1 must not paint notices ahead of stored texts (got ${app.messageIds().join(",")})`,
+    );
+    await act(async () => {
+      snapshot.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("user-1"), message("assistant-1")],
+        source_session_id: "sid-live",
+        session_binding_nonce: "nonce-live",
+      });
+    });
+    await flush();
+    assert(app.snapshotReady(), "chat_start snapshot must mark snapshotReady");
+    assert(
+      app.messageIds().includes("user-1") && app.messageIds().includes("assistant-1"),
+      `Frame 2 must paint the stored conversation texts (got ${app.messageIds().join(",")})`,
+    );
+  } finally {
+    await act(async () => app.root.unmount());
+    await flush();
+    app.host.remove();
+    clearTranscriptWindows();
+  }
 }
 
 main().catch((error) => {
