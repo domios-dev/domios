@@ -105,22 +105,43 @@ pub struct ChatBackfillBody {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatResumeBody {
     cursor: String,
+    #[serde(default)]
+    event_stream_id: Option<String>,
+    #[serde(default)]
+    chat_tab_generation: Option<u64>,
+    #[serde(default)]
+    chat_tabs: Option<Vec<String>>,
 }
 
 pub async fn chat_raw_resume(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     Path(tab_id): Path<String>,
     Json(body): Json<ChatResumeBody>,
 ) -> Result<
     Json<codeterm_service_core::service::tab_chat::resume::ChatResumeResult>,
     (StatusCode, String),
 > {
+    let caller = caller.map(|extension| extension.0);
+    let ChatResumeBody {
+        cursor,
+        event_stream_id,
+        chat_tab_generation,
+        chat_tabs,
+    } = body;
+    super::chat_interest::apply_from_chat_start(
+        caller.as_ref(),
+        event_stream_id.as_deref(),
+        &tab_id,
+        chat_tab_generation,
+        chat_tabs,
+    );
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &body.cursor)
+        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &cursor)
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?

@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     const stream = installStream();
     const mounted = await mountChat("local-tab");
 
-    expect(stream.requests[0]).toBe("http://codeterm.test/api/events/stream?chat_tabs=");
+    expect(stream.requests[0]).toBe("http://codeterm.test/api/events/stream");
     emitChat(stream, "local-tab", "local-tab", "local web arrival");
     await settleDelivery();
 

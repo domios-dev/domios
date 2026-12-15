@@ -155,14 +155,13 @@ describe("page event subscription ownership", () => {
   it("keeps distinct peers and non-event streams outside the local events connection", () => {
     expect(eventStreamKey("/api/mesh/relay-stream?peer=p&path=%2Fapi%2Fevents%2Fstream&since=b%3A1"))
       .toBe("/api/mesh/relay-stream?path=%2Fapi%2Fevents%2Fstream&peer=p");
-    expect(eventStreamKey("/api/events/stream?chat_tabs=a,b&since=b%3A1")).toBe("/api/events/stream");
     const f = fixture();
     for (const path of ["/api/events/stream", "/api/mesh/relay-stream?peer=p&path=%2Fapi%2Fevents%2Fstream", "/api/output/stream"]) {
       f.registry.subscribe(path, () => {});
     }
     expect(f.connect).toHaveBeenCalledTimes(3);
   });
-  it("shares the local events connection across chat_tabs values and replays placement-stream-ready to late raw subscribers", () => {
+  it("replays placement-stream-ready to a late raw subscriber joining an open stream", () => {
     const f = fixture();
     const jobs = vi.fn();
     f.registry.subscribe("/api/events/stream", jobs);
@@ -171,14 +170,8 @@ describe("page event subscription ownership", () => {
     f.connect.mock.calls[0][2]?.onReady?.();
 
     const raw = vi.fn();
-    f.registry.subscribe("/api/events/stream?chat_tabs=tab-a", raw, { raw: true, onEnd: () => {
-      f.registry.subscribe("/api/events/stream?chat_tabs=tab-b", raw, { raw: true });
-    } });
+    f.registry.subscribe("/api/events/stream", raw, { raw: true });
     expect(f.connect).toHaveBeenCalledTimes(1);
     expect(raw).toHaveBeenCalledExactlyOnceWith("message", readyFrame);
-
-    f.connect.mock.calls[0][2]?.onEnd?.({ reason: "eof" });
-    expect(f.connect).toHaveBeenCalledTimes(2);
-    expect(f.connect.mock.calls[1][0]).toBe("/api/events/stream?chat_tabs=tab-b");
   });
 });

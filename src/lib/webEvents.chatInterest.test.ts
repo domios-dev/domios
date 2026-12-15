@@ -102,22 +102,69 @@ describe("webEvents per-stream chat interest", () => {
     vi.useRealTimers();
   });
 
-  it("carries stream id and per-chat generation on chat_start (including followTail: false) with zero PUTs and best-effort DELETE on leave", async () => {
+  it("opens unfiltered before ready and narrows once on placement-stream-ready without reattaching chats opened before ready", async () => {
     const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
-    expect(new URL(latestSub().path, window.location.origin).searchParams.get("chat_tabs")).toBe("tab-a");
+    expect(latestSub().path).toBe("/api/events/stream");
+
+    // Chat tab-b opens and runs chat_start BEFORE placement-stream-ready.
+    const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
+    const tabs = createTabsTransport(client);
+    await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b" });
+    expect(jsonCalls[0]).toEqual({
+      method: "POST",
+      path: "/api/tabs/tab-b/chat-raw/start",
+      body: { subscriptionId: "sub-b" },
+    });
+
+    // Stream becomes ready -> sends ONE best-effort narrow with both open tabs; zero second attach, zero resync.
+    latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
+    await flushMicrotasks();
+    expect(jsonCalls[1]).toEqual({
+      method: "POST",
+      path: "/api/events/stream/s-1/chat-tabs/narrow",
+      body: { tabIds: ["tab-a", "tab-b"] },
+    });
+    expect(reattachedTabs).toEqual([]);
+    expect(resyncs).toEqual([]);
+
+    unlistenA();
+    unlistenB();
+  });
+
+  it("carries inline interest on chat_start (including followTail: false) and chat_resume even while narrow is still in flight or fails", async () => {
+    const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
+    let rejectNarrow!: (err: unknown) => void;
+    jsonHandler = call => {
+      if (call.path.endsWith("/chat-tabs/narrow")) {
+        return new Promise((_resolve, reject) => { rejectNarrow = reject; });
+      }
+      return Promise.resolve({ ok: true });
+    };
 
     latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
-    latestSub().ready();
+    expect(jsonCalls[0]).toEqual({
+      method: "POST",
+      path: "/api/events/stream/s-1/chat-tabs/narrow",
+      body: { tabIds: ["tab-a"] },
+    });
 
+    // Between ready and narrow settling: switch from tab-a to scrolled-up tab-b, then resume tab-b.
     const tabs = createTabsTransport(client);
-    // Switch from tab-a to scrolled-up tab-b (followTail: false): inline add applies anyway, leave sends DELETE.
     unlistenA();
     const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
     await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b", followTail: false });
+    await tabs.chat_resume({ tabId: "tab-b", cursor: "cur-1" });
+
+    // Even if narrow fails with 503, nothing breaks and filtering stays enabled.
+    rejectNarrow(new TransportError(503, "/api/events/stream/s-1/chat-tabs/narrow", "Unavailable"));
     await flushMicrotasks();
 
-    expect(jsonCalls.filter(call => call.method === "PUT")).toHaveLength(0);
     expect(jsonCalls).toEqual([
+      {
+        method: "POST",
+        path: "/api/events/stream/s-1/chat-tabs/narrow",
+        body: { tabIds: ["tab-a"] },
+      },
       {
         method: "DELETE",
         path: "/api/events/stream/s-1/chat-tabs/tab-a?generation=0",
@@ -134,14 +181,24 @@ describe("webEvents per-stream chat interest", () => {
           chatTabs: ["tab-b"],
         },
       },
+      {
+        method: "POST",
+        path: "/api/tabs/tab-b/chat-raw/resume",
+        body: {
+          cursor: "cur-1",
+          eventStreamId: "s-1",
+          chatTabGeneration: 2,
+          chatTabs: ["tab-b"],
+        },
+      },
     ]);
+    expect(resyncs).toEqual([]);
+    expect(reattachedTabs).toEqual([]);
 
-    // Leaving tab-b sends DELETE citing start generation 1.
     unlistenB();
-    await flushMicrotasks();
-    expect(jsonCalls[2]).toEqual({
+    expect(jsonCalls[4]).toEqual({
       method: "DELETE",
-      path: "/api/events/stream/s-1/chat-tabs/tab-b?generation=1",
+      path: "/api/events/stream/s-1/chat-tabs/tab-b?generation=2",
       body: undefined,
     });
   });
@@ -150,23 +207,20 @@ describe("webEvents per-stream chat interest", () => {
     const unlistenA1 = webListen("tab-chat-msg-tab-a", () => {});
     latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
 
-    const firstStart = claimChatStartInterest("tab-a");
-    expect(firstStart).toEqual({
+    expect(claimChatStartInterest("tab-a")).toEqual({
       eventStreamId: "s-1",
       chatTabGeneration: 1,
       chatTabs: ["tab-a"],
     });
 
-    // Leave tab-a (DELETE generation=1), then reopen tab-a (chat_start generation=2).
     unlistenA1();
     const unlistenA2 = webListen("tab-chat-msg-tab-a", () => {});
-    const reopenStart = claimChatStartInterest("tab-a");
-    expect(reopenStart).toEqual({
+    expect(claimChatStartInterest("tab-a")).toEqual({
       eventStreamId: "s-1",
       chatTabGeneration: 2,
       chatTabs: ["tab-a"],
     });
-    expect(jsonCalls).toEqual([
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toEqual([
       {
         method: "DELETE",
         path: "/api/events/stream/s-1/chat-tabs/tab-a?generation=1",
@@ -175,44 +229,19 @@ describe("webEvents per-stream chat interest", () => {
     ]);
 
     unlistenA2();
-    expect(jsonCalls[1]).toEqual({
+    expect(jsonCalls.filter(call => call.method === "DELETE")[1]).toEqual({
       method: "DELETE",
       path: "/api/events/stream/s-1/chat-tabs/tab-a?generation=2",
       body: undefined,
     });
   });
 
-  it("treats a lost leave (503 / network error) as harmless extra traffic without disabling filtering or resyncing", async () => {
+  it("treats a lost leave (503) as harmless extra traffic and keeps leave independent of an aborted chat_start", async () => {
+    let failFirstStart = true;
     jsonHandler = async call => {
       if (call.method === "DELETE") {
         throw new TransportError(503, call.path, "Service Unavailable");
       }
-      return { ok: true };
-    };
-    const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
-    latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
-
-    unlistenA();
-    await flushMicrotasks();
-    expect(resyncs).toEqual([]);
-    expect(reattachedTabs).toEqual([]);
-
-    // Filtering stays enabled (503 != 404); opening tab-b still carries inline interest and next leave still fires.
-    const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
-    expect(claimChatStartInterest("tab-b")).toEqual({
-      eventStreamId: "s-1",
-      chatTabGeneration: 1,
-      chatTabs: ["tab-b"],
-    });
-    unlistenB();
-    await flushMicrotasks();
-    expect(jsonCalls.filter(call => call.method === "DELETE")).toHaveLength(2);
-    expect(resyncs).toEqual([]);
-  });
-
-  it("keeps leave independent when chat_start fails or aborts and assigns a higher generation on retry", async () => {
-    let failFirstStart = true;
-    jsonHandler = async call => {
       if (call.path.endsWith("/chat-raw/start") && failFirstStart) {
         failFirstStart = false;
         throw new DOMException("Aborted", "AbortError");
@@ -226,91 +255,50 @@ describe("webEvents per-stream chat interest", () => {
     unlistenA();
     const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
     await expect(tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b-1" })).rejects.toThrow();
+    await flushMicrotasks();
 
-    // Leave for tab-a was NOT cancelled by the aborted chat_start.
-    expect(jsonCalls[0]).toEqual({
-      method: "DELETE",
-      path: "/api/events/stream/s-1/chat-tabs/tab-a?generation=0",
-      body: undefined,
-    });
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toEqual([
+      { method: "DELETE", path: "/api/events/stream/s-1/chat-tabs/tab-a?generation=0", body: undefined },
+    ]);
+    expect(resyncs).toEqual([]);
 
     // Retry of chat_start(tab-b) gets a strictly higher generation.
     await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b-2" });
-    expect(jsonCalls[2]!.body).toEqual({
+    const starts = jsonCalls.filter(call => call.path.endsWith("/chat-raw/start"));
+    expect(starts[1]!.body).toEqual({
       subscriptionId: "sub-b-2",
       eventStreamId: "s-1",
       chatTabGeneration: 2,
       chatTabs: ["tab-b"],
     });
+
     unlistenB();
-  });
-
-  it("reattaches only the unconfirmed chat tab once after ready with zero global fireResync, and skips second attach on normal cold start", async () => {
-    // Normal cold start: stream opens with ?chat_tabs=tab-a, becomes ready before chat_start(tab-a).
-    const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
-    expect(new URL(latestSub().path, window.location.origin).searchParams.get("chat_tabs")).toBe("tab-a");
-
-    // tab-b opens AND runs chat_start BEFORE stream is ready (stream URL only had tab-a).
-    const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
-    expect(claimChatStartInterest("tab-b")).toBeNull();
-    expect(reattachedTabs).toEqual([]);
-    expect(resyncs).toEqual([]);
-
-    // Leave tab-a while stream is still connecting so ready also sends best-effort DELETE for tab-a.
-    unlistenA();
-
-    latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-ready" } });
     await flushMicrotasks();
-
-    // Only tab-b gets a targeted reattach (no global fireResync storm); tab-a gets a best-effort DELETE.
-    expect(reattachedTabs).toEqual(["tab-b"]);
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toHaveLength(2);
     expect(resyncs).toEqual([]);
-    expect(jsonCalls).toEqual([
-      {
-        method: "DELETE",
-        path: "/api/events/stream/s-ready/chat-tabs/tab-a?generation=0",
-        body: undefined,
-      },
-    ]);
-
-    // A chat that starts AFTER placement-stream-ready gets inline interest with zero second attach.
-    const unlistenC = webListen("tab-chat-msg-tab-c", () => {});
-    expect(claimChatStartInterest("tab-c")).toEqual({
-      eventStreamId: "s-ready",
-      chatTabGeneration: 1,
-      chatTabs: ["tab-b", "tab-c"],
-    });
-    expect(reattachedTabs).toEqual(["tab-b"]);
-    expect(resyncs).toEqual([]);
-
-    unlistenB();
-    unlistenC();
   });
 
-  it("keeps a tab subscribed while multiple listeners (e.g. SessionMcpDetails) hold it open", async () => {
+  it("keeps a tab subscribed while multiple listeners (e.g. SessionMcpDetails) hold it open", () => {
     const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
     const unlistenB1 = webListen("tab-chat-msg-tab-b", () => {});
     latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-two" } });
     const unlistenB2 = webListen("tab-chat-msg-tab-b", () => {});
 
     unlistenA();
-    expect(jsonCalls).toEqual([
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toEqual([
       { method: "DELETE", path: "/api/events/stream/s-two/chat-tabs/tab-a?generation=0", body: undefined },
     ]);
 
-    // Closing one of two listeners on tab-b sends no DELETE until the last listener closes.
     unlistenB1();
-    expect(jsonCalls).toHaveLength(1);
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toHaveLength(1);
     unlistenB2();
-    expect(jsonCalls).toHaveLength(2);
-    expect(jsonCalls[1]).toEqual({
-      method: "DELETE",
-      path: "/api/events/stream/s-two/chat-tabs/tab-b?generation=0",
-      body: undefined,
-    });
+    expect(jsonCalls.filter(call => call.method === "DELETE")).toEqual([
+      { method: "DELETE", path: "/api/events/stream/s-two/chat-tabs/tab-a?generation=0", body: undefined },
+      { method: "DELETE", path: "/api/events/stream/s-two/chat-tabs/tab-b?generation=0", body: undefined },
+    ]);
   });
 
-  it("replays with since and current chat_tabs on reconnect, targets reattach on zero-cursor reconnect, and recovers on boot-changed", async () => {
+  it("reconnects unfiltered with since, narrows on ready with zero seq gaps, and recovers on boot-changed", async () => {
     const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
     const sub1 = latestSub();
     sub1.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
@@ -320,25 +308,21 @@ describe("webEvents per-stream chat interest", () => {
     expect(webEventSeqGaps()).toBe(0);
 
     const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
-    expect(claimChatStartInterest("tab-b")).toEqual({
-      eventStreamId: "s-1",
-      chatTabGeneration: 1,
-      chatTabs: ["tab-a", "tab-b"],
-    });
     sub1.end({ reason: "eof" });
     await vi.advanceTimersByTimeAsync(5_000);
 
-    const sub2Url = new URL(latestSub().path, window.location.origin);
-    expect(sub2Url.searchParams.get("since")).toBe("boot-1:5");
-    expect(sub2Url.searchParams.get("chat_tabs")).toBe("tab-a,tab-b");
+    expect(latestSub().path).toBe("/api/events/stream?since=boot-1%3A5");
 
-    // Reconnect with cursor covers tab-a and tab-b in replay -> zero extra reattach.
     const sub2 = latestSub();
     sub2.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-2" } });
+    expect(jsonCalls[jsonCalls.length - 1]).toEqual({
+      method: "POST",
+      path: "/api/events/stream/s-2/chat-tabs/narrow",
+      body: { tabIds: ["tab-a", "tab-b"] },
+    });
     expect(reattachedTabs).toEqual([]);
     expect(resyncs).toEqual([]);
 
-    // Daemon restart -> boot-changed triggers epoch_changed resync and new stream accepts generation 1.
     sub2.emit({ event_type: "overflow", data: { reason: "boot-changed", boot: "boot-2", next_seq: 1 } });
     expect(resyncs).toEqual(["epoch_changed"]);
     expect(claimChatStartInterest("tab-b")).toEqual({
@@ -351,48 +335,33 @@ describe("webEvents per-stream chat interest", () => {
     unlistenB();
   });
 
-  it("targets only active chats on a zero-cursor reconnect without firing global resync", async () => {
-    const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
-    const sub1 = latestSub();
-    sub1.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
-    sub1.ready();
-    // Disconnect before any sequenced frame established a replay cursor.
-    sub1.end({ reason: "eof" });
-    await vi.advanceTimersByTimeAsync(5_000);
-
-    latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-2" } });
-    expect(reattachedTabs).toEqual(["tab-a"]);
-    expect(resyncs).toEqual([]);
-    unlistenA();
-  });
-
-  it("stops sending DELETEs without resync when an older daemon returns 404, and re-enables on boot-changed", async () => {
+  it("stops sending narrow/DELETE without resync when an older daemon returns 404, and re-enables on boot-changed", async () => {
     jsonHandler = async call => {
-      if (call.method === "DELETE") {
+      if (call.path.includes("/chat-tabs")) {
         throw new TransportError(404, call.path, "Not Found");
       }
       return { ok: true };
     };
     const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
     latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-old" } });
-
-    unlistenA();
     await flushMicrotasks();
-    expect(jsonCalls.filter(call => call.method === "DELETE")).toHaveLength(1);
+
+    expect(jsonCalls).toHaveLength(1);
     expect(resyncs).toEqual([]);
     expect(reattachedTabs).toEqual([]);
 
+    // Subsequent leaves and chat_starts send zero extra requests and attach no inline fields.
+    unlistenA();
     const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
     expect(claimChatStartInterest("tab-b")).toBeNull();
     unlistenB();
     await flushMicrotasks();
-    expect(jsonCalls.filter(call => call.method === "DELETE")).toHaveLength(1);
+    expect(jsonCalls).toHaveLength(1);
 
     // After daemon upgrade (boot-changed), interest negotiation re-enables cleanly.
     jsonHandler = async () => ({ ok: true, applied: true });
     latestSub().end({ reason: "eof" });
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(new URL(latestSub().path, window.location.origin).searchParams.get("chat_tabs")).toBeNull();
     latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-upgraded" } });
     latestSub().emit({ event_type: "overflow", data: { reason: "boot-changed", boot: "boot-new", next_seq: 1 } });
     const unlistenC = webListen("tab-chat-msg-tab-c", () => {});
@@ -403,7 +372,12 @@ describe("webEvents per-stream chat interest", () => {
     });
 
     resetWebEvents();
-    expect(new URL(latestSub().path, window.location.origin).searchParams.get("chat_tabs")).toBe("tab-c");
+    latestSub().emit({ event_type: "placement-stream-ready", data: { stream_id: "s-reset" } });
+    expect(jsonCalls[jsonCalls.length - 1]).toEqual({
+      method: "POST",
+      path: "/api/events/stream/s-reset/chat-tabs/narrow",
+      body: { tabIds: ["tab-c"] },
+    });
     unlistenC();
   });
 });

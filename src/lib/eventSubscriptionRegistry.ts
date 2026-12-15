@@ -11,7 +11,6 @@ export function eventStreamKey(path: string): string | undefined {
   if (url.pathname !== "/api/events/stream"
     && !(url.pathname === "/api/mesh/relay-stream" && url.searchParams.get("path")?.split("?")[0] === "/api/events/stream")) return;
   url.searchParams.delete("since");
-  url.searchParams.delete("chat_tabs");
   url.searchParams.sort();
   return url.pathname + url.search;
 }
@@ -110,13 +109,6 @@ export function createEventSubscriptionRegistry(connect: Connect) {
         }
         connection = { path, consumers: new Set(), close: () => {}, generation: 0, connected: false, ready: false };
         connections.set(key, connection);
-      } else if (!connection.connected) {
-        const requested = new URL(path, "http://daemon").searchParams.get("chat_tabs");
-        if (requested !== null) {
-          const url = new URL(connection.path, "http://daemon");
-          url.searchParams.set("chat_tabs", requested);
-          connection.path = url.pathname + url.search;
-        }
       }
       const owned = connection;
       const consumer: Consumer = { listener, options, stop: () => {

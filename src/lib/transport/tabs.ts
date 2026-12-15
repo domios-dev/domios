@@ -189,9 +189,14 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             before_offset: a.beforeOffset,
             ...(typeof a.cursor === "string" ? { cursor: a.cursor } : {}),
         }, { timeoutMs: REST_READ_TIMEOUT_MS }),
-        chat_resume: (a: Args) => clientFor(a).json<ChatResumeResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/resume`, {
-            cursor: s(a, "cursor"),
-        }),
+        chat_resume: (a: Args) => {
+            const tabId = s(a, "tabId");
+            const interest = claimChatStartInterest(tabId);
+            return clientFor(a).json<ChatResumeResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/resume`, {
+                cursor: s(a, "cursor"),
+                ...(interest ?? {}),
+            });
+        },
         chat_send_text: (a: Args) => clientFor(a).json<ChatSendStatus>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send`, {
             text: a.text,
             client_token: a.clientToken,

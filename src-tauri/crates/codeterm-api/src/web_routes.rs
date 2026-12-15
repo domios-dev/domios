@@ -25,7 +25,6 @@ pub use plugin_view::{
     plugin_action, plugin_view_call, recording_setup, recording_suggestion, remote_task_call,
 };
 pub(crate) mod chat_interest;
-pub use chat_interest::leave_stream_chat_tab;
 mod chat_raw;
 pub use chat_raw::{
     chat_raw_backfill, chat_raw_resume, chat_raw_start, chat_raw_stop, ChatBackfillBody,
@@ -282,8 +281,6 @@ pub struct EventsStreamQuery {
     since: Option<String>,
     tab_id: Option<String>,
     scope: Option<PeerEventScope>,
-    #[serde(default)]
-    chat_tabs: Option<String>,
 }
 
 mod peer_events;
@@ -406,8 +403,7 @@ pub async fn events_stream(
                 .as_ref()
                 .map(|guard| guard.stream_id().to_string())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let initial = chat_interest::parse_chat_tabs_query(q.chat_tabs.as_deref());
-            chat_interest::global().register(stream_id, owner, initial)
+            chat_interest::global().register(stream_id, owner)
         })
     } else {
         None

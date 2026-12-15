@@ -6,7 +6,7 @@ use axum::{
     body::{to_bytes, Body},
     http::Request,
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{get, post},
     Router,
 };
 use codeterm_service_core::mesh::types::AccessLevel;
@@ -43,40 +43,72 @@ where
 }
 
 #[test]
-fn parse_chat_tabs_query_handles_absent_empty_duplicates_and_over_cap_falls_back_to_all() {
-    assert!(parse_chat_tabs_query(None).is_none());
-    assert_eq!(parse_chat_tabs_query(Some("")), Some(HashSet::new()));
-    assert_eq!(parse_chat_tabs_query(Some(" , , ")), Some(HashSet::new()));
+fn over_cap_narrow_leaves_stream_unfiltered_instead_of_dropping_chats() {
+    let registry = Arc::new(ChatInterestRegistry::default());
+    let _guard = registry.register("s-cap".into(), ChatInterestOwner::Local);
+    let many: Vec<String> = (0..=MAX_INTEREST_TABS).map(|i| format!("t-{i}")).collect();
     assert_eq!(
-        parse_chat_tabs_query(Some(" tab-a , , tab-b , tab-a ")),
-        Some(HashSet::from(["tab-a".to_string(), "tab-b".to_string()]))
+        registry.narrow("s-cap", &ChatInterestOwner::Local, many),
+        Ok(false)
     );
-    let many = (0..=MAX_INTEREST_TABS)
-        .map(|index| format!("t-{index}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    assert!(parse_chat_tabs_query(Some(&many)).is_none());
+    assert!(registry.allows_tab("s-cap", "any-tab"));
+}
+
+#[test]
+fn lost_narrow_stays_unfiltered_until_chat_start_and_narrow_before_chat_start_keeps_both() {
+    let registry = Arc::new(ChatInterestRegistry::default());
+    let _lost = registry.register("s-lost".into(), ChatInterestOwner::Local);
+    // Lost narrow -> stream stays unfiltered ("everything") until the first chat_start seeds it.
+    assert!(registry.allows_tab("s-lost", "hidden"));
+    assert_eq!(
+        registry.add_tab(
+            "s-lost",
+            &ChatInterestOwner::Local,
+            "b",
+            1,
+            Some(vec!["a", "b"]),
+        ),
+        Ok(true)
+    );
+    assert!(registry.allows_tab("s-lost", "a"));
+    assert!(registry.allows_tab("s-lost", "b"));
+    assert!(!registry.allows_tab("s-lost", "hidden"));
+
+    // Moment 2: narrow(["a"]) arrives before chat_start("b") -> both a and b are allowed.
+    let _m2 = registry.register("s-m2".into(), ChatInterestOwner::Local);
+    assert_eq!(
+        registry.narrow("s-m2", &ChatInterestOwner::Local, ["a"]),
+        Ok(true)
+    );
+    assert_eq!(
+        registry.add_tab(
+            "s-m2",
+            &ChatInterestOwner::Local,
+            "b",
+            1,
+            Some(vec!["a", "b"])
+        ),
+        Ok(true)
+    );
+    assert!(registry.allows_tab("s-m2", "a"));
+    assert!(registry.allows_tab("s-m2", "b"));
+    assert!(!registry.allows_tab("s-m2", "hidden"));
 }
 
 #[tokio::test]
-async fn stream_without_chat_tabs_delivers_all_until_first_chat_start_starts_filtering() {
+async fn stream_starts_unfiltered_for_replay_then_narrows_with_contiguous_prev_seq() {
     let events = Arc::new(EventBroadcaster::new());
-    events.publish(chat_msg("a", "replay-a"));
-    events.publish(chat_msg("b", "replay-b"));
+    events.publish(chat_msg("a", "replay-a")); // seq 1
+    events.publish(chat_msg("b", "replay-b")); // seq 2
     let census = StreamCensus::default();
     let registry = Arc::new(ChatInterestRegistry::default());
-    let guard = registry.register(
-        "s-unfiltered".into(),
-        ChatInterestOwner::Local,
-        parse_chat_tabs_query(None),
-    );
+    let guard = registry.register("s-1".into(), ChatInterestOwner::Local);
     let sse = events_sse_filtered_with_scope(
         events.clone(),
         EventsStreamQuery {
             since: Some(format!("{}:0", events.boot_id())),
             tab_id: None,
             scope: None,
-            chat_tabs: None,
         },
         &census,
         StreamScope::Local,
@@ -89,125 +121,56 @@ async fn stream_without_chat_tabs_delivers_all_until_first_chat_start_starts_fil
 
     let ready = next_frame(&mut body, "ready").await;
     assert_eq!(ready["event_type"], "placement-stream-ready");
-    assert_eq!(ready["data"]["stream_id"], "s-unfiltered");
-    assert_eq!(
-        next_frame(&mut body, "replay-a").await["event_type"],
-        "tab-chat-msg-a"
-    );
-    assert_eq!(
-        next_frame(&mut body, "replay-b").await["event_type"],
-        "tab-chat-msg-b"
-    );
+    assert_eq!(ready["data"]["stream_id"], "s-1");
 
-    // Unfiltered delivers every chat until the first chat_start engages the filter.
-    events.publish(chat_msg("c", "live-c-unfiltered"));
-    assert_eq!(
-        next_frame(&mut body, "live-c").await["event_type"],
-        "tab-chat-msg-c"
-    );
+    // Replay delivers everything unfiltered (chat opened before ready loses nothing).
+    let r1 = next_frame(&mut body, "replay-a").await;
+    let r2 = next_frame(&mut body, "replay-b").await;
+    assert_eq!(r1["event_type"], "tab-chat-msg-a");
+    assert_eq!(r2["event_type"], "tab-chat-msg-b");
+    assert_eq!(r2["seq"], 2);
 
-    // First chat_start transitions All -> Selected seeded with open tabs [a, b].
+    // Narrow to ["a"]: tab-b is filtered in live mode with contiguous prev_seq.
     assert_eq!(
-        registry.add_tab(
-            "s-unfiltered",
-            &ChatInterestOwner::Local,
-            "b",
-            1,
-            Some(vec!["a", "b"]),
-        ),
+        registry.narrow("s-1", &ChatInterestOwner::Local, ["a"]),
         Ok(true)
     );
-    events.publish(chat_msg("c", "live-c-filtered"));
-    events.publish(chat_msg("a", "live-a-seeded"));
-    events.publish(chat_msg("b", "live-b-added"));
-    assert_eq!(
-        next_frame(&mut body, "live-a-seeded").await["event_type"],
-        "tab-chat-msg-a"
-    );
-    assert_eq!(
-        next_frame(&mut body, "live-b-added").await["event_type"],
-        "tab-chat-msg-b"
-    );
-}
-
-#[tokio::test]
-async fn stream_with_chat_tabs_filters_replay_and_live_with_contiguous_prev_seq() {
-    let events = Arc::new(EventBroadcaster::new());
-    events.publish(chat_msg("b", "replay-b-skip")); // seq 1
-    events.publish(chat_msg("a", "replay-a-keep")); // seq 2 (prev_seq 0)
-    events.publish(chat_msg("b", "replay-b-skip-2")); // seq 3
-    events.publish(SystemEvent::TabFocused { tab_id: "b".into() }); // seq 4 (prev_seq 2)
-
-    let census = StreamCensus::default();
-    let registry = Arc::new(ChatInterestRegistry::default());
-    let guard = registry.register(
-        "s-filtered".into(),
-        ChatInterestOwner::Local,
-        parse_chat_tabs_query(Some("a")),
-    );
-    let sse = events_sse_filtered_with_scope(
-        events.clone(),
-        EventsStreamQuery {
-            since: Some(format!("{}:0", events.boot_id())),
-            tab_id: None,
-            scope: None,
-            chat_tabs: Some("a".into()),
-        },
-        &census,
-        StreamScope::Local,
-        None,
-        Some(guard),
-        false,
-        |_| true,
-    );
-    let mut body = sse.into_response().into_body().into_data_stream();
-
-    let _ready = next_frame(&mut body, "ready").await;
-
-    let f1 = next_frame(&mut body, "replay-a").await;
-    assert_eq!(f1["event_type"], "tab-chat-msg-a");
-    assert_eq!(f1["seq"], 2);
-    assert_eq!(f1["prev_seq"], 0);
-
-    let f2 = next_frame(&mut body, "replay-focused").await;
-    assert_eq!(f2["event_type"], "tab-focused");
-    assert_eq!(f2["seq"], 4);
-    assert_eq!(f2["prev_seq"], 2);
-
-    events.publish(chat_msg("b", "live-b-skip")); // seq 5
-    events.publish(chat_msg("a", "live-a-keep")); // seq 6 (prev_seq 4)
+    events.publish(chat_msg("b", "live-b-skip")); // seq 3 (skipped)
+    events.publish(chat_msg("a", "live-a-keep")); // seq 4 (prev_seq 2)
     let f3 = next_frame(&mut body, "live-a").await;
     assert_eq!(f3["event_type"], "tab-chat-msg-a");
-    assert_eq!(f3["seq"], 6);
-    assert_eq!(f3["prev_seq"], 4);
+    assert_eq!(f3["seq"], 4);
+    assert_eq!(f3["prev_seq"], 2);
 
-    // Leaving initial tab a (generation 0) stops tab-chat-msg-a while keeping non-chat events.
+    // Leaving tab a stops tab-a while keeping non-chat events with contiguous prev_seq.
     assert_eq!(
-        registry.leave_tab("s-filtered", &ChatInterestOwner::Local, "a", 0),
+        registry.leave_tab("s-1", &ChatInterestOwner::Local, "a", 0),
         Ok(true)
     );
-    events.publish(chat_msg("a", "live-a-skipped")); // seq 7
-    events.publish(SystemEvent::TabFocused { tab_id: "a".into() }); // seq 8 (prev_seq 6)
-    let f4 = next_frame(&mut body, "live-focused-after-leave").await;
+    events.publish(chat_msg("a", "live-a-skip")); // seq 5 (skipped)
+    events.publish(SystemEvent::TabFocused { tab_id: "a".into() }); // seq 6 (prev_seq 4)
+    let f4 = next_frame(&mut body, "focused").await;
     assert_eq!(f4["event_type"], "tab-focused");
-    assert_eq!(f4["seq"], 8);
-    assert_eq!(f4["prev_seq"], 6);
+    assert_eq!(f4["seq"], 6);
+    assert_eq!(f4["prev_seq"], 4);
 }
 
 #[tokio::test]
-async fn chat_start_adds_even_with_follow_tail_false_and_late_leave_cannot_remove_reopened_chat() {
+async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_cannot_remove_reopen()
+{
     let (mux, tab_b) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
     let state = crate::test_support::app_state(&fixture);
     let app = Router::new()
         .route("/api/events/stream", get(super::super::events_stream))
-        .route(
-            "/api/events/stream/{stream_id}/chat-tabs/{tab_id}",
-            delete(leave_stream_chat_tab),
-        )
+        .merge(router())
         .route(
             "/api/tabs/{id}/chat-raw/start",
             post(crate::blocking_json::handler(super::super::chat_raw_start)),
+        )
+        .route(
+            "/api/tabs/{id}/chat-raw/resume",
+            post(crate::blocking_json::handler(super::super::chat_raw_resume)),
         )
         .with_state(state.clone());
 
@@ -216,7 +179,7 @@ async fn chat_start_adds_even_with_follow_tail_false_and_late_leave_cannot_remov
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/events/stream?chat_tabs=tab-a")
+                .uri("/api/events/stream")
                 .extension(CallerIdentity::Local)
                 .body(Body::empty())
                 .unwrap(),
@@ -232,39 +195,88 @@ async fn chat_start_adds_even_with_follow_tail_false_and_late_leave_cannot_remov
         .expect("stream_id in ready frame")
         .to_string();
 
-    // Open tab_b scrolled-up (followTail: false) with generation 1, then reopen with generation 2.
-    for generation in [1_u64, 2_u64] {
-        let start_response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/api/tabs/{tab_b}/chat-raw/start"))
-                    .header("content-type", "application/json")
-                    .extension(CallerIdentity::Local)
-                    .body(Body::from(
-                        json!({
-                            "subscriptionId": format!("sub-{generation}"),
-                            "followTail": false,
-                            "eventStreamId": &stream_id,
-                            "chatTabGeneration": generation,
-                            "chatTabs": [&tab_b],
-                        })
-                        .to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert!(
-            start_response.status() == StatusCode::OK
-                || start_response.status() == StatusCode::CONFLICT,
-            "unexpected chat_raw_start status: {}",
-            start_response.status()
-        );
-    }
+    // Moment 3: chat_start(tab_b, followTail: false, gen=1) arrives BEFORE delayed narrow(["tab-a"]).
+    let start_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/tabs/{tab_b}/chat-raw/start"))
+                .header("content-type", "application/json")
+                .extension(CallerIdentity::Local)
+                .body(Body::from(
+                    json!({
+                        "subscriptionId": "sub-1",
+                        "followTail": false,
+                        "eventStreamId": &stream_id,
+                        "chatTabGeneration": 1,
+                        "chatTabs": [&tab_b],
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        start_response.status() == StatusCode::OK
+            || start_response.status() == StatusCode::CONFLICT,
+        "unexpected chat_raw_start status: {}",
+        start_response.status()
+    );
 
-    // Late leave for generation 1 arrives after reopen generation 2: must be ignored.
+    // Delayed narrow(["tab-a"]) arrives AFTER chat_start(tab_b): must NEVER remove tab_b.
+    let late_narrow = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/events/stream/{stream_id}/chat-tabs/narrow"))
+                .header("content-type", "application/json")
+                .extension(CallerIdentity::Local)
+                .body(Body::from(json!({ "tabIds": ["tab-a"] }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(late_narrow.status(), StatusCode::OK);
+
+    // Hidden tab-c is filtered out, while tab_b (from newer chat_start) stays delivered!
+    state.events.publish(chat_msg("tab-c", "filtered-c"));
+    state.events.publish(chat_msg(&tab_b, "kept-b"));
+    let frame = next_frame(&mut body, "kept-b").await;
+    assert_eq!(frame["event_type"], format!("tab-chat-msg-{tab_b}"));
+    assert_eq!(frame["data"]["marker"], "kept-b");
+
+    // chat_resume also adds/bumps generation (gen=2) before reading deltas; late leave gen=1 is ignored.
+    let resume_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/tabs/{tab_b}/chat-raw/resume"))
+                .header("content-type", "application/json")
+                .extension(CallerIdentity::Local)
+                .body(Body::from(
+                    json!({
+                        "cursor": "opaque-cursor",
+                        "eventStreamId": &stream_id,
+                        "chatTabGeneration": 2,
+                        "chatTabs": [&tab_b],
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        resume_response.status() == StatusCode::OK
+            || resume_response.status() == StatusCode::CONFLICT,
+        "unexpected chat_raw_resume status: {}",
+        resume_response.status()
+    );
+
     let late_leave = app
         .clone()
         .oneshot(
@@ -285,13 +297,11 @@ async fn chat_start_adds_even_with_follow_tail_false_and_late_leave_cannot_remov
             .unwrap();
     assert_eq!(late_json, json!({ "ok": true, "applied": false }));
 
-    // tab_b stays active (and tab-a was never dropped by adding tab_b).
-    state.events.publish(chat_msg(&tab_b, "still-open"));
-    let frame = next_frame(&mut body, "tab-b-delivered").await;
+    state.events.publish(chat_msg(&tab_b, "after-late-leave"));
+    let frame = next_frame(&mut body, "after-late-leave").await;
     assert_eq!(frame["event_type"], format!("tab-chat-msg-{tab_b}"));
-    assert_eq!(frame["data"]["marker"], "still-open");
 
-    // Leave matching current generation 2 removes tab_b cleanly.
+    // Leave matching generation=2 removes tab_b while keeping tab-a.
     let current_leave = app
         .clone()
         .oneshot(
@@ -315,75 +325,10 @@ async fn chat_start_adds_even_with_follow_tail_false_and_late_leave_cannot_remov
     .unwrap();
     assert_eq!(current_json, json!({ "ok": true, "applied": true }));
 
-    state
-        .events
-        .publish(chat_msg(&tab_b, "filtered-after-leave"));
-    state.events.publish(chat_msg("tab-a", "tab-a-remains"));
-    let frame = next_frame(&mut body, "tab-a-remains").await;
+    state.events.publish(chat_msg(&tab_b, "filtered-b"));
+    state.events.publish(chat_msg("tab-a", "kept-a"));
+    let frame = next_frame(&mut body, "kept-a").await;
     assert_eq!(frame["event_type"], "tab-chat-msg-tab-a");
-    assert_eq!(frame["data"]["marker"], "tab-a-remains");
-}
-
-#[tokio::test]
-async fn two_open_chats_keep_remaining_tab_when_one_leaves_and_lost_leave_never_drops_text() {
-    let events = Arc::new(EventBroadcaster::new());
-    let census = StreamCensus::default();
-    let registry = Arc::new(ChatInterestRegistry::default());
-    let guard = registry.register(
-        "s-two".into(),
-        ChatInterestOwner::Local,
-        parse_chat_tabs_query(Some("a,b")),
-    );
-    let sse = events_sse_filtered_with_scope(
-        events.clone(),
-        EventsStreamQuery {
-            since: None,
-            tab_id: None,
-            scope: None,
-            chat_tabs: Some("a,b".into()),
-        },
-        &census,
-        StreamScope::Local,
-        None,
-        Some(guard),
-        false,
-        |_| true,
-    );
-    let mut body = sse.into_response().into_body().into_data_stream();
-    let _ready = next_frame(&mut body, "ready").await;
-
-    // Even if a leave for a is lost, adding c never drops b (or a).
-    assert_eq!(
-        registry.add_tab(
-            "s-two",
-            &ChatInterestOwner::Local,
-            "c",
-            1,
-            None::<Vec<&str>>
-        ),
-        Ok(true)
-    );
-    events.publish(chat_msg("b", "still-b"));
-    events.publish(chat_msg("c", "added-c"));
-    assert_eq!(
-        next_frame(&mut body, "still-b").await["event_type"],
-        "tab-chat-msg-b"
-    );
-    assert_eq!(
-        next_frame(&mut body, "added-c").await["event_type"],
-        "tab-chat-msg-c"
-    );
-
-    // Leaving a keeps b and c subscribed.
-    assert_eq!(
-        registry.leave_tab("s-two", &ChatInterestOwner::Local, "a", 0),
-        Ok(true)
-    );
-    events.publish(chat_msg("a", "filtered-a"));
-    events.publish(chat_msg("b", "after-leave-b"));
-    let frame = next_frame(&mut body, "only-b").await;
-    assert_eq!(frame["event_type"], "tab-chat-msg-b");
-    assert_eq!(frame["data"]["marker"], "after-leave-b");
 }
 
 #[tokio::test]
@@ -393,10 +338,7 @@ async fn wrong_owner_is_forbidden_and_closed_stream_returns_gone() {
     let state = crate::test_support::app_state(&fixture);
     let app = Router::new()
         .route("/api/events/stream", get(super::super::events_stream))
-        .route(
-            "/api/events/stream/{stream_id}/chat-tabs/{tab_id}",
-            delete(leave_stream_chat_tab),
-        )
+        .merge(router())
         .with_state(state);
 
     let stream_response = app
@@ -404,7 +346,7 @@ async fn wrong_owner_is_forbidden_and_closed_stream_returns_gone() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/api/events/stream?chat_tabs=a")
+                .uri("/api/events/stream")
                 .extension(CallerIdentity::Local)
                 .body(Body::empty())
                 .unwrap(),
@@ -418,25 +360,24 @@ async fn wrong_owner_is_forbidden_and_closed_stream_returns_gone() {
         .expect("stream_id")
         .to_string();
 
-    let peer_leave = app
+    let peer_narrow = app
         .clone()
         .oneshot(
             Request::builder()
-                .method("DELETE")
-                .uri(format!(
-                    "/api/events/stream/{stream_id}/chat-tabs/a?generation=0"
-                ))
+                .method("POST")
+                .uri(format!("/api/events/stream/{stream_id}/chat-tabs/narrow"))
+                .header("content-type", "application/json")
                 .extension(CallerIdentity::Peer {
                     instance_id: "peer-other".into(),
                     access_level: AccessLevel::Full,
                     relay_protocol_version: 2,
                 })
-                .body(Body::empty())
+                .body(Body::from(json!({ "tabIds": ["a"] }).to_string()))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(peer_leave.status(), StatusCode::FORBIDDEN);
+    assert_eq!(peer_narrow.status(), StatusCode::FORBIDDEN);
 
     let tab_leave = app
         .clone()
@@ -458,6 +399,21 @@ async fn wrong_owner_is_forbidden_and_closed_stream_returns_gone() {
     assert_eq!(tab_leave.status(), StatusCode::FORBIDDEN);
 
     drop(body);
+    let gone_narrow = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/events/stream/{stream_id}/chat-tabs/narrow"))
+                .header("content-type", "application/json")
+                .extension(CallerIdentity::Local)
+                .body(Body::from(json!({ "tabIds": ["a"] }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gone_narrow.status(), StatusCode::GONE);
+
     let gone_leave = app
         .oneshot(
             Request::builder()
