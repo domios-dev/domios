@@ -24,18 +24,22 @@ const EDIT_AND_RESEND = "Edit and resend";
 const RESEND_MAY_REPEAT = "Edit and resend (may arrive twice)";
 /** Stop took the message back before the agent read it. */
 const WITHDRAWN_UNREAD = "withdrawn_unread";
-const NOT_READ = "Not read, stopped";
+function withdrawnNoticeText(agentName?: string): string {
+  const name = agentName?.trim();
+  if (!name || /^the agent$/i.test(name)) return "Stopped before the agent read it";
+  return `Stopped before ${name} read it`;
+}
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
   chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
   launch_degraded_before_write: "Not delivered: the agent did not start. Your text is kept. Open the chat with the button in its notice, then press Retry here.",
-  [WITHDRAWN_UNREAD]: NOT_READ,
 };
 
 const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
 
-function sanitizeFailureReason(trimmedError: string): string | null {
+function sanitizeFailureReason(trimmedError: string, agentName?: string): string | null {
   if (!trimmedError) return null;
+  if (trimmedError === WITHDRAWN_UNREAD) return withdrawnNoticeText(agentName);
   if (parseMissingFolderFailure(trimmedError)) return "Not sent — the folder of this chat is gone.";
   if (FAILURE_COPY[trimmedError]) return FAILURE_COPY[trimmedError];
   if (RAW_TRANSPORT_PATTERN.test(trimmedError)) return "Not sent.";
@@ -51,8 +55,8 @@ function visibleNotSentText(reason: string): string {
 
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
  *  Only a message proven unread is resent in one click: any other may arrive twice, so it returns to the composer. */
-export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailure = false }: {
-  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; quietFailure?: boolean;
+export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailure = false, agentName }: {
+  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; quietFailure?: boolean; agentName?: string;
 }) {
   const reason = error?.trim() ?? "";
   const withdrawn = state === "failed" && reason === WITHDRAWN_UNREAD;
@@ -66,7 +70,7 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   }
   const kept = reason.startsWith(KEPT_BY_AGENT);
   const unproven = reason.startsWith(MAY_HAVE_READ);
-  const text = withdrawn ? NOT_READ : kept ? "Not read yet; the agent may still read it"
+  const text = withdrawn ? withdrawnNoticeText(agentName) : kept ? "Not read yet; the agent may still read it"
     : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? "Not read; the agent was busy" : LABEL.uncertain;
   const action = withdrawn ? { label: "Resend", run: onResend } : { label: kept || unproven ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
   return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
@@ -75,8 +79,8 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   </div>;
 }
 
-export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false }: {
-  state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean;
+export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
+  state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
 }) {
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
@@ -90,7 +94,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
       ? EXPIRED_NOT_DELIVERED : null;
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
-    ? sanitizeFailureReason(trimmedError) || "Message was not sent; the failure reason is unavailable." : null;
+    ? sanitizeFailureReason(trimmedError, agentName) || "Message was not sent; the failure reason is unavailable." : null;
   const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"

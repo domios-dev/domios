@@ -908,8 +908,10 @@ export function projectTranscript(
       needsRewrite = true;
     }
   }
-  const committedRows = needsRewrite
+  const retiredIds = new Set(sends.flatMap(send => send.retiredSendIds ?? []));
+  const committedRows = needsRewrite || retiredIds.size > 0
     ? loadedRows.flatMap(row => {
+      if (retiredIds.has(row.id)) return [];
       if (!ownInput(row)) return [row];
       if (providerIds.has(row.id)) return [];
       const timestamp = row.runtimeSourceItemId && inputTimes.get(row.runtimeSourceItemId);

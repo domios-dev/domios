@@ -61,6 +61,7 @@ export interface ChatTranscriptRowContext {
   revertTo: (turnId: string) => void;
   forkMode?: ForkCursorMode;
   expectedSessionId?: string | null;
+  agentName?: string;
   onContinueTurn?: () => void;
   onSendText?: (text: string) => void;
   onRunCommand?: (command: string) => void;
@@ -218,19 +219,19 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />}
+              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
               {waitsForLargeChat && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>}
               {!waitsForLargeChat && (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend.status?.pending_reason === "stopped_by_person")) && (
                 <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
               )}
-              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} />
+              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
               </div>
             </> : undefined}
             noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />
+              <ChatDeliveryState inline state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
             item={item.kind === "tool" ? item : undefined}

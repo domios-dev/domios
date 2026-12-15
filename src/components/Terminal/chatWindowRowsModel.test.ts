@@ -102,3 +102,23 @@ const after = (...rest: NormalizedChatMessage[]) => chatWindowRows([retry, ...re
 assert.deepEqual(after({ id: "waiting", type: "user", content: "next" }), ["retry", "waiting"], "a new message does not end a retry");
 assert.deepEqual(after({ id: "answer", type: "assistant", content: "done" }), ["answer"]);
 assert.deepEqual(after({ id: "failed", type: "system", systemSubtype: "api_error", content: "gave up" }), ["failed"]);
+
+const interruptedDivider = (id: string, subtype: "turn_interrupted" | "turn_aborted" = "turn_interrupted", reason?: string): NormalizedChatMessage => ({
+  id, type: "system", systemSubtype: subtype, content: "", ...(reason ? { toolInput: { reason } } : {}),
+});
+const duplicateDividers = chatWindowRows([
+  { msg: { id: "ans-1", type: "assistant", content: "first answer" } },
+  { msg: interruptedDivider("turn-interrupted:t1") },
+  { msg: thinking("empty-between") },
+  { msg: interruptedDivider("cli-uuid-1") },
+  { msg: interruptedDivider("cli-uuid-2", "turn_aborted") },
+  { msg: { id: "u2", type: "user", content: "next question" } },
+  { msg: { id: "ans-2", type: "assistant", content: "second answer" } },
+  { msg: interruptedDivider("turn-interrupted:t2") },
+  { msg: interruptedDivider("cli-uuid-3", "turn_interrupted", "tool use") },
+]);
+assert.deepEqual(
+  duplicateDividers.map(({ msg }) => msg.id),
+  ["ans-1", "turn-interrupted:t1", "u2", "ans-2", "turn-interrupted:t2", "cli-uuid-3"],
+  "neighbouring identical interrupted dividers collapse to one while distinct turns and distinct reasons stay",
+);

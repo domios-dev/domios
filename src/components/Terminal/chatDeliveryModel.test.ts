@@ -4,6 +4,8 @@ import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSe
 import { deliverySendForRow, sendMatchesRow, sendsForRow } from "./chatDeliveryModel";
 import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker } from "./chatSendDurableModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
+import { createDeliveryProjectionMemory, queuedDeliveryIds } from "./chatDeliveryProjection";
+import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends } from "./chatSendStore";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
 
@@ -669,4 +671,110 @@ test("the live held, written, submit_unconfirmed, delivered sequence never prese
   assert.equal(deliveryPresentation(unseenWrite, false, at + 137), "uncertain");
   const refused = applyDeliveryStatus(written, { ...status("submit_unconfirmed", 3), error: "agent_refused_while_busy: opaque" }, at + 137);
   assert.equal(deliveryPresentation(refused, false, at + 137), "uncertain");
+});
+
+test("queued messages withdrawn on Stop stay after the stopped turn across next message, reload, and Resend", () => {
+  const at = 1_800_000_000_000;
+  const tab = "withdrawn-stop-order";
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  forgetChatSendsInMemory();
+  const makeStatus = (sendId: string, token: string, state: ChatSendStatus["state"], seq: number, error: string | null = null): ChatSendStatus => ({
+    tab_id: tab, send_id: sendId, state, sequence: seq, ledger_id: "ledger", retained_from: 1, error, correlationId: token,
+  });
+  const boundary = { ...authority, lastRowId: "think-1" };
+  const rowsBeforeNext: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "first", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "think-1", type: "thinking", content: "reasoning", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "answer", timestamp: String(at + 500), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 600), sourceSessionId: "s1" },
+  ];
+  const rowsAfterNext: NormalizedChatMessage[] = [
+    ...rowsBeforeNext,
+    { id: "u2", type: "user", content: "next", timestamp: String(at + 1000), sourceSessionId: "s1" },
+    { id: "ans-2", type: "assistant", content: "next answer", timestamp: String(at + 1500), sourceSessionId: "s1" },
+  ];
+  const transcriptOf = (rows: NormalizedChatMessage[]) =>
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+
+  // (a) 1 and then 3 queued messages withdrawn on Stop keep their send order after the stopped turn.
+  const memory = createDeliveryProjectionMemory(tab);
+  addChatSend(tab, { id: "m1", correlationId: "m1", content: "q1", sentAtMs: at + 200, echoBoundary: boundary });
+  observeDeliveryStatus(makeStatus("host-m1", "m1", "held", 1));
+  queuedDeliveryIds(readChatSends(tab), true, memory, at + 200);
+  observeDeliveryStatus(makeStatus("host-m1", "m1", "failed", 2, "withdrawn_unread"));
+  const singleQueued = queuedDeliveryIds(readChatSends(tab), false, memory, at + 600);
+  assert.deepEqual(
+    projectTranscript(transcriptOf(rowsBeforeNext), deliveryProjectionSends(readChatSends(tab), null, singleQueued, memory.deliveredAt)).rows.map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1"],
+  );
+
+  addChatSend(tab, { id: "m2", correlationId: "m2", content: "q2", sentAtMs: at + 300, echoBoundary: boundary });
+  addChatSend(tab, { id: "m3", correlationId: "m3", content: "q3", sentAtMs: at + 400, echoBoundary: boundary });
+  observeDeliveryStatus(makeStatus("host-m2", "m2", "held", 3));
+  observeDeliveryStatus(makeStatus("host-m3", "m3", "held", 4));
+  queuedDeliveryIds(readChatSends(tab), true, memory, at + 400);
+  observeDeliveryStatus(makeStatus("host-m2", "m2", "failed", 5, "withdrawn_unread"));
+  observeDeliveryStatus(makeStatus("host-m3", "m3", "failed", 6, "withdrawn_unread"));
+  const allThree = readChatSends(tab);
+  assert.deepEqual(allThree.map(s => [s.id, deliveryState(s), deliveryError(s)]), [
+    ["m1", "failed", "withdrawn_unread"],
+    ["m2", "failed", "withdrawn_unread"],
+    ["m3", "failed", "withdrawn_unread"],
+  ]);
+
+  // (b) After sending a new message u2, nothing jumps between think-1 and ans-1.
+  const queuedAfterStop = queuedDeliveryIds(allThree, false, memory, at + 600);
+  const liveOrder = projectTranscript(
+    transcriptOf(rowsAfterNext),
+    deliveryProjectionSends(allThree, null, queuedAfterStop, memory.deliveredAt),
+  ).rows.map(r => r.id);
+  assert.deepEqual(liveOrder, ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3", "u2", "ans-2"]);
+
+  // (c) After a window reload (durable encode/decode + fresh memory + stored history), order is identical.
+  const reloadedSends = allThree.map((s, index) => decodeChatSend(encodeChatSend(tab, s, index, index))!);
+  const reloadMemory = createDeliveryProjectionMemory(tab);
+  const reloadQueued = queuedDeliveryIds(reloadedSends, false, reloadMemory, at + 2000);
+  const reloadOrder = projectTranscript(
+    transcriptOf(rowsAfterNext),
+    deliveryProjectionSends(reloadedSends, null, reloadQueued, reloadMemory.deliveredAt),
+  ).rows.map(r => r.id);
+  assert.deepEqual(reloadOrder, liveOrder);
+
+  // (d) Pressing Resend on m2 moves it to the bottom once as new; old host row stays hidden live and across reload,
+  // and an earlier delivered message with identical text ("q2") never steals the retry echo.
+  const retry = beginChatSendRetry(tab, "m2", { retriedAtMs: at + 5000 })!;
+  assert.ok(retry);
+  assert.equal(retry.retriedAtMs, at + 5000);
+  const sendsDuringRetry = readChatSends(tab);
+  const queuedDuringRetry = queuedDeliveryIds(sendsDuringRetry, true, memory, at + 5000);
+  assert.equal(queuedDuringRetry.has("m2"), true, "retried send can queue behind an active turn again");
+  const earlierIdentical: NormalizedChatMessage = { id: "u-earlier-q2", type: "user", content: "q2", timestamp: String(at - 500), sourceSessionId: "s1" };
+  const rowsWithOldHost = [earlierIdentical, ...rowsAfterNext, { id: "host-m2", type: "user" as const, content: "q2", timestamp: String(at + 300), sourceSessionId: "s1" }];
+  const duringRetryProjection = projectTranscript(
+    transcriptOf(rowsWithOldHost),
+    deliveryProjectionSends(sendsDuringRetry, null, queuedDuringRetry, memory.deliveredAt),
+  );
+  assert.deepEqual(
+    visibleDeliveryRows(duringRetryProjection.rows, sendsDuringRetry, duringRetryProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "m2"],
+  );
+
+  // Once delivered, m2 appears once as new (host-m2-retry), and old host-m2 stays hidden after durable reload too.
+  observeDeliveryStatus(makeStatus("host-m2-retry", retry.correlationId!, "delivered", 7));
+  const sendsAfterRetry = readChatSends(tab);
+  const rowsAfterRetry = [
+    ...rowsWithOldHost,
+    { id: "host-m2-retry", type: "user" as const, content: "q2", correlationId: retry.correlationId, timestamp: String(at + 5000), sourceSessionId: "s1" },
+  ];
+  const deliveredProjection = projectTranscript(transcriptOf(rowsAfterRetry), deliveryProjectionSends(sendsAfterRetry));
+  assert.deepEqual(
+    visibleDeliveryRows(deliveredProjection.rows, sendsAfterRetry, deliveredProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "host-m2-retry"],
+  );
+  const reloadedAfterRetry = sendsAfterRetry.map((s, index) => decodeChatSend(encodeChatSend(tab, s, index, index))!);
+  const reloadedRetryProjection = projectTranscript(transcriptOf(rowsAfterRetry), deliveryProjectionSends(reloadedAfterRetry));
+  assert.deepEqual(
+    visibleDeliveryRows(reloadedRetryProjection.rows, reloadedAfterRetry, reloadedRetryProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "host-m2-retry"],
+  );
 });
