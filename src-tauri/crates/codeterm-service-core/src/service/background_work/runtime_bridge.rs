@@ -48,7 +48,7 @@ fn parse_status(raw: &str) -> Option<LiveBackgroundStatus> {
             Some(LiveBackgroundStatus::Killed)
         }
         "unknown" | "notfound" | "not_found" | "not found" => Some(LiveBackgroundStatus::Unknown),
-        // Unrecognized or non-terminal state words (e.g. Codex "interacted",
+        // Unrecognized or non-terminal state words (e.g. "interacted",
         // "paused", or future states) change nothing; running marks end on a
         // known terminal/unknown state or at the latest when the process exits.
         _ => None,

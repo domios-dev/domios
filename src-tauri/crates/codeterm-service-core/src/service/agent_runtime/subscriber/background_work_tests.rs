@@ -621,11 +621,11 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
 }
 
 #[tokio::test]
-async fn codex_agent_activity_keeps_interacted_and_unknown_words_and_clears_on_known_end() {
+async fn agent_activity_keeps_interacted_and_unknown_words_and_clears_on_known_end() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
-    // Initial Codex collab agent activity keyed by agent_call_id before agent_id arrives.
+    // Initial collab subagent activity keyed by agent_call_id before agent_id arrives.
     super::publish_live_events(
         svc,
         &s.session,
@@ -654,7 +654,7 @@ async fn codex_agent_activity_keeps_interacted_and_unknown_words_and_clears_on_k
     .unwrap();
     assert!(background_work::has_active(svc, &tab));
 
-    // Real Codex "interacted" kind and unrecognized words ("paused") change nothing:
+    // Non-terminal "interacted" kind and unrecognized words ("paused") change nothing:
     // running work stays visible and sleep remains refused.
     for non_terminal in ["interacted", "paused"] {
         super::publish_live_events(
@@ -692,7 +692,7 @@ async fn codex_agent_activity_keeps_interacted_and_unknown_words_and_clears_on_k
         );
     }
 
-    // Codex shutdown -> "closed" with agent_id + agent_call_id clears the running entry and its alias.
+    // Shutdown -> "closed" with agent_id + agent_call_id clears the running entry and its alias.
     super::publish_live_events(
         svc,
         &s.session,
@@ -723,7 +723,7 @@ async fn codex_agent_activity_keeps_interacted_and_unknown_words_and_clears_on_k
     assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 
-    // Known Codex terminal states ("completed", "failed", "interrupted") and explicit
+    // Known terminal subagent states ("completed", "failed", "interrupted") and explicit
     // "notFound" / "not found" clear running marks.
     for (sub_id, start_state, end_state) in [
         ("sub-2", "pending_init", "interrupted"),
