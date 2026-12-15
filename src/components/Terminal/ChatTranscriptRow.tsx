@@ -71,8 +71,6 @@ export interface ChatTranscriptRowProps {
   entry: EnrichedChatEntry;
   daySeparator?: string;
   originProps?: OriginRowProps;
-  /** Passed only to rows that render resolved tab names so renames skip every other row. */
-  tabNames?: ReadonlyMap<string, string>;
   reports: readonly OutboundReportEntry[];
   asks: readonly Notification[];
   liveActivityLabel?: string;
@@ -155,7 +153,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 }
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
-export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, tabNames, reports, asks, liveActivityLabel,
+export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
   deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
@@ -182,10 +180,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const canForkRow = !streaming && forkable && Boolean(forkCursor);
   const fork = useCallback(() => { if (canForkRow && forkCursor) forkFrom(forkCursor); }, [canForkRow, forkFrom, forkCursor]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
-  const resolveTabName = useMemo(
-    () => (tabNames ? (ref: string) => tabNames.get(ref) : context.resolveTabName),
-    [tabNames, context.resolveTabName],
-  );
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   const denied = deniedAction(msg);
   if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} onSendText={context.onSendText} /></ChatWindowRow>;
@@ -246,7 +240,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             item={item.kind === "tool" ? item : undefined}
             isLatestFailedToolCall={latestFailedToolCall}
             origin={originProps?.origin ?? origin}
-            resolveTabName={resolveTabName}
+            resolveTabName={context.resolveTabName}
             resolvePeerName={context.resolvePeerName}
             onOpenPlan={context.onOpenPlan}
             resolvePlanRef={context.resolvePlanRef}

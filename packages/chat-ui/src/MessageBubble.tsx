@@ -45,6 +45,7 @@ import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
+import { useLiveTabName } from "./codeterm/TabNames";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import {
   CommandBody,
@@ -138,6 +139,24 @@ function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTab
   const resolved = tabRef ? resolveTabName?.(tabRef) : undefined;
   if (isTabMarkerPlaceholderLabel(origin.title)) return resolved ?? (tabRef || "tab");
   return origin.title.trim() || resolved || tabRef || "tab";
+}
+
+function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundReportCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundReportCard {...props} sender={sender} />;
+}
+
+function LiveInboundMessageCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundMessageCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundMessageCard {...props} sender={sender} />;
 }
 
 // Test-only render counter (opt-in: a harness sets window.__bubbleRenderCounts
@@ -432,9 +451,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "tab" && effectiveOrigin.report) {
       return (
-        <InboundReportCard
+        <LiveInboundReportCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           onFocusTab={onOriginClick}
@@ -450,9 +470,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "tab") {
       return (
-        <InboundMessageCard
+        <LiveInboundMessageCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           model={effectiveOrigin.model}
           channel={inboundKind === "mesh" || effectiveOrigin.mesh ? "mesh" : "tab"}
           expanded={expanded}
@@ -842,7 +863,19 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (item?.kind === "tool" && item.event.agents) {
-    return <ToolCallBubble event={item.event} expanded={expanded} onToggle={setExpandedPersistent} />;
+    return (
+      <ToolCallBubble
+        event={item.event}
+        expanded={expanded}
+        onToggle={setExpandedPersistent}
+        resolveTabName={resolveTabName}
+        resolvePeerName={resolvePeerName}
+        onFocusTab={onFocusTab}
+        onOpenPlan={onOpenPlan}
+        resolvePlanRef={resolvePlanRef}
+        fontScale={fontScale}
+      />
+    );
   }
 
   if (message.type === "tool_call") {

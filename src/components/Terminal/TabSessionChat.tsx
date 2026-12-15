@@ -6,7 +6,7 @@ import { useProviderPromptLifecycle } from "./useProviderPromptLifecycle";
 import { tabActivity } from "../../lib/tabActivity";
 import { isGeneralAgent } from "../../lib/roleKind";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
-import { useChatTabNameResolver } from "./useChatTabNameResolver";
+import { useChatTabNameResolver, useChatTabNameStore } from "./useChatTabNameResolver";
 import { accountNoticeRows } from "./accountNoticeRows";
 import { isConciergeTab, isInputBlockedTab } from "../../lib/tabInputPolicy";
 import { ConciergeChatHint } from "../Neighbors/ConciergeChatHint";
@@ -46,7 +46,7 @@ import { chatChangesStore } from "./chatChangesStore";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "../../lib/bridge";
 import { chatDaySeparators, chatLocalDay, isUndatedTranscriptRow, messageRowTime, isSessionIntentOnlyMessage } from "@codeterm/chat-ui";
-import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider } from "@codeterm/chat-ui";
+import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider, TabNameProvider } from "@codeterm/chat-ui";
 import type { InteractiveAnswerHandler } from "@codeterm/chat-ui";
 import { AgentIcon } from "../AgentIcon";
 import { useMultiplexer, useMuxSelector } from "../../store/multiplexer/hooks";
@@ -641,6 +641,7 @@ function TabSessionChatBody({
   const pasteIntoComposer = useLatestCallback(handlePasteEvent, [tabId]);
 
   const resolveTabName = useChatTabNameResolver(tabCommunicationNames);
+  const tabNameStore = useChatTabNameStore(tabCommunicationNames);
 
   const reportRows = useOutboundReportRows(tabId, renderedEnrichedMessages, allMessages, tabTitleMap, {
     peerId: remoteConnection?.peerId ?? parseCompositeTabId(tabId)?.peerId ?? tab?.remote_peer_id ?? null,
@@ -1020,7 +1021,7 @@ function TabSessionChatBody({
     <LocalArtifactScope tabId={tabId}>
     <ChatBlockHostProvider value={chatBlockHost}>
     <ChatBlockActivityProvider active={isActive}>
-    <PluginNameProvider resolve={resolvePluginName}>
+    <PluginNameProvider resolve={resolvePluginName}><TabNameProvider store={tabNameStore}>
     <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
     <div
       ref={chatRootRef}
@@ -1110,7 +1111,7 @@ function TabSessionChatBody({
           askAfterIndex={askPlacement.afterIndex}
           asks={asks}
           deliverySends={deliverySends}
-          claimedSendIds={queue.claimed} hostStatuses={hostStatuses} tabCommunicationNames={tabCommunicationNames}
+          claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           runtimeStoppedQuietly={runtime.state?.state === "unloaded" && !runtime.state.reason?.trim()}
           agentActive={agentActivity.active}
@@ -1188,7 +1189,7 @@ function TabSessionChatBody({
       <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>{composerDock}</ComposerBackgroundWorkProvider>
     </div>
     </HistoryGapProvider>
-    </PluginNameProvider>
+    </TabNameProvider></PluginNameProvider>
     </ChatBlockActivityProvider>
     </ChatBlockHostProvider>
     </LocalArtifactScope>

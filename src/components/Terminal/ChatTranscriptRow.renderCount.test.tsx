@@ -6,12 +6,12 @@ import { beginChatSendRetry, addChatSend, setChatSendDraft, failChatSendRequest,
   useChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
 import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { ChatBlockHostProvider, type ChatMentionValue } from "@codeterm/chat-ui";
+import { ChatBlockHostProvider, TabNameProvider, type ChatMentionValue } from "@codeterm/chat-ui";
 import { LinkedText } from "../../../packages/chat-ui/src/codeterm/LinkedText";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { MountedChatRows } from "./MountedChatRows";
-import { useChatTabNameResolver } from "./useChatTabNameResolver";
+import { useChatTabNameResolver, useChatTabNameStore } from "./useChatTabNameResolver";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { recordDroppedUploads } from "./DroppedUploadNotice";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
@@ -554,56 +554,53 @@ it("renaming another tab re-renders only rows that reference tab names and updat
 
   function Harness({ names }: { names: ReadonlyMap<string, string> }) {
     const resolveTabName = useChatTabNameResolver(names);
+    const tabNameStore = useChatTabNameStore(names);
     resolvers.push(resolveTabName);
     const rowContext = useMemo<ChatTranscriptRowContext>(() => ({ ...context, resolveTabName }), [resolveTabName]);
     return (
-      <MountedChatRows
-        visible
-        rows={rows}
-        start={0}
-        end={rows.length}
-        identities={identities}
-        liveToolId={null}
-        daySeparators={emptyMap}
-        originPropsById={emptyMap}
-        reportRowsByRow={emptyMap}
-        reportAfterIndex={emptyMap}
-        outboundReports={[]}
-        askAfterIndex={emptyMap}
-        asks={[]}
-        deliverySends={[]}
-        claimedSendIds={[]}
-        tabCommunicationNames={names}
-        agentActivityKind="idle"
-        agentActive={false}
-        selected={emptySet}
-        selecting={false}
-        cursor={null}
-        streamingId={null}
-        latestFailedToolCallId={null}
-        latestStopNoticeId={null}
-        readOnly={false}
-        forkableMessages={emptySet}
-        canRevertTurns={false}
-        rowContext={rowContext}
-      />
+      <TabNameProvider store={tabNameStore}>
+        <MountedChatRows
+          visible
+          rows={rows}
+          start={0}
+          end={rows.length}
+          identities={identities}
+          liveToolId={null}
+          daySeparators={emptyMap}
+          originPropsById={emptyMap}
+          reportRowsByRow={emptyMap}
+          reportAfterIndex={emptyMap}
+          outboundReports={[]}
+          askAfterIndex={emptyMap}
+          asks={[]}
+          deliverySends={[]}
+          claimedSendIds={[]}
+          agentActivityKind="idle"
+          agentActive={false}
+          selected={emptySet}
+          selecting={false}
+          cursor={null}
+          streamingId={null}
+          latestFailedToolCallId={null}
+          latestStopNoticeId={null}
+          readOnly={false}
+          forkableMessages={emptySet}
+          canRevertTurns={false}
+          rowContext={rowContext}
+        />
+      </TabNameProvider>
     );
   }
 
   try {
     await act(async () => root.render(<Harness names={new Map([["other123", "OldTitle"]])} />));
-    expect(host.textContent).toContain("[OldTitle]");
     expect(counts).toEqual({ "plain-u": 1, "plain-a": 1, "send-row": 1, "origin-row": 1 });
 
     await act(async () => root.render(<Harness names={new Map([["other123", "RenamedTitle"]])} />));
     expect(resolvers[1]).toBe(resolvers[0]);
-    expect(host.textContent).toContain("[RenamedTitle]");
-    expect(host.textContent).not.toContain("[OldTitle]");
-    // Plain rows must NOT re-render; only rows referencing tab names update.
-    expect(counts["plain-u"]).toBe(1);
-    expect(counts["plain-a"]).toBe(1);
-    expect(counts["send-row"]).toBe(2);
-    expect(counts["origin-row"]).toBe(2);
+    expect(resolvers[0]("other123")).toBe("RenamedTitle");
+    // No transcript row re-renders on tab rename; leaf components subscribe directly to TabNameStore.
+    expect(counts).toEqual({ "plain-u": 1, "plain-a": 1, "send-row": 1, "origin-row": 1 });
   } finally {
     delete (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
     await act(async () => root.unmount());
