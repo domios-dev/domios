@@ -20,6 +20,7 @@ This release includes the changes from 1.24.5 and 1.24.6, which were withdrawn b
 - Messages sent while Claude or Antigravity is working join the running turn instead of waiting for it to finish. Clicking **Stop** ends the current reply while leaving Claude's background agents running, delivers any waiting messages right away as the next turn, and offers one-click resend if the stopped message itself went unread or could not be sent again; background commands and subagents appear separately above the message field so you can inspect output, jump to their source or stop a task when supported.
 - Scrolling back through long chats loads older pages step by step without jumping your place or holding the whole conversation in memory. Very large chats now get up to five minutes to open, and clicking **Stop** while a chat is starting cancels it cleanly without blocking the tab.
 - Attached images in the message field offer **Draw** to mark up a copy without changing the original file. Pasting text strips hidden invisible characters while keeping normal emoji and scripts, and shows how many were removed.
+- When you save a key through a masked key card, the card shows where it will be saved and lets you choose whether agents on that computer can use it or keep it protected (reserved system keys stay protected with no switch). You can review and change agent access anytime in **Settings > Secrets**.
 
 ### Fixed
 
@@ -41,6 +42,12 @@ This release includes the changes from 1.24.5 and 1.24.6, which were withdrawn b
 - Updating while another program holds an install file waits briefly for it to release and relaunches the previous version cleanly if the file stays locked. If an installed provider plugin fails to load, Domios falls back to the bundled copy.
 - Domios warns beside the selected machine when it is overloaded, and `domios machine-load` checks CPU, memory and disk locally or over mesh.
 - The CLI explains when a command may already have run so you can check its result before retrying, and dispatching a task that needs no repository with `--placement shared` no longer requires a Git checkout.
+- A key saved through a masked key card could not be used by the agent that asked for it. The card now shows where the key will be saved and turns agent access on by default for ordinary secrets, and you can change it anytime in **Settings > Secrets**.
+- Clicking **Stop** right after sending a message—before the first reply appears, in both Claude and Codex—stops the turn reliably instead of failing. Stopped Codex turns now show the interrupted divider both live and when reloading or scrolling back through history. Messages waiting after **Stop** stay visible in order across restarts and clear cleanly on `/clear`, and waiting agent cards show their waiting status until they resume.
+- Older delivered messages no longer jump to the bottom of the chat when reopening a tab or scrolling back through history. Messages that are still sending or queued stay at the bottom even when earlier history is trimmed, and sends that settle after an uncertain state move into place immediately.
+- Warning notices that arrive while a chat is opening wait until the conversation loads and appear at the right point in the timeline, and repeated warnings for the same ongoing issue appear once instead of stacking up.
+- Sending a message from your phone or from another agent no longer restarts Claude and stops its background work. Typing `/compact` while background work is running is refused with an explanation instead of ending that work.
+- Uploading an image retries once by itself if the connection dropped while the app was in the background, and waking the app reconnects on the first try. Dropping several files at once keeps readable files without a file extension alongside images instead of skipping them.
 
 ### Known issues
 
