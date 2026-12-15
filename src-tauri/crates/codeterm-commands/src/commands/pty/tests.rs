@@ -189,6 +189,7 @@ mod restored_fresh_launch_tests {
             );
             let command = input
                 .command(&fixture.service, &tab_id)
+                .expect("restored launch command succeeds")
                 .expect("restored launch command");
 
             assert_eq!(command.matches("--append-system-prompt-file").count(), 1);
@@ -229,6 +230,7 @@ mod restored_fresh_launch_tests {
             codeterm_service_core::multiplexer::types::RestorableLaunchParameters::default(),
         )
         .command(&fixture.service, &fresh_tab_id)
+        .expect("restored fresh launch command succeeds")
         .expect("restored fresh launch command");
         let marker = registered_launch_marker(&fresh_tab_id)
             .expect("restored fresh launch registers its launch marker");
@@ -243,6 +245,7 @@ mod restored_fresh_launch_tests {
             codeterm_service_core::multiplexer::types::RestorableLaunchParameters::default(),
         )
         .command(&fixture.service, &resume_tab_id)
+        .expect("restored resume command succeeds")
         .expect("restored resume command");
         assert!(!resumed.contains("--launch-marker"));
         assert_eq!(

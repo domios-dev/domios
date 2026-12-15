@@ -1,5 +1,4 @@
 use super::*;
-use codeterm_types::agent::capability_probe::*;
 use serde_json::json;
 
 #[test]

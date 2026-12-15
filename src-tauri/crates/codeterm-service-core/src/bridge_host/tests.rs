@@ -486,6 +486,10 @@ fn bridge_replayed_update_and_retranscribed_voice_dedupe_across_restart_while_ne
     use std::task::Poll;
 
     let shared_dir = tempfile::tempdir().unwrap();
+    let voice_path_a = shared_dir.path().join("voice-a.oga");
+    let voice_path_b = shared_dir.path().join("voice-b.oga");
+    std::fs::write(&voice_path_a, b"ogg-a").unwrap();
+    std::fs::write(&voice_path_b, b"ogg-b").unwrap();
     let voice_cfg = VoiceTranscribeConfig {
         enabled: true,
         active: "test-voice".into(),
@@ -503,7 +507,7 @@ fn bridge_replayed_update_and_retranscribed_voice_dedupe_across_restart_while_ne
         user_name: "fixture".into(),
         text: String::new(),
         attachments: vec![InboundAttachment {
-            path: "/downloads/voice-a.oga".into(),
+            path: voice_path_a.to_string_lossy().into_owned(),
             kind: "voice".into(),
             filename: None,
             mime_type: Some("audio/ogg".into()),
@@ -519,7 +523,7 @@ fn bridge_replayed_update_and_retranscribed_voice_dedupe_across_restart_while_ne
         },
     };
     let mut voice_303_b = voice_303_a.clone();
-    voice_303_b.attachments[0].path = "/downloads/voice-b.oga".into();
+    voice_303_b.attachments[0].path = voice_path_b.to_string_lossy().into_owned();
 
     let mut new_204 = message();
     new_204.text = "after-restart-new".into();

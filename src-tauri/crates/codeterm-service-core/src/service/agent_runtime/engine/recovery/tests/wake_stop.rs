@@ -153,7 +153,7 @@ fn stop_during_wake_allows_new_envelope_telegram_and_cron_and_ignores_duplicate_
 
 #[test]
 fn stop_with_waiting_start_interrupts_running_turn_instead_of_swallowing_stop() {
-    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let (_fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
     let session = for_tab(&tab).unwrap();
     let _waiting = WaitingStart::enter(&session.recovery);
 
