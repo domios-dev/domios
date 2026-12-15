@@ -287,7 +287,7 @@ fn selected_send_refuses_a_replaced_epoch_without_writing() {
         &record.send_id,
         &session,
         &context,
-        gate,
+        &gate,
     );
     let error = result.unwrap_err();
     assert!(matches!(error, DeliveryError::TabBusyRefused { .. }));

@@ -574,7 +574,7 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
 
     crate::async_runtime::block_on(async {
         for (record, text) in [(&m0, "base"), (&m3, "steered before stop")] {
-            assert!(store.claim(record, Some(&thread)).unwrap());
+            assert!(store.claim(record, Some(thread.as_str())).unwrap());
             assert!(fixture.service.chat_send_ledger.begin_user_handoff(
                 record,
                 text,
