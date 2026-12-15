@@ -4,13 +4,14 @@ type Listener = (name: string, data: unknown) => void;
 type Options = NonNullable<Parameters<TransportClient["subscribe"]>[2]>;
 type Connect = TransportClient["subscribe"];
 interface Consumer { listener: Listener; options: Options; stop: Unsubscribe }
-interface Connection { path: string; consumers: Set<Consumer>; close: Unsubscribe; generation: number; connected: boolean; ready: boolean }
+interface Connection { path: string; consumers: Set<Consumer>; close: Unsubscribe; generation: number; connected: boolean; ready: boolean; readyFrame?: unknown }
 
 export function eventStreamKey(path: string): string | undefined {
   const url = new URL(path, "http://daemon");
   if (url.pathname !== "/api/events/stream"
     && !(url.pathname === "/api/mesh/relay-stream" && url.searchParams.get("path")?.split("?")[0] === "/api/events/stream")) return;
   url.searchParams.delete("since");
+  url.searchParams.delete("chat_tabs");
   url.searchParams.sort();
   return url.pathname + url.search;
 }
@@ -35,10 +36,14 @@ export function createEventSubscriptionRegistry(connect: Connect) {
   const open = (key: string, connection: Connection) => {
     connection.connected = true;
     connection.ready = false;
+    connection.readyFrame = undefined;
     const current = connection.generation = ++generation;
     const valid = () => connections.get(key) === connection && connection.generation === current;
     connection.close = connect(connection.path, (name, data) => {
       if (!valid()) return;
+      if (typeof data === "object" && data !== null && "event_type" in data && data.event_type === "placement-stream-ready") {
+        connection.readyFrame = data;
+      }
       const cursor = replayCursor(data);
       if (cursor) {
         const url = new URL(connection.path, "http://daemon");
@@ -75,6 +80,7 @@ export function createEventSubscriptionRegistry(connect: Connect) {
         if (!valid()) return;
         connection.connected = false;
         connection.ready = false;
+        connection.readyFrame = undefined;
         connection.generation = ++generation;
         const consumers = [...connection.consumers].filter((consumer) => consumer.options.onEnd);
         for (const consumer of consumers) consumer.stop();
@@ -104,6 +110,13 @@ export function createEventSubscriptionRegistry(connect: Connect) {
         }
         connection = { path, consumers: new Set(), close: () => {}, generation: 0, connected: false, ready: false };
         connections.set(key, connection);
+      } else if (!connection.connected) {
+        const requested = new URL(path, "http://daemon").searchParams.get("chat_tabs");
+        if (requested !== null) {
+          const url = new URL(connection.path, "http://daemon");
+          url.searchParams.set("chat_tabs", requested);
+          connection.path = url.pathname + url.search;
+        }
       }
       const owned = connection;
       const consumer: Consumer = { listener, options, stop: () => {
@@ -121,7 +134,14 @@ export function createEventSubscriptionRegistry(connect: Connect) {
       owned.consumers.add(consumer);
       options.signal?.addEventListener("abort", abort, { once: true });
       if (created || !owned.connected) open(key, owned);
-      else if (owned.ready) options.onReady?.();
+      else {
+        if (owned.readyFrame !== undefined) {
+          const frame = owned.readyFrame as { event_type: string; data: unknown };
+          if (!options.raw) listener(frame.event_type, frame.data);
+          else listener("message", frame);
+        }
+        if (owned.ready) options.onReady?.();
+      }
       return consumer.stop;
     },
     replace(next: Connect) {

@@ -24,6 +24,8 @@ mod plugin_view;
 pub use plugin_view::{
     plugin_action, plugin_view_call, recording_setup, recording_suggestion, remote_task_call,
 };
+pub(crate) mod chat_interest;
+pub use chat_interest::update_stream_chat_tabs;
 mod chat_raw;
 pub use chat_raw::{
     chat_raw_backfill, chat_raw_resume, chat_raw_start, chat_raw_stop, ChatBackfillBody,
@@ -280,6 +282,8 @@ pub struct EventsStreamQuery {
     since: Option<String>,
     tab_id: Option<String>,
     scope: Option<PeerEventScope>,
+    #[serde(default)]
+    chat_tabs: Option<String>,
 }
 
 mod peer_events;
@@ -396,6 +400,18 @@ pub async fn events_stream(
         caller.as_ref(),
         q.tab_id.as_deref(),
     );
+    let chat_interest = if q.tab_id.is_none() && q.scope.is_none() {
+        chat_interest::owner_for_caller(caller.as_ref()).map(|owner| {
+            let stream_id = placement_stream
+                .as_ref()
+                .map(|guard| guard.stream_id().to_string())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let initial = chat_interest::parse_chat_tabs_query(q.chat_tabs.as_deref());
+            chat_interest::global().register(stream_id, owner, initial)
+        })
+    } else {
+        None
+    };
     let events = state.events.clone();
     let limited = peer_events::limited(caller.as_ref());
     let scope = q.scope;
@@ -406,6 +422,7 @@ pub async fn events_stream(
         &STREAMS,
         stream_scope,
         placement_stream,
+        chat_interest,
         limited,
         move |event| peer_events::visible(&state, caller.as_ref(), scope, tab.as_deref(), event),
     ))
@@ -421,6 +438,7 @@ pub(crate) fn events_sse(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         None,
         false,
         |_| true,
@@ -439,6 +457,7 @@ fn events_sse_filtered(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         None,
         false,
         visible,
@@ -464,6 +483,7 @@ fn events_sse_filtered_with_scope(
     census: &StreamCensus,
     stream_scope: crate::stream_census::StreamScope,
     placement_stream: Option<codeterm_service_core::service::workspace_apps::PlacementStreamGuard>,
+    chat_interest: Option<chat_interest::ChatInterestGuard>,
     limited: bool,
     visible: impl Fn(&crate::events::SystemEvent) -> bool + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
@@ -484,12 +504,23 @@ fn events_sse_filtered_with_scope(
 
     let stream = async_stream::stream! {
         let placement_stream = placement_stream;
+        let chat_interest = chat_interest;
         if !peer_scope {
-            if let Some(ref stream_guard) = placement_stream {
-                yield Ok(Event::default().data(serde_json::json!({
-                    "event_type": "placement-stream-ready",
-                    "data": { "stream_id": stream_guard.stream_id() },
-                }).to_string()));
+            let ready_frame = placement_stream
+                .as_ref()
+                .map(|guard| guard.stream_id())
+                .or_else(|| chat_interest.as_ref().map(|guard| guard.stream_id()))
+                .map(|stream_id| {
+                    Event::default().data(
+                        serde_json::json!({
+                            "event_type": "placement-stream-ready",
+                            "data": { "stream_id": stream_id },
+                        })
+                        .to_string(),
+                    )
+                });
+            if let Some(frame) = ready_frame {
+                yield Ok(frame);
             }
         }
         let (mut replayed_max, mut previous, replay) = match plan {
@@ -512,7 +543,13 @@ fn events_sse_filtered_with_scope(
             if se.seq > replayed_max {
                 replayed_max = se.seq;
             }
-            if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
+            if !se.public
+                || !event_matches_tab(&se.event, tab_id.as_deref())
+                || !chat_interest.as_ref().is_none_or(|guard| guard.allows(&se.event))
+                || !visible(&se.event)
+            {
+                continue;
+            }
             yield Ok(event_frame(&peer_events::shown(se, limited), previous, peer_scope.then_some(boot.as_str())));
             previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));
         }
@@ -534,7 +571,13 @@ fn events_sse_filtered_with_scope(
                         continue;
                     }
                     replayed_max = se.seq;
-                    if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
+                    if !se.public
+                        || !event_matches_tab(&se.event, tab_id.as_deref())
+                        || !chat_interest.as_ref().is_none_or(|guard| guard.allows(&se.event))
+                        || !visible(&se.event)
+                    {
+                        continue;
+                    }
                     trace_app_event(&se);
                     yield Ok(event_frame(&peer_events::shown(&se, limited), previous, peer_scope.then_some(boot.as_str())));
                     previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));

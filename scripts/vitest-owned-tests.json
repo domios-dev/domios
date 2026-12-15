@@ -403,6 +403,7 @@
   "packages/chat-ui/src/MessageBubble.envelope.test.tsx",
   "src/lib/buildDriftReload.test.ts",
   "src/lib/webEvents.bootChanged.test.ts",
+  "src/lib/webEvents.chatInterest.test.ts",
   "src/components/StorageUnavailableToast.test.tsx",
   "src/components/Settings/DefaultModelPicker.test.tsx",
   "src/components/Settings/GeneralAgentProviderChoice.test.tsx",

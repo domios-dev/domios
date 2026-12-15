@@ -15,6 +15,7 @@ import { RemotePtyIdCache, writeRemotePty, type RemotePtyWriteResponse } from ".
 import type { AtomicSpawn, MultiplexerState, ShellProfile } from "../types";
 import type { TransportClient } from "../transportClient";
 import { REST_READ_TIMEOUT_MS } from "../restTimeoutPolicy";
+import { claimChatStartInterest } from "../webEvents";
 export type TabsTransportClient = Pick<TransportClient, "json">;
 type Args = Record<string, unknown> & {
     signal?: AbortSignal;
@@ -165,11 +166,16 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         shell_command_snapshot: (a: Args) => clientFor(a).json<ShellCommandSnapshot>("GET", `/api/tabs/${enc(s(a, "tabId"))}/shell-commands`),
         tab_todo_list: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId"))}/todos`),
         tab_todo_review: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/todos/review`, a.request),
-        chat_start: (a: Args) => clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/start`, {
-            subscriptionId: s(a, "subscriptionId"),
-            ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
-            ...(a.followTail === false ? { followTail: false } : {}),
-        }, { signal: a.signal as AbortSignal | undefined }),
+        chat_start: (a: Args) => {
+            const tabId = s(a, "tabId");
+            const interest = a.followTail === false ? null : claimChatStartInterest(tabId);
+            return clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/start`, {
+                subscriptionId: s(a, "subscriptionId"),
+                ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
+                ...(a.followTail === false ? { followTail: false } : {}),
+                ...(interest ?? {}),
+            }, { signal: a.signal as AbortSignal | undefined });
+        },
         chat_stop: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/stop`, {
             subscriptionId: s(a, "subscriptionId"),
         }),
