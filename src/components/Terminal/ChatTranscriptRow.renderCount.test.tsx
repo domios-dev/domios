@@ -547,7 +547,7 @@ it("renaming another tab re-renders only rows that reference tab names and updat
       origin: { kind: "tab", tabIdShort: "other123", title: "" },
     },
   ];
-  const identities = rows.map((row, ordinal) => ({ key: row.msg.id, ordinal }));
+  const identities = rows.map((row, ordinal) => ({ id: row.msg.id, key: row.msg.id, ordinal }));
   const emptyMap = new Map();
   const emptySet = new Set<string>();
   const resolvers: Array<(ref: string) => string | undefined> = [];

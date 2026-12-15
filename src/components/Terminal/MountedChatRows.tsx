@@ -17,11 +17,11 @@ const CODETERM_CMD_RE = /\b(?:codeterm|domios)\b/i;
 
 function toolEventUsesTabName(event: ToolEvent): boolean {
   if (event.kind === "codeterm") return true;
-  if (event.kind === "command" && CODETERM_CMD_RE.test(toolCommand(event.message) || event.detail || event.summary || "")) return true;
+  if (event.kind === "command" && CODETERM_CMD_RE.test(toolCommand(event)?.command || event.detail || event.summary || "")) return true;
   if (event.stream?.members.some(toolEventUsesTabName)) return true;
   if (event.toolRun?.members.some(toolEventUsesTabName)) return true;
   if (event.commandBatch?.some(toolEventUsesTabName)) return true;
-  if (event.agents?.some((agent) => Boolean(agent.actions?.length))) return true;
+  if (event.agents?.agents.some((agent) => agent.actions?.some((action) => action.kind === "codeterm"))) return true;
   return false;
 }
 

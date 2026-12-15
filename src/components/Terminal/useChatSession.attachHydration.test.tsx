@@ -882,14 +882,14 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
     reconcileTranscriptWindow(refKey, {
       kind: "snapshot",
       authority: refAuth,
-      range: { start: 0, end: 10, kind: "bytes" },
+      range: { start: 0, end: 10, unit: "bytes" },
       rows: [message("base-0")],
     });
     for (const ev of bufferedEvents) {
       commitTranscriptBatch(refKey, {
         kind: "delta",
         authority: refAuth,
-        range: { start: ev.start_offset, end: ev.offset, kind: "bytes" },
+        range: { start: ev.start_offset, end: ev.offset, unit: "bytes" },
         rows: ev.messages,
       });
     }
