@@ -330,9 +330,9 @@ export function liveAnswerHandlers(getQuery, getSession) {
   };
 }
 
-const DECIDING_REUSE_ENV_RE = /^(?:ENABLE_CLAUDEAI_MCP_SERVERS|CLAUDE_CONFIG_DIR|ANTHROPIC_.*|CLAUDE_API_KEY|CLAUDE_CODE_USE_.*|AWS_.*|CLOUD_ML_.*|GOOGLE_.*|VERTEX_.*|AZURE_.*)$/i;
+const NON_DECIDING_REUSE_ENV_KEYS = new Set(["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"]);
 
-export const DEFERRABLE_RESTART_REASONS = Object.freeze(new Set(["system_prompt", "executable", "tools"]));
+export const DEFERRABLE_RESTART_REASONS = Object.freeze(new Set(["executable", "tools"]));
 
 function normalizedRules(rules) {
   return Array.isArray(rules) ? [...new Set(rules)].sort() : [];
@@ -346,7 +346,7 @@ export function buildQueryCompatibilityFingerprint({
   scopedEnv,
 }) {
   const sortedEnv = Object.entries(scopedEnv || {})
-    .filter(([k, v]) => v !== undefined && DECIDING_REUSE_ENV_RE.test(k))
+    .filter(([k, v]) => v !== undefined && !NON_DECIDING_REUSE_ENV_KEYS.has(k.toUpperCase()))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return {
     sessionRef: session,
@@ -397,8 +397,11 @@ export function matchesReusableAuth(live, next) {
   if (live.accountLabel && next.accountLabel && live.accountLabel !== next.accountLabel) return false;
   if (live.organization && next.organization && live.organization !== next.organization) return false;
   if (live.credentialFingerprint && next.credentialFingerprint && live.credentialFingerprint !== next.credentialFingerprint) {
-    const subscriptionRefresh = live.billingMode === "subscription" || next.billingMode === "subscription";
-    if (!subscriptionRefresh) return false;
+    const sameSubscriptionAccount = live.billingMode === "subscription"
+      && next.billingMode === "subscription"
+      && Boolean(live.accountLabel && next.accountLabel && live.accountLabel === next.accountLabel)
+      && (live.organization || "") === (next.organization || "");
+    if (!sameSubscriptionAccount) return false;
   }
   return true;
 }
@@ -419,7 +422,8 @@ function compareToolsPolicy(liveFp, nextFp) {
   const prevDisallowed = new Set(liveDisallowed);
   const nextAllowedSet = new Set(nextAllowed);
   const restricted = nextDisallowed.some((rule) => !prevDisallowed.has(rule))
-    || liveAllowed.some((rule) => !nextAllowedSet.has(rule));
+    || (liveAllowed.length === 0 && nextAllowed.length > 0)
+    || (nextAllowed.length > 0 && liveAllowed.some((rule) => !nextAllowedSet.has(rule)));
   return restricted ? "tools_restricted" : "tools";
 }
 

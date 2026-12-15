@@ -75,7 +75,7 @@ import {
   markTranscript,
   readHistoryPage,
 } from "./transcriptWindow.mjs";
-import { runCompaction, runLiveCompaction } from "./compaction.mjs";
+import { runCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
 import { loadPinnedSdk, requireRecordedSession } from "./sessionStartup.mjs";
@@ -134,7 +134,6 @@ export class ClaudeSdkSessionManager {
     this.liveModels = null;
     this.session = null;
     this.activeTurn = null;
-    this.compacting = false;
     this.startingTurns = createStartingTurns();
     this.pendingControls = new Map();
     this.unattended = false;
@@ -228,7 +227,7 @@ export class ClaudeSdkSessionManager {
       case "session/mcpToggle": return this.#handleMcpControl("toggle", params);
       case "session/stopTask": return this.#handleBackgroundControl("stop", params);
       case "session/taskOutput": return this.#handleBackgroundControl("output", params);
-      case "session/compact": return this.#inOrder(() => this.compactSession(params));
+      case "session/compact": return this.compactSession(params);
       case "session/close": return this.close();
       default:
         this.#fail(RPC_ERROR.METHOD_NOT_FOUND, `Unsupported Claude SDK method: ${method}`);
@@ -445,7 +444,7 @@ export class ClaudeSdkSessionManager {
 
   async forkSession(params = {}) {
     this.#requireInitialized();
-    if (this.activeTurn || this.compacting) {
+    if (this.activeTurn) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "Cannot fork while a turn is active");
     }
     return executeForkSession({
@@ -578,7 +577,7 @@ export class ClaudeSdkSessionManager {
     if (!this.session) {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
     }
-    if (this.activeTurn || this.compacting) {
+    if (this.activeTurn) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     }
     if (starting.stopped) return cancelBeforeWrite();
@@ -1059,36 +1058,24 @@ export class ClaudeSdkSessionManager {
   async compactSession(params = {}) {
     this.#requireInitialized();
     if (!this.session) this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
-    if (this.activeTurn || this.compacting) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
+    if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
     if (!this.session.persisted) this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
     const typed = params?.typed === true;
-    if (!typed && hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction waits until background work ends");
+    const busyMessage = typed
+      ? "Compacting now would stop Claude's background work. Wait for it to finish or stop it, then try again."
+      : "Compaction waits until background work ends";
+    if (hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, busyMessage);
     const auth = this.authState || (await this.readAccount());
     const origin = params.hostControlOrigin ?? params.hostTurnOrigin;
     this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority");
-    const scopedEnv = this.#turnEnv(auth, origin);
-    const live = typed && isOwnerOrigin(origin) ? this.reusableQuery : null;
-    const reuse = live ? await reuseWithSettings(live, buildQueryCompatibilityFingerprint({
-      session: this.session, executablePath: this.executablePath, auth, launchScope: this.launchScope, scopedEnv,
-    }), this.#settingsHost()) : { ok: false, reason: "compact" };
-    if (live && reuse.ok) {
-      const gen = this.liveHandleMeta.get(live.queryHandle)?.generation || 0;
-      const ctx = this.#streamContext(live, gen);
-      this.compacting = true;
-      try {
-        return await runLiveCompaction({
-          reusable: live, session: this.session, scopedEnv, streamContext: ctx, isClosed: () => this.closed,
-          userMessage: buildTurnUserMessage("/compact", [], { sessionId: this.session.sessionId, uuid: this.allocateSessionId(), fsPort: this.fsPort }),
-          fail: (code, message) => this.#fail(code, message),
-          onIdleFrame: (msg) => { handleIdleMessage(ctx, this.session, this.session.sessionId, msg, gen); this.#endQuestionsOfEndedWork(); },
-        });
-      } finally { this.compacting = false; }
-    }
+    if (hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, busyMessage);
     announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, "compact");
     this.#cancelSuggestionTail();
     return runCompaction({
-      sdk: this.sdk, session: this.session, executablePath: this.executablePath, scopedEnv,
-      streamContext: this.#streamContext(), isClosed: () => this.closed, fail: (code, message) => this.#fail(code, message), typed,
+      sdk: this.sdk, session: this.session, executablePath: this.executablePath,
+      scopedEnv: this.#turnEnv(auth, origin),
+      streamContext: this.#streamContext(), isClosed: () => this.closed,
+      fail: (code, message) => this.#fail(code, message), typed,
     });
   }
 
