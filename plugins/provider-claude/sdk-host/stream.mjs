@@ -18,7 +18,7 @@ import {
   recordObservedToolCall,
   routeIdleSdkTaskMessage,
 } from "./backgroundTasks.mjs";
-import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
+import { applyLocalCommandSettings, handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
@@ -375,6 +375,9 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 
   if (isSubagentMessage) return;
+  if ((inner.model === "<synthetic>" || !inner.model) && typeof msg.local_command_source === "string") {
+    applyLocalCommandSettings(ctx, msg.local_command_source);
+  }
   const syntheticError = typeof msg.error === "string"
     && (inner.model === "<synthetic>" || msg.isApiErrorMessage === true || !inner.model);
   if (typeof msg.error === "string") streamState.errorKind = msg.error;

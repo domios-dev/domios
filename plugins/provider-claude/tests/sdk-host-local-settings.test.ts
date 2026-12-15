@@ -137,7 +137,90 @@ assert.equal(familyUpdates.length, 1);
 assert.equal(familyUpdates[0].params.model, "sonnet");
 assert.equal(familyUpdates[0].params.chosenModel, true);
 
-// 7. initializationResult().models populates liveModels on a live query (e.g. when account check was shared).
+// 7. Real Claude CLI 2.1.347 wire shape: synthetic assistant frame carrying local_command_source.
+const beforeSyntheticModel = sessionUpdates().length;
+t.live.emit({
+  type: "assistant",
+  parent_tool_use_id: null,
+  uuid: "syn-model-1",
+  local_command_source: "<local-command-stdout>Set model to `Opus 5.5 (1M context)` for this session only</local-command-stdout>",
+  local_command_run: { command: "model", args: "opus[1m]", form: "note" },
+  message: {
+    id: "de000d5c-6806-4772-86de-c5faadb6e4c4",
+    model: "<synthetic>",
+    role: "assistant",
+    content: [{ type: "text", text: "Set model to `Opus 5.5 (1M context)` for this session only" }],
+  },
+});
+await tick();
+const synModelUpdates = sessionUpdates().slice(beforeSyntheticModel);
+assert.equal(synModelUpdates.length, 1, "synthetic assistant local_command_source must emit session/updated");
+assert.equal(synModelUpdates[0].params.model, "opus[1m]");
+assert.equal(synModelUpdates[0].params.chosenModel, true);
+assert.equal(synModelUpdates[0].params.chosenEffort, undefined);
+assert.equal(t.mgr.session.model, "opus[1m]");
+assert.equal(t.mgr.reusableQuery?.liveSettings().model, "opus[1m]");
+
+const beforeSyntheticEffort = sessionUpdates().length;
+t.live.emit({
+  type: "assistant",
+  parent_tool_use_id: null,
+  uuid: "syn-effort-1",
+  local_command_source: "<local-command-stdout>Set effort level to max (this session only): Maximum depth</local-command-stdout>",
+  local_command_run: { command: "effort", args: "max", form: "note_and_more" },
+  message: {
+    id: "1d7dee07-f661-41c7-8091-b90499930ab1",
+    model: "<synthetic>",
+    role: "assistant",
+    content: [{ type: "text", text: "Set effort level to max (this session only): Maximum depth" }],
+  },
+});
+await tick();
+const synEffortUpdates = sessionUpdates().slice(beforeSyntheticEffort);
+assert.equal(synEffortUpdates.length, 1, "synthetic assistant effort local_command_source must emit session/updated");
+assert.equal(synEffortUpdates[0].params.effort, "max");
+assert.equal(synEffortUpdates[0].params.chosenEffort, true);
+assert.equal(synEffortUpdates[0].params.chosenModel, undefined);
+assert.equal(t.mgr.session.effort, "max");
+assert.equal(t.mgr.reusableQuery?.liveSettings().effort, "max");
+
+// A real model answer (non-synthetic) must never trigger chosenModel even if its text quotes Set model to.
+const beforeModelProse = sessionUpdates().length;
+t.live.emit({
+  type: "assistant",
+  parent_tool_use_id: null,
+  uuid: "real-assistant-1",
+  message: {
+    id: "msg_01real",
+    model: "claude-haiku-5-5",
+    role: "assistant",
+    content: [{ type: "text", text: "Set model to `Sonnet 5.5` for this session only" }],
+  },
+});
+await tick();
+const proseUpdates = sessionUpdates().slice(beforeModelProse);
+assert.equal(proseUpdates.length, 1);
+assert.equal(proseUpdates[0].params.model, "claude-haiku-5-5");
+assert.equal(proseUpdates[0].params.chosenModel, undefined, "real model message must never set chosenModel");
+
+// Restore adopted model/effort to sonnet/high before verifying turn 2 reuse below.
+t.live.emit({
+  type: "assistant",
+  parent_tool_use_id: null,
+  uuid: "syn-restore-1",
+  local_command_source: "<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>",
+  message: { id: "syn-r1", model: "<synthetic>", role: "assistant", content: [{ type: "text", text: "ok" }] },
+});
+t.live.emit({
+  type: "assistant",
+  parent_tool_use_id: null,
+  uuid: "syn-restore-2",
+  local_command_source: "<local-command-stdout>Set effort level to high (this session only)</local-command-stdout>",
+  message: { id: "syn-r2", model: "<synthetic>", role: "assistant", content: [{ type: "text", text: "ok" }] },
+});
+await tick();
+
+// 8. initializationResult().models populates liveModels on a live query (e.g. when account check was shared).
 const { createReusableQuerySession } = await import("../sdk-host/reusableQuery.mjs");
 const { readLiveModels } = await import("../sdk-host/liveModels.mjs");
 let populatedModels: any = null;
