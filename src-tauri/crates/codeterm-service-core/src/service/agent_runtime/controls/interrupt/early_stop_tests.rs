@@ -349,3 +349,152 @@ fn stop_when_nothing_was_sent_still_returns_not_working() {
         "idle stop with no sends must not write an interrupt"
     );
 }
+
+#[test]
+fn stop_on_idle_queue_withdraws_only_head_and_wakes_following_send() {
+    use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    set_idle(&fixture.service, &tab);
+    let store = &fixture.service.pending_delivery_payloads.user_sends;
+    let authority = fixture.service.user_send_authority(&tab).unwrap();
+    let r1 = store
+        .reserve(authority.clone(), Some("queued-head".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 1)
+        })
+        .unwrap();
+    let m1 = store.admit(&r1, "first", "first", None).unwrap();
+    fixture.service.chat_send_ledger.admit_user(&m1);
+    let r2 = store
+        .reserve(authority, Some("queued-follow".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 2)
+        })
+        .unwrap();
+    let m2 = store.admit(&r2, "second", "second", None).unwrap();
+    fixture.service.chat_send_ledger.admit_user(&m2);
+
+    let expected_m2_id = m2.send_id.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(submit["method"], "fixture/submit");
+        assert_eq!(submit["params"]["sendId"], expected_m2_id);
+        assert_eq!(submit["params"]["input"]["text"], "second");
+        let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    let result = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+        fixture.service.clone(),
+        tab.clone(),
+    ))
+    .unwrap();
+    assert_eq!(result["stopped"], json!(true));
+    assert_eq!(result["reason"], json!("stopped"));
+
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+
+    let m1_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&m1.send_id)
+        .unwrap();
+    assert_eq!(
+        m1_status.state,
+        crate::service::chat_send_transaction::ChatSendState::Failed
+    );
+    assert_eq!(
+        m1_status.error.as_deref(),
+        Some(crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD)
+    );
+    let receipts = store.receipts(&tab).unwrap();
+    assert!(receipts
+        .iter()
+        .any(|receipt| receipt.send_id == m1.send_id && receipt.state == ReceiptState::Withdrawn));
+
+    let m2_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&m2.send_id)
+        .unwrap();
+    assert_ne!(
+        m2_status.state,
+        crate::service::chat_send_transaction::ChatSendState::Failed
+    );
+}
+
+#[test]
+fn stop_pressed_with_two_queued_sends_drops_as_turn_changed_once_second_opens_turn() {
+    use crate::service::pending_delivery_payloads::user_sends::UserSendAuthority;
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    set_idle(&fixture.service, &tab);
+    let store = &fixture.service.pending_delivery_payloads.user_sends;
+    let authority = || UserSendAuthority {
+        tab_id: tab.clone(),
+        pty_id: None,
+        binding_nonce: context.binding_nonce.clone(),
+        pty_session_generation: None,
+        provider_id: session.provider.clone(),
+        session_id: context.thread_id.clone(),
+        observed_session_id: context.thread_id.clone(),
+        prelaunch: false,
+    };
+    let r1 = store
+        .reserve(authority(), Some("two-queued-1".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 1)
+        })
+        .unwrap();
+    let m1 = store.admit(&r1, "first", "first", None).unwrap();
+    fixture.service.chat_send_ledger.admit_user(&m1);
+    let r2 = store
+        .reserve(authority(), Some("two-queued-2".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 2)
+        })
+        .unwrap();
+    let m2 = store.admit(&r2, "second", "second", None).unwrap();
+    fixture.service.chat_send_ledger.admit_user(&m2);
+
+    let press = StopPress::at_press(&fixture.service, &tab).unwrap();
+    assert!(press.turns.is_empty());
+    assert_eq!(press.sends, HashSet::from([m1.send_id.clone()]));
+    assert!(!press.sends.contains(&m2.send_id));
+
+    // m1 finished and m2 opened turn-2 before Stop acquired session.gate.
+    assert!(store.discard_queued_from_ended_launch(&m1).unwrap());
+    assert!(store.discard_queued_from_ended_launch(&m2).unwrap());
+    session.context.lock().active_turn_id = Some("turn-2".into());
+    session
+        .maps
+        .lock()
+        .remember_turn_opener(context.epoch, &thread, "turn-2", &m2.send_id);
+
+    let outcome = interrupt_pressed(&fixture.service, &tab, Some(press)).unwrap();
+    assert_eq!(
+        outcome,
+        InterruptOutcome::Dropped(InterruptDropped::TurnChanged)
+    );
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("turn-2")
+    );
+    let mut peer = BufReader::new(peer);
+    assert!(
+        matches!(
+            Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ),
+        "dropped Stop must not interrupt turn-2"
+    );
+}

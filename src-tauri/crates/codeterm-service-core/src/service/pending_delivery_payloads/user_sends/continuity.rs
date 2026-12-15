@@ -159,43 +159,43 @@ impl UserSendStore {
         self.discard_queued(record, ReceiptState::Degraded)
     }
 
-    pub(crate) fn queued_or_claimed_ids(&self, tab_id: &str) -> HashSet<String> {
+    pub(crate) fn head_queued_or_claimed_id(&self, tab_id: &str) -> Option<String> {
         if !self.has_unsettled(tab_id) {
-            return HashSet::new();
+            return None;
         }
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let Ok(loaded) = self.load(&tab, &mut data) else {
-            return HashSet::new();
+            return None;
         };
         loaded
             .index
             .records
             .iter()
-            .filter(|record| {
+            .find(|record| {
                 record.state == UserSendState::Claimed
                     || (record.state == UserSendState::Queued && record.handoff_session.is_none())
             })
             .map(|record| record.send_id.clone())
-            .collect()
     }
 
     pub(crate) fn withdraw_queued_on_idle_stop(
         &self,
         tab_id: &str,
         allowed: &HashSet<String>,
-    ) -> Result<Vec<UserSendRecord>, String> {
+    ) -> Result<(Option<UserSendRecord>, bool), String> {
         if allowed.is_empty() || !self.has_unsettled(tab_id) {
-            return Ok(Vec::new());
+            return Ok((None, false));
         }
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
-        let withdrawn = loaded
-            .index
-            .records
-            .iter()
+        let head = loaded.index.records.iter().find(|record| {
+            record.state == UserSendState::Claimed
+                || (record.state == UserSendState::Queued && record.handoff_session.is_none())
+        });
+        let Some(record) = head
             .filter(|record| {
                 record.state == UserSendState::Queued
                     && record.handoff_session.is_none()
@@ -203,26 +203,25 @@ impl UserSendStore {
                     && allowed.contains(&record.send_id)
             })
             .cloned()
-            .collect::<Vec<_>>();
-        if withdrawn.is_empty() {
-            return Ok(Vec::new());
-        }
+        else {
+            return Ok((None, false));
+        };
         let mut next = loaded.index.clone();
-        for record in &withdrawn {
-            next.records.retain(|item| item.send_id != record.send_id);
-            retain_receipt(&mut next, record, ReceiptState::Withdrawn);
-        }
+        next.records.retain(|item| item.send_id != record.send_id);
+        retain_receipt(&mut next, &record, ReceiptState::Withdrawn);
+        let remaining_queued = next
+            .records
+            .iter()
+            .any(|item| item.state == UserSendState::Queued && item.handoff_session.is_none());
         validate_index(&next, tab_id)?;
         self.persist(&tab, &next)?;
         loaded.index = next;
         tab.unsettled
             .store(unsettled_count(&loaded.index), Ordering::Release);
         drop(data);
-        for record in &withdrawn {
-            self.cleanup_dismissed_payload(record);
-        }
+        self.cleanup_dismissed_payload(&record);
         self.emit_queue_change(tab_id);
-        Ok(withdrawn)
+        Ok((Some(record), remaining_queued))
     }
 
     fn discard_queued(

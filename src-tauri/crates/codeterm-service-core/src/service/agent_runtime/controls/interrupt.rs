@@ -168,12 +168,14 @@ impl StopPress {
                 }
             }
         }
-        if turns.is_empty() && idle_queued_sends_active(svc, &context.tab_id) {
-            sends.extend(
-                svc.pending_delivery_payloads
-                    .user_sends
-                    .queued_or_claimed_ids(&context.tab_id),
-            );
+        if turns.is_empty() && sends.is_empty() && idle_queued_sends_active(svc, &context.tab_id) {
+            if let Some(head) = svc
+                .pending_delivery_payloads
+                .user_sends
+                .head_queued_or_claimed_id(&context.tab_id)
+            {
+                sends.insert(head);
+            }
         }
         Self {
             session: Some((
@@ -298,20 +300,21 @@ fn interrupt_pressed(
                     .user_sends
                     .withdraw_queued_on_idle_stop(tab, allowed)
                 {
-                    Ok(withdrawn) if !withdrawn.is_empty() => {
-                        for record in &withdrawn {
-                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
-                            if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                                &record.send_id,
-                                crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
-                            ) {
-                                svc.ui.emit(
-                                    "chat-send-status",
-                                    serde_json::to_value(status).unwrap_or_default(),
-                                );
-                            }
+                    Ok((Some(record), remaining_queued)) => {
+                        drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                        if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                            &record.send_id,
+                            crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                        ) {
+                            svc.ui.emit(
+                                "chat-send-status",
+                                serde_json::to_value(status).unwrap_or_default(),
+                            );
                         }
                         drop(permit);
+                        if remaining_queued {
+                            svc.wake_user_owner_on_state_change(tab);
+                        }
                         return Ok(InterruptOutcome::Stopped {
                             session_binding_nonce: target.nonce,
                             session_id: target.thread,
@@ -319,7 +322,7 @@ fn interrupt_pressed(
                             turn_started_at_ms: None,
                         });
                     }
-                    Ok(_) => {}
+                    Ok((None, _)) => {}
                     Err(error) => {
                         log::warn!("[tab-stop] withdraw queued send failed tab={tab}: {error}");
                     }
@@ -636,9 +639,9 @@ pub(crate) fn runtime_stop_pending(svc: &ServiceContext, tab: &str) -> bool {
         || super::super::turn_requests::written_pending(&session, &context)
         || !outstanding_claims(svc, &context).is_empty()
         || (idle_queued_sends_active(svc, tab)
-            && !svc
+            && svc
                 .pending_delivery_payloads
                 .user_sends
-                .queued_or_claimed_ids(tab)
-                .is_empty())
+                .head_queued_or_claimed_id(tab)
+                .is_some())
 }
