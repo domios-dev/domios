@@ -141,6 +141,18 @@ pub(super) fn merge(group: Vec<InboundMessage>) -> InboundMessage {
         .iter()
         .flat_map(|m| m.attachments.iter().cloned())
         .collect();
+    let message_ids: Vec<(i64, Option<i64>)> = group
+        .iter()
+        .flat_map(|m| {
+            if !m.message_ids.is_empty() {
+                m.message_ids.clone()
+            } else {
+                m.message_id
+                    .map(|id| vec![(id, m.edit_date)])
+                    .unwrap_or_default()
+            }
+        })
+        .collect();
     let first = &group[0];
     InboundMessage {
         service: first.service.clone(),
@@ -149,6 +161,8 @@ pub(super) fn merge(group: Vec<InboundMessage>) -> InboundMessage {
         text,
         attachments,
         message_id: first.message_id,
+        edit_date: first.edit_date,
+        message_ids,
         callback_data: first.callback_data.clone(),
         reply_ctx: first.reply_ctx.clone(),
     }
