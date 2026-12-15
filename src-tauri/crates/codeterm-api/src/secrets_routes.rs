@@ -22,8 +22,8 @@ use codeterm_service_core::secrets::{
     ListFilter, SecretError, SecretItem, SecretRef, SecretString, UnlockCredentials,
 };
 use codeterm_service_core::service::secure_input::{
-    emit_secrets_changed, is_always_owner_only_vault_slot, save_vault_secret, SecureInputError,
-    VaultSaveInput,
+    emit_secrets_changed, is_always_owner_only_vault_slot, is_system_vault_slot, save_vault_secret,
+    SecureInputError, VaultSaveInput,
 };
 
 // ── Error mapping ───────────────────────────────────────────────────
@@ -361,7 +361,7 @@ pub async fn reveal_value(
 ) -> Result<Json<ValueResponse>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
     if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
-        return Err(protected_secret_forbidden(&name));
+        return Err(protected_secret_forbidden(&state, &name));
     }
     if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
         let data_dir = state.svc.data_dir().to_path_buf();
@@ -385,7 +385,7 @@ pub async fn reveal_value(
     let store = state.svc.secrets.read().await.clone();
     let v = store.get(&name).await.map_err(map_error)?;
     if !owner && state.svc.secure_input().is_protected_vault_slot(&v.name) {
-        return Err(protected_secret_forbidden(&v.name));
+        return Err(protected_secret_forbidden(&state, &v.name));
     }
     Ok(Json(ValueResponse {
         item_id: v.item_id,
@@ -395,11 +395,18 @@ pub async fn reveal_value(
     }))
 }
 
-fn protected_secret_forbidden(name: &str) -> (StatusCode, Json<serde_json::Value>) {
+fn protected_secret_forbidden(
+    state: &AppState,
+    name: &str,
+) -> (StatusCode, Json<serde_json::Value>) {
     let message = if is_always_owner_only_vault_slot(name) {
-        "This secret is reserved for Domios and cannot be read by agents."
+        "This secret is reserved for Domios and cannot be read by agents.".to_string()
+    } else if let Some(load_err) = state.svc.secure_input().protected_slots_load_error() {
+        format!(
+            "All vault secrets are protected from agents because the protected-secrets list could not be loaded ({load_err}). Repair or remove that file and restart Domios."
+        )
     } else {
-        "This secret is protected from agents. To let agents on this computer use it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry."
+        "This secret is protected from agents. To let agents on this computer use it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry.".to_string()
     };
     (
         StatusCode::FORBIDDEN,
@@ -412,13 +419,25 @@ fn protected_secret_forbidden(name: &str) -> (StatusCode, Json<serde_json::Value
     )
 }
 
+fn system_secret_switch_forbidden() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": {
+                "kind": "forbidden",
+                "message": "This secret is reserved for Domios and cannot be changed with this switch.",
+            }
+        })),
+    )
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetAgentAccessBody {
     pub agent_usable: bool,
 }
 
-/// Local owner-only toggle for whether local agents may read a non-reserved vault secret.
+/// Local owner-only toggle for whether local agents may read a non-system vault secret.
 pub async fn set_item_agent_access(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
@@ -436,19 +455,15 @@ pub async fn set_item_agent_access(
             })),
         ));
     }
-    if is_always_owner_only_vault_slot(&name) {
-        return Err(protected_secret_forbidden(&name));
+    if is_system_vault_slot(&name) {
+        return Err(system_secret_switch_forbidden());
     }
     let store = state.svc.secrets.read().await.clone();
-    let canonical_name = match store.get(&name).await {
-        Ok(existing) => {
-            if is_always_owner_only_vault_slot(&existing.name) {
-                return Err(protected_secret_forbidden(&existing.name));
-            }
-            existing.name
-        }
-        Err(_) => name,
-    };
+    let existing = store.get(&name).await.map_err(map_error)?;
+    if is_system_vault_slot(&existing.name) {
+        return Err(system_secret_switch_forbidden());
+    }
+    let canonical_name = existing.name;
     let agent_usable = state
         .svc
         .secure_input()
@@ -456,6 +471,7 @@ pub async fn set_item_agent_access(
         .map_err(|err| {
             let (status, kind) = match err {
                 SecureInputError::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+                SecureInputError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
                 _ => (StatusCode::BAD_REQUEST, "bad_request"),
             };
             (
@@ -500,7 +516,7 @@ pub async fn save_item(
 ) -> Result<Json<SecretRef>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
     if !owner && state.svc.secure_input().is_protected_vault_slot(&body.name) {
-        return Err(protected_secret_forbidden(&body.name));
+        return Err(protected_secret_forbidden(&state, &body.name));
     }
     let notes = if owner {
         body.notes
@@ -536,7 +552,7 @@ pub async fn delete_item(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
     if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
-        return Err(protected_secret_forbidden(&name));
+        return Err(protected_secret_forbidden(&state, &name));
     }
     if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
         let data_dir = state.svc.data_dir().to_path_buf();
@@ -562,7 +578,7 @@ pub async fn delete_item(
                     .secure_input()
                     .is_protected_vault_slot(&existing.name)
             {
-                return Err(protected_secret_forbidden(&existing.name));
+                return Err(protected_secret_forbidden(&state, &existing.name));
             }
             existing.name
         }
@@ -583,6 +599,15 @@ pub async fn organizations(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let store = state.svc.secrets.read().await;
     let orgs = store.organizations().await.map_err(map_error)?;
+    drop(store);
+    let pairs: Vec<(String, String)> = orgs
+        .iter()
+        .map(|o| (o.id.clone(), o.name.clone()))
+        .collect();
+    state
+        .svc
+        .secure_input()
+        .cache_vault_scope_names(Some(&pairs), None);
     Ok(Json(serde_json::json!({"organizations": orgs})))
 }
 
@@ -602,6 +627,15 @@ pub async fn collections(
         .collections(q.organization.as_deref())
         .await
         .map_err(map_error)?;
+    drop(store);
+    let pairs: Vec<(String, String)> = colls
+        .iter()
+        .map(|c| (c.id.clone(), c.name.clone()))
+        .collect();
+    state
+        .svc
+        .secure_input()
+        .cache_vault_scope_names(None, Some(&pairs));
     Ok(Json(serde_json::json!({"collections": colls})))
 }
 

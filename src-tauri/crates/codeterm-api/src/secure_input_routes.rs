@@ -195,6 +195,7 @@ pub(super) fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
         SecureInputError::NotFound(_) => StatusCode::NOT_FOUND,
         SecureInputError::Forbidden(_) => StatusCode::FORBIDDEN,
         SecureInputError::Conflict(_) => StatusCode::CONFLICT,
+        SecureInputError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, err.message().to_owned())
 }
@@ -736,6 +737,20 @@ async fn create_request(
     )
     .await?;
 
+    let vault_destination = match &consumer {
+        SecureInputConsumer::VaultSlot { name, .. }
+            if !target_machine.is_remote
+                && !codeterm_service_core::startup::is_telegram_host_secret_slot(name) =>
+        {
+            let secrets_cfg = state.svc.configuration().integrations.secrets;
+            state
+                .svc
+                .secure_input()
+                .describe_vault_destination(&secrets_cfg)
+        }
+        _ => None,
+    };
+
     let is_tab_requester = requester_tab_id.is_some();
     let view = state
         .svc
@@ -756,6 +771,7 @@ async fn create_request(
                 target_profile: None,
                 awaiting_owner_start: false,
                 owner_start_methods: None,
+                vault_destination,
             },
             secure_input::now_ms(),
         )

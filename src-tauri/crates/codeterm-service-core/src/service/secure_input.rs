@@ -32,7 +32,9 @@ pub use plugin_input::{
     is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
     SecureInputPluginMeta,
 };
-pub use protected_slots::{is_always_owner_only_vault_slot, is_reserved_vault_slot};
+pub use protected_slots::{
+    is_always_owner_only_vault_slot, is_reserved_vault_slot, is_system_vault_slot,
+};
 use protected_slots::load_protected_slots;
 use retry::{CODE_OWNER_REFUSED, CODE_REQUESTER_CANCELLED};
 pub use vault_delivery::{save_vault_secret, VaultSaveInput};
@@ -279,7 +281,7 @@ pub fn validate_vault_slot_name(name: &str) -> Result<(), String> {
     if name.chars().any(|c| c.is_control() || c == '\0') {
         return Err("Vault slot name must not contain control characters".into());
     }
-    if is_reserved_vault_slot(name) {
+    if is_system_vault_slot(name) && !crate::startup::is_telegram_host_secret_slot(name) {
         return Err(format!(
             "Vault slot '{name}' is reserved for host authority"
         ));
@@ -369,10 +371,17 @@ pub struct SecureInputRequestView {
     pub awaiting_owner_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
-    /// Host-computed: true only on non-reserved `vault:<NAME>` cards so the owner can choose
+    /// Host-computed: true only on non-system `vault:<NAME>` cards so the owner can choose
     /// whether local agents on the target computer may use the saved key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_agent_access_toggle: bool,
+    /// Host-computed initial position of the switch on the card: false when overwriting an
+    /// already-protected local slot so protection is preserved unless the owner turns it on.
+    #[serde(default)]
+    pub default_agent_access: bool,
+    /// Optional human-readable default org/collection destination when configured locally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_destination: Option<String>,
     /// Set once a `vault:<NAME>` request is delivered: whether agents on the target machine can use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_usable: Option<bool>,
@@ -402,6 +411,7 @@ pub struct SecureInputCreateParams {
     pub target_profile: Option<String>,
     pub awaiting_owner_start: bool,
     pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
+    pub vault_destination: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -515,12 +525,17 @@ pub enum SecureInputError {
     NotFound(String),
     Forbidden(String),
     Conflict(String),
+    Internal(String),
 }
 
 impl SecureInputError {
     pub fn message(&self) -> &str {
         match self {
-            Self::BadRequest(m) | Self::NotFound(m) | Self::Forbidden(m) | Self::Conflict(m) => m,
+            Self::BadRequest(m)
+            | Self::NotFound(m)
+            | Self::Forbidden(m)
+            | Self::Conflict(m)
+            | Self::Internal(m) => m,
         }
     }
 }
@@ -545,6 +560,9 @@ struct RegistryInner {
     delivered_target_set: HashSet<String>,
     protected_vault_slots: HashSet<String>,
     protected_slots_path: Option<PathBuf>,
+    protected_slots_load_error: Option<String>,
+    vault_org_names: HashMap<String, String>,
+    vault_coll_names: HashMap<String, String>,
 }
 
 pub struct SecureInputRegistry {
@@ -563,14 +581,15 @@ impl SecureInputRegistry {
     }
 
     pub fn new_at(protected_slots_path: Option<PathBuf>) -> Self {
-        let protected_vault_slots = protected_slots_path
+        let (protected_vault_slots, protected_slots_load_error) = protected_slots_path
             .as_deref()
             .map(load_protected_slots)
-            .unwrap_or_default();
+            .unwrap_or_else(|| (HashSet::new(), None));
         Self {
             inner: Mutex::new(RegistryInner {
                 protected_vault_slots,
                 protected_slots_path,
+                protected_slots_load_error,
                 ..RegistryInner::default()
             }),
         }
@@ -626,10 +645,17 @@ impl SecureInputRegistry {
             .clamp(30, MAX_TTL_SECS);
         let request_id = format!("sir_{}", uuid::Uuid::new_v4().simple());
         let target_label = params.consumer.target_label();
-        let allow_agent_access_toggle = matches!(
-            &params.consumer,
-            SecureInputConsumer::VaultSlot { name, .. } if !is_always_owner_only_vault_slot(name)
-        );
+        let (allow_agent_access_toggle, default_agent_access) = match &params.consumer {
+            SecureInputConsumer::VaultSlot { name, .. } if !is_system_vault_slot(name) => {
+                let already_protected = !params.is_remote
+                    && (inner.protected_slots_load_error.is_some()
+                        || inner
+                            .protected_vault_slots
+                            .contains(&name.trim().to_ascii_lowercase()));
+                (true, !already_protected)
+            }
+            _ => (false, false),
+        };
         let view = SecureInputRequestView {
             request_id: request_id.clone(),
             target_installation_id: params.target_installation_id,
@@ -651,6 +677,8 @@ impl SecureInputRegistry {
             awaiting_owner_start: params.awaiting_owner_start,
             owner_start_methods: params.owner_start_methods,
             allow_agent_access_toggle,
+            default_agent_access,
+            vault_destination: params.vault_destination,
             agent_usable: None,
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),

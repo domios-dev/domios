@@ -7,10 +7,11 @@ use crate::secrets::{
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
 
-use super::protected_slots::is_always_owner_only_vault_slot;
+use super::protected_slots::{is_always_owner_only_vault_slot, is_system_vault_slot};
 use super::retry::CODE_ALREADY_EXISTS;
 use super::{
-    emit_secrets_changed, scrub_secret, SecureInputDeliveryResult, VAULT_SAVE_TIMEOUT_SECS,
+    emit_secrets_changed, scrub_secret, SecureInputDeliveryResult, SecureInputStatus,
+    VAULT_SAVE_TIMEOUT_SECS,
 };
 
 /// Shared save parameters for both `/api/secrets/items` and secure-input `vault:<NAME>` delivery.
@@ -155,12 +156,17 @@ pub(super) async fn deliver_vault_slot(
     allow_agent_access: bool,
     value: SecretString,
 ) -> SecureInputDeliveryResult {
-    let effective_allow = allow_agent_access && !is_always_owner_only_vault_slot(name);
+    let effective_allow = allow_agent_access && !is_system_vault_slot(name);
     let was_protected = svc.secure_input().is_protected_vault_slot(name);
     // Persist protection before saving whenever the owner chose protected (or the slot is reserved)
     // so even an uncertain write cannot be revealed, overwritten, or deleted by agents.
-    if !effective_allow {
-        svc.secure_input().mark_protected_vault_slot(name);
+    // Fail closed if protection cannot be recorded: refuse before writing anything to the vault.
+    if !effective_allow && !is_always_owner_only_vault_slot(name) {
+        if let Err(err) = svc.secure_input().try_mark_protected_vault_slot(name) {
+            return SecureInputDeliveryResult::refused(format!(
+                "Domios could not record protection for this secret, so nothing was saved ({err})."
+            ));
+        }
     }
 
     if crate::startup::is_telegram_host_secret_slot(name) {
@@ -248,7 +254,16 @@ pub(super) async fn deliver_vault_slot(
     match check {
         Ok(ReadbackCheck::Confirmed) => {
             if effective_allow && was_protected {
-                svc.secure_input().unmark_protected_vault_slot(name);
+                if let Err(err) = svc.secure_input().try_unmark_protected_vault_slot(name) {
+                    return SecureInputDeliveryResult {
+                        status: SecureInputStatus::Delivered,
+                        reason: Some(format!(
+                            "Saved, but Domios could not update the local protection list so the key stayed protected ({err})."
+                        )),
+                        refusal_code: None,
+                        agent_usable: Some(false),
+                    };
+                }
                 emit_secrets_changed(svc);
             }
             SecureInputDeliveryResult::delivered_vault(effective_allow)

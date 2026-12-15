@@ -891,8 +891,8 @@ function LocalSecretsTab({
             ) : (
               <div className="space-y-2">
                 {items.map((it) => {
-                  const lockedToHost = it.always_owner_only === true || it.owner === "system";
-                  const agentUsable = !lockedToHost && it.agent_usable !== false;
+                  const hideSwitch = it.always_owner_only === true || it.owner === "system";
+                  const agentUsable = it.always_owner_only !== true && it.agent_usable !== false;
                   const busy = Boolean(togglingItems[it.item_id]);
                   return (
                     <div
@@ -903,10 +903,12 @@ function LocalSecretsTab({
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="font-mono text-[var(--ct-fg)] truncate">{it.name}</span>
-                        {lockedToHost ? (
+                        {it.always_owner_only ? (
                           <SettingsPill tone="muted">Domios only</SettingsPill>
                         ) : !agentUsable ? (
                           <SettingsPill tone="amber">Agents cannot use</SettingsPill>
+                        ) : it.owner === "system" ? (
+                          <SettingsPill tone="muted">System</SettingsPill>
                         ) : null}
                         {(it.folder || it.organization) && (
                           <span className="font-mono text-[10px] text-[var(--ct-muted)] truncate">
@@ -915,7 +917,7 @@ function LocalSecretsTab({
                           </span>
                         )}
                       </div>
-                      {!lockedToHost && (
+                      {!hideSwitch && (
                         <label
                           className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ct-muted-fg)] select-none"
                           title="Agents on this computer can use this key"

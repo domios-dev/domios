@@ -138,16 +138,18 @@ export function secureInputDeliveredLabel(request: SecureInputRequestView): stri
   if (request.consumer.type === "vault_slot") {
     const name = request.consumer.name;
     const where = request.isRemote ? request.targetMachineName : "this computer";
+    const dest = request.vaultDestination?.trim();
+    const inDest = dest ? ` in ${dest}` : "";
     if (request.agentUsable === true) {
-      return `Saved as ${name}. Agents on ${where} can use it.`;
+      return `Saved as ${name}${inDest}. Agents on ${where} can use it.`;
     }
     if (request.agentUsable === false) {
       const note = request.reasonDetail?.trim();
       return note
-        ? `Saved as ${name}. Protected — agents cannot use it. ${note}`
-        : `Saved as ${name}. Protected — agents cannot use it.`;
+        ? `Saved as ${name}${inDest}. Protected — agents cannot use it. ${note}`
+        : `Saved as ${name}${inDest}. Protected — agents cannot use it.`;
     }
-    return `Saved to Secrets as ${name}.`;
+    return `Saved to Secrets as ${name}${inDest}.`;
   }
   if (secureInputSaves(request)) {
     const vault = savedVaultName(request);

@@ -109,6 +109,8 @@ export interface SecureInputRequestView {
   awaitingOwnerStart?: boolean;
   ownerStartMethods?: readonly SecureInputLoginMethodOption[] | null;
   allowAgentAccessToggle?: boolean;
+  defaultAgentAccess?: boolean;
+  vaultDestination?: string | null;
   agentUsable?: boolean | null;
   createdAtMs: number;
   expiresAtMs: number;
@@ -176,6 +178,11 @@ function settledLine(request: SecureInputRequestView): { text: ReactNode; color:
   }
 }
 
+function initialAgentAccess(request: SecureInputRequestView): boolean {
+  if (request.allowAgentAccessToggle !== true) return false;
+  return request.defaultAgentAccess ?? true;
+}
+
 export function SecureInputRequestCard({
   request,
   onSubmit,
@@ -188,7 +195,7 @@ export function SecureInputRequestCard({
 }: Props) {
   const [value, setValue] = useState("");
   const [allowAgentAccess, setAllowAgentAccess] = useState<boolean>(
-    () => request.allowAgentAccessToggle === true,
+    () => initialAgentAccess(request),
   );
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
@@ -206,8 +213,8 @@ export function SecureInputRequestCard({
   const focusWithinRef = useRef(false);
 
   useEffect(() => {
-    setAllowAgentAccess(request.allowAgentAccessToggle === true);
-  }, [request.requestId, request.allowAgentAccessToggle]);
+    setAllowAgentAccess(initialAgentAccess(request));
+  }, [request.requestId, request.allowAgentAccessToggle, request.defaultAgentAccess]);
 
   useEffect(() => {
     // Never downgrade a locally observed terminal/uncertain status back to pending or submitting (P1-5).
@@ -438,6 +445,11 @@ export function SecureInputRequestCard({
         <p className="text-xs" style={{ color: "var(--ct-fg)" }}>
           {settled.reason}
         </p>
+        {settled.consumer.type === "vault_slot" && settled.vaultDestination?.trim() && (
+          <p className="mt-1 text-[11px]" style={MUTED}>
+            Will be saved in {settled.vaultDestination.trim()}.
+          </p>
+        )}
         {browserAction && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>

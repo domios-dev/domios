@@ -527,3 +527,291 @@ async fn remote_delivery_applies_agent_access_switch_and_older_peers_stay_protec
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn toggle_fails_closed_on_missing_or_locked_vault_and_corrupt_slots_list() {
+    let (mux, _tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    setup_mock_store(&state).await;
+    let app = test_app(state.clone());
+
+    // 1. Missing item returns 404 NOT_FOUND, never 200 OK.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/does-not-exist/agent-access",
+        "owner-token",
+        Some(serde_json::json!({ "agent_usable": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 2. Save an entry, lock the vault, and verify toggle returns 423 LOCKED (never mutates raw name).
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items",
+        "owner-token",
+        Some(serde_json::json!({ "name": "locked-key", "value": "FAKE-LOCKED-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    state.svc.secrets.read().await.lock().await.unwrap();
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/locked-key/agent-access",
+        "owner-token",
+        Some(serde_json::json!({ "agent_usable": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::LOCKED);
+    assert!(!state.svc.secure_input().is_protected_vault_slot("locked-key"));
+
+    // 3. Corrupt protected-vault-slots.json fails closed for agents and names the cause.
+    let (mux2, tab2) = MultiplexerState::new();
+    let fixture2 = ServiceFixture::new(mux2);
+    let slots_path = fixture2
+        .service
+        .agent_pad_data_dir
+        .join("secrets")
+        .join("protected-vault-slots.json");
+    std::fs::create_dir_all(slots_path.parent().unwrap()).unwrap();
+    std::fs::write(&slots_path, "not-json").unwrap();
+    let state2 = crate::test_support::app_state(&fixture2);
+    state2.config.lock().api.token = Some("owner-token".into());
+    setup_mock_store(&state2).await;
+    let agent_token2 = state2
+        .svc
+        .frontend_pty_env(Some(&tab2))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app2 = test_app(state2.clone());
+    let (status, _) = json_request(
+        &app2,
+        "POST",
+        "/api/secrets/items",
+        "owner-token",
+        Some(serde_json::json!({ "name": "ordinary-key", "value": "FAKE-CORRUPT-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = json_request(
+        &app2,
+        "POST",
+        "/api/secrets/items/ordinary-key/value",
+        &agent_token2,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("protected-secrets list could not be loaded"));
+}
+
+#[tokio::test]
+async fn system_prefixes_refused_on_card_and_toggle_but_unprotected_domios_entry_stays_readable() {
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    setup_mock_store(&state).await;
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    // 1. Masked-card requests to any host/system prefix (case-insensitive) are refused.
+    for target in [
+        "vault:domios-qa-example",
+        "vault:DOMIOS-QA-EXAMPLE",
+        "vault:codeterm-ci-token",
+        "vault:Blueprint-Webhook-1",
+        "vault:domios.custom",
+        "vault:codeterm:custom",
+    ] {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            "/api/secure-input/requests",
+            &agent_token,
+            Some(serde_json::json!({
+                "target": target,
+                "kind": "key",
+                "reason": "Must refuse system prefix",
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "system target {target} should be refused on card creation: {body}"
+        );
+    }
+
+    // 2. Existing unprotected domios-qa-example stays readable for local agents (no read regression).
+    let (status, save_body) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items",
+        "owner-token",
+        Some(serde_json::json!({
+            "name": "domios-qa-example",
+            "value": "FAKE-QA-READABLE-99",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "save failed: {save_body}");
+    let item_id = serde_json::from_str::<serde_json::Value>(&save_body).unwrap()["item_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, reveal_body) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/domios-qa-example/value",
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unprotected domios-qa-example must stay readable: {reveal_body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&reveal_body).unwrap()["value"],
+        "FAKE-QA-READABLE-99"
+    );
+
+    // 3. The agent-access toggle refuses system prefixes by name (any case) and by item_id.
+    for path_key in [
+        "domios-qa-example",
+        "DOMIOS-QA-EXAMPLE",
+        "codeterm-ci-token",
+        "Blueprint-Webhook-1",
+        item_id.as_str(),
+    ] {
+        let (status, _) = json_request(
+            &app,
+            "POST",
+            &format!("/api/secrets/items/{path_key}/agent-access"),
+            "owner-token",
+            Some(serde_json::json!({ "agent_usable": true })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "system slot {path_key} must refuse /agent-access"
+        );
+    }
+}
+
+#[tokio::test]
+async fn overwrite_of_protected_slot_defaults_switch_off_and_reports_vault_destination() {
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    {
+        let mut cfg = state.config.lock();
+        cfg.integrations.secrets.backend = "bitwarden".into();
+        cfg.integrations.secrets.default_organization = "org-1".into();
+        cfg.integrations.secrets.default_collection = "coll-1".into();
+    }
+    state.svc.secure_input().cache_vault_scope_names(
+        Some(&[("org-1".into(), "Acme".into())]),
+        Some(&[("coll-1".into(), "Shared".into())]),
+    );
+    setup_mock_store(&state).await;
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    // 1. New slot opens with switch ON and shows cached destination to owner (redacted from agent).
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "vault:rotate-me",
+            "kind": "key",
+            "reason": "Initial save",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "create 1 failed: {body}");
+    let agent_view: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(agent_view["allowAgentAccessToggle"], true);
+    assert_eq!(agent_view["defaultAgentAccess"], true);
+    assert!(agent_view["vaultDestination"].is_null());
+    let req_id1 = agent_view["requestId"].as_str().unwrap().to_owned();
+
+    let (status, owner_body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{req_id1}"),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let owner_view: serde_json::Value = serde_json::from_str(&owner_body).unwrap();
+    assert_eq!(owner_view["defaultAgentAccess"], true);
+    assert_eq!(owner_view["vaultDestination"], "Bitwarden: Acme / Shared");
+
+    // 2. Owner saves protected (allowAgentAccess: false).
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id1}/submit"),
+        "owner-token",
+        Some(serde_json::json!({
+            "value": "FAKE-PROTECTED-V1",
+            "allowAgentAccess": false,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 3. Subsequent overwrite request for the protected slot opens with switch OFF (defaultAgentAccess: false).
+    let (status, body2) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "vault:rotate-me",
+            "kind": "key",
+            "reason": "Rotate existing key",
+            "overwrite": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "create 2 failed: {body2}");
+    let req_id2 = serde_json::from_str::<serde_json::Value>(&body2).unwrap()["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, owner_body2) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{req_id2}"),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let owner_view2: serde_json::Value = serde_json::from_str(&owner_body2).unwrap();
+    assert_eq!(owner_view2["allowAgentAccessToggle"], true);
+    assert_eq!(owner_view2["defaultAgentAccess"], false);
+    assert_eq!(owner_view2["vaultDestination"], "Bitwarden: Acme / Shared");
+}
