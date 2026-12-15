@@ -196,25 +196,33 @@ test("a held CLI notice shows its queued state while collapsed and drops it once
   assert.ok(card);
   assert.equal(card.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"), "false");
   const status = card.querySelector<HTMLElement>('[role="status"]');
-  assert.equal(status?.getAttribute("aria-label"), "Waiting for this turn to finish — Stop sends it now");
+  assert.equal(status?.getAttribute("aria-label"), "Queued until the current turn ends");
   assert.equal(status?.textContent, "");
 
   await act(async () => root.render(<Notice state="delivered" />));
   assert.equal(host.querySelectorAll('[data-testid="chat-system-event"]').length, 1);
-  assert.ok(!host.querySelector('[role="status"][aria-label="Waiting for this turn to finish — Stop sends it now"]'));
+  assert.ok(!host.querySelector('[role="status"][aria-label="Queued until the current turn ends"]'));
   await act(async () => root.unmount());
 });
 
-test("waiting message copy and Stop button tooltip explain that Stop delivers waiting messages right away", async () => {
+test("waiting message copy and Stop button tooltip promise Stop sends it only for active-turn holds and queued_in_turn", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+
+  await act(async () => root.render(<ChatDeliveryState state="queued" queuedBehindTurn pendingReason="held_active_turn" />));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Waiting for this turn to finish — Stop sends it now");
 
   await act(async () => root.render(<ChatDeliveryState state="written" queuedBehindTurn pendingReason="queued_in_turn" />));
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Waiting for this turn to finish — Stop sends it now");
 
   await act(async () => root.render(<ChatDeliveryState state="queued" queuedBehindTurn pendingReason="sending_after_stop" />));
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Sending next after stop");
+
+  for (const reason of [undefined, "awaiting_agent_ready", "runtime_recovery", "stopped_by_person", "awaiting_model_command"]) {
+    await act(async () => root.render(<ChatDeliveryState state="queued" queuedBehindTurn pendingReason={reason} />));
+    assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Queued until the current turn ends", String(reason));
+  }
 
   await act(async () => root.render(<ComposerStopButton onStop={() => {}} queued={0} />));
   assert.equal(host.querySelector("button")?.getAttribute("title"), "Stop the agent (Esc)");

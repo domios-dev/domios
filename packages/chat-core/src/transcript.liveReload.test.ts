@@ -207,18 +207,56 @@ test("old live compaction and interrupted dividers keep their place as a later t
   checkPinnedInHistory(ids);
   assert.deepEqual(ids.slice(-3), ["u-1214", "think-1214", "tool-1214"]);
 
-  // Step 5: second message arrives at 12:15:00.
-  state = run([{ kind: "delta", authority, range: { start: 240, end: 260 }, rows: [row("u-1215", "user", "12:15:00")] }], state);
+  // Step 5: tool commits and second message arrives at 12:15:00.
+  state = run([{ kind: "delta", authority, range: { start: 240, end: 260 }, rows: [
+    row("tool-1214", "tool_call", "12:14:05", { toolId: "t1", toolName: "Read" }),
+    row("u-1215", "user", "12:15:00"),
+  ] }], state);
   ids = shown(state);
   checkPinnedInHistory(ids);
   assert.deepEqual(ids.slice(-4), ["u-1214", "think-1214", "tool-1214", "u-1215"]);
 
-  // Unloaded older page (cursor > 0): 09:40/09:48 dividers stay hidden until scrolled back, then land in place.
-  let paged = run([snapshot(500, recentPage, 700), tail(compact0940, interrupted0948)]);
-  assert.deepEqual(shown(paged), ["u-1150", "a-1151", "u-1210", "a-1211"]);
+  // Unloaded older page (cursor > 0): 09:40/09:48 dividers stay hidden even after a newer live tool commits into ranged, then land in place on backfill.
+  let paged = run([snapshot(500, recentPage, 700), tail(compact0940, interrupted0948, row("tool-1214", "tool_call", "12:14:05", { runtimeSourceItemId: undefined, toolId: "t1", toolName: "Read" }))]);
+  assert.deepEqual(shown(paged), ["u-1150", "a-1151", "u-1210", "a-1211", "tool-1214"]);
+  paged = run([{ kind: "delta", authority, range: { start: 700, end: 720 }, rows: [row("tool-1214", "tool_call", "12:14:05", { toolId: "t1", toolName: "Read" })] }], paged);
+  assert.deepEqual(shown(paged), ["u-1150", "a-1151", "u-1210", "a-1211", "tool-1214"]);
   paged = run([older(0, 500, oldPage)], paged);
   checkPinnedInHistory(shown(paged));
   paged = run([tail(row("u-1216", "user", "12:16:00", { runtimeSourceItemId: undefined }))], paged);
   checkPinnedInHistory(shown(paged));
   assert.equal(shown(paged).at(-1), "u-1216");
+});
+
+test("clock-skewed live rows and open approvals on multi-page chats stay visible at the end", () => {
+  const ts = (hhmmss: string) => `2026-12-15T${hhmmss}.000Z`;
+  const storedPage: NormalizedChatMessage[] = [
+    { id: "u-1", runtimeSourceItemId: "u-1", type: "user", content: "earlier", timestamp: ts("12:00:10") },
+    { id: "a-1", runtimeSourceItemId: "a-1", type: "assistant", content: "done", timestamp: ts("12:00:20") },
+  ];
+  const skew5s: NormalizedChatMessage = { id: "live-reply-5s", type: "assistant", content: "skewed 5s", timestamp: ts("12:00:05") };
+  const skew1m: NormalizedChatMessage = { id: "live-tool-1m", type: "tool_call", content: "", toolName: "Read", timestamp: ts("11:59:10") };
+  const untimedBeforeDivider: NormalizedChatMessage = { id: "live-reply-untimed", type: "assistant", content: "fresh reply" };
+  const oldDivider: NormalizedChatMessage = {
+    id: "old-compact", type: "system", systemSubtype: "compact_boundary",
+    timelineMarker: { kind: "context_compaction" }, content: "Context compacted", timestamp: ts("09:40:00"),
+  };
+
+  // Clock 5s and 1m behind stored rows + untimed reply before an old divider: none jump up into stored history.
+  const skewed = run([snapshot(0, storedPage, 100), tail(skew5s, skew1m, untimedBeforeDivider, oldDivider)]);
+  assert.deepEqual(shown(skewed), ["old-compact", "u-1", "a-1", "live-reply-5s", "live-tool-1m", "live-reply-untimed"]);
+
+  // Multi-page chat (cursor > 0): open approval and running tool with timestamp older than firstStoredTime stay visible at the end.
+  const multiPageStored: NormalizedChatMessage[] = [
+    { id: "u-2", runtimeSourceItemId: "u-2", type: "user", content: "recent", timestamp: ts("12:05:00") },
+    { id: "a-2", runtimeSourceItemId: "a-2", type: "assistant", content: "working", timestamp: ts("12:05:10") },
+  ];
+  const openApproval: NormalizedChatMessage = {
+    id: "live-approval", type: "system", systemSubtype: "approval", content: "Allow command?", timestamp: ts("12:04:00"),
+  };
+  const runningTool: NormalizedChatMessage = {
+    id: "live-running-tool", type: "tool_call", content: "", toolName: "Bash", toolStatus: "running", timestamp: ts("12:04:05"),
+  };
+  const multiPage = run([snapshot(500, multiPageStored, 700), tail(openApproval, runningTool, oldDivider)]);
+  assert.deepEqual(shown(multiPage), ["u-2", "a-2", "live-approval", "live-running-tool"]);
 });

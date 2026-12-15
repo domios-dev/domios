@@ -851,12 +851,25 @@ test("waiting message delivered right after Stop stays one bubble below Interrup
     echoBoundary: { ...authority, lastRowId: "think-1" },
   };
 
-  // 1. Mid-turn queued on Claude: written with pending_reason "queued_in_turn".
-  const queuedInTurn = applyDeliveryStatus(initial, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
+  // 0. Real chat_send_text admission starts with state "held", which sets wasHeld: true.
+  const admitted = applyDeliveryStatus(initial, { ...statusBase, state: "held" });
+  assert.equal(admitted.wasHeld, true);
+  assert.equal(isWaitingSend(admitted, new Map([["tx-q1", admitted.status!]]), "working"), false,
+    "plain held without held_active_turn does not promise Stop sends it");
+  for (const reason of ["awaiting_agent_ready", "runtime_recovery", "stopped_by_person", "provider_switch"]) {
+    const nonTurn = applyDeliveryStatus(initial, { ...statusBase, state: "held", pending_reason: reason });
+    assert.equal(isWaitingSend(nonTurn, new Map([["tx-q1", nonTurn.status!]]), "working"), false, reason);
+  }
+  const activeTurnHold = applyDeliveryStatus(initial, { ...statusBase, state: "held", pending_reason: "held_active_turn" });
+  assert.equal(isWaitingSend(activeTurnHold, new Map([["tx-q1", activeTurnHold.status!]]), "working"), true);
+
+  // 1. Mid-turn queued on Claude: written with pending_reason "queued_in_turn" (wasHeld stays true from admission).
+  const queuedInTurn = applyDeliveryStatus(admitted, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
+  assert.equal(queuedInTurn.wasHeld, true);
   assert.equal(deliveryPresentation(queuedInTurn), "written");
   assert.equal(queuedBehindTurn(queuedInTurn, "working"), true);
   assert.equal(isWaitingSend(queuedInTurn, new Map([["tx-q1", queuedInTurn.status!]]), "working"), true);
-  // Turn-starting written send (pending_reason: null) is NOT counted as a waiting message.
+  // Turn-starting written send (pending_reason: undefined) is NOT counted as a waiting message.
   const turnStarter = applyDeliveryStatus(
     { id: "opt-start", correlationId: "opt-start", content: "start", sentAtMs: at },
     { ...statusBase, send_id: "tx-start", correlationId: "opt-start", sequence: 1, state: "written", pending_reason: undefined },
@@ -867,12 +880,13 @@ test("waiting message delivered right after Stop stays one bubble below Interrup
   const staleHeld = applyDeliveryStatus(queuedInTurn, { ...statusBase, state: "held", pending_reason: "held_active_turn" });
   assert.equal(staleHeld, queuedInTurn);
 
-  // 2. Stop proves unread -> daemon transitions same send_id/sequence to held with pending_reason "sending_after_stop".
+  // 2. Stop proves unread -> daemon transitions same send_id/sequence to held with pending_reason "sending_after_stop" even though wasHeld is already true.
   const requeued = applyDeliveryStatus(queuedInTurn, { ...statusBase, state: "held", pending_reason: "sending_after_stop" });
   assert.equal(requeued.status?.state, "held");
   assert.equal(requeued.status?.pending_reason, "sending_after_stop");
   assert.equal(requeued.wasHeld, true);
   assert.equal(deliveryState(requeued), "queued");
+  assert.equal(isWaitingSend(requeued, new Map([["tx-q1", requeued.status!]]), "working"), false);
   assert.equal(canRetryChatSend(requeued), false);
 
   const mem = createDeliveryProjectionMemory("win1");

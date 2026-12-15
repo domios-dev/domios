@@ -184,11 +184,11 @@ export function queuedBehindTurn(send: DeliverySend, activity: TabActivity["kind
     && (send.status?.pending_reason === ACTIVE_TURN_HOLD || send.status?.pending_reason === SENDING_AFTER_STOP || activity === "working");
 }
 
-/** Counts messages waiting for the next turn (host-held or queued inside a running turn), never a turn-starting write. */
+/** Counts person messages waiting behind the running turn that Stop delivers next, never startup/recovery holds or turn-starting writes. */
 export function isWaitingSend(send: DeliverySend, ledger?: HostSendLedger, activity?: TabActivity["kind"]): boolean {
-  if (send.dismissed) return false;
+  if (send.dismissed || send.status?.system_send) return false;
   const state = deliveryPresentation(send);
-  if (state === "queued") return waitsOnHost(send, ledger);
+  if (state === "queued") return send.status?.pending_reason === ACTIVE_TURN_HOLD && waitsOnHost(send, ledger);
   return state === "written" && send.status?.pending_reason === QUEUED_IN_TURN && activity === "working";
 }
 
@@ -217,7 +217,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
     if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
-      && !(send.status.state === "written" && status.pending_reason === SENDING_AFTER_STOP && !send.wasHeld)) return send;
+      && !(send.status.state === "written" && send.status.pending_reason === QUEUED_IN_TURN && status.pending_reason === SENDING_AFTER_STOP)) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;
   }
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);

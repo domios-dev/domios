@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { SENDING_AFTER_STOP, type DeliveryState } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, QUEUED_IN_TURN, SENDING_AFTER_STOP, type DeliveryState } from "./chatDeliveryModel";
 
 const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
   sending: "Sending",
@@ -10,7 +10,8 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
   uncertain: "Delivery unconfirmed; may have reached the agent",
   failed: "Not delivered",
 };
-const QUEUED_BEHIND_TURN = "Waiting for this turn to finish — Stop sends it now";
+const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
+const QUEUED_BEHIND_TURN_STOP_SENDS = "Waiting for this turn to finish — Stop sends it now";
 const SENDING_AFTER_STOP_LABEL = "Sending next after stop";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 /** The turn ended without the agent's answer, so the message may or may not have arrived; the reason follows. */
@@ -98,9 +99,12 @@ export function ChatDeliveryState({ state, error, pendingReason, onRetry, onRemo
     ? sanitizeFailureReason(trimmedError, agentName) || "Message was not sent; the failure reason is unavailable." : null;
   const waitingLabel = state === "queued" && pendingReason === SENDING_AFTER_STOP
     ? SENDING_AFTER_STOP_LABEL
-    : queuedBehindTurn && (state === "queued" || state === "written")
-      ? QUEUED_BEHIND_TURN
-      : null;
+    : ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
+      || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
+      ? QUEUED_BEHIND_TURN_STOP_SENDS
+      : state === "queued" && queuedBehindTurn
+        ? QUEUED_BEHIND_TURN
+        : null;
   const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || waitingLabel || LABEL[state];
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"

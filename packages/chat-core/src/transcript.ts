@@ -204,6 +204,16 @@ function isLiveSegment(segment: TranscriptSegment): boolean {
   return segment.range == null && segment.placement !== "oldest";
 }
 
+/** Finished historical dividers (compaction, interrupted); never messages, replies, thinking, tools, questions or approvals. */
+function isHistoricalDivider(row: NormalizedChatMessage): boolean {
+  return row.type === "system" && (
+    row.timelineMarker?.kind === "context_compaction"
+    || row.systemSubtype === "compact_boundary"
+    || row.systemSubtype === "turn_interrupted"
+    || row.systemSubtype === "turn_aborted"
+  );
+}
+
 /** Puts each live row before the nearest loaded row the server ordered after it. */
 function placeLiveRows(
   rows: NormalizedChatMessage[],
@@ -263,12 +273,11 @@ function placeLiveRows(
       const loaded = slots.get(row.id);
       const copy = (twin ? slots.get(twin) : undefined)
         ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
-      const byPlace = slotAfter(segment.places?.get(row.id));
-      const candidate = Number.isFinite(byPlace) ? byPlace : slotByTime(row, minSlot[index]);
-      following = loaded ?? copy ?? Math.min(following, candidate);
-      if (loaded === undefined && Number.isFinite(following) && following >= minSlot[index]) {
-        target.set(row.id, following);
-      }
+      following = loaded ?? copy ?? Math.min(following, slotAfter(segment.places?.get(row.id)));
+      if (loaded !== undefined) continue;
+      const dividerSlot = isHistoricalDivider(row) ? slotByTime(row, minSlot[index]) : Number.POSITIVE_INFINITY;
+      const placedAt = Math.min(following, dividerSlot);
+      if (Number.isFinite(placedAt)) target.set(row.id, placedAt);
     }
   }
   if (target.size === 0) return rows;
@@ -306,31 +315,17 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
     }
   }
   for (const segment of live) {
-    let laterUnplaced = false;
-    for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
-      const row = segment.rows[index];
+    for (const row of segment.rows) {
       const twin = storedTwinId(row);
-      if (stored.has(row.id) || (twin != null && stored.has(twin))) {
-        laterUnplaced = false;
-        continue;
-      }
+      if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
       const place = segment.places?.get(row.id);
-      if (place) {
-        if (!loaded.has(place.order[place.held])) {
-          unplaced.add(row.id);
-          laterUnplaced = true;
-        } else {
-          laterUnplaced = false;
-        }
+      if (place && !loaded.has(place.order[place.held])) {
+        unplaced.add(row.id);
         continue;
       }
-      if (firstStoredTime === null) continue;
-      const at = timestampMs(row.timestamp);
-      if ((at !== null && at < firstStoredTime) || (at === null && laterUnplaced)) {
-        unplaced.add(row.id);
-        laterUnplaced = true;
-      } else if (at !== null) {
-        laterUnplaced = false;
+      if (firstStoredTime !== null && isHistoricalDivider(row)) {
+        const at = timestampMs(row.timestamp);
+        if (at !== null && at < firstStoredTime) unplaced.add(row.id);
       }
     }
   }
