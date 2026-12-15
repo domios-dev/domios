@@ -138,7 +138,7 @@ export function useChatWindowView({
   const [readingSize, setReadingSize] = useState({ key: windowKey, size: CHAT_PAGE_SIZE });
   const windowSize = readingSize.key === windowKey ? readingSize.size : CHAT_PAGE_SIZE;
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
-  const initialFillRef = useRef({ started: false, pages: 0, bytes: 0, done: false });
+  const initialFillRef = useRef({ started: false, pages: 0, bytes: 0 });
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
   const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
   const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
@@ -150,7 +150,7 @@ export function useChatWindowView({
     setPendingReveal(null);
     setPendingNewer(null);
     setNewerInterrupted(false);
-    initialFillRef.current = { started: false, pages: 0, bytes: 0, done: false };
+    initialFillRef.current = { started: false, pages: 0, bytes: 0 };
     if (!historyReady) return;
     const lifetime = new AbortController();
     pagingLifetimeRef.current = lifetime;
@@ -485,7 +485,7 @@ export function useChatWindowView({
     return {
       pages: Math.max(0, INITIAL_FILL_PAGES - fill.pages),
       bytes: Math.max(0, INITIAL_FILL_BYTES - fill.bytes),
-      exhausted: fill.done || fill.pages >= INITIAL_FILL_PAGES || fill.bytes >= INITIAL_FILL_BYTES,
+      exhausted: fill.pages >= INITIAL_FILL_PAGES || fill.bytes >= INITIAL_FILL_BYTES,
     };
   };
 
@@ -499,11 +499,12 @@ export function useChatWindowView({
     if (fill) {
       if (overflow === "overflows") return false;
       if (overflow === "short") {
-        if (initialFillBudget().exhausted) {
-          if (canBackfillOlder && backfillNotice == null) setBackfillNotice("resting");
-          return false;
+        if (hiddenMessageCount > 0 && windowSize < CHAT_READING_SIZE) {
+          setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + CHAT_PAGE_SIZE));
+          return Promise.resolve();
         }
-      } else if (initialFillRef.current.started || initialFillRef.current.done || loaded >= CHAT_INITIAL_FILL_SIZE) {
+        if (initialFillBudget().exhausted) return false;
+      } else if (initialFillRef.current.started || loaded >= CHAT_INITIAL_FILL_SIZE) {
         return false;
       }
     } else {
@@ -516,7 +517,7 @@ export function useChatWindowView({
     if (fill) return false;
     setPendingReveal(signal);
     return Promise.resolve();
-  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount, scrollRef]);
+  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount, scrollRef, windowSize]);
 
   const readOlder = async (signal: AbortSignal, fill: boolean, loaded: number, overflow: ViewOverflowState) => {
     setBackfillNotice(null);
@@ -535,10 +536,8 @@ export function useChatWindowView({
         const count = await gaps.load(leadingGap, signal);
         if (signal.aborted) return;
         if (fill) initialFillRef.current.pages += 1;
-        if (count === 0) {
-          if (fill) initialFillRef.current.done = true;
-          setBackfillNotice("limit");
-        } else if (!fill) setPendingReveal(signal);
+        if (count === 0) setBackfillNotice("limit");
+        else if (!fill) setPendingReveal(signal);
         return;
       }
       let gained = 0;
@@ -575,13 +574,12 @@ export function useChatWindowView({
       if (fill) {
         initialFillRef.current.pages += stepPages;
         initialFillRef.current.bytes += stepBytes;
-        if (end === "silent" || end === "paused") initialFillRef.current.done = true;
       }
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice("exhausted");
       else if (end === "lost") setBackfillNotice("lost");
-      else if (end !== "enough") setBackfillNotice(shown ? "resting" : "limit");
+      else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -611,16 +609,11 @@ export function useChatWindowView({
     const overflow = measureViewOverflow(scrollRef);
     if (overflow === "overflows") return;
     if (overflow === "short") {
-      if (initialFillBudget().exhausted) {
-        if (backfillNotice == null) setBackfillNotice("resting");
-        return;
-      }
-      if (backfillNotice != null) return;
+      if (initialFillBudget().exhausted || backfillNotice != null) return;
       void loadOlder(true);
       return;
     }
-    if (initialFillRef.current.started || initialFillRef.current.done
-      || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) return;
+    if (initialFillRef.current.started || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) return;
     void loadOlder(true);
   }, [allTimelineItems.length, attachmentGeneration, backfillLoading, backfillNotice, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
     scrollRef, transcript.authority, windowKey]);
@@ -731,13 +724,11 @@ export function useChatWindowView({
       showLatest();
       return;
     }
-    const wasFollowingTail = followTailRef.current;
     followTailRef.current = false;
-    if (wasFollowingTail && backfillNotice === "resting") setBackfillNotice(null);
     if (anchorKey != null) return;
     const first = allTimelineItems[windowRange.start];
     committedStartRef.current = first ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first)) : null;
-  }, [allTimelineItems, anchorKey, backfillNotice, followTailRef, showLatest, windowRange.start]);
+  }, [allTimelineItems, anchorKey, followTailRef, showLatest, windowRange.start]);
 
   const captureEchoBoundary = useLatestCallback(() =>
     captureSendEchoBoundary(transcript.authority ?? attachedAuthority, transcriptSourceRows(transcript), transcriptCommittedEnd(transcript)),
