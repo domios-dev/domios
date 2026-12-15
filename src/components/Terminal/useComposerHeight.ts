@@ -8,11 +8,18 @@ export function useComposerHeight(ref: RefObject<HTMLElement | null>) {
     if (!shell || !root) return;
     const surface = shell.closest<HTMLElement>("[data-composer-height-surface]") ?? shell;
     const publish = () => {
-      const top = surface.getBoundingClientRect().top;
+      const surfaceRect = surface.getBoundingClientRect();
       const bubble = surface.querySelector<HTMLElement>(".ct-chat-bottom-bar");
-      root.style.setProperty("--ct-composer-height", `${Math.ceil(surface.getBoundingClientRect().height)}px`);
+      const bubbleRect = bubble?.getBoundingClientRect();
+      const nextHeight = `${Math.ceil(surfaceRect.height)}px`;
       // What sits above the bubble (status strip, update notice), so floating controls can sit against the bubble itself.
-      root.style.setProperty("--ct-composer-above", `${bubble ? Math.max(0, Math.floor(bubble.getBoundingClientRect().top - top)) : 0}px`);
+      const nextAbove = `${bubbleRect ? Math.max(0, Math.floor(bubbleRect.top - surfaceRect.top)) : 0}px`;
+      if (root.style.getPropertyValue("--ct-composer-height") !== nextHeight) {
+        root.style.setProperty("--ct-composer-height", nextHeight);
+      }
+      if (root.style.getPropertyValue("--ct-composer-above") !== nextAbove) {
+        root.style.setProperty("--ct-composer-above", nextAbove);
+      }
     };
     publish();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);

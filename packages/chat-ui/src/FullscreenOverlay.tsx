@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import "./fullscreenGlass.css";
 
 let fullscreenDepth = 0;
@@ -14,12 +14,21 @@ export function useFullscreenViewer() {
 export function useFullscreenKeyboard(open: boolean, ref: RefObject<HTMLDivElement | null>, close: () => void, returnFocusRef?: RefObject<HTMLElement | null>, dialogRef?: RefObject<HTMLDialogElement | null>) {
   const closeRef = useRef(close);
   closeRef.current = close;
+  // Promote <dialog> to the Top Layer before paint so ancestor CSS containment never clips the first frame.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef?.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [open, dialogRef]);
   useEffect(() => {
     if (!open) return;
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const opener = active && active !== document.body ? active : returnFocusRef?.current?.querySelector<HTMLElement>("button") ?? returnFocusRef?.current ?? null;
     const dialog = dialogRef?.current;
-    dialog?.showModal();
     if (fullscreenDepth === 0) previousBodyOverflow = document.body.style.overflow;
     fullscreenDepth += 1;
     document.body.style.overflow = "hidden";
@@ -54,7 +63,6 @@ export function useFullscreenKeyboard(open: boolean, ref: RefObject<HTMLDivEleme
       window.removeEventListener("message", fromFrame);
       fullscreenDepth -= 1;
       if (fullscreenDepth === 0) document.body.style.overflow = previousBodyOverflow;
-      dialog?.close();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [open, ref, returnFocusRef, dialogRef]);

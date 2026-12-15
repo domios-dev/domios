@@ -1060,7 +1060,7 @@ function TabSessionChatBody({
       <div
         ref={scrollRef}
         tabIndex={-1}
-        style={{ scrollbarGutter: "stable" }}
+        style={{ scrollbarGutter: "stable", contain: "strict" }}
         onScroll={handleScroll}
         onKeyDown={messageSelection.onKeyDown}
         data-selecting={messageSelection.active || undefined}
