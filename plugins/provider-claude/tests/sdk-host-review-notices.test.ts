@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { announceLostBackgroundWork } from "../sdk-host/liveSettings.mjs";
 import { createMidTurnInput } from "../sdk-host/midTurnInput.mjs";
 import { readLiveModels } from "../sdk-host/liveModels.mjs";
+import { changeSettings } from "../sdk-host/sessionSettings.mjs";
 import { processTurnMessage, createTurnStreamState } from "../sdk-host/stream.mjs";
 import { runtimeReduce } from "../src/runtimeReduce";
 import { cleanup, liveTurn, SID } from "./fixtures/live-turn";
-import { tick } from "./fixtures/settings-turn";
+import { settingsTurn, tick } from "./fixtures/settings-turn";
 
 const cases: Array<[string, () => Promise<void>]> = [];
 const test = (name: string, run: () => Promise<void>) => cases.push([name, run]);
@@ -113,6 +115,92 @@ test("what a sub-agent streams does not count as an answer to the message", asyn
 
 test("effort levels are trimmed like the other model fields", async () => {
   assert.deepEqual(readLiveModels([{ value: "opus", supportedEffortLevels: [" low ", "", 7, "max"] }])![0].effort_levels, ["low", "max"]);
+});
+
+test("standing notices carry timestamps and keep one stable row across restarts, while later real restarts keep their own row", async () => {
+  const reduceNotice = (epoch: number, params: Record<string, unknown>, seq = 0) => {
+    const { events } = runtimeReduce({ threadId: SID, epoch } as any, null, [{ kind: "notification", method: "session/notice", params }] as any);
+    void seq;
+    return (events.find((e: any) => e.kind === "chatItem") as any).item;
+  };
+
+  // 1. Failed MCP servers produce the same stable row id across restarts (even in different order) and carry ISO timestamps.
+  const mcpRows: any[] = [];
+  for (let start = 0; start < 2; start += 1) {
+    const t = await running();
+    const servers = start === 0
+      ? [{ name: "docs", status: "failed" }, { name: "github", status: "failed" }]
+      : [{ name: "github", status: "failed" }, { name: "docs", status: "failed" }];
+    t.system("init", { model: "m", permissionMode: "default", mcp_servers: servers });
+    await tick();
+    const frame = t.events.find((e) => e.method === "session/notice");
+    assert.ok(typeof frame?.params?.timestamp === "string" && Number.isFinite(Date.parse(frame.params.timestamp)), "MCP notice must carry ISO timestamp");
+    mcpRows.push(reduceNotice(start + 1, frame.params));
+    await t.mgr.close();
+  }
+  assert.equal(mcpRows[0].id, mcpRows[1].id, "standing failed MCP notice must keep one row across restarts");
+  assert.ok(typeof mcpRows[0].timestamp === "string" && Number.isFinite(Date.parse(mcpRows[0].timestamp)), "reduced notice row must keep timestamp");
+
+  // 2. Standing Full access org restriction keeps one stable row across restarts and carries a timestamp.
+  const fullAccessRows: any[] = [];
+  for (let start = 0; start < 2; start += 1) {
+    const t = await settingsTurn();
+    await t.endFirst();
+    await t.set({ mode: "full-access" });
+    const next = await t.begin();
+    next.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default" });
+    await tick();
+    const frame = t.events.find((e) => e.method === "session/notice");
+    assert.ok(typeof frame?.params?.timestamp === "string" && Number.isFinite(Date.parse(frame.params.timestamp)), "Full access notice must carry ISO timestamp");
+    fullAccessRows.push(reduceNotice(start + 1, frame.params));
+    await t.mgr.close();
+  }
+  assert.equal(fullAccessRows[0].id, fullAccessRows[1].id, "standing Full access notice must keep one row across restarts");
+
+  // 3. Repeated mid-turn setting deferrals within one turn share one key; a later turn gets its own key.
+  const deferredFrames: any[] = [];
+  const makeHost = (turnId: string) => ({
+    session: { sessionId: SID, model: "sonnet", effort: "medium", permissionMode: "default", allowDangerouslySkipPermissions: false },
+    reusableQuery: null,
+    activeTurn: { turnId, reusable: { isDead: () => false, isDistrusted: () => false, runsModel: () => false, liveSettings: () => ({ model: "sonnet", effort: "medium", permissionMode: "default", allowDangerouslySkipPermissions: false }), queryHandle: {} } },
+    emit: (frame: any) => deferredFrames.push(frame),
+    onChanged: () => {},
+    dropQuery: () => {},
+    fail: (_code: number, msg: string) => { throw new Error(msg); },
+  });
+  await changeSettings({ model: "opus" }, makeHost("turn-1"));
+  await changeSettings({ effort: "high" }, makeHost("turn-1"));
+  await changeSettings({ model: "haiku" }, makeHost("turn-2"));
+  const deferredNotices = deferredFrames.filter((e) => e.method === "session/notice");
+  assert.equal(deferredNotices.length, 3);
+  assert.ok(deferredNotices[0].params.key, "mid-turn deferral must set a per-turn key");
+  assert.equal(deferredNotices[0].params.key, deferredNotices[1].params.key, "multiple deferrals in one turn share one key");
+  assert.notEqual(deferredNotices[0].params.key, deferredNotices[2].params.key, "a later turn gets its own deferral row");
+
+  // 4. announceLostBackgroundWork emits at most once per restarted process, while a second real restart later emits a new row.
+  const restartFrames: any[] = [];
+  const session = {
+    sessionId: SID,
+    backgroundTasks: {
+      handleGeneration: 1,
+      tasks: new Map([["bg-1", { status: "running", isBackgrounded: true, handleGeneration: 1 }]]),
+    },
+  };
+  const proc1 = { isDead: () => false };
+  const proc2 = { isDead: () => false };
+  announceLostBackgroundWork((f: any) => restartFrames.push(f), session, proc1, "auth");
+  announceLostBackgroundWork((f: any) => restartFrames.push(f), session, proc1, "auth");
+  announceLostBackgroundWork((f: any) => restartFrames.push(f), session, proc2, "auth");
+  assert.equal(restartFrames.length, 2, "duplicate announcement on same process is suppressed; second real restart emits a new notice");
+  const { events: reducedRestarts } = runtimeReduce(
+    { threadId: SID, epoch: 1 } as any,
+    null,
+    restartFrames.map((f) => ({ kind: "notification", method: f.method, params: f.params })) as any,
+  );
+  const restartRows = reducedRestarts.filter((e: any) => e.kind === "chatItem").map((e: any) => e.item);
+  assert.equal(restartRows.length, 2);
+  assert.notEqual(restartRows[0].id, restartRows[1].id, "two separate real restarts must keep distinct row ids");
+  assert.ok(typeof restartRows[0].timestamp === "string" && typeof restartRows[1].timestamp === "string", "restart notices must carry timestamps");
 });
 
 let failed = 0;

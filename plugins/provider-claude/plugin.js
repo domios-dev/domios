@@ -3393,12 +3393,14 @@ function runtimeReduce(ctx, raw, frames) {
         const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
         events.push({ kind: "notice", threadId, message });
+        const timestamp2 = asText4(params.timestamp);
         const row = stampSettled(state, {
           id: `notice:${asText4(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
           seq: state.seq + 1,
           type: "system",
           systemSubtype: "runtime_warning",
-          content: message
+          content: message,
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
         }, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;

@@ -1100,9 +1100,15 @@ export function runtimeReduce(
         const message = asText(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
         events.push({ kind: "notice", threadId, message });
+        const timestamp = asText(params.timestamp);
         // The notice above is one slot that the next one takes; the row stays in the conversation.
         const row = stampSettled(state, {
-          id: `notice:${asText(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`, seq: state.seq + 1, type: "system", systemSubtype: "runtime_warning", content: message,
+          id: `notice:${asText(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          seq: state.seq + 1,
+          type: "system",
+          systemSubtype: "runtime_warning",
+          content: message,
+          ...(timestamp ? { timestamp } : {}),
         }, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;

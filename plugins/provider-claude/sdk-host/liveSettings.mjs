@@ -137,14 +137,23 @@ export async function reuseWithSettings(reusable, fingerprint, host) {
   }
 }
 
+const announcedRestarts = new WeakSet();
+
 /** For Domios's own sentences; text from Claude goes through claudeNotices.mjs. */
-export function notify(emit, session, message) {
-  emit(makeRpcNotification("session/notice", { threadId: session.sessionId, message }));
+export function notify(emit, session, message, { key } = {}) {
+  emit(makeRpcNotification("session/notice", {
+    threadId: session.sessionId,
+    message,
+    timestamp: new Date().toISOString(),
+    ...(key ? { key } : {}),
+  }));
 }
 
 /** A new process ends the background work of the old one, which the person should not have to find out. */
 export function announceLostBackgroundWork(emit, session, reusable, reason = null) {
   if (!reusable || reusable.isDead() || !hasLiveBackgroundTasks(session)) return;
+  if (announcedRestarts.has(reusable)) return;
+  announcedRestarts.add(reusable);
   const why = reason && RESTART_REASONS[reason] ? ` because ${RESTART_REASONS[reason]}` : "";
   notify(emit, session, `Claude had to restart${why}, so its background work was stopped. Ask Claude to start it again if you still need it.`);
 }

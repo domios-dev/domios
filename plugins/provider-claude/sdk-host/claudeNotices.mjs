@@ -26,7 +26,9 @@ function say({ emit, secrets }, threadId, text, { paths = false, once = false } 
   const message = (paths ? safe : withoutFolders(safe)).slice(0, NOTICE_LIMIT);
   // A standing warning keeps one row in the chat, also after a restart.
   const key = once ? crypto.createHash("sha256").update(message).digest("hex").slice(0, 16) : undefined;
-  if (message) emit(makeRpcNotification("session/notice", { threadId, message, ...(key ? { key } : {}) }));
+  if (message) emit(makeRpcNotification("session/notice", {
+    threadId, message, timestamp: new Date().toISOString(), ...(key ? { key } : {}),
+  }));
 }
 
 /** Claude repeats a standing warning with every turn. */
@@ -57,11 +59,11 @@ export function reportFailedServers(ctx, threadId, servers) {
   session.failedServers = new Set(servers
     .filter((server) => server?.status === "failed" && typeof server.name === "string")
     .map((server) => server.name));
-  const names = [...session.failedServers].filter((name) => !told.has(name));
+  const names = [...session.failedServers].filter((name) => !told.has(name)).sort();
   if (names.length === 0) return;
   say(ctx, threadId, names.length === 1
     ? `The MCP server ${names[0]} did not start, so its tools are missing. Open MCP servers in the tab menu to see why.`
-    : `These MCP servers did not start, so their tools are missing: ${names.join(", ")}. Open MCP servers in the tab menu to see why.`);
+    : `These MCP servers did not start, so their tools are missing: ${names.join(", ")}. Open MCP servers in the tab menu to see why.`, { once: true });
 }
 
 function followStatus(ctx, threadId, turnId, msg) {
