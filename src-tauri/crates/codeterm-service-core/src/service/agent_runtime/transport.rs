@@ -499,7 +499,7 @@ pub(crate) async fn submit_loaded(
                     turn_id.clone(),
                 );
             }
-            if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
+            let opened_turn = if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
                 if current.epoch == context.epoch
                     && session.completions.lock().permits_receipt(
@@ -510,8 +510,21 @@ pub(crate) async fn submit_loaded(
                         before_completion,
                     )
                 {
-                    current.active_turn_id = Some(turn);
+                    current.active_turn_id = Some(turn.clone());
+                    (!joins_turn).then_some(turn)
+                } else {
+                    None
                 }
+            } else {
+                None
+            };
+            if let Some(turn) = opened_turn {
+                session.maps.lock().remember_turn_opener(
+                    context.epoch,
+                    &thread,
+                    &turn,
+                    &pending.send_id,
+                );
             }
             let status = if open_until_evidence {
                 svc.chat_send_ledger

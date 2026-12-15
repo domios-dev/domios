@@ -686,7 +686,7 @@ mod tests;
 mod interrupt;
 #[cfg(any(test, feature = "test-support"))]
 pub mod runtime_test_fixture;
-pub(crate) use interrupt::{before_first_turn_pending, InterruptDropped, InterruptOutcome};
+pub(crate) use interrupt::{runtime_stop_pending, InterruptDropped, InterruptOutcome};
 
 /// How long a control or Stop waits for a running runtime operation to release the gate.
 pub(super) const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);

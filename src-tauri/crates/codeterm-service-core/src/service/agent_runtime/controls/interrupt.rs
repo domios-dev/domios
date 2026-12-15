@@ -156,6 +156,25 @@ impl StopPress {
             .collect::<HashSet<_>>();
         turns.extend(context.active_turn_id.clone());
         turns.extend(context.active_turns.iter().map(|turn| turn.turn_id.clone()));
+        let mut sends = outstanding_claims(svc, context);
+        sends.extend(super::super::turn_requests::open_turn_sends(
+            session, context,
+        ));
+        if let Some(thread) = context.thread_id.as_deref() {
+            let maps = session.maps.lock();
+            for turn in &turns {
+                if let Some(opener) = maps.turn_opener(context.epoch, thread, turn) {
+                    sends.insert(opener);
+                }
+            }
+        }
+        if turns.is_empty() && idle_queued_sends_active(svc, &context.tab_id) {
+            sends.extend(
+                svc.pending_delivery_payloads
+                    .user_sends
+                    .queued_or_claimed_ids(&context.tab_id),
+            );
+        }
         Self {
             session: Some((
                 context.epoch,
@@ -163,7 +182,7 @@ impl StopPress {
                 context.thread_id.clone(),
             )),
             turns,
-            sends: outstanding_claims(svc, context),
+            sends,
         }
     }
 
@@ -272,6 +291,41 @@ fn interrupt_pressed(
         let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
         let before_first = before_first_turn(svc, &session, &context);
         let had_turn = !target.turns.is_empty() || before_first;
+        if !had_turn && idle_queued_sends_active(svc, tab) {
+            if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
+                match svc
+                    .pending_delivery_payloads
+                    .user_sends
+                    .withdraw_queued_on_idle_stop(tab, allowed)
+                {
+                    Ok(withdrawn) if !withdrawn.is_empty() => {
+                        for record in &withdrawn {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                            if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                                &record.send_id,
+                                crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                            ) {
+                                svc.ui.emit(
+                                    "chat-send-status",
+                                    serde_json::to_value(status).unwrap_or_default(),
+                                );
+                            }
+                        }
+                        drop(permit);
+                        return Ok(InterruptOutcome::Stopped {
+                            session_binding_nonce: target.nonce,
+                            session_id: target.thread,
+                            epoch: target.epoch,
+                            turn_started_at_ms: None,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        log::warn!("[tab-stop] withdraw queued send failed tab={tab}: {error}");
+                    }
+                }
+            }
+        }
         let process = session
             .process
             .lock()
@@ -512,6 +566,8 @@ fn tool_settlement<T>(
 }
 
 #[cfg(test)]
+mod early_stop_tests;
+#[cfg(test)]
 mod tests;
 
 fn before_first_turn(
@@ -560,13 +616,29 @@ fn outstanding_claims(svc: &ServiceContext, context: &RuntimeContext) -> HashSet
         .collect()
 }
 
-pub(crate) fn before_first_turn_pending(svc: &ServiceContext, tab: &str) -> bool {
+fn idle_queued_sends_active(svc: &ServiceContext, tab: &str) -> bool {
+    !svc.provider_switch_holds_sends(tab) && !svc.runtime_recovery_owns_sends(tab)
+}
+
+pub(crate) fn runtime_stop_pending(svc: &ServiceContext, tab: &str) -> bool {
     let Some(session) = engine::for_tab(tab) else {
         return false;
     };
+    if !matches!(session.state.lock().phase, RuntimePhase::Ready) {
+        return false;
+    }
     if engine::validate_binding(svc, &session).is_err() {
         return false;
     }
     let context = session.context.lock().clone();
-    before_first_turn(svc, &session, &context)
+    context.active_turn_id.is_some()
+        || !context.active_turns.is_empty()
+        || super::super::turn_requests::written_pending(&session, &context)
+        || !outstanding_claims(svc, &context).is_empty()
+        || (idle_queued_sends_active(svc, tab)
+            && !svc
+                .pending_delivery_payloads
+                .user_sends
+                .queued_or_claimed_ids(tab)
+                .is_empty())
 }

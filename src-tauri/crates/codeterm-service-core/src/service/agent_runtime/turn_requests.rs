@@ -1074,6 +1074,22 @@ pub(super) fn open_turns(session: &Session, context: &RuntimeContext) -> Vec<Str
         .collect()
 }
 
+pub(super) fn open_turn_sends(session: &Session, context: &RuntimeContext) -> Vec<String> {
+    session
+        .turn_requests
+        .lock()
+        .values()
+        .filter(|pending| {
+            pending.context.epoch == context.epoch
+                && !pending.input_only
+                && pending.context.binding_nonce == context.binding_nonce
+                && pending.context.thread_id == context.thread_id
+                && !pending.settled.load(Ordering::Acquire)
+        })
+        .map(|pending| pending.send_id.clone())
+        .collect()
+}
+
 pub(super) fn completes_with_events(session: &Session) -> bool {
     session
         .adapter
