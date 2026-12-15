@@ -261,6 +261,8 @@ fn persist_fallback_now(worker: &Session) {
     let Some(thread) = context.thread_id.as_deref() else {
         return;
     };
+    let shared = ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread);
+    let mut history = shared.lock();
     let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
     if rows.is_empty() {
         return;
@@ -272,11 +274,9 @@ fn persist_fallback_now(worker: &Session) {
     if !current {
         return;
     }
-    worker.transcript_io.write_rows(
-        &mut ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread).lock(),
-        rows,
-        &context.tab_id,
-    );
+    worker
+        .transcript_io
+        .write_rows(&mut history, rows, &context.tab_id);
 }
 
 pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
@@ -575,6 +575,8 @@ pub(crate) async fn persist(session: &Arc<Session>) {
         let Some(thread) = context.thread_id.as_deref() else {
             return;
         };
+        let shared = ChatBackendHistory::runtime_shared(&worker.provider, thread);
+        let mut history = shared.lock();
         let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
         let current = {
             let current = worker.context.lock();
@@ -583,11 +585,10 @@ pub(crate) async fn persist(session: &Arc<Session>) {
         if !current {
             return;
         }
-        worker.transcript_io.write_rows(
-            &mut ChatBackendHistory::runtime_shared(&worker.provider, thread).lock(),
-            rows,
-            &context.tab_id,
-        );
+        worker
+            .transcript_io
+            .write_rows(&mut history, rows, &context.tab_id);
+        drop(history);
         archive_now(&worker);
     })
     .await;
