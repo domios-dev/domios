@@ -128,7 +128,7 @@ export function parseLocalCommandSettings(raw, liveModels = null) {
   return null;
 }
 
-function applyLocalCommandSettings(ctx, raw) {
+export function applyLocalCommandSettings(ctx, raw) {
   if (!ctx.session) return;
   const chosen = parseLocalCommandSettings(raw, ctx.liveModels?.());
   if (!chosen) return;
