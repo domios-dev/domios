@@ -128,6 +128,19 @@ impl BridgeTabPort for ServiceBridgeTabPort {
 
         let frame = crate::service::messenger::Messenger::restore_framed_delivery(prefixed)?;
         if self.0.tab_chat_backing(tab_id).is_some() {
+            if crate::service::agent_runtime::requested_for_tab(&self.0, tab_id) {
+                return match self.0.deliver_runtime_framed_input(tab_id, &frame)? {
+                    crate::service::messenger::Delivery::Unconfirmed { .. } => Err(
+                        crate::service::delivery_error::DeliveryError::SubmitUnconfirmed {
+                            tab: tab_id.into(),
+                            detail: "Runtime send was written; provider did not confirm receipt"
+                                .into(),
+                        }
+                        .ledger_message(),
+                    ),
+                    _ => Ok(()),
+                };
+            }
             return self.0.chatbackend_tab_send(
                 tab_id,
                 &crate::service::messenger::AgentInput::Framed(frame),

@@ -309,3 +309,118 @@ fn bridge_disappeared_target_is_typed_instead_of_buffered() {
     assert_eq!(error["code"], "bridge_target_not_found");
     assert!(codeterm_bridge::bridge::inbound_buffer::drain("closed-tab").is_empty());
 }
+
+#[test]
+fn bridge_turn_scoped_written_awaiting_evidence_succeeds_without_replay() {
+    use std::future::Future;
+    use std::task::Poll;
+
+    const TURN_SCOPED_SOURCE: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    return {action:{kind:'request',call:{method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text},target:{threadId:op.threadId,turnId:'turn'}}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId,turnId:'turn'},events:[{kind:'turnState',threadId:op.threadId,turnId:'turn',state:'idle'}]};
+  },
+  runtimeReduce(ctx, state, frames) { return {state,events:[]}; }
+};
+"#;
+    let (fixture, id, peer, _cleanup) =
+        crate::service::agent_runtime::engine::test_support::runtime_fixture_turn_scoped(
+            TURN_SCOPED_SOURCE,
+        );
+    let port = ServiceBridgeTabPort(fixture.service.clone());
+    let prefixed = codeterm_wire::message_markers::telegram_routed(
+        "101",
+        Some("202"),
+        None,
+        None,
+        "opaque-turn-scoped-body",
+    );
+    let (agent, nonce) = {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&id).unwrap();
+        (
+            tab.agent_type.clone(),
+            tab.session_binding_nonce.clone().unwrap(),
+        )
+    };
+
+    crate::async_runtime::block_on(async {
+        let mut peer = BufReader::new(peer);
+        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let mut line = String::new();
+            tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "fixture/submit");
+            assert_eq!(request["params"]["threadId"], "own-thread");
+            assert!(request["params"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("opaque-turn-scoped-body"));
+            let send_id = request["params"]["sendId"].as_str().unwrap().to_owned();
+            written_tx.send(send_id).unwrap();
+            // Hold the turn reply open so deliver_inbound settles while WrittenAwaitingEvidence.
+            release_rx.await.unwrap();
+            let mut extra = String::new();
+            let mut read = std::pin::pin!(peer.read_line(&mut extra));
+            let additional_rpc = std::future::poll_fn(|cx| {
+                Poll::Ready(matches!(read.as_mut().poll(cx), Poll::Ready(_)))
+            })
+            .await;
+            assert!(!additional_rpc);
+            let reply = json!({"id":request["id"],"result":{"stopReason":"end_turn"}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        });
+
+        let deliver_tab = id.clone();
+        let deliver_prefixed = prefixed.clone();
+        let deliver_agent = agent.clone();
+        let deliver_svc = fixture.service.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            ServiceBridgeTabPort(deliver_svc).deliver_inbound(
+                &deliver_tab,
+                &deliver_prefixed,
+                deliver_agent.as_deref(),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            result.is_ok(),
+            "written awaiting evidence must not fail bridge delivery: {result:?}"
+        );
+        let send_id = written_rx.await.unwrap();
+        let ledger = &fixture.service.chat_send_ledger;
+        assert_eq!(
+            ledger.status(&send_id).unwrap().state,
+            ChatSendState::Written
+        );
+        assert!(ledger
+            .confirm_rpc_send(&id, "own-thread", &nonce, &send_id, Some(&send_id))
+            .is_some());
+        assert_eq!(ledger.status(&send_id).unwrap().state, ChatSendState::Sent);
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+    });
+
+    // A real pre-write refusal still returns an error and writes nothing.
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .role_profile = Some("curator".into());
+    let refused = port.deliver_inbound(&id, &prefixed, agent.as_deref());
+    assert!(refused.is_err(), "pre-write refusal must remain an error");
+}

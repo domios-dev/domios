@@ -358,12 +358,32 @@ impl HumanKeys {
 pub struct ShellInput(String);
 
 impl crate::service::ServiceContext {
+    pub(crate) fn deliver_runtime_framed_input(
+        &self,
+        tab_id: &str,
+        frame: &FramedDelivery,
+    ) -> Result<super::Delivery, String> {
+        self.require_admitted_input_allowed(tab_id, None)?;
+        self.require_managed_delivery_allowed(tab_id, None)?;
+        let token = format!("bridge-{}", uuid::Uuid::new_v4().simple());
+        crate::service::agent_runtime::transport::send_envelope(self, tab_id, frame, &token, None)
+    }
+
     pub(crate) fn deliver_framed_input(
         &self,
         tab_id: &str,
         frame: FramedDelivery,
     ) -> Result<(), String> {
         if self.tab_chat_backing(tab_id).is_some() {
+            if crate::service::agent_runtime::requested_for_tab(self, tab_id) {
+                return match self.deliver_runtime_framed_input(tab_id, &frame)? {
+                    super::Delivery::Unconfirmed { .. } => {
+                        log::warn!("[framed-input] tab={tab_id} state=submit_unconfirmed");
+                        Ok(())
+                    }
+                    _ => Ok(()),
+                };
+            }
             return self
                 .chatbackend_tab_send(tab_id, &AgentInput::Framed(frame))
                 .or_else(|error| {
