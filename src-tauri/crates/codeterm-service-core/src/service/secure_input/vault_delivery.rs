@@ -45,11 +45,7 @@ pub async fn save_vault_secret(
         let value = input.value;
         let overwrite = input.overwrite;
         let saved = tokio::task::spawn_blocking(move || {
-            crate::startup::save_telegram_host_token_at(
-                &data_dir,
-                value.expose_secret(),
-                overwrite,
-            )
+            crate::startup::save_telegram_host_token_at(&data_dir, value.expose_secret(), overwrite)
         })
         .await
         .map_err(|error| SecretError::Backend {

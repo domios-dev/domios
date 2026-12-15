@@ -119,7 +119,8 @@ fn neighbor_secret_refusals_withhold_structured_payloads_and_transport_outages_s
 }
 
 #[test]
-fn protected_reserved_and_unreadable_list_403_print_actionable_guidance_without_leaking_backend_details() {
+fn protected_reserved_and_unreadable_list_403_print_actionable_guidance_without_leaking_backend_details(
+) {
     let cases = [
         (
             json!({
@@ -188,7 +189,11 @@ fn protected_reserved_and_unreadable_list_403_print_actionable_guidance_without_
         assert!(error.message.contains(must_c), "{}", error.message);
         assert!(!error.message.contains(SENTINEL));
         assert_eq!(
-            error.data.as_ref().and_then(|d| d.get("secret_reason")).and_then(|v| v.as_str()),
+            error
+                .data
+                .as_ref()
+                .and_then(|d| d.get("secret_reason"))
+                .and_then(|v| v.as_str()),
             expected_reason
         );
         for json_mode in [false, true] {

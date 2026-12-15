@@ -1001,7 +1001,9 @@ async fn submit_remote_delivery(
         .await;
         secure_input::zeroize_secure_input_json_value(&mut payload_json);
         let mut result = classify_remote_delivery_result(relay_result);
-        if is_vault && result.status == SecureInputStatus::Delivered && result.agent_usable.is_none()
+        if is_vault
+            && result.status == SecureInputStatus::Delivered
+            && result.agent_usable.is_none()
         {
             result.agent_usable = Some(false);
         }

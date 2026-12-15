@@ -270,7 +270,9 @@ async fn switch_off_stays_refused_until_local_owner_enables_it_and_agents_or_pee
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!refuse_body.contains(fake_key));
-    assert!(!refuse_body.to_ascii_lowercase().contains("reference them by name"));
+    assert!(!refuse_body
+        .to_ascii_lowercase()
+        .contains("reference them by name"));
     assert!(refuse_body.contains("Settings > Secrets"));
     assert!(refuse_body.contains("Agents on this computer can use this key"));
     assert_eq!(
@@ -402,7 +404,11 @@ async fn reserved_slots_stay_protected_and_agents_cannot_preset_switch_on_reques
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "telegram submit failed: {submit_body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "telegram submit failed: {submit_body}"
+    );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&submit_body).unwrap()["agentUsable"],
         false
@@ -424,7 +430,11 @@ async fn reserved_slots_stay_protected_and_agents_cannot_preset_switch_on_reques
             Some(serde_json::json!({ "agent_usable": true })),
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "reserved slot {reserved} must not open");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "reserved slot {reserved} must not open"
+        );
     }
 }
 
@@ -517,7 +527,11 @@ async fn remote_delivery_applies_agent_access_switch_and_older_peers_stay_protec
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "remote legacy deliver failed: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "remote legacy deliver failed: {body}"
+    );
     let res: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(res["status"], "delivered");
     assert_eq!(res["agentUsable"], false);
@@ -572,7 +586,10 @@ async fn toggle_fails_closed_on_missing_or_locked_vault_and_corrupt_slots_list()
     )
     .await;
     assert_eq!(status, StatusCode::LOCKED);
-    assert!(!state.svc.secure_input().is_protected_vault_slot("locked-key"));
+    assert!(!state
+        .svc
+        .secure_input()
+        .is_protected_vault_slot("locked-key"));
 
     // 3. Corrupt protected-vault-slots.json fails closed for agents and names the cause.
     let (mux2, tab2) = MultiplexerState::new();
@@ -688,7 +705,11 @@ async fn system_prefixes_refused_on_card_and_toggle_but_unprotected_domios_entry
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "unprotected domios-qa-example must stay readable: {reveal_body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unprotected domios-qa-example must stay readable: {reveal_body}"
+    );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&reveal_body).unwrap()["value"],
         "FAKE-QA-READABLE-99"

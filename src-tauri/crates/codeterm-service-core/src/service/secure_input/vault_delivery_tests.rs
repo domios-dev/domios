@@ -53,11 +53,7 @@ impl PluginCalls for FakeBitwardenPlugin {
         )
     }
 
-    fn call(
-        &self,
-        method: &str,
-        args: &[serde_json::Value],
-    ) -> Result<serde_json::Value, VmError> {
+    fn call(&self, method: &str, args: &[serde_json::Value]) -> Result<serde_json::Value, VmError> {
         let mut g = self.state.lock().unwrap();
         match method {
             "secretSave" => {

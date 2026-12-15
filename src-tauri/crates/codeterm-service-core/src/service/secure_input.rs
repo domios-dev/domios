@@ -32,10 +32,10 @@ pub use plugin_input::{
     is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
     SecureInputPluginMeta,
 };
+use protected_slots::load_protected_slots;
 pub use protected_slots::{
     is_always_owner_only_vault_slot, is_reserved_vault_slot, is_system_vault_slot,
 };
-use protected_slots::load_protected_slots;
 use retry::{CODE_OWNER_REFUSED, CODE_REQUESTER_CANCELLED};
 pub use vault_delivery::{save_vault_secret, VaultSaveInput};
 
