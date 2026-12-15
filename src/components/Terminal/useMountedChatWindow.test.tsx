@@ -430,4 +430,40 @@ describe("mounted chat wiring", () => {
     expect(followTail.current).toBe(false);
     expect(host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.offsetTop - scroller().scrollTop).toBe(before);
   });
+  it("stays pinned at the exact bottom while streaming, late image load above, and composer growth, then scrolls up without jumping", async () => {
+    await render();
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 1. Streaming text grows the last row chunk by chunk.
+    for (let chunk = 1; chunk <= 5; chunk++) {
+      rows = rows.map((row, idx) => idx === rows.length - 1 ? { ...row, height: 100 + chunk * 40 } : row);
+      await render();
+      await act(async () => scrollApi.handleContentLayout());
+      expect(followTail.current).toBe(true);
+      expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+    }
+
+    // 2. Late image loads in an earlier mounted row above the viewport.
+    const aboveId = mounted()[1].dataset.messageId!;
+    rows = rows.map((row) => row.msg.id === aboveId ? { ...row, height: 420 } : row);
+    await render();
+    await act(async () => scrollApi.handleContentLayout());
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 3. Composer grows (viewport shrinks 500 -> 360 and bottomInset grows).
+    viewportHeight = 360;
+    bottomInset = 140;
+    await render();
+    await act(async () => scrollApi.handleContentLayout());
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 4. First scroll up after pinned streaming detaches smoothly at the exact target offset without jumping.
+    const targetTop = scroller().scrollTop - 180;
+    await move(targetTop);
+    expect(followTail.current).toBe(false);
+    expect(scroller().scrollTop).toBe(targetTop);
+  });
 });
