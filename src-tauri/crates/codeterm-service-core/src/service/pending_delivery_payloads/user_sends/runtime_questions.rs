@@ -90,10 +90,7 @@ impl UserSendStore {
                 .records
                 .iter()
                 .find(|record| {
-                    record.send_id == status.send_id
-                        && (record.state == UserSendState::Uncertain
-                            || (status.state == ChatSendState::Sent
-                                && record.state != UserSendState::BodyLease))
+                    record.send_id == status.send_id && record.state == UserSendState::Uncertain
                 })
                 .cloned()
             {

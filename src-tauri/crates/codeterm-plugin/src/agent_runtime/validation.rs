@@ -977,13 +977,8 @@ pub fn validate_runtime_reduction(
                 send_id,
                 turn_id,
             } => {
-                if !identifier(turn_id)
-                    || !ctx
-                        .claimed_sends
-                        .iter()
-                        .any(|claim| &claim.send_id == send_id && &claim.thread_id == thread_id)
-                {
-                    return Err(mismatch("withdrawn send has no live claim"));
+                if !identifier(turn_id) || !identifier(send_id) {
+                    return Err(invalid("invalid withdrawn send"));
                 }
                 thread_id
             }
