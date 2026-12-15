@@ -291,7 +291,7 @@ pub(crate) async fn submit_loaded(
     send_id: &str,
     mut classified: crate::service::messenger::AgentInput,
 ) -> Result<(), DeliveryError> {
-    super::turn_requests::late::prepare_admission(svc, session);
+    super::turn_requests::late::prepare_admission(session);
     let context = session.context.lock().clone();
     let tab = context.tab_id.as_str();
     let input =

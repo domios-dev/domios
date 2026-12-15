@@ -557,6 +557,72 @@ test("hung turn that streamed substantive output without user echo still closes 
   await t.mgr.close();
 });
 
+// 12. Stream throws after Stop: catch awaits turn.withdrawal so user/withdrawn precedes turn/completed,
+//     and a dead/hung interrupt finishes immediately without hanging.
+test("stream throw after Stop emits user/withdrawn before turn/completed and never hangs on dead query", async () => {
+  const t = await liveTurn({ interruptSettleTimeoutMs: 5_000 });
+  t.live.emit({ type: "system", subtype: "init", capabilities: ["msg_lifecycle_v1"] });
+  await t.acceptUser();
+
+  await t.mgr.handle("turn/steer", {
+    threadId: SID,
+    turnId: "t1",
+    sendId: "q-throw",
+    prompt: "queued before throw",
+    hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+  });
+  await tick();
+  const [, qThrow] = t.written;
+
+  t.live.onInterrupt = async (opts: any) => {
+    assert.equal(opts?.cancelQueued, true);
+    // Throw the stream right as the CLI answers cancelled so catch races with reportWithdrawn's disk check.
+    setImmediate(() => t.live.end(new Error("CLI stream aborted during Stop")));
+    return { cancelled: [qThrow.uuid] };
+  };
+
+  await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+  assert.equal((await t.turn).value.status, "interrupted");
+  const withdrawnIdx = t.events.findIndex(
+    (e) => e.method === "user/withdrawn" && e.params.sendId === "q-throw",
+  );
+  const completedIdx = t.events.findIndex(
+    (e) => e.method === "turn/completed" && e.params.turnId === "t1",
+  );
+  assert.ok(withdrawnIdx >= 0, "user/withdrawn must be emitted for cancelled queued input");
+  assert.ok(completedIdx >= 0, "turn/completed must be emitted");
+  assert.ok(
+    withdrawnIdx < completedIdx,
+    `user/withdrawn (idx ${withdrawnIdx}) must precede turn/completed (idx ${completedIdx})`,
+  );
+  await t.mgr.close();
+
+  // Dead query whose interrupt never resolves must not hang catch(error).
+  const dead = await liveTurn({ interruptSettleTimeoutMs: 5_000 });
+  dead.live.emit({ type: "system", subtype: "init", capabilities: ["msg_lifecycle_v1"] });
+  await dead.acceptUser();
+  await dead.mgr.handle("turn/steer", {
+    threadId: SID,
+    turnId: "t1",
+    sendId: "q-dead",
+    prompt: "queued on dead query",
+    hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+  });
+  await tick();
+  dead.live.onInterrupt = () => {
+    setImmediate(() => dead.live.end(new Error("CLI crashed")));
+    return new Promise(() => {});
+  };
+  void dead.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" }).catch(() => {});
+  assert.equal((await dead.turn).value.status, "interrupted");
+  assert.equal(
+    dead.events.filter((e) => e.method === "turn/completed" && e.params.turnId === "t1").length,
+    1,
+  );
+  assert.equal(dead.events.filter((e) => e.method === "user/withdrawn").length, 0);
+  await dead.mgr.close();
+});
+
 let failed = 0;
 for (const [name, run] of cases) {
   let timer: any;

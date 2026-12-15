@@ -75,21 +75,6 @@ impl UserSendStore {
         &self,
         status: &crate::service::chat_send_transaction::ChatSendStatus,
     ) -> Result<(), String> {
-        self.persist_runtime_status_inner(status, true)
-    }
-
-    pub(crate) fn persist_runtime_status_preserving_uncertain(
-        &self,
-        status: &crate::service::chat_send_transaction::ChatSendStatus,
-    ) -> Result<(), String> {
-        self.persist_runtime_status_inner(status, false)
-    }
-
-    fn persist_runtime_status_inner(
-        &self,
-        status: &crate::service::chat_send_transaction::ChatSendStatus,
-        retire_uncertain: bool,
-    ) -> Result<(), String> {
         use crate::service::chat_send_transaction::ChatSendState;
         let tab = self.tab(&status.tab_id);
         let mut data = tab.data.lock();
@@ -97,12 +82,10 @@ impl UserSendStore {
         let mut next = loaded.index.clone();
         let mut changed = next.runtime_questions.update_status(status)?;
         let mut retired_payload = None;
-        if retire_uncertain
-            && matches!(
-                status.state,
-                ChatSendState::Sent | ChatSendState::Unknown | ChatSendState::Failed
-            )
-        {
+        if matches!(
+            status.state,
+            ChatSendState::Sent | ChatSendState::Unknown | ChatSendState::Failed
+        ) {
             if let Some(record) = next
                 .records
                 .iter()

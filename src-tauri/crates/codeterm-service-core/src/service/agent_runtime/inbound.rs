@@ -162,23 +162,6 @@ pub(in crate::service) fn persist_outcome(svc: &ServiceContext, send_id: &str) {
     }
 }
 
-pub(in crate::service::agent_runtime) fn persist_outcome_preserving_uncertain(
-    svc: &ServiceContext,
-    send_id: &str,
-) {
-    let Some(status) = svc.chat_send_ledger.status(send_id) else {
-        return;
-    };
-    if let Err(reason) = svc
-        .pending_delivery_payloads
-        .user_sends
-        .persist_runtime_status_preserving_uncertain(&status)
-        .and_then(|()| super::envelope_delivery::record_write(svc, &status))
-    {
-        log::error!("[inbound] send_id={send_id} outcome persistence failed: {reason}");
-    }
-}
-
 fn claimed_row(session: &Session, thread: &str, send_id: &str) -> Option<ChatMsg> {
     let claim = session
         .context

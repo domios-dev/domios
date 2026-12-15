@@ -16,9 +16,6 @@ struct RetainedInput {
     handed_off: bool,
     /// Only a prompt the agent took in can be read in a later turn; a refused one has none.
     accepted_after: Option<u64>,
-    /// True when this joined input belonged to a turn stopped by a person, so a late post-Stop
-    /// `SendWithdrawn` can still re-queue its preserved payload.
-    stopped_by_person: bool,
 }
 
 impl RetainedInput {
@@ -47,28 +44,6 @@ impl RetainedInputs {
     pub(in crate::service::agent_runtime) fn remove(&mut self, send: &str) {
         self.0.retain(|entry| entry.send != send);
     }
-
-    pub(in crate::service::agent_runtime) fn contains(&self, send: &str) -> bool {
-        self.0.iter().any(|entry| entry.send == send)
-    }
-
-    pub(in crate::service::agent_runtime) fn is_stopped_by_person(&self, send: &str) -> bool {
-        self.0
-            .iter()
-            .any(|entry| entry.send == send && entry.stopped_by_person)
-    }
-}
-
-fn retire_evicted_stopped(svc: &ServiceContext, sends: Vec<String>) {
-    if sends.is_empty() {
-        return;
-    }
-    let owner = svc.clone();
-    drop(crate::async_runtime::spawn_blocking(move || {
-        for send in sends {
-            super::super::inbound::persist_outcome(&owner, &send);
-        }
-    }));
 }
 
 fn forget(session: &Session, expected: &RuntimeContext, sends: &[String]) {
@@ -98,16 +73,7 @@ pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingT
         );
     }
     let mut expired = Vec::new();
-    let mut evicted_stopped = Vec::new();
     if pending.witness.written() || pending.witness.handed_off() {
-        let stopped_by_person = pending.context.thread_id.as_deref().is_some_and(|thread| {
-            session.recovery.is_stopped_by_person(
-                pending.context.epoch,
-                thread,
-                &pending.turn,
-                &pending.send_id,
-            )
-        });
         let mut maps = session.maps.lock();
         let retained = &mut maps.late_inputs;
         retained.remove(&pending.send_id);
@@ -122,7 +88,6 @@ pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingT
             written: pending.witness.written(),
             handed_off: pending.witness.handed_off(),
             accepted_after: pending.link.accepted_after(),
-            stopped_by_person,
         });
         retained
             .0
@@ -130,9 +95,6 @@ pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingT
             .sort_by_key(|entry| entry.order);
         while retained.0.len() > RETAINED_INPUTS {
             if let Some(entry) = retained.0.pop_front() {
-                if entry.stopped_by_person {
-                    evicted_stopped.push(entry.send.clone());
-                }
                 expired.push(entry.send);
             }
         }
@@ -140,7 +102,6 @@ pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingT
         expired.push(pending.send_id.clone());
     }
     forget(session, &pending.context, &expired);
-    retire_evicted_stopped(svc, evicted_stopped);
 }
 
 pub(super) fn window(
@@ -201,31 +162,7 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
     Some(valid)
 }
 
-pub(super) fn drain_stopped_before(session: &Session, turn: &PendingTurn) -> Vec<String> {
-    let mut retired = Vec::new();
-    {
-        let mut maps = session.maps.lock();
-        maps.late_inputs.0.retain(|entry| {
-            let expired = entry.matches(&turn.context)
-                && entry.stopped_by_person
-                && entry.turn != turn.turn
-                && entry.order < turn.order;
-            if expired {
-                retired.push(entry.send.clone());
-            }
-            !expired
-        });
-    }
-    if !retired.is_empty() {
-        forget(session, &turn.context, &retired);
-    }
-    retired
-}
-
-pub(in crate::service::agent_runtime) fn prepare_admission(
-    svc: &ServiceContext,
-    session: &Session,
-) {
+pub(in crate::service::agent_runtime) fn prepare_admission(session: &Session) {
     let context = session.context.lock();
     if context.claimed_sends.len() < MAX_RUNTIME_BATCH {
         return;
@@ -234,7 +171,6 @@ pub(in crate::service::agent_runtime) fn prepare_admission(
     drop(context);
     let mut count = expected.claimed_sends.len();
     let mut expired = Vec::new();
-    let mut evicted_stopped = Vec::new();
     {
         let mut maps = session.maps.lock();
         while count >= MAX_RUNTIME_BATCH {
@@ -249,13 +185,9 @@ pub(in crate::service::agent_runtime) fn prepare_admission(
                 {
                     count -= 1;
                 }
-                if entry.stopped_by_person {
-                    evicted_stopped.push(entry.send.clone());
-                }
                 expired.push(entry.send);
             }
         }
     }
     forget(session, &expected, &expired);
-    retire_evicted_stopped(svc, evicted_stopped);
 }

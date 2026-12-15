@@ -253,27 +253,6 @@ impl Control {
         }
     }
 
-    pub(in crate::service::agent_runtime) fn is_stopped_by_person(
-        &self,
-        epoch: u64,
-        thread_id: &str,
-        turn_id: &str,
-        send_id: &str,
-    ) -> bool {
-        let state = self.stopped_turns.lock();
-        if state.epoch != epoch {
-            return false;
-        }
-        state
-            .turns
-            .iter()
-            .any(|(thread, turn)| thread == thread_id && turn == turn_id)
-            || state
-                .before_first_sends
-                .iter()
-                .any(|(thread, send)| thread == thread_id && send == send_id)
-    }
-
     pub(in crate::service::agent_runtime) fn was_stopped_by_person(
         &self,
         epoch: u64,
