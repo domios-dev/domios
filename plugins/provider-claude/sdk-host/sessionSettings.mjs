@@ -40,7 +40,7 @@ export function commitSettings(session, wanted, emit, mode = wanted.mode) {
   Object.assign(session, { model: wanted.model, effort: wanted.effort });
   setSessionMode(session, mode);
   if (mode !== wanted.mode) {
-    notify(emit, session, `Claude did not switch to ${MODE_NAMES[wanted.mode] ?? wanted.mode}. It works in ${MODE_NAMES[mode] ?? mode}.`);
+    notify(emit, session, `Claude did not switch to ${MODE_NAMES[wanted.mode] ?? wanted.mode}. It works in ${MODE_NAMES[mode] ?? mode}.`, { key: `mode-refused:${wanted.mode}:${mode}` });
   }
   return () => Object.assign(session, { model, effort, permissionMode, modeBeforePlan, allowDangerouslySkipPermissions, nextMode });
 }
@@ -71,7 +71,11 @@ export async function changeSettings(params, host) {
     const running = reusableQuery ?? activeTurn?.reusable;
     try {
       const applied = await applyLiveSettings(running, liveForm(now), host);
-      if (!applied && activeTurn && !running.isDead()) notify(emit, session, "This change starts with your next message.");
+      if (!applied && activeTurn && !running.isDead()) {
+        notify(emit, session, "This change starts with your next message.", {
+          key: activeTurn.turnId ? `next-message-change:${activeTurn.turnId}` : "next-message-change",
+        });
+      }
       mode = applied ?? now;
     } catch (error) {
       host.onChanged();

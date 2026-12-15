@@ -571,7 +571,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
     if (hadFullAccess && session.permissionMode === "default") {
-      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.");
+      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.", { key: "full-access-disallowed" });
     }
     return;
   }
