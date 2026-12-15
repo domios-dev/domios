@@ -74,6 +74,7 @@ async fn publish_interrupted_idle(
 fn stop_after_submit_reply_before_working_interrupts_the_opened_turn() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     let process = session.process.lock().clone().unwrap();
     let (thread, epoch) = {
@@ -169,6 +170,7 @@ fn stop_after_submit_reply_before_working_interrupts_the_opened_turn() {
 fn stop_between_submit_dispatch_and_reply_waits_and_interrupts_opened_turn() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     let process = session.process.lock().clone().unwrap();
     let (thread, epoch) = {
@@ -269,6 +271,7 @@ fn stop_before_drain_claims_queued_send_withdraws_it_without_writing() {
 
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     let context = session.context.lock().clone();
     set_idle(&fixture.service, &tab);
@@ -442,6 +445,7 @@ fn stop_pressed_with_two_queued_sends_drops_as_turn_changed_once_second_opens_tu
 
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     let context = session.context.lock().clone();
     let thread = context.thread_id.clone().unwrap();
@@ -522,6 +526,7 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
 
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     let process = session.process.lock().clone().unwrap();
     let (thread, epoch) = {
@@ -554,7 +559,10 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for base submit frame")
+            .unwrap();
         let req0: Value = serde_json::from_str(&line).unwrap();
         let reply0 = json!({"id": req0["id"], "result": {"turnId": "sync-turn"}});
         peer.get_mut()
@@ -562,7 +570,10 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
             .await
             .unwrap();
         line.clear();
-        peer.read_line(&mut line).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for second submit frame")
+            .unwrap();
         let req3: Value = serde_json::from_str(&line).unwrap();
         let reply3 = json!({"id": req3["id"], "result": {"turnId": "sync-turn"}});
         peer.get_mut()
@@ -600,12 +611,6 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
             &session,
             epoch,
             vec![
-                AgentRuntimeEvent::SendEvidence {
-                    thread_id: thread.clone(),
-                    send_id: m0.send_id.clone(),
-                    turn_id: "sync-turn".into(),
-                    item_id: None,
-                },
                 AgentRuntimeEvent::TurnState {
                     thread_id: thread.clone(),
                     turn_id: Some("sync-turn".into()),
@@ -616,13 +621,24 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
                     started_at: None,
                     completed_at: None,
                 },
+                AgentRuntimeEvent::SendEvidence {
+                    thread_id: thread.clone(),
+                    send_id: m0.send_id.clone(),
+                    turn_id: "sync-turn".into(),
+                    item_id: None,
+                },
             ],
             2,
         )
         .await
         .unwrap();
     });
-    let _peer = crate::async_runtime::block_on(server).unwrap();
+    let _peer = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for sync server task")
+            .unwrap()
+    });
 
     assert_eq!(
         fixture

@@ -400,7 +400,9 @@ async fn settle_at_turn_end(
                 .note_rpc_kept_by_agent(&pending.send_id),
         );
     }
-    persist(svc, &pending.send_id).await;
+    if !(*pending.cancelled.borrow() && pending.observed.load(Ordering::Acquire)) {
+        persist(svc, &pending.send_id).await;
+    }
 }
 
 async fn persist(svc: &ServiceContext, send_id: &str) {
@@ -426,6 +428,18 @@ pub(super) fn release(svc: &ServiceContext, session: &Arc<Session>, pending: &Pe
     session.control_changes.send_replace(());
     crate::service::provider_accounts::runtime_boundary(svc, session);
     svc.wake_user_owner_on_state_change(&pending.context.tab_id);
+}
+
+/// Drops a joined input's wait entry before its send_id is re-submitted as a new turn.
+pub(in crate::service::agent_runtime) fn retire_withdrawn(session: &Session, send: &str) {
+    let mut requests = session.turn_requests.lock();
+    if requests.get(send).is_some_and(|pending| pending.input_only) {
+        if let Some(pending) = requests.remove(send) {
+            pending.observed.store(true, Ordering::Release);
+            pending.settled.store(true, Ordering::Release);
+            pending.cancelled.send_replace(true);
+        }
+    }
 }
 
 /// The row this host showed for a joined prompt when it was written; the agent echoes none.

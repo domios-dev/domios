@@ -598,6 +598,7 @@ pub(super) fn begin_digest(
     let thread = context.thread_id.clone()?;
     // Input that joins a running turn costs no turn of its own, so each send keeps its own proof.
     if head.direct_local_owner
+        || head.requeued_after_stop
         || !turn_requests::submit_owns_turn(session)
         || turn_requests::joined::takes_input(session, head_text)
         || !foldable(head, head_text)
@@ -607,12 +608,9 @@ pub(super) fn begin_digest(
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
-    for next in store
-        .queued(tab)
-        .ok()?
-        .into_iter()
-        .filter(|next| next.send_id != head.send_id)
-    {
+    for next in store.queued(tab).ok()?.into_iter().filter(|next| {
+        next.send_id != head.send_id && !next.held_after_stop && !next.requeued_after_stop
+    }) {
         svc.chat_send_ledger.restore_user_record(&next);
         if next.authority != head.authority
             || !store.eligible(&next)

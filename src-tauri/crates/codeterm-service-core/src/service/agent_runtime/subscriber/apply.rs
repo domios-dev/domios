@@ -120,6 +120,7 @@ async fn settle_withdrawn(
                 false
             };
             if committed {
+                super::super::turn_requests::joined::retire_withdrawn(session, send_id);
                 session
                     .context
                     .lock()
@@ -457,7 +458,7 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
-        apply(svc, session, epoch, at, runtime, live);
+        apply(svc, session, epoch, at, runtime, live, &evidence);
         if let Some(stall) = stall {
             super::super::parent_push::dispatch(svc, session, stall);
         }
@@ -560,6 +561,7 @@ fn apply(
     at: u64,
     event: RuntimeEvent,
     live: bool,
+    evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
     let context = session.context.lock().clone();
     if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
@@ -883,10 +885,11 @@ fn apply(
                         let unproven: Vec<String> = thread_claims
                             .into_iter()
                             .filter(|send_id| {
-                                svc.chat_send_ledger.status(send_id).is_some_and(|status| {
-                                    status.state
-                                        == crate::service::chat_send_transaction::ChatSendState::Written
-                                })
+                                !evidence.iter().any(|(id, _)| id == send_id)
+                                    && svc.chat_send_ledger.status(send_id).is_some_and(|status| {
+                                        status.state
+                                            == crate::service::chat_send_transaction::ChatSendState::Written
+                                    })
                             })
                             .collect();
                         if !unproven.is_empty() {
