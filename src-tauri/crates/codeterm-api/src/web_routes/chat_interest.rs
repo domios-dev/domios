@@ -1,15 +1,19 @@
 //! Per-SSE-stream chat transcript interest filtering (`tab-chat-msg-*`).
 //!
-//! A web page declares which chat tabs it is actively listening to via
-//! `?chat_tabs=a,b` on stream open, inline on `POST /api/tabs/{id}/chat-raw/start`
-//! (applied before snapshot read so tab switches need no extra round trip), and
-//! via `PUT /api/events/stream/{stream_id}/chat-tabs` for non-chat-start listeners
-//! or when leaving a chat. Older clients that never declare `chat_tabs` receive
-//! every `tab-chat-msg-*` event unchanged.
+//! Invariant: any failure, lateness, or doubt may only cost extra traffic, never
+//! dropped chat text. Adding a chat rides inline on `POST /api/tabs/{id}/chat-raw/start`
+//! before the snapshot is read (for every `follow_tail` value); leaving a chat is
+//! a best-effort `DELETE /api/events/stream/{stream_id}/chat-tabs/{tab_id}?generation=N`
+//! gated by per-chat monotonic generation so a late leave can never turn off a
+//! chat that has been opened again.
 
 use crate::auth::CallerIdentity;
 use crate::events::SystemEvent;
-use axum::{extract::Path, http::StatusCode, Extension, Json};
+use axum::{
+    extract::{Path, Query},
+    http::StatusCode,
+    Extension, Json,
+};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,6 +22,7 @@ use std::sync::{Arc, LazyLock};
 
 const CHAT_MSG_PREFIX: &str = "tab-chat-msg-";
 pub(crate) const MAX_INTEREST_TABS: usize = 512;
+const MAX_VERSION_ENTRIES: usize = MAX_INTEREST_TABS * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ChatInterestOwner {
@@ -32,10 +37,17 @@ pub(crate) enum UpdateError {
     Forbidden,
 }
 
+enum FilterState {
+    All,
+    Selected {
+        active: HashSet<String>,
+        versions: HashMap<String, u64>,
+    },
+}
+
 struct StreamEntry {
     owner: ChatInterestOwner,
-    version: u64,
-    selected: Option<HashSet<String>>,
+    filter: FilterState,
 }
 
 #[derive(Default)]
@@ -61,7 +73,9 @@ pub(crate) fn owner_for_caller(caller: Option<&CallerIdentity>) -> Option<ChatIn
     }
 }
 
-fn normalize_tab_ids<S: AsRef<str>>(ids: impl IntoIterator<Item = S>) -> HashSet<String> {
+/// Returns `None` if the set exceeds `MAX_INTEREST_TABS` so callers fall back
+/// to unfiltered delivery rather than silently dropping a chat.
+fn normalize_tab_ids<S: AsRef<str>>(ids: impl IntoIterator<Item = S>) -> Option<HashSet<String>> {
     let mut selected = HashSet::new();
     for raw in ids {
         let id = raw.as_ref().trim();
@@ -69,17 +83,17 @@ fn normalize_tab_ids<S: AsRef<str>>(ids: impl IntoIterator<Item = S>) -> HashSet
             continue;
         }
         selected.insert(id.to_string());
-        if selected.len() >= MAX_INTEREST_TABS {
-            break;
+        if selected.len() > MAX_INTEREST_TABS {
+            return None;
         }
     }
-    selected
+    Some(selected)
 }
 
-/// `None` means the caller did not declare `chat_tabs` (older client: deliver all).
-/// `Some("")` means an explicitly empty set (deliver no `tab-chat-msg-*` until updated).
+/// `None` means unfiltered (`FilterState::All`: older client, other module, or over cap).
+/// `Some("")` means an explicitly empty set (`FilterState::Selected` with no active chats).
 pub(crate) fn parse_chat_tabs_query(raw: Option<&str>) -> Option<HashSet<String>> {
-    raw.map(|value| normalize_tab_ids(value.split(',')))
+    raw.and_then(|value| normalize_tab_ids(value.split(',')))
 }
 
 pub(crate) fn chat_event_tab_id(event: &SystemEvent) -> Option<&str> {
@@ -96,29 +110,37 @@ impl ChatInterestRegistry {
         owner: ChatInterestOwner,
         initial: Option<HashSet<String>>,
     ) -> ChatInterestGuard {
-        self.entries.write().insert(
-            stream_id.clone(),
-            StreamEntry {
-                owner,
-                version: 0,
-                selected: initial,
+        let filter = match initial {
+            Some(active) if active.len() <= MAX_INTEREST_TABS => FilterState::Selected {
+                active,
+                versions: HashMap::new(),
             },
-        );
+            _ => FilterState::All,
+        };
+        self.entries
+            .write()
+            .insert(stream_id.clone(), StreamEntry { owner, filter });
         ChatInterestGuard {
             registry: Arc::clone(self),
             stream_id,
         }
     }
 
-    /// Returns `Ok(true)` if the new version was applied, or `Ok(false)` when an
-    /// older or duplicate version was ignored.
-    pub(crate) fn update<S: AsRef<str>>(
+    /// Add `tab_id` to the stream before reading its snapshot.
+    /// When the stream was previously unfiltered (`All`), transitions to `Selected`
+    /// seeded with `tab_id` plus any `seed_tabs` already open on the page.
+    pub(crate) fn add_tab<S: AsRef<str>>(
         &self,
         stream_id: &str,
         owner: &ChatInterestOwner,
-        version: u64,
-        tab_ids: impl IntoIterator<Item = S>,
+        tab_id: &str,
+        generation: u64,
+        seed_tabs: Option<Vec<S>>,
     ) -> Result<bool, UpdateError> {
+        let tab_id = tab_id.trim();
+        if tab_id.is_empty() {
+            return Ok(false);
+        }
         let mut entries = self.entries.write();
         let Some(entry) = entries.get_mut(stream_id) else {
             return Err(UpdateError::UnknownStream);
@@ -126,11 +148,72 @@ impl ChatInterestRegistry {
         if &entry.owner != owner {
             return Err(UpdateError::Forbidden);
         }
-        if version == 0 || version <= entry.version {
+        match &mut entry.filter {
+            FilterState::All => {
+                let mut active = match seed_tabs {
+                    Some(tabs) => match normalize_tab_ids(tabs) {
+                        Some(set) => set,
+                        None => return Ok(true),
+                    },
+                    None => HashSet::new(),
+                };
+                active.insert(tab_id.to_string());
+                if active.len() > MAX_INTEREST_TABS {
+                    return Ok(true);
+                }
+                let mut versions = HashMap::new();
+                versions.insert(tab_id.to_string(), generation);
+                entry.filter = FilterState::Selected { active, versions };
+                Ok(true)
+            }
+            FilterState::Selected { active, versions } => {
+                let current = versions.get(tab_id).copied().unwrap_or(0);
+                if generation < current {
+                    return Ok(false);
+                }
+                versions.insert(tab_id.to_string(), generation);
+                active.insert(tab_id.to_string());
+                if active.len() > MAX_INTEREST_TABS || versions.len() > MAX_VERSION_ENTRIES {
+                    entry.filter = FilterState::All;
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Best-effort removal of `tab_id` for the start `generation` it belongs to.
+    /// Older generations (`generation < current`) are ignored so a late leave
+    /// can never turn off a chat that was opened again.
+    pub(crate) fn leave_tab(
+        &self,
+        stream_id: &str,
+        owner: &ChatInterestOwner,
+        tab_id: &str,
+        generation: u64,
+    ) -> Result<bool, UpdateError> {
+        let tab_id = tab_id.trim();
+        if tab_id.is_empty() {
             return Ok(false);
         }
-        entry.version = version;
-        entry.selected = Some(normalize_tab_ids(tab_ids));
+        let mut entries = self.entries.write();
+        let Some(entry) = entries.get_mut(stream_id) else {
+            return Err(UpdateError::UnknownStream);
+        };
+        if &entry.owner != owner {
+            return Err(UpdateError::Forbidden);
+        }
+        let FilterState::Selected { active, versions } = &mut entry.filter else {
+            return Ok(false);
+        };
+        let current = versions.get(tab_id).copied().unwrap_or(0);
+        if generation < current {
+            return Ok(false);
+        }
+        versions.insert(tab_id.to_string(), generation);
+        active.remove(tab_id);
+        if versions.len() > MAX_VERSION_ENTRIES {
+            entry.filter = FilterState::All;
+        }
         Ok(true)
     }
 
@@ -139,9 +222,9 @@ impl ChatInterestRegistry {
         let Some(entry) = entries.get(stream_id) else {
             return true;
         };
-        match &entry.selected {
-            None => true,
-            Some(selected) => selected.contains(tab_id),
+        match &entry.filter {
+            FilterState::All => true,
+            FilterState::Selected { active, .. } => active.contains(tab_id),
         }
     }
 }
@@ -171,34 +254,40 @@ impl Drop for ChatInterestGuard {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatInterestUpdateBody {
-    pub tab_ids: Vec<String>,
-    pub version: u64,
+pub struct LeaveChatTabQuery {
+    #[serde(default)]
+    pub generation: u64,
 }
 
 /// Apply inline chat-interest carried by `chat_raw_start` before reading the snapshot.
-/// Unknown streams (e.g. disconnected before the request arrived) are ignored so
-/// `chat_start` never fails because an event stream rotated.
+/// Unknown streams (e.g. rotated before the request arrived) are ignored so
+/// `chat_start` never fails because an event stream closed.
 pub(super) fn apply_from_chat_start(
     caller: Option<&CallerIdentity>,
     stream_id: Option<&str>,
-    tab_ids: Option<Vec<String>>,
-    version: Option<u64>,
+    tab_id: &str,
+    generation: Option<u64>,
+    seed_tabs: Option<Vec<String>>,
 ) {
-    let (Some(stream_id), Some(tab_ids), Some(version)) = (stream_id, tab_ids, version) else {
+    let Some(stream_id) = stream_id else {
         return;
     };
     let Some(owner) = owner_for_caller(caller) else {
         return;
     };
-    let _ = global().update(stream_id, &owner, version, tab_ids);
+    let _ = global().add_tab(
+        stream_id,
+        &owner,
+        tab_id,
+        generation.unwrap_or(0),
+        seed_tabs,
+    );
 }
 
-pub async fn update_stream_chat_tabs(
-    Path(stream_id): Path<String>,
+pub async fn leave_stream_chat_tab(
+    Path((stream_id, tab_id)): Path<(String, String)>,
+    Query(query): Query<LeaveChatTabQuery>,
     caller: Option<Extension<CallerIdentity>>,
-    Json(body): Json<ChatInterestUpdateBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let caller = caller.map(|extension| extension.0);
     let Some(owner) = owner_for_caller(caller.as_ref()) else {
@@ -207,7 +296,7 @@ pub async fn update_stream_chat_tabs(
             "Chat interest requires an event stream caller".into(),
         ));
     };
-    match global().update(&stream_id, &owner, body.version, body.tab_ids) {
+    match global().leave_tab(&stream_id, &owner, &tab_id, query.generation) {
         Ok(applied) => Ok(Json(json!({ "ok": true, "applied": applied }))),
         Err(UpdateError::UnknownStream) => Err((StatusCode::GONE, "Event stream closed".into())),
         Err(UpdateError::Forbidden) => Err((

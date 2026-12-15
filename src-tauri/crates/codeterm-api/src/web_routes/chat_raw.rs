@@ -23,9 +23,9 @@ pub struct ChatSubscriptionBody {
     #[serde(default)]
     event_stream_id: Option<String>,
     #[serde(default)]
-    chat_tabs: Option<Vec<String>>,
+    chat_tab_generation: Option<u64>,
     #[serde(default)]
-    chat_tabs_version: Option<u64>,
+    chat_tabs: Option<Vec<String>>,
 }
 
 /// Same semantics and result shape as the Tauri `chat_start`: returns the
@@ -44,17 +44,16 @@ pub async fn chat_raw_start(
         known_window,
         follow_tail,
         event_stream_id,
+        chat_tab_generation,
         chat_tabs,
-        chat_tabs_version,
     } = body;
-    if follow_tail {
-        super::chat_interest::apply_from_chat_start(
-            caller.as_ref(),
-            event_stream_id.as_deref(),
-            chat_tabs,
-            chat_tabs_version,
-        );
-    }
+    super::chat_interest::apply_from_chat_start(
+        caller.as_ref(),
+        event_stream_id.as_deref(),
+        &tab_id,
+        chat_tab_generation,
+        chat_tabs,
+    );
     let slot =
         crate::request_bound::RequestSlot::acquire_when_available(format!("chat-start:{tab_id}"))
             .await

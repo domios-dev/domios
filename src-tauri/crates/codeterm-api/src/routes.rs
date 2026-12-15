@@ -2,7 +2,7 @@ use crate::blocking_json::handler as blocking_json;
 use axum::{
     http::{HeaderMap, StatusCode},
     middleware,
-    routing::{get, post, put},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::{catch_panic::CatchPanicLayer, compression::CompressionLayer};
@@ -400,8 +400,8 @@ pub(super) fn create_router_with_preview_admission(
         )
         .route("/api/events/stream", get(web_routes::events_stream))
         .route(
-            "/api/events/stream/{stream_id}/chat-tabs",
-            put(web_routes::update_stream_chat_tabs),
+            "/api/events/stream/{stream_id}/chat-tabs/{tab_id}",
+            delete(web_routes::leave_stream_chat_tab),
         )
         .route("/api/output/stream", get(output_stream::output_stream))
         .merge(stream_mux::router())

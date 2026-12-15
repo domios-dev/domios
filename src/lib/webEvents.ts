@@ -24,6 +24,7 @@ import { DEV_BUILD } from "./devBuild";
 import { TERMINAL_VIEWER_DISCONNECTED_EVENT, TERMINAL_VIEWER_RECONNECTED_EVENT } from "./terminalViewerEvents";
 import { setEventStreamId, signalEventStreamLost, signalEventStreamReady } from "./eventStreamReady";
 import { WEB_BOOT_CHANGED_EVENT, WEB_EVENTS_READY_EVENT, type BootChangedDetail } from "./buildDriftReload";
+import { reattachTabChat } from "../components/Terminal/chatReattach";
 
 let eventClient: TransportClient | undefined;
 export function bindWebEventsTransport(client: TransportClient): void {
@@ -67,18 +68,17 @@ let streamRelayed = false;
 let silentProof: Promise<void> | null = null;
 let activeStreamId: string | null = null;
 let activeStreamClient: TransportClient | null = null;
-let interestVersion = 0;
+let streamInterestSeq = 0;
 let connectedChatTabs: ReadonlySet<string> | null = null;
 let connectedHadCursor = false;
 let interestRouteUnsupported = false;
-let pendingPutScheduled = false;
-let subscribingStream = false;
+const chatStartGen = new Map<string, number>();
 const unconfirmedChatTabs = new Set<string>();
 
 export interface ChatStartInterest {
   eventStreamId: string;
+  chatTabGeneration: number;
   chatTabs: string[];
-  chatTabsVersion: number;
 }
 
 function chatTabIdFromEvent(event: string): string | null {
@@ -102,98 +102,51 @@ function activeChatTabs(): string[] {
   return tabs;
 }
 
-function sameTabSet(tabs: readonly string[], connected: ReadonlySet<string> | null): boolean {
-  if (!connected || tabs.length !== connected.size) return false;
-  for (const tab of tabs) {
-    if (!connected.has(tab)) return false;
-  }
-  return true;
-}
-
 function clearStreamInterestState(): void {
   activeStreamId = null;
   activeStreamClient = null;
   connectedChatTabs = null;
   connectedHadCursor = false;
-  pendingPutScheduled = false;
-  interestVersion = 0;
+  streamInterestSeq = 0;
+  chatStartGen.clear();
 }
 
-function sendInterestPut(
+function sendChatLeave(
   streamId: string,
   client: TransportClient,
-  tabIds: string[],
-  version: number,
-  resyncCandidates: readonly string[],
+  tabId: string,
+  generation: number,
 ): void {
   if (typeof client.json !== "function") return;
-  void client.json<{ ok?: boolean; applied?: boolean }>(
-    "PUT",
-    `/api/events/stream/${encodeURIComponent(streamId)}/chat-tabs`,
-    { tabIds, version },
-  ).then(() => {
-    if (activeStreamId !== streamId) return;
-    let shouldResync = false;
-    for (const tabId of resyncCandidates) {
-      if (unconfirmedChatTabs.delete(tabId) && isChatTabActive(tabId)) {
-        shouldResync = true;
-      }
-    }
-    if (shouldResync) fireResync("overflow");
-  }).catch((error: unknown) => {
+  const path = `/api/events/stream/${encodeURIComponent(streamId)}/chat-tabs/${encodeURIComponent(tabId)}?generation=${generation}`;
+  void client.json<{ ok?: boolean; applied?: boolean }>("DELETE", path).catch((error: unknown) => {
     if (error instanceof TransportError && error.status === 404) {
       interestRouteUnsupported = true;
       unconfirmedChatTabs.clear();
-      pendingPutScheduled = false;
     }
+    // Any other failure only costs extra traffic until the next leave or reconnect, never lost text.
   });
 }
 
-function scheduleInterestPut(): void {
-  if (pendingPutScheduled || interestRouteUnsupported || !activeStreamId || !activeStreamClient || relayTarget() !== null) {
-    return;
-  }
-  pendingPutScheduled = true;
-  queueMicrotask(() => {
-    if (!pendingPutScheduled) return;
-    pendingPutScheduled = false;
-    if (interestRouteUnsupported || !activeStreamId || !activeStreamClient || relayTarget() !== null) return;
-    const streamId = activeStreamId;
-    const client = activeStreamClient;
-    const version = ++interestVersion;
-    sendInterestPut(streamId, client, activeChatTabs(), version, []);
-  });
-}
-
-function reconcileInterestOnStreamReady(streamId: string, joinedExisting: boolean): void {
+function reconcileInterestOnStreamReady(streamId: string): void {
   const client = activeStreamClient;
-  const currentTabs = activeChatTabs();
   for (const tabId of [...unconfirmedChatTabs]) {
-    if (!isChatTabActive(tabId)) unconfirmedChatTabs.delete(tabId);
+    unconfirmedChatTabs.delete(tabId);
+    if (!isChatTabActive(tabId)) continue;
+    if (connectedHadCursor && connectedChatTabs?.has(tabId)) continue;
+    void reattachTabChat(tabId);
   }
-  const activeUnconfirmed = [...unconfirmedChatTabs];
-  const needsUpdate = joinedExisting || (connectedChatTabs !== null && !sameTabSet(currentTabs, connectedChatTabs));
-  if (needsUpdate && client) {
-    pendingPutScheduled = false;
-    const resyncCandidates = activeUnconfirmed.filter(
-      tabId => joinedExisting || !connectedHadCursor || !connectedChatTabs?.has(tabId),
-    );
-    const coveredByReplay = activeUnconfirmed.filter(tabId => !resyncCandidates.includes(tabId));
-    for (const tabId of coveredByReplay) unconfirmedChatTabs.delete(tabId);
-    const version = ++interestVersion;
-    sendInterestPut(streamId, client, currentTabs, version, resyncCandidates);
-    return;
+  if (client && connectedChatTabs) {
+    for (const tabId of connectedChatTabs) {
+      if (!isChatTabActive(tabId)) sendChatLeave(streamId, client, tabId, 0);
+    }
   }
-  if (activeUnconfirmed.length === 0) return;
-  const needsResync = !connectedHadCursor;
-  for (const tabId of activeUnconfirmed) unconfirmedChatTabs.delete(tabId);
-  if (needsResync) fireResync("overflow");
 }
 
 /**
- * Claim the current SSE stream id, open chat tab set, and monotonic version for
- * inline delivery on `POST /api/tabs/{id}/chat-raw/start` so opening a chat
- * applies interest before the daemon reads the snapshot with zero extra round trip.
+ * Claim the current SSE stream id and per-chat monotonic generation for inline
+ * delivery on `POST /api/tabs/{id}/chat-raw/start` so adding a chat and reading
+ * its snapshot happen in the same request with zero extra round trip.
  */
 export function claimChatStartInterest(tabId: string): ChatStartInterest | null {
   if (!tabId || interestRouteUnsupported || relayTarget() !== null) return null;
@@ -201,13 +154,12 @@ export function claimChatStartInterest(tabId: string): ChatStartInterest | null 
     if (started) unconfirmedChatTabs.add(tabId);
     return null;
   }
-  pendingPutScheduled = false;
   unconfirmedChatTabs.delete(tabId);
+  const chatTabGeneration = ++streamInterestSeq;
+  chatStartGen.set(tabId, chatTabGeneration);
   const tabSet = new Set(activeChatTabs());
   tabSet.add(tabId);
-  const chatTabs = [...tabSet].sort();
-  const chatTabsVersion = ++interestVersion;
-  return { eventStreamId: activeStreamId, chatTabs, chatTabsVersion };
+  return { eventStreamId: activeStreamId, chatTabGeneration, chatTabs: [...tabSet].sort() };
 }
 
 type ConnectionStage = "attempt" | "ready" | "activity" | "frame" | "silence" | "proof-ok" | "proof-failed" | "channel-replace" | "lost" | "retry" | "wake";
@@ -409,9 +361,10 @@ function handleFrame(msg: EventFrame): void {
       setEventStreamId(streamId);
       if (!streamRelayed) {
         activeStreamId = streamId;
-        interestVersion = 0;
+        streamInterestSeq = 0;
+        chatStartGen.clear();
         if (!interestRouteUnsupported) {
-          reconcileInterestOnStreamReady(streamId, subscribingStream);
+          reconcileInterestOnStreamReady(streamId);
         }
       }
     }
@@ -500,46 +453,41 @@ async function runStream(): Promise<void> {
     connectedChatTabs = initialTabs ? new Set(initialTabs) : null;
     connectedHadCursor = cursor !== null;
     await new Promise<void>((resolve) => {
-      subscribingStream = true;
-      try {
-        client.subscribe(webEventStreamUrl(cursor, target, initialTabs).slice(client.origin().length), (_name, data) => {
+      client.subscribe(webEventStreamUrl(cursor, target, initialTabs).slice(client.origin().length), (_name, data) => {
+        if (abort.signal.aborted || generation !== streamGeneration) return;
+        streamRelayed = target !== null;
+        const frame = data as EventFrame;
+        if (!frame || typeof frame.event_type !== "string") return;
+        const firstFrame = !sawApplicationFrame;
+        sawApplicationFrame = true;
+        markConnected("frame");
+        handleFrame(frame);
+        if (!firstFrame && frame.event_type === "overflow") signalEventStreamReady();
+      }, {
+        signal: abort.signal, raw: true,
+        onStarting() {
           if (abort.signal.aborted || generation !== streamGeneration) return;
-          streamRelayed = target !== null;
-          const frame = data as EventFrame;
-          if (!frame || typeof frame.event_type !== "string") return;
-          const firstFrame = !sawApplicationFrame;
-          sawApplicationFrame = true;
-          markConnected("frame");
-          handleFrame(frame);
-          if (!firstFrame && frame.event_type === "overflow") signalEventStreamReady();
-        }, {
-          signal: abort.signal, raw: true,
-          onStarting() {
-            if (abort.signal.aborted || generation !== streamGeneration) return;
-            if (receiveDeadline) { clearTimeout(receiveDeadline); receiveDeadline = null; }
-          },
-          onReady() {
-            if (abort.signal.aborted || generation !== streamGeneration) return;
-            markConnected("ready");
-            armReceiveDeadline(abort);
-            signalEventStreamReady();
-            if (reconnecting) window.dispatchEvent(new Event(WEB_EVENTS_READY_EVENT));
-          },
-          onActivity() {
-            if (abort.signal.aborted || generation !== streamGeneration) return;
-            lastFrameAt = Date.now();
-            activityRevision += 1;
-            markConnected("activity");
-            armReceiveDeadline(abort);
-          },
-          onEnd(outcome) {
-            end = outcome;
-            resolve();
-          },
-        });
-      } finally {
-        subscribingStream = false;
-      }
+          if (receiveDeadline) { clearTimeout(receiveDeadline); receiveDeadline = null; }
+        },
+        onReady() {
+          if (abort.signal.aborted || generation !== streamGeneration) return;
+          markConnected("ready");
+          armReceiveDeadline(abort);
+          signalEventStreamReady();
+          if (reconnecting) window.dispatchEvent(new Event(WEB_EVENTS_READY_EVENT));
+        },
+        onActivity() {
+          if (abort.signal.aborted || generation !== streamGeneration) return;
+          lastFrameAt = Date.now();
+          activityRevision += 1;
+          markConnected("activity");
+          armReceiveDeadline(abort);
+        },
+        onEnd(outcome) {
+          end = outcome;
+          resolve();
+        },
+      });
     });
     if (generation !== streamGeneration) return;
     if (shouldResetReconnectBackoff(connected, Date.now() - attemptStartedAt)) backoffMs = firstBackoff;
@@ -581,7 +529,6 @@ export function webEventSeqGaps(): number {
 
 export function webListen(event: string, handler: Handler): () => void {
   let set = handlers.get(event);
-  const wasEmpty = !set || set.size === 0;
   if (!set) {
     set = new Set();
     handlers.set(event, set);
@@ -589,17 +536,16 @@ export function webListen(event: string, handler: Handler): () => void {
   set.add(handler);
   const chatTabId = chatTabIdFromEvent(event);
   ensureStarted();
-  if (chatTabId && wasEmpty && activeStreamId && !interestRouteUnsupported && relayTarget() === null) {
-    scheduleInterestPut();
-  }
   return () => {
     const removed = set!.delete(handler);
     if (removed && set!.size === 0) {
       handlers.delete(event);
       if (chatTabId) {
         unconfirmedChatTabs.delete(chatTabId);
-        if (activeStreamId && !interestRouteUnsupported && relayTarget() === null) {
-          scheduleInterestPut();
+        const gen = chatStartGen.get(chatTabId) ?? 0;
+        chatStartGen.delete(chatTabId);
+        if (activeStreamId && activeStreamClient && !interestRouteUnsupported && relayTarget() === null) {
+          sendChatLeave(activeStreamId, activeStreamClient, chatTabId, gen);
         }
       }
     }

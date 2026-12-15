@@ -25,7 +25,7 @@ pub use plugin_view::{
     plugin_action, plugin_view_call, recording_setup, recording_suggestion, remote_task_call,
 };
 pub(crate) mod chat_interest;
-pub use chat_interest::update_stream_chat_tabs;
+pub use chat_interest::leave_stream_chat_tab;
 mod chat_raw;
 pub use chat_raw::{
     chat_raw_backfill, chat_raw_resume, chat_raw_start, chat_raw_stop, ChatBackfillBody,
