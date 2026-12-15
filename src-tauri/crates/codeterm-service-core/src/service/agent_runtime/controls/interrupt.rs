@@ -509,7 +509,7 @@ fn interrupt_pressed(
             }
         }
         let ended = interrupted.is_ok() || (background && process.terminated());
-        if had_turn && ended && session.context.lock().epoch == target.epoch {
+        let marker_appended = if had_turn && ended && session.context.lock().epoch == target.epoch {
             let root = target
                 .turns
                 .iter()
@@ -518,13 +518,16 @@ fn interrupt_pressed(
                 turn: root.map(|turn| turn.turn_id.as_str()),
             };
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            if super::super::chat_markers::append(svc, &session, marker, at) {
-                super::super::transcript::persist(&session).await;
-            }
-        }
+            super::super::chat_markers::append(svc, &session, marker, at)
+        } else {
+            false
+        };
         drop(permit);
         if had_turn && ended {
             svc.wake_user_owner_on_state_change(tab);
+        }
+        if marker_appended {
+            super::super::transcript::persist(&session).await;
         }
         let outcome = if had_turn {
             InterruptOutcome::Stopped {

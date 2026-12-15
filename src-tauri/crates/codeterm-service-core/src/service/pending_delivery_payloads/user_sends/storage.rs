@@ -53,7 +53,7 @@ impl UserSendStore {
                 .filter(|item| item.state == UserSendState::BodyLease)
                 .count();
             let mut kept_records = Vec::with_capacity(index.records.len());
-            for mut record in index.records.drain(..) {
+            for mut record in std::mem::take(&mut index.records) {
                 if record.state == UserSendState::Uncertain && record.owner_epoch != self.epoch {
                     continuity::retain_receipt(
                         &mut index,
