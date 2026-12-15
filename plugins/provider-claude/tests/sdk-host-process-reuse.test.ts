@@ -164,8 +164,15 @@ try {
 
     // Late-arriving metadata on same token, same verified subscription account token refresh, and prompt-suggestion env var reuse.
     assert.equal(compareQueryFingerprints(live, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme", entitlement: "verified" } })).ok, true);
+    assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme" } })).ok, true);
     assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "alice@example.test", credentialFingerprint: "oauth-token-2" } })).ok, true);
     assert.equal(compareQueryFingerprints(live, sameSession({ scopedEnv: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } })).ok, true);
+
+    // M1b: Same email switching Personal ("") <-> Team/Enterprise ("Acme") with a new credential fingerprint MUST restart.
+    const withAcme = sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme" } });
+    assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme", credentialFingerprint: "oauth-token-2" } })).reason, "auth");
+    assert.equal(compareQueryFingerprints(withAcme, sameSession({ auth: { accountLabel: "alice@example.test", organization: "", credentialFingerprint: "oauth-token-2" } })).reason, "auth");
+    assert.equal(compareQueryFingerprints(withAcme, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme", credentialFingerprint: "oauth-token-2" } })).ok, true);
 
     // M1: Changed credentialFingerprint without a matching non-empty accountLabel or with unknown billingMode MUST restart.
     assert.equal(compareQueryFingerprints(live, sameSession({ auth: { credentialFingerprint: "oauth-token-2" } })).reason, "auth");
