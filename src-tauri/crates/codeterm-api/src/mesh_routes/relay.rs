@@ -1063,7 +1063,10 @@ async fn perform_relay_unredacted(
             });
     let svc = state.svc.clone();
     let limited = admitted_grant.as_ref().is_some_and(|grant| {
-        !codeterm_service_core::api_support::access_policy::allows_full_dispatch(grant.access())
+        !matches!(
+            grant.access(),
+            codeterm_service_core::mesh::types::AccessLevel::Full
+        )
     });
     let reply = tokio::task::spawn_blocking(move || {
         let mut data = if is_json {

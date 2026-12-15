@@ -169,9 +169,11 @@ fn started_by_limited_peer(svc: &ServiceContext, tab_id: &str) -> bool {
         return false;
     };
     svc.try_ext::<crate::MeshStateHandle>().is_some_and(|mesh| {
-        !mesh.lock().paired_peers.get(&peer).is_some_and(|peer| {
-            crate::api_support::access_policy::allows_full_dispatch(&peer.access_level)
-        })
+        !mesh
+            .lock()
+            .paired_peers
+            .get(&peer)
+            .is_some_and(|peer| matches!(peer.access_level, crate::mesh::types::AccessLevel::Full))
     })
 }
 

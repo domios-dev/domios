@@ -159,7 +159,7 @@ fn admit_origin(
         tab_id: tab_id.into(),
         pty_id: Some("pty".into()),
         binding_nonce: "launch".into(),
-        pty_session_generation: Some(1),
+        pty_session_generation: None,
         provider_id: "provider".into(),
         session_id: Some("thread".into()),
         observed_session_id: Some("thread".into()),
@@ -190,7 +190,15 @@ fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
     use crate::multiplexer::state::MultiplexerState;
     use crate::service::test_fixture::ServiceFixture;
 
-    let (mux, tab) = MultiplexerState::new();
+    let (mut mux, tab) = MultiplexerState::new();
+    {
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.pty_id = Some("pty".into());
+        target.agent_type = Some("provider".into());
+        target.session_binding_nonce = Some("launch".into());
+        target.agent_session_id = Some("thread".into());
+        target.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+    }
     let fixture = ServiceFixture::new(mux);
     let svc = &fixture.service;
     let store = &svc.pending_delivery_payloads.user_sends;

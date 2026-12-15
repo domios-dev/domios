@@ -460,8 +460,7 @@ fn log_mesh_not_ready(
 
 /// A paired machine with full access is the owner's own; any other one is not.
 pub(crate) fn is_limited_caller(caller: &CallerIdentity) -> bool {
-    use codeterm_service_core::api_support::access_policy::allows_full_dispatch;
-    matches!(caller, CallerIdentity::Peer { access_level, .. } if !allows_full_dispatch(access_level))
+    matches!(caller, CallerIdentity::Peer { access_level, .. } if !matches!(access_level, AccessLevel::Full))
 }
 
 /// Whether another machine without full access is asking.

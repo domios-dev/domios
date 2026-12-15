@@ -46,7 +46,7 @@ fn only_the_owner_and_the_tab_itself_open_own_files_without_a_reference() {
     use super::own_files;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     use codeterm_service_core::{
-        mesh::types::AccessLevel,
+        mesh::types::{AccessLevel, Permission},
         service::{local_preview::OwnFiles, tab_credentials::TabCaller},
     };
 
@@ -83,6 +83,11 @@ fn only_the_owner_and_the_tab_itself_open_own_files_without_a_reference() {
         ),
         (
             peer(AccessLevel::AgentIsolated),
+            owner,
+            OwnFiles::ReferencedOnly,
+        ),
+        (
+            peer(AccessLevel::Custom(vec![Permission::Admin])),
             owner,
             OwnFiles::ReferencedOnly,
         ),
