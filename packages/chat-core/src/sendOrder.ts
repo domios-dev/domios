@@ -50,6 +50,10 @@ export interface ChatSend {
   flowAtMs?: number;
   /** Held by the host until the running turn ends, so it waits after every committed row. */
   held?: boolean;
+  /** Proven unread by Stop, so it stays after the stopped turn rather than splitting it. */
+  afterTurn?: boolean;
+  /** Host row ids of failed attempts retired by retry or withdrawal; never echoes or turn starts. */
+  retiredSendIds?: readonly string[];
   segments?: MessageSegment[];
   echoBoundary?: SendEchoBoundary;
 }
@@ -105,7 +109,7 @@ export function sendRow(send: ChatSend): NormalizedChatMessage {
     type: "user",
     content: send.content,
     segments: send.segments,
-    timestamp: String(send.sentAtMs),
+    timestamp: String(send.flowAtMs ?? send.sentAtMs),
     correlationId: send.correlationId,
     ...(send.matchedRow ? { sourceSessionId: send.matchedRow.source.source_session_id,
       sourceRecord: send.matchedRow.source.record } : {}),
@@ -270,7 +274,7 @@ export function reconcileSends(
     open.map((send) => ({
       id: send.id,
       content: send.content,
-      sentAtMs: send.sentAtMs,
+      sentAtMs: send.flowAtMs ?? send.sentAtMs,
       correlationId: send.correlationId,
     })),
     candidates.map((index) => rows[index]),

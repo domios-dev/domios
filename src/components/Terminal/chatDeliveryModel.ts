@@ -30,6 +30,8 @@ export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: 
   writtenAtMs?: number;
   /** Host ids of failed attempts this send was retried from; their rows never reached the agent. */
   retiredSendIds?: readonly string[];
+  /** When the owner clicked Retry/Resend, so the fresh attempt flows as a new message at the tail. */
+  retriedAtMs?: number;
   /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
   restored?: boolean };
 
@@ -372,12 +374,16 @@ export function deliveryProjectionSends(
         echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        // A send that waited at the tail flows from where it was delivered, not from when it was sent.
-        flowAtMs: Math.max(send.sentAtMs, deliveredAt.get(send.id) ?? 0),
+        // A send that waited at the tail flows from where it was delivered or retried, not from an earlier send time.
+        flowAtMs: Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
         // A voice note waits at the tail only while this window is still preparing it.
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
           || waitsOnHost(send, ledger),
+        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread",
+        retiredSendIds: state === "failed" && send.status?.send_id && send.status.send_id !== send.id && send.status.error === "withdrawn_unread"
+          ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
+          : send.retiredSendIds,
       };
     });
 }

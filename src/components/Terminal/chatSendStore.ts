@@ -614,15 +614,38 @@ export function reconcileDeliveryStatuses(
   notifyIfLoadedSnapshotChanged(tabId);
 }
 
-export function beginChatSendRetry(tabId: string, id: string): DeliverySend | undefined {
+export function beginChatSendRetry(
+  tabId: string,
+  id: string,
+  options?: { retriedAtMs?: number; echoBoundary?: DeliverySend["echoBoundary"] },
+): DeliverySend | undefined {
   const current = readChatSends(tabId);
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
   // Named after the failed attempt: every window that retries it asks with one token, and the host accepts a token once.
   const correlationId = `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
-  const next = { ...send, requestFailed: false, requestError: undefined, requestUncertain: false, requestHadResponse: undefined, admissionSettled: undefined, status: undefined,
-    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId,
-    ...(send.status ? { retiredSendIds: [...(send.retiredSendIds ?? []), send.status.send_id] } : {}) };
+  const retriedAtMs = Math.max(send.sentAtMs, send.retriedAtMs ?? 0, options?.retriedAtMs ?? Date.now());
+  const retiredSendIds = send.status
+    ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
+    : send.retiredSendIds;
+  const next: DeliverySend = {
+    ...send,
+    retriedAtMs,
+    echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : send.echoBoundary,
+    wasHeld: undefined,
+    requestFailed: false,
+    requestError: undefined,
+    requestUncertain: false,
+    requestHadResponse: undefined,
+    admissionSettled: undefined,
+    status: undefined,
+    matchedRow: undefined,
+    remoteFailure: undefined,
+    queueEdit: undefined,
+    restored: undefined,
+    correlationId,
+    ...(retiredSendIds?.length ? { retiredSendIds } : {}),
+  };
   publish(tabId, current.map((item) => item.id === id ? next : item));
   return next;
 }

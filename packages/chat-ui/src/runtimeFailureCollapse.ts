@@ -1,5 +1,6 @@
 import { parseProviderErrorRemediation, timestampMs, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { isBareTurnError, isOwnerTurnStop, normalizeRuntimeFailureReason, ownerStopEchoIds } from "./turnStopCopy";
+import { resolveTurnInterruptedMarker } from "./turnInterruptedModel";
 
 export interface RuntimeFailureRowSource {
   msg: NormalizedChatMessage;
@@ -222,7 +223,7 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
   commit("failure");
   commit("recovery");
 
-  if (dropped.size === 0 && collapsedByIndex.size === 0) return rows as T[];
+  if (dropped.size === 0 && collapsedByIndex.size === 0) return collapseAdjacentInterruptedDividers(rows);
 
   const result: T[] = [];
   for (let index = 0; index < rows.length; index += 1) {
@@ -238,6 +239,30 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
       placement.timestamp,
       placement.sourceIds,
     ));
+  }
+  return collapseAdjacentInterruptedDividers(result);
+}
+
+/** Adjacent identical Interrupted dividers (live host marker + stored CLI records) render as one. */
+function collapseAdjacentInterruptedDividers<T extends RuntimeFailureRowSource>(rows: readonly T[]): T[] {
+  let previousLabel: string | null = null;
+  let duplicate = false;
+  for (const row of rows) {
+    const label = resolveTurnInterruptedMarker(row.msg)?.label ?? null;
+    if (label != null && label === previousLabel) {
+      duplicate = true;
+      break;
+    }
+    previousLabel = label;
+  }
+  if (!duplicate) return rows as T[];
+  const result: T[] = [];
+  previousLabel = null;
+  for (const row of rows) {
+    const label = resolveTurnInterruptedMarker(row.msg)?.label ?? null;
+    if (label != null && label === previousLabel) continue;
+    result.push(row);
+    previousLabel = label;
   }
   return result;
 }

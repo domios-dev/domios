@@ -137,12 +137,23 @@ test("a message Stop took back unread is sent again by one click, and no other f
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   let resent = 0;
-  const render = (error: string) => act(async () => root.render(<UnreadMessageNotice state="failed" error={error} onResend={() => { resent += 1; }} />));
-  await render("withdrawn_unread");
+  const render = (error: string, agentName?: string) => act(async () => root.render(
+    <UnreadMessageNotice state="failed" error={error} agentName={agentName} onResend={() => { resent += 1; }} />,
+  ));
+  await render("withdrawn_unread", "Claude");
+  assert.equal(host.querySelector("span")?.textContent, "Stopped before Claude read it");
   assert.equal(resent, 0);
   await act(async () => host.querySelector("button")!.click());
   assert.equal(resent, 1);
-  await render("launch_ended_before_write");
+  await render("withdrawn_unread", "Codex");
+  assert.equal(host.querySelector("span")?.textContent, "Stopped before Codex read it");
+  await render("withdrawn_unread");
+  assert.equal(host.querySelector("span")?.textContent, "Stopped before the agent read it");
+  await render("withdrawn_unread", "The agent");
+  assert.equal(host.querySelector("span")?.textContent, "Stopped before the agent read it");
+  await act(async () => root.render(<ChatDeliveryState state="failed" error="withdrawn_unread" agentName="Claude" onRetry={() => {}} />));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Stopped before Claude read it");
+  await render("launch_ended_before_write", "Claude");
   assert.equal(host.querySelector("button"), null);
   await act(async () => root.unmount());
 });

@@ -47,8 +47,14 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   for (const id of memory.released) if (!current.has(id)) memory.released.delete(id);
   for (const id of memory.deliveredAt.keys()) if (!current.has(id)) memory.deliveredAt.delete(id);
   for (const send of sends) {
-    if (memory.released.has(send.id)) continue;
     const state = deliveryState(send);
+    if (memory.released.has(send.id)) {
+      if (state === "sending" || state === "queued") {
+        memory.released.delete(send.id);
+        memory.deliveredAt.delete(send.id);
+        memory.seen.delete(send.id);
+      } else continue;
+    }
     const waiting = waitsOnHost(send, ledger);
     const systemSend = Boolean(send.status?.system_send);
     if (waiting || (!systemSend && !send.restored && !memory.seen.has(send.id) && state === "sending" && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
