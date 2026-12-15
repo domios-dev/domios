@@ -235,6 +235,9 @@ pub(super) async fn note_worked_on(svc: &ServiceContext, session: &Session, turn
             persist(svc, &send).await;
         }
     }
+    for send in late::drain_stopped_before(session, turn) {
+        persist(svc, &send).await;
+    }
     session.control_changes.send_replace(());
 }
 
@@ -400,8 +403,19 @@ async fn settle_at_turn_end(
                 .note_rpc_kept_by_agent(&pending.send_id),
         );
     }
+    let preserve_for_late_stop_withdrawal = !gone
+        && !pending.observed.load(Ordering::Acquire)
+        && session
+            .maps
+            .lock()
+            .late_inputs
+            .is_stopped_by_person(&pending.send_id);
     if !(*pending.cancelled.borrow() && pending.observed.load(Ordering::Acquire)) {
-        persist(svc, &pending.send_id).await;
+        if preserve_for_late_stop_withdrawal {
+            persist_preserving_uncertain(svc, &pending.send_id).await;
+        } else {
+            persist(svc, &pending.send_id).await;
+        }
     }
 }
 
@@ -409,6 +423,17 @@ async fn persist(svc: &ServiceContext, send_id: &str) {
     let (owner, send) = (svc.clone(), send_id.to_owned());
     if let Err(reason) = tokio::task::spawn_blocking(move || {
         super::super::inbound::persist_outcome(&owner, &send);
+    })
+    .await
+    {
+        log::error!("[runtime-send] joined outcome task failed: {reason}");
+    }
+}
+
+async fn persist_preserving_uncertain(svc: &ServiceContext, send_id: &str) {
+    let (owner, send) = (svc.clone(), send_id.to_owned());
+    if let Err(reason) = tokio::task::spawn_blocking(move || {
+        super::super::inbound::persist_outcome_preserving_uncertain(&owner, &send);
     })
     .await
     {

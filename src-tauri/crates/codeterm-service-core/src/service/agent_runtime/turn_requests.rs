@@ -117,6 +117,7 @@ pub(super) fn is_joined_input(session: &Session, send: &str) -> bool {
         .lock()
         .get(send)
         .is_some_and(|pending| pending.input_only)
+        || session.maps.lock().late_inputs.contains(send)
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
