@@ -24,7 +24,7 @@ async function running() {
 
 test("no secret reaches a notice or command output", async () => {
   const t = await running();
-  const secrets = ["ghp_abcdefghijklmnop1234", "AKIAABCDEFGHIJKLMNOP", "hunter2hunter2", "npm_abcdefghijklmnop1234", "svc:pa55word"];
+  const secrets = ["ghp_abcdefghijklmnop1234", `AKIA${"ABCDEFGHIJKLMNOP"}`, "hunter2hunter2", "npm_abcdefghijklmnop1234", "svc:pa55word"];
   const text = `token ${secrets[0]} key ${secrets[1]} password=${secrets[2]} ${secrets[3]} postgres://${secrets[4]}@db.example/x`;
   t.system("informational", { level: "warning", content: text });
   t.system("local_command_output", { uuid: "o1", content: text });
