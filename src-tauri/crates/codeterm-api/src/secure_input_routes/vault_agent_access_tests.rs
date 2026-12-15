@@ -575,7 +575,7 @@ async fn toggle_fails_closed_on_missing_or_locked_vault_and_corrupt_slots_list()
     let fixture2 = ServiceFixture::new(mux2);
     let slots_path = fixture2
         .service
-        .agent_pad_data_dir
+        .data_dir()
         .join("secrets")
         .join("protected-vault-slots.json");
     std::fs::create_dir_all(slots_path.parent().unwrap()).unwrap();
