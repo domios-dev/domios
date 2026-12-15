@@ -10,6 +10,7 @@ use crate::agent_runtime::{
     RpcFailure, RpcReply, RuntimeAction, RuntimeActiveTurn, RuntimeCallTarget, RuntimeContext,
     RuntimeFrame, RuntimeOperation, RuntimeStep, TurnInput,
 };
+use crate::js_runtime::parity_test::require_plugins;
 use serde_json::{json, Value};
 
 fn review_stop_providers() -> Vec<JsProvider> {

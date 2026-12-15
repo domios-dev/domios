@@ -56,7 +56,12 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
         let background = &mut tab.provider_signals.background;
         background.running.insert("task".into(), "build".into());
     });
-    assert_eq!(refused(thread()), agent_runtime::clear::WORKING);
+    let background = refused(thread());
+    assert_eq!(background, agent_runtime::clear::BACKGROUND_WORK);
+    assert_eq!(
+        agent_runtime::clear::refusal_code(&background),
+        Some("clear_background_work")
+    );
     with_tab(&|tab| tab.provider_signals.background.running.clear());
 
     for _ in 0..2 {

@@ -35,7 +35,7 @@ function run(value: JsonValue, replies: JsonValue[]) {
 const status = run({action:"status"},[{nextCursor:null,data:[
   entry("files",{runtimeStatus:"connected",tools:{read:{},write:{}},serverInfo:{name:"Files",version:"1.2.0"}}),
   entry("files",{runtimeStatus:"failed"}),
-  entry("broken",{runtimeStatus:"failed",toolsError:"request to https://me:pw@mcp.example/v1?token=abc failed:\n Bearer abc.def, api_key=xyz"}),
+  entry("broken",{runtimeStatus:"failed",toolsError:"request to https://me:pw@mcp.example.com/v1?token=abc failed:\n Bearer abc.def, api_key=xyz"}),
   entry("silent",{runtimeStatus:"failed"}),
   entry("remote",{...remote,runtimeStatus:"failed",authStatus:"notLoggedIn"}),
   entry("off",{runtimeStatus:"disabled"}),entry("slow",{runtimeStatus:"starting"}),
@@ -49,7 +49,7 @@ assert.deepEqual([...byName].map(([name,server]) => [name,server.status]),
   [["files","connected"],["broken","failed"],["silent","failed"],["remote","needs-auth"],["off","disabled"],["slow","pending"]]);
 assert.deepEqual([byName.get("files")!.toolCount,byName.get("files")!.serverInfo],[2,{name:"Files",version:"1.2.0"}]);
 const reason = String(byName.get("broken")!.error);
-assert.match(reason,/request to https:\/\/mcp\.example failed/);
+assert.match(reason,/request to https:\/\/mcp\.example\.com failed/);
 assert.doesNotMatch(reason,/abc|pw|xyz|\n/);
 assert.equal(byName.get("silent")!.error,"Connection failed");
 assert.deepEqual([...byName.values()].filter(server => server.canSignIn).map(server => server.name),["remote"]);
@@ -69,7 +69,7 @@ const offered = (authorizationUrl: string) => {
   return result.kind === "mcpServers" && "signInUrl" in result.servers[0];
 };
 for (const url of ["https://signin.example","http://localhost:3000/a?b=1","http://127.0.0.1/a","http://[::1]:80/a"]) assert.ok(offered(url),url);
-for (const url of ["file:///etc/passwd","http://localhost:65536/a","http://signin.example/a","http://localhost.example/a","http://localhost@signin.example/a","http://127.0.0.1.example","https://good.example@evil.example/"]) assert.ok(!offered(url),url);
+for (const url of ["file:///etc/passwd","http://localhost:65536/a","http://signin.example/a","http://localhost.example/a","http://localhost@signin.example.com/a","http://127.0.0.1.example","https://good.example@evil.example.com/"]) assert.ok(!offered(url),url);
 
 const said = (toolsError: string) => {
   const result = run({action:"status"},[{nextCursor:null,data:[entry("x",{runtimeStatus:"failed",toolsError})]}]).result;
@@ -77,23 +77,23 @@ const said = (toolsError: string) => {
 };
 // Joined at run time so no scanner mistakes these samples for real keys.
 const tail = "a1B2c3D4e5F6g7H8i9J0k1L2";
-for (const key of [`sk-${tail}`,`ghp_${tail}`,`github_pat_${tail}`,`xoxb-${tail}`,`AIza${tail}`,`AKIA${"ABCDEFGH12345678"}`,`eyJ${tail}.${tail}.${tail}`])
+for (const key of [`sk-${tail}`,`ghp_${tail}`,`github_pat_${tail}`,`xoxb-${tail}`,`${["AI","za"].join("")}${tail}`,`AKIA${"ABCDEFGH12345678"}`,`eyJ${tail}.${tail}.${tail}`])
   assert.equal(said(`npx server ${key} exited`),"npx server [hidden] exited",key);
 assert.equal(said("server --api-key abc --token 'x y' --port 80 exited with code 1"),"server --api-key [hidden] --token [hidden] --port 80 exited with code 1");
 assert.equal(said("basic authentication is off"),"basic authentication is off");
-for (const [path,shown] of [["C:\\Users\\Jo Doe\\srv\\a.js","~\\srv\\a.js"],["C:/Users/jo/srv","~/srv"],["/Users/jo/srv","~/srv"],["/home/jo","~"],["/mnt/c/Users/jo/srv","~/srv"],["/opt/app/home/x","/opt/app/home/x"]])
+for (const [path,shown] of [["C:\\Users\\Alice Doe\\srv\\a.js","~\\srv\\a.js"],["C:/Users/alice/srv","~/srv"],["/Users/alice/srv","~/srv"],["/home/alice","~"],["/mnt/c/Users/alice/srv","~/srv"],["/opt/app/home/x","/opt/app/home/x"]])
   assert.equal(said(`cannot open ${path} now`),`cannot open ${shown} now`);
 for (const [words,shown] of [
-  ["connect postgres://admin:hunter2@db.internal:5432/app failed","connect postgres://db.internal:5432 failed"],
+  ["connect postgres://admin:hunter2@db.example.com:5432/app failed","connect postgres://db.example.com:5432 failed"],
   ["redis://:pw@cache refused","redis://cache refused"],
   ["wss://mcp.example/sse?api_key=live closed","wss://mcp.example closed"],
-  ["cannot read file:///Users/jo/creds.json today","cannot read ~/creds.json today"],
+  ["cannot read file:///Users/alice/creds.json today","cannot read ~/creds.json today"],
   ["sent Authorization: Token abc def","sent Authorization: [hidden]"],
   ["X-Api-Key: abc","X-Api-Key: [hidden]"],
   ["used ApiKey abc1 here","used ApiKey [hidden] here"],
   ["DB_PASS=hunter2 npx server","DB_PASS=[hidden] npx server"],
   [`npm_${tail} glpat-${tail} hf_${tail}`,"[hidden] [hidden] [hidden]"],
-  ["spawn C:\\Users\\Jo Doe ENOENT","spawn ~ ENOENT"],["open 'C:\\Users\\Jo Doe'","open '~'"],["in C:\\Users\\Jo van Doe\\x","in ~\\x"],
+  ["spawn C:\\Users\\Alice Doe ENOENT","spawn ~ ENOENT"],["open 'C:\\Users\\Alice Doe'","open '~'"],["in C:\\Users\\Alice van Doe\\x","in ~\\x"],
   // Keys without digits, in short pieces, and passwords or names that contain a separator.
   [`slack error: ${"xoxb"}-1234567890-1234567890-AbCdEfGhIjKlMnOpQrStUvWx`,"slack error: [hidden]"],
   [`rejected ${"ghp"}_AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIj`,"rejected [hidden]"],
@@ -101,17 +101,17 @@ for (const [words,shown] of [
   [`invalid key ${"sk"}-abc12345-def12345-ghi12345-jkl12345`,"invalid key [hidden]"],
   ["Token AbCdEfGhIjKlMnOpQrSt failed","Token [hidden] failed"],
   ["dsn: user=alice pwd=MySuperSecretPassword","dsn: user=alice pwd=[hidden]"],
-  ["connect postgres://admin:p/ass@db.internal:5432/prod failed","connect postgres://db.internal:5432 failed"],
+  ["connect postgres://admin:p/ass@db.example.com:5432/prod failed","connect postgres://db.example.com:5432 failed"],
   ["see https://a.example/x,\"postgres://u:p/w@db/x\" now","see https://a.example\"postgres://db\" now"],
-  ["failed reading file:///C:/Users/Jane Doe/app/mcp.json","failed reading ~/app/mcp.json"],
-  ["cannot read C:\\Users\\jane doe","cannot read ~"],
+  ["failed reading file:///C:/Users/Bob Doe/app/mcp.json","failed reading ~/app/mcp.json"],
+  ["cannot read C:\\Users\\bob doe","cannot read ~"],
   ["get https://registry.example/@scope/server@1.0 failed","get https://registry.example failed"],
 ]) assert.equal(said(words),shown);
 // The sentence that says what went wrong stays whole.
 for (const plainWords of ["Token expired, sign in again","npx -y @modelcontextprotocol/server-filesystem@2.1.0 exited with code 1","Cannot find module './dist/index.js'",
   "x-request-id: req-12345 was refused","PORT=3000 NODE_ENV=production npx server","session 445d1dfb-ea9d-415f-8cb2-80a23f63aa07 ended",
   "at commit 24d32f3672a391eb00ecf9757d633f61892803a3","since 1765732753123","since 20261214T171913Z","npx @modelcontextprotocol/server-filesystem1234 exited",
-  "basic connectivity check failed","ERR_MODULE_NOT_FOUND in StreamableHttpClientTransport","listen EADDRINUSE 127.0.0.1:3000","spawn uvx ENOENT","/home/jo failed to read src/main.py".replace("/home/jo","It")])
+  "basic connectivity check failed","ERR_MODULE_NOT_FOUND in StreamableHttpClientTransport","listen EADDRINUSE 127.0.0.1:3000","spawn uvx ENOENT","/home/alice failed to read src/main.py".replace("/home/alice","It")])
   assert.equal(said(plainWords),plainWords);
 assert.doesNotMatch(String(said(`${" ".repeat(3990)}ghp_${tail}`)),/ghp_/);
 assert.throws(() => hooks.runtimePlan(ctx,control({action:"toggle",serverName:"remote",enabled:false})));
