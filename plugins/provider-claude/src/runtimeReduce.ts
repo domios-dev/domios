@@ -38,6 +38,7 @@ interface ClaudeReduceState {
   streamItems: Record<string, StreamItemState>;
   completedTurns: string[];
   evidencedSends: string[];
+  withdrawnSends: string[];
   children: Record<string, { parentThreadId: string; ordinal: number }>;
   // The line of the retry Claude makes by itself; it goes away with the next sign of the answer.
   retryRow?: { id: string; turnId?: string };
@@ -196,6 +197,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
+      withdrawnSends: Array.isArray(prev.withdrawnSends) ? [...(prev.withdrawnSends as string[])] : [],
       children,
       ...(prev.retryRow ? { retryRow: prev.retryRow as ClaudeReduceState["retryRow"] } : {}),
       ...(prev.turnErrors ? { turnErrors: prev.turnErrors as ClaudeReduceState["turnErrors"] } : {}),
@@ -211,6 +213,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     streamItems: Object.create(null),
     completedTurns: [],
     evidencedSends: [],
+    withdrawnSends: [],
     children: Object.create(null),
   };
 }
@@ -612,9 +615,17 @@ export function runtimeReduce(
       }
       case "user/withdrawn": {
         const sendId = asText(params.sendId);
-        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        const key = turnId && sendId ? `${turnId}:${sendId}` : undefined;
+        if (
+          !turnId
+          || !sendId
+          || !key
+          || state.evidencedSends.includes(sendId)
+          || state.withdrawnSends.includes(key)
+        ) break;
         if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
-        rememberMarker(state.evidencedSends, sendId);
+        // Track withdrawal per (turn, send) so a re-queued send with the same sendId can still be delivered or withdrawn on a later turn.
+        rememberMarker(state.withdrawnSends, key);
         events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
         break;
       }

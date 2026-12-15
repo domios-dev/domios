@@ -9,7 +9,7 @@ import { object, text, list, userThread, steerRefused, archivedResume, missingRo
 import { HISTORY_CHUNK_BYTES, serializedBytes, sanitizeHistory, historyItem } from "./runtimeHistoryBounds";
 import { json } from "./runtimeMessages";
 import { pagedHistoryPlan, pagedHistoryResponse, pagedGoalPlan } from "./runtimeHistoryPager";
-import { projectHistoryItem } from "./runtimeStoredHistory";
+import { interruptedTurnRow, projectHistoryItem } from "./runtimeStoredHistory";
 import { loginFailureReason, loginPlan, loginResponse } from "./runtimeLogin";
 import { rateLimitEvents } from "./runtimeUsage";
 import {resetCredits, resetOutcome} from "./resetCredits";
@@ -418,7 +418,7 @@ function historyResponse(op: Extract<Operation,{kind:"readHistory"}>, state: Rec
   if (state.stage === "turns") {
     const source = list(value.data).map(object);
     if (source.length > 8 || source.some(turn=>typeof turn.id !== "string" || !turn.id || turn.id.length > 4096)) return refused("Invalid history turn page");
-    const turns = (op.order === "desc" ? [...source].reverse() : source).map(turn=>({id:turn.id,status:turn.status === "inProgress" ? "inProgress" : "completed",
+    const turns = (op.order === "desc" ? [...source].reverse() : source).map(turn=>({id:turn.id,status:turn.status === "inProgress" ? "inProgress" : turn.status === "interrupted" ? "interrupted" : "completed",
       startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}));
     const next = text(value.nextCursor);
     if (next && (next.length > 4096 || next === op.cursor)) return refused("Repeated history cursor");
@@ -436,6 +436,11 @@ function historyResponse(op: Extract<Operation,{kind:"readHistory"}>, state: Rec
   if (next && (next.length > 4096 || next === state.cursor)) return refused("Repeated history cursor");
   const collected = {...mapped};
   if (next) return streamHistory(op,historyItems(op,{...collected,cursor:next},next),collected);
+  if (turn.status === "interrupted") {
+    const seq = Number(collected.seq) + 1;
+    collected.seq = seq;
+    collected.items = [...list(collected.items), interruptedTurnRow(String(turn.id), seq)];
+  }
   const index = Number(state.index) + 1;
   if (index < turns.length) return streamHistory(op,historyItems(op,{...collected,index,cursor:null}),collected);
   return historyGoal(op,collected);

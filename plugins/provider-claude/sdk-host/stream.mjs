@@ -24,6 +24,7 @@ import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
 import { notify } from "./liveSettings.mjs";
 import { followMode, FULL_ACCESS, grantsFullAccess } from "./planMode.mjs";
+import { userMessageUuids } from "./transcriptRecords.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -466,13 +467,14 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
   const msgUuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
   const isRoot = msg.parent_tool_use_id == null;
   // Live delivery proof requires exact own non-empty session_id AND exact own message uuid.
+  const uuids = userMessageUuids(msg);
   if (
     isRoot
     && !streamState.sawUserAccepted
     && Boolean(threadId)
     && msgSessionId === threadId
     && streamState.expectedUserUuid
-    && msgUuid === streamState.expectedUserUuid
+    && uuids.includes(streamState.expectedUserUuid)
     && !isLocalCommandEcho(msg)
   ) {
     streamState.sawUserAccepted = true;
@@ -484,28 +486,29 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
       threadId,
       turnId,
       sendId: streamState.sendId || null,
-      itemId: msgUuid,
+      itemId: streamState.expectedUserUuid,
       userText: streamState.userText,
       attachments: streamState.attachments,
     }));
   }
-  const joined = isRoot && threadId && msgSessionId === threadId && msgUuid && !isLocalCommandEcho(msg)
-    ? streamState.midTurn.read(msgUuid)
-    : null;
-  if (joined) {
-    if (joined.startsAnswer) {
-      // The CLI now answers this message in a native turn of its own, and that result ends ours.
-      streamState.resultOutcome = null;
-      streamState.resultError = null;
+  if (isRoot && threadId && msgSessionId === threadId && !isLocalCommandEcho(msg)) {
+    for (const uuid of uuids) {
+      const joined = streamState.midTurn.read(uuid);
+      if (!joined) continue;
+      if (joined.startsAnswer) {
+        // The CLI now answers this message in a native turn of its own, and that result ends ours.
+        streamState.resultOutcome = null;
+        streamState.resultError = null;
+      }
+      emit(makeRpcNotification("user/delivered", {
+        threadId,
+        turnId,
+        sendId: joined.sendId || null,
+        itemId: uuid,
+        userText: joined.userText,
+        attachments: joined.attachments,
+      }));
     }
-    emit(makeRpcNotification("user/delivered", {
-      threadId,
-      turnId,
-      sendId: joined.sendId || null,
-      itemId: msgUuid,
-      userText: joined.userText,
-      attachments: joined.attachments,
-    }));
   }
 
   const inner = msg.message && typeof msg.message === "object" ? msg.message : {};

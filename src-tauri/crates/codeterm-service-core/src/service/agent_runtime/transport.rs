@@ -412,9 +412,13 @@ pub(crate) async fn submit_loaded(
     }
     if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
         let mut maps = session.maps.lock();
+        // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
+        let digest_head = maps.routed_input(&pending.send_id, &thread);
         maps.sync_active_turn(&context);
-        // A digest head already recorded its own row, which is not the digest it travels in.
-        if maps.routed_input(&pending.send_id, &thread).is_none() {
+        if let Some(row) = digest_head {
+            maps.remember_routed_row(&pending.send_id, &thread, row)
+                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+        } else {
             maps.remember_routed_input(&pending.send_id, &thread, frame)
                 .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
         }

@@ -2958,6 +2958,17 @@ function storedHistoryAvailable(sessionId, head) {
     return false;
   }
 }
+function interruptedTurnRow(turn, seq, timestamp2) {
+  return {
+    id: `turn-interrupted:${turn}`,
+    seq,
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "",
+    toolFlowId: turn,
+    ...timestamp2 ? { timestamp: timestamp2 } : {}
+  };
+}
 function projectHistoryItem(raw, seq, turn, timestamp2, parent, next) {
   const source = object2(raw);
   const found = findingsRow(source, seq, next);
@@ -3055,6 +3066,12 @@ function projectStoredRecords(sessionId, records, fromStart) {
       if (started && started.turn === payload.turn_id && started.rows === rows2.size && !unreadable) {
         unreadable = true;
         add([unreadableNotice(sessionId, started.turn)]);
+      }
+      turn = started = void 0;
+    } else if (record7.type === "event_msg" && payload.type === "turn_aborted") {
+      if (payload.reason === "interrupted") {
+        const abortedTurn = text2(payload.turn_id) ?? text2(payload.root_turn_id) ?? turn;
+        if (abortedTurn) add([interruptedTurnRow(abortedTurn, rows2.size, text2(record7.timestamp))]);
       }
       turn = started = void 0;
     } else if (record7.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
@@ -3254,7 +3271,7 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
       cursor: null,
       nextTurn: next,
       ...state.storeShellWarned ? { storeShellWarned: true } : {},
-      turn: { id: String(turn.id), status: turn.status === "inProgress" ? "inProgress" : "completed", startedAt: typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null }
+      turn: { id: String(turn.id), status: turn.status === "inProgress" ? "inProgress" : turn.status === "interrupted" ? "interrupted" : "completed", startedAt: typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null }
     };
     const ended = endedTurn(state, turn, activeTurnId);
     if (ended) return { kind: "continue", plan: {
@@ -3268,6 +3285,11 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   let questions = [], bytes2 = 0;
   const offset = state.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
+  if (state.turn.status === "interrupted" && state.cursor === null && offset === 0) {
+    const marker = interruptedTurnRow(state.turn.id, 0);
+    items.push(marker);
+    bytes2 += serializedBytes(marker);
+  }
   for (let index = offset; index < value.data.length; index++) {
     const record7 = object2(value.data[index]), item = record7.item ?? record7;
     const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId, state.next);
@@ -6314,7 +6336,7 @@ function historyResponse(op, state, value) {
     if (source.length > 8 || source.some((turn2) => typeof turn2.id !== "string" || !turn2.id || turn2.id.length > 4096)) return refused("Invalid history turn page");
     const turns2 = (op.order === "desc" ? [...source].reverse() : source).map((turn2) => ({
       id: turn2.id,
-      status: turn2.status === "inProgress" ? "inProgress" : "completed",
+      status: turn2.status === "inProgress" ? "inProgress" : turn2.status === "interrupted" ? "interrupted" : "completed",
       startedAt: typeof turn2.startedAt === "number" && Number.isFinite(turn2.startedAt) ? turn2.startedAt : null
     }));
     const next2 = text2(value.nextCursor);
@@ -6333,6 +6355,11 @@ function historyResponse(op, state, value) {
   if (next && (next.length > 4096 || next === state.cursor)) return refused("Repeated history cursor");
   const collected = { ...mapped };
   if (next) return streamHistory(op, historyItems(op, { ...collected, cursor: next }, next), collected);
+  if (turn.status === "interrupted") {
+    const seq = Number(collected.seq) + 1;
+    collected.seq = seq;
+    collected.items = [...list(collected.items), interruptedTurnRow(String(turn.id), seq)];
+  }
   const index = Number(state.index) + 1;
   if (index < turns.length) return streamHistory(op, historyItems(op, { ...collected, index, cursor: null }), collected);
   return historyGoal(op, collected);

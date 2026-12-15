@@ -3,6 +3,7 @@ import path from "node:path";
 import { RPC_ERROR, redactText } from "./protocol.mjs";
 import { storedNotice, toolResultOutcome } from "./cliNotices.mjs";
 import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
+import { splitMergedUserBlocks } from "./transcriptRecords.mjs";
 
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/png",
@@ -616,6 +617,7 @@ export function mapHistoryMessages(
       if (!Array.isArray(msg.content)) continue;
       const textParts = [];
       const attachments = [];
+      const userParts = [];
       let imageIndex = 0;
 
       for (const [index, block] of msg.content.entries()) {
@@ -631,28 +633,47 @@ export function mapHistoryMessages(
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+          if (!isImageDisplayMetadata(block.text)) {
+            textParts.push(block.text);
+            userParts.push({ kind: "text", text: block.text });
+          }
         } else if (block.type === "image") {
           imageIndex++;
           const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "image/png";
           attachments.push({ id: `${baseId}:img:${imageIndex}`, mimeType });
+          userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
           imageIndex++;
           const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "application/pdf";
           attachments.push({ id: `${baseId}:doc:${imageIndex}`, mimeType });
+          userParts.push({ kind: "attachment", tag: "doc", mimeType });
         }
       }
 
-      const content = textParts.join("\n").trim();
-      if (content || attachments.length > 0) {
-        rows.push({
-          id: baseId,
-          seq: ++seq,
-          type: "user",
-          content,
-          ...(attachments.length > 0 ? { attachments } : {}),
-          ...(timestamp ? { timestamp } : {}),
-        });
+      const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
+      if (splitRows) {
+        for (const entry of splitRows) {
+          rows.push({
+            id: entry.id,
+            seq: ++seq,
+            type: "user",
+            content: entry.content,
+            ...(entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
+      } else {
+        const content = textParts.join("\n").trim();
+        if (content || attachments.length > 0) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "user",
+            content,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
       }
       if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;

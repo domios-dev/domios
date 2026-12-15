@@ -951,3 +951,79 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
     assert_eq!(digest.members.len(), 1);
     assert_eq!(digest.members[0].0.send_id, b.send_id);
 }
+
+#[test]
+fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let head = admit_with_token(
+        svc,
+        &tab,
+        "<domios from=\"cli\">first cli message</domios>",
+        Some("runtime-envelope:cli-1"),
+    );
+    let member = admit_with_token(
+        svc,
+        &tab,
+        "<domios from=\"cli\">second cli message</domios>",
+        Some("runtime-envelope:cli-2"),
+    );
+
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for digest submit")
+            .unwrap();
+        assert!(bytes > 0);
+        let req: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"id": req["id"], "result": {}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        (peer, req)
+    });
+
+    svc.wake_user_owner_on_state_change(&tab);
+    let (mut peer, req) = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for digest server")
+            .unwrap()
+    });
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(req["params"]["sendId"], head.send_id);
+    assert!(req["params"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("inbound-digest"));
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+
+    let rows = session.cache.lock().snapshot();
+    let head_row = rows
+        .iter()
+        .find(|row| row.id == head.send_id)
+        .expect("head row published");
+    assert_eq!(head_row.content, "first cli message");
+    assert_ne!(head_row.from_context.as_deref(), Some("inbound-digest"));
+    assert!(!head_row.content.contains("second cli message"));
+
+    let member_row = rows
+        .iter()
+        .find(|row| row.id == member.send_id)
+        .expect("member row published");
+    assert_eq!(member_row.content, "second cli message");
+
+    let member_mentions = rows
+        .iter()
+        .filter(|row| row.content.contains("second cli message"))
+        .count();
+    assert_eq!(member_mentions, 1);
+}

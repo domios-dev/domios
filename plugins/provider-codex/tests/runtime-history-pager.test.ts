@@ -114,3 +114,36 @@ console.log("PASS adaptive limits 16 -> 8 -> 4 -> 2 -> 1, cursor retained, trunc
     assert.equal(turnPage(status,active).method,"thread/items/list");
   console.log("PASS lost turn end: needs a terminal turn and an idle thread, never a guess");
 }
+
+// Interrupted turns emit a turn_interrupted divider once at the end of the turn so restart preserves it.
+{
+  const turnStep = reply(initial, plan(initial).state, {
+    data: [{ id: "turn-stop-1", status: "interrupted", startedAt: 1797339072 }],
+    nextCursor: null,
+  });
+  assert.equal(turnStep.kind, "continue");
+  if (turnStep.kind !== "continue") throw new Error("Expected items request");
+  const page1 = reply(initial, turnStep.plan.state, {
+    data: [{ item: { id: "u-stop-1", type: "userMessage", content: [{ type: "text", text: "write a list" }] }, startedAtMs: 1797339072955 }],
+    nextCursor: "older-items",
+  });
+  assert.equal(page1.kind, "complete");
+  if (page1.kind !== "complete" || page1.result.kind !== "historyPage") throw new Error("Expected page1");
+  assert.deepEqual(
+    page1.result.items.map(row => [row.id, row.type, row.systemSubtype, row.toolFlowId]),
+    [
+      ["u-stop-1", "user", undefined, "turn-stop-1"],
+      ["turn-interrupted:turn-stop-1", "system", "turn_interrupted", "turn-stop-1"],
+    ],
+  );
+  // Second (older) page of the same interrupted turn must not duplicate the divider.
+  const olderPlan = plan({ ...initial, cursor: page1.result.nextCursor });
+  const page2 = reply({ ...initial, cursor: page1.result.nextCursor }, olderPlan.state, {
+    data: [{ item: { id: "u-older", type: "userMessage", content: [{ type: "text", text: "earlier" }] }, startedAtMs: 1797339070000 }],
+    nextCursor: null,
+  });
+  assert.equal(page2.kind, "complete");
+  if (page2.kind !== "complete" || page2.result.kind !== "historyPage") throw new Error("Expected page2");
+  assert.deepEqual(page2.result.items.map(row => row.id), ["u-older"]);
+  console.log("PASS interrupted turn emits one turn_interrupted divider at turn end");
+}

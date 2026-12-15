@@ -166,6 +166,32 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     assert.deepEqual(runtimeReduce(claimed, null, [frame("user/withdrawn")]).events, [
       { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
     ]);
+    // Re-queued send with the same sendId after Stop must still receive delivery evidence and user row on the next turn.
+    {
+      const frameOn = (method: string, turnId: string, itemId = "row-2") => ({
+        kind: "notification", method, params: { threadId: "sess-1", turnId, sendId: "send-1", itemId },
+      }) as const;
+      const firstStop = runtimeReduce(claimed, null, [frameOn("user/withdrawn", "turn-1"), frameOn("user/withdrawn", "turn-1")]);
+      assert.deepEqual(firstStop.events, [
+        { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
+      ]);
+      const secondStop = runtimeReduce(claimed, firstStop.state, [frameOn("user/withdrawn", "turn-2")]);
+      assert.deepEqual(secondStop.events, [
+        { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-2" },
+      ]);
+      const delivered = runtimeReduce(claimed, firstStop.state, [frameOn("user/delivered", "turn-2", "native-u2")]);
+      assert.equal(delivered.events.length, 2);
+      assert.equal(delivered.events[0].kind, "chatItem");
+      assert.equal(delivered.events[0].kind === "chatItem" ? delivered.events[0].item.id : null, "native-u2");
+      assert.deepEqual(delivered.events[1], {
+        kind: "sendEvidence", threadId: "sess-1", sendId: "send-1", turnId: "turn-2", itemId: "native-u2",
+      });
+      // Once delivered, a duplicate delivery or late withdrawal for the same sendId is ignored.
+      assert.deepEqual(
+        runtimeReduce(claimed, delivered.state, [frameOn("user/delivered", "turn-2", "native-u2"), frameOn("user/withdrawn", "turn-2")]).events,
+        [],
+      );
+    }
     assert.deepEqual(kinds(frame("user/delivered"), frame("user/withdrawn")), ["chatItem", "sendEvidence"]);
     assert.deepEqual(kinds(frame("user/withdrawn", "foreign")), []);
     const declared = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")).capabilities.agentRuntime;

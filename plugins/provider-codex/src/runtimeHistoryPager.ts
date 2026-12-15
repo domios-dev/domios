@@ -2,7 +2,7 @@ import { goalIntent } from "./runtimeGoal";
 import type { ChatMsg, JsonValue, OpenItem, Operation, RpcReply, RuntimeHistoryQuestion, RuntimePlan, RuntimeStep, RuntimeTurnDetail } from "@codeterm/plugin-sdk";
 import { threadStatus, turnOutcome } from "./runtimeTurnStatus";
 import { HISTORY_CHUNK_BYTES, serializedBytes } from "./runtimeHistoryBounds";
-import { projectHistoryItem } from "./runtimeStoredHistory";
+import { interruptedTurnRow, projectHistoryItem } from "./runtimeStoredHistory";
 import { reconcileHistoryQuestions } from "./runtimeQuestions";
 import { object, text } from "./runtimeProtocol";
 import { saidStart } from "./runtimeReview";
@@ -99,7 +99,7 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
     if (!text(turn.id) || String(turn.id).length > 4096) failure("History turn identity missing or oversized");
     const position:Position = {pager:1,thread:op.threadId,stage:"items",cursor:null,nextTurn:next,
       ...(state.storeShellWarned ? {storeShellWarned:true} : {}),
-      turn:{id:String(turn.id),status:turn.status === "inProgress" ? "inProgress" : "completed",startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}};
+      turn:{id:String(turn.id),status:turn.status === "inProgress" ? "inProgress" : turn.status === "interrupted" ? "interrupted" : "completed",startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}};
     const ended = endedTurn(state,turn,activeTurnId);
     if (ended) return {kind:"continue",plan:{action:{kind:"request",call:{method:"thread/read",params:{threadId:op.threadId,includeTurns:false}}},
       state:{...position,ended,confirm:true} as unknown as JsonValue}};
@@ -110,6 +110,11 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
   let questions:RuntimeHistoryQuestion[] = [], bytes = 0;
   const offset = state.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
+  if (state.turn!.status === "interrupted" && state.cursor === null && offset === 0) {
+    const marker = interruptedTurnRow(state.turn!.id, 0);
+    items.push(marker);
+    bytes += serializedBytes(marker);
+  }
   for (let index=offset; index<value.data.length; index++) {
     const record = object(value.data[index]), item = record.item ?? record;
     const rows = projectHistoryItem(item,0,state.turn!.id,record.startedAtMs ?? record.completedAtMs,op.threadId,state.next);

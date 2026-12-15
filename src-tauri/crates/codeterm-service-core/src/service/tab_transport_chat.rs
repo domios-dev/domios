@@ -27,6 +27,7 @@ pub mod specialization;
 mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
+pub(crate) use runtime_liveness::TurnStarts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChatBackendInstructionDelivery {
