@@ -205,6 +205,19 @@ pub(crate) fn render_human(value: &serde_json::Value) -> String {
     let mut lines = vec![format!(
         "request_id: {id}\nstatus: {status}\nmachine: {machine}\ntarget: {target}\nkind: {kind}"
     )];
+    if let Some(usable) = value.get("agentUsable").and_then(|v| v.as_bool()) {
+        if usable {
+            lines.push(
+                "agent_access: allowed (agents on that computer can read this key with `domios mem secret get`)"
+                    .into(),
+            );
+        } else {
+            lines.push(
+                "agent_access: protected (agents cannot read it; the owner can turn on \"Agents on this computer can use this key\" in Settings > Secrets)"
+                    .into(),
+            );
+        }
+    }
     if let Some(code) = refusal_code {
         lines.push(format!("code: {code}"));
     }

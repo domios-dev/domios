@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 use super::SecureInputRequestView;
 
@@ -101,4 +102,56 @@ pub fn redact_view_for_requester(view: &SecureInputRequestView) -> SecureInputRe
     redacted.owner_start_methods = None;
     redacted.reason_detail = redacted.reason_detail.as_deref().map(scrub_urls_from_text);
     redacted
+}
+
+/// Zeroizes any string values stored under sensitive keys in a JSON tree.
+pub fn zeroize_secure_input_json_value(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if matches!(
+                    k.as_str(),
+                    "value" | "code" | "apiKey" | "api_key" | "secret" | "token" | "password"
+                ) {
+                    if let serde_json::Value::String(secret) = v {
+                        secret.zeroize();
+                    }
+                } else {
+                    zeroize_secure_input_json_value(v);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items.iter_mut() {
+                zeroize_secure_input_json_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn sanitize_detail(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() > 240 {
+        collapsed.chars().take(239).chain(['…']).collect()
+    } else {
+        collapsed
+    }
+}
+
+pub fn scrub_secret(message: &str, secret: &str) -> String {
+    let mut scrubbed = if secret.is_empty() {
+        message.to_owned()
+    } else {
+        message.replace(secret, "<redacted>")
+    };
+    let trimmed = secret.trim();
+    if !trimmed.is_empty() && trimmed != secret {
+        scrubbed = scrubbed.replace(trimmed, "<redacted>");
+    }
+    sanitize_detail(&scrubbed)
 }

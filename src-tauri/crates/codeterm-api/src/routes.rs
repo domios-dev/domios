@@ -954,6 +954,10 @@ pub(super) fn create_router_with_preview_admission(
             post(super::secrets_routes::reveal_value),
         )
         .route(
+            "/api/secrets/items/{name}/agent-access",
+            post(super::secrets_routes::set_item_agent_access),
+        )
+        .route(
             "/api/secrets/organizations",
             get(super::secrets_routes::organizations),
         )
