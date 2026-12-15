@@ -84,6 +84,7 @@ it("shows protected keys with a local-owner switch, hides the switch on reserved
   testState.items = [
     { item_id: "i1", name: "tts-key", owner: "user", agent_usable: false, always_owner_only: false },
     { item_id: "i2", name: "telegram_bot_token", owner: "system", agent_usable: false, always_owner_only: true },
+    { item_id: "i4", name: "domios-qa-example", owner: "system", agent_usable: true, always_owner_only: false },
   ];
   testState.requests = [];
   const host = document.createElement("div");
@@ -104,7 +105,9 @@ it("shows protected keys with a local-owner switch, hides the switch on reserved
 
     expect(host.textContent).toContain("Agents cannot use");
     expect(host.textContent).toContain("Domios only");
+    expect(host.textContent).toContain("System");
     expect(host.querySelector('[data-testid="settings-secrets-agent-access-telegram_bot_token"]')).toBeNull();
+    expect(host.querySelector('[data-testid="settings-secrets-agent-access-domios-qa-example"]')).toBeNull();
 
     const toggle = host.querySelector<HTMLInputElement>('[data-testid="settings-secrets-agent-access-tts-key"]')!;
     expect(toggle).not.toBeNull();

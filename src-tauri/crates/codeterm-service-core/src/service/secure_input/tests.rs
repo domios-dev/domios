@@ -20,6 +20,7 @@ fn create_params(
         target_profile: None,
         awaiting_owner_start: false,
         owner_start_methods: None,
+        vault_destination: None,
     }
 }
 

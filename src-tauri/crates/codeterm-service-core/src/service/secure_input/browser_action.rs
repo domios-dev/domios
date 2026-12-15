@@ -100,6 +100,7 @@ pub fn redact_view_for_requester(view: &SecureInputRequestView) -> SecureInputRe
     let mut redacted = view.clone();
     redacted.browser_action = None;
     redacted.owner_start_methods = None;
+    redacted.vault_destination = None;
     redacted.reason_detail = redacted.reason_detail.as_deref().map(scrub_urls_from_text);
     redacted
 }

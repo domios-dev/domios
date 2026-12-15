@@ -818,4 +818,99 @@ describe("SecureInputRequestCard", () => {
       host.remove();
     }
   });
+
+  it("opens switch OFF when overwriting an already-protected key and shows default destination before and after saving", async () => {
+    const submittedChoices: boolean[] = [];
+    const protectedOverwrite = sampleRequest({
+      requestId: "sir_protected_overwrite",
+      isRemote: false,
+      targetMachineName: "local",
+      consumer: { type: "vault_slot", name: "existing-secret", overwrite: true },
+      targetLabel: "vault:existing-secret",
+      allowAgentAccessToggle: true,
+      defaultAgentAccess: false,
+      vaultDestination: "Bitwarden: Acme / Shared",
+    });
+    const onSubmit = vi.fn(
+      async (
+        _id: string,
+        _value: string,
+        _inst: string,
+        allowAgentAccess?: boolean,
+      ): Promise<SecureInputRequestView> => {
+        submittedChoices.push(Boolean(allowAgentAccess));
+        return {
+          ...protectedOverwrite,
+          status: "delivered",
+          agentUsable: Boolean(allowAgentAccess),
+        };
+      },
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={protectedOverwrite}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.checked).toBe(false);
+      expect(host.textContent).toContain("Will be saved in Bitwarden: Acme / Shared.");
+      expect(host.textContent).toContain("Protected — agents cannot use it.");
+
+      // Submitting without flipping the switch preserves protection.
+      const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input, "FAKE-ROTATED-KEY"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([false]);
+      expect(host.textContent).toContain(
+        "Saved as existing-secret in Bitwarden: Acme / Shared. Protected — agents cannot use it.",
+      );
+
+      // Owner can still explicitly turn the switch ON on another protected-default card.
+      const reopenReq = { ...protectedOverwrite, requestId: "sir_protected_overwrite_2" };
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={reopenReq}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle2 = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      expect(toggle2.checked).toBe(false);
+      await act(async () => toggle2.click());
+      expect(toggle2.checked).toBe(true);
+      const input2 = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input2, "FAKE-OPENED-KEY"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([false, true]);
+      expect(host.textContent).toContain(
+        "Saved as existing-secret in Bitwarden: Acme / Shared. Agents on this computer can use it.",
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });

@@ -11,7 +11,8 @@ use crate::service::test_fixture::ServiceFixture;
 
 use super::{
     deliver_to_consumer, save_vault_secret, SecureInputConsumer, SecureInputDeliveryPayload,
-    SecureInputKind, SecureInputStatus, VaultSaveInput,
+    SecureInputError, SecureInputKind, SecureInputRegistry, SecureInputStatus, VaultSaveInput,
+    MAX_PROTECTED_SLOTS,
 };
 
 #[derive(Default)]
@@ -299,4 +300,149 @@ async fn bitwarden_fake_bw_never_reports_delivered_when_readback_is_empty_or_mis
         .as_deref()
         .unwrap_or_default()
         .contains("readback"));
+}
+
+#[tokio::test]
+async fn corrupt_protected_slots_file_fails_closed_and_refuses_saves_and_unlocks() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let slots_path = fixture
+        .service
+        .agent_pad_data_dir
+        .join("secrets")
+        .join("protected-vault-slots.json");
+    std::fs::create_dir_all(slots_path.parent().unwrap()).unwrap();
+    std::fs::write(&slots_path, "{corrupt json").unwrap();
+
+    let bw_state = Arc::new(Mutex::new(FakeBitwardenState::default()));
+    *fixture.service.secrets.write().await = Arc::new(JsSecretBackend::new(
+        Arc::new(FakeBitwardenPlugin::new(bw_state.clone())),
+        "bitwarden",
+        true,
+    ));
+
+    let registry = fixture.service.secure_input();
+    assert!(registry.protected_slots_load_error().is_some());
+    assert!(registry.is_protected_vault_slot("ordinary-key"));
+    assert!(matches!(
+        registry.set_vault_slot_agent_access("ordinary-key", true),
+        Err(SecureInputError::Internal(_))
+    ));
+
+    let refused = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_corrupt_slots".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: "ordinary-key".into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Key,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("FAKE-NEVER-SAVED-1"),
+            allow_agent_access: false,
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(refused.status, SecureInputStatus::Refused);
+    assert!(
+        bw_state.lock().unwrap().saved_requests.is_empty(),
+        "vault must not be written when protection persistence fails"
+    );
+}
+
+#[tokio::test]
+async fn unwritable_protected_slots_and_capacity_limit_fail_closed_before_vault_write() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let slots_path = fixture
+        .service
+        .agent_pad_data_dir
+        .join("secrets")
+        .join("protected-vault-slots.json");
+
+    // Load cleanly while missing (NotFound => empty).
+    let registry = fixture.service.secure_input();
+    assert!(registry.protected_slots_load_error().is_none());
+
+    // Turn the target file path into a directory so atomic rename fails deterministically on every OS.
+    std::fs::create_dir_all(&slots_path).unwrap();
+
+    let bw_state = Arc::new(Mutex::new(FakeBitwardenState::default()));
+    *fixture.service.secrets.write().await = Arc::new(JsSecretBackend::new(
+        Arc::new(FakeBitwardenPlugin::new(bw_state.clone())),
+        "bitwarden",
+        true,
+    ));
+
+    let refused = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_unwritable_slots".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: "unwritable-slot".into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Key,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("FAKE-NEVER-SAVED-2"),
+            allow_agent_access: false,
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(refused.status, SecureInputStatus::Refused);
+    assert!(
+        bw_state.lock().unwrap().saved_requests.is_empty(),
+        "vault must not be written when atomic persist fails"
+    );
+    assert!(!registry.is_protected_vault_slot("unwritable-slot"));
+    assert!(matches!(
+        registry.set_vault_slot_agent_access("unwritable-slot", false),
+        Err(SecureInputError::Internal(_))
+    ));
+
+    // Capacity limit fails closed instead of silently reporting protected.
+    let mem_registry = SecureInputRegistry::new_at(None);
+    for i in 0..MAX_PROTECTED_SLOTS {
+        mem_registry
+            .try_mark_protected_vault_slot(&format!("slot-{i}"))
+            .expect("within limit");
+    }
+    assert!(matches!(
+        mem_registry.set_vault_slot_agent_access("slot-overflow", false),
+        Err(SecureInputError::Internal(_))
+    ));
+    assert!(!mem_registry.is_protected_vault_slot("slot-overflow"));
+}
+
+#[test]
+fn describe_vault_destination_uses_cached_names_or_plain_default_or_none() {
+    let registry = SecureInputRegistry::new_at(None);
+    let mut cfg = crate::config::schema::SecretsConfig::default();
+    cfg.backend = "bitwarden".into();
+    assert_eq!(registry.describe_vault_destination(&cfg), None);
+
+    cfg.default_organization = "org-1".into();
+    cfg.default_collection = "coll-1".into();
+    assert_eq!(
+        registry.describe_vault_destination(&cfg).as_deref(),
+        Some("your default Bitwarden collection")
+    );
+
+    registry.cache_vault_scope_names(
+        Some(&[("org-1".into(), "Acme".into())]),
+        Some(&[("coll-1".into(), "Shared".into())]),
+    );
+    assert_eq!(
+        registry.describe_vault_destination(&cfg).as_deref(),
+        Some("Bitwarden: Acme / Shared")
+    );
 }

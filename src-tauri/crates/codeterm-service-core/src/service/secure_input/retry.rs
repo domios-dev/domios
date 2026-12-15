@@ -62,6 +62,7 @@ impl SecureInputRegistry {
                 target_profile: source.target_profile,
                 awaiting_owner_start: false,
                 owner_start_methods: None,
+                vault_destination: source.vault_destination,
             },
             now,
         )?;

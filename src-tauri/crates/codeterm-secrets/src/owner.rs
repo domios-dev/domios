@@ -28,11 +28,11 @@ const SYSTEM_PREFIXES: [&str; 7] = [
 const SYSTEM_NAMES: [&str; 1] = ["telegram_bot_token"];
 
 pub fn owner_of(name: &str) -> SecretOwner {
-    let name = name.trim();
-    if SYSTEM_NAMES.contains(&name)
+    let lower = name.trim().to_ascii_lowercase();
+    if SYSTEM_NAMES.contains(&lower.as_str())
         || SYSTEM_PREFIXES
             .iter()
-            .any(|prefix| name.len() > prefix.len() && name.starts_with(prefix))
+            .any(|prefix| lower.len() > prefix.len() && lower.starts_with(prefix))
     {
         SecretOwner::System
     } else {
@@ -75,11 +75,15 @@ mod tests {
     fn host_written_entries_are_system_and_everything_else_is_the_owners() {
         for name in [
             "domios-account-local-refresh",
+            "DOMIOS-QA-EXAMPLE",
             "domios-account-mesh-installation-key",
             "domios.amplitude.prod.api_key",
             "domios:provider:opaque:KEY",
+            "CODETERM:internal",
+            "Blueprint-Webhook-Opaque",
             "blueprint-webhook-opaque",
             "telegram_bot_token",
+            " TELEGRAM_BOT_TOKEN ",
         ] {
             assert_eq!(owner_of(name), SecretOwner::System, "{name}");
         }
