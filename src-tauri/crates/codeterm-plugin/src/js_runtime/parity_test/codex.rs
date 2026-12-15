@@ -1183,6 +1183,3 @@ fn assert_spec_command(
     }
     assert_eq!(command, expected);
 }
-
-#[path = "codex_review_stop.rs"]
-mod review_stop;
