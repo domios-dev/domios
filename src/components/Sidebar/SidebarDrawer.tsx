@@ -24,7 +24,7 @@ export function SidebarDrawer({ phone, shown, children }: SidebarDrawerProps) {
     setSliding(true);
   }, [shown]);
   return (
-    <SidebarVisibilityContext.Provider value={shown}>
+    <SidebarVisibilityContext.Provider value={!phone || shown}>
     <div
       data-testid="sidebar-drawer"
       className={`ct-sidebar-drawer ${shown ? "is-open" : ""} flex min-h-0 overflow-visible`}
