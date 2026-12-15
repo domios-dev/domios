@@ -273,6 +273,10 @@ async fn switch_off_stays_refused_until_local_owner_enables_it_and_agents_or_pee
     assert!(!refuse_body.to_ascii_lowercase().contains("reference them by name"));
     assert!(refuse_body.contains("Settings > Secrets"));
     assert!(refuse_body.contains("Agents on this computer can use this key"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&refuse_body).unwrap()["error"]["reason"],
+        "owner_protected"
+    );
 
     // Neither agent nor mesh peer can flip the switch.
     for caller in [&agent_token, &peer_token] {
@@ -353,7 +357,7 @@ async fn reserved_slots_stay_protected_and_agents_cannot_preset_switch_on_reques
         .unwrap();
     let app = test_app(state.clone());
 
-    // Agent cannot preset allowAgentAccess on request creation.
+    // Agent cannot preset allowAgentAccess on request creation (Axum returns 422 on deny_unknown_fields).
     let (status, _) = json_request(
         &app,
         "POST",
@@ -367,7 +371,7 @@ async fn reserved_slots_stay_protected_and_agents_cannot_preset_switch_on_reques
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Reserved telegram_bot_token never offers the switch and stays protected even if allowAgentAccess: true is sent.
     let (status, body) = json_request(
@@ -575,7 +579,7 @@ async fn toggle_fails_closed_on_missing_or_locked_vault_and_corrupt_slots_list()
     let fixture2 = ServiceFixture::new(mux2);
     let slots_path = fixture2
         .service
-        .agent_pad_data_dir
+        .data_dir()
         .join("secrets")
         .join("protected-vault-slots.json");
     std::fs::create_dir_all(slots_path.parent().unwrap()).unwrap();
@@ -609,6 +613,10 @@ async fn toggle_fails_closed_on_missing_or_locked_vault_and_corrupt_slots_list()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.contains("protected-secrets list could not be loaded"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"]["reason"],
+        "protected_list_unreadable"
+    );
 }
 
 #[tokio::test]

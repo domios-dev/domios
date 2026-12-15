@@ -5,6 +5,10 @@ use crate::cmd::print::CliError;
 
 const MAX_MESSAGE_CHARS: usize = 160;
 const WITHHELD: &str = "secret store: backend error (details withheld)";
+const FORBIDDEN_OWNER_PROTECTED: &str = "secret store: agents may not use this key — to allow it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry";
+const FORBIDDEN_RESERVED_SLOT: &str =
+    "secret store: this secret is reserved for Domios and cannot be read by agents";
+const FORBIDDEN_PROTECTED_LIST_UNREADABLE: &str = "secret store: all vault secrets are protected from agents because the protected-secrets list could not be loaded — repair or remove protected-vault-slots.json in your Domios data folder and restart Domios";
 
 // Stable script exit codes: `3`=locked, `4`=logged-out, `5`=not found, `6`=backend unavailable.
 pub fn exit_for_status(status: u16) -> Option<i32> {
@@ -51,6 +55,44 @@ pub fn secret_failure(status: u16, body: &serde_json::Value) -> Option<(i32, Cli
         .and_then(|err| err.get("kind"))
         .and_then(|k| k.as_str())
         .unwrap_or("error");
+    if status == 403 && kind == "forbidden" {
+        let reason = error
+            .and_then(|err| err.get("reason"))
+            .and_then(|r| r.as_str());
+        let (message, typed_reason) = match reason {
+            Some("reserved_slot") => (FORBIDDEN_RESERVED_SLOT.to_string(), Some("reserved_slot")),
+            Some("protected_list_unreadable") => (
+                FORBIDDEN_PROTECTED_LIST_UNREADABLE.to_string(),
+                Some("protected_list_unreadable"),
+            ),
+            Some("owner_protected") => (
+                FORBIDDEN_OWNER_PROTECTED.to_string(),
+                Some("owner_protected"),
+            ),
+            _ => {
+                let safe = error
+                    .and_then(|err| err.get("message"))
+                    .and_then(|m| m.as_str())
+                    .and_then(bounded);
+                (
+                    safe.unwrap_or_else(|| FORBIDDEN_OWNER_PROTECTED.to_string()),
+                    None,
+                )
+            }
+        };
+        let mut data = serde_json::json!({ "http_status": status, "secret_kind": kind });
+        if let Some(secret_reason) = typed_reason {
+            data["secret_reason"] = serde_json::json!(secret_reason);
+        }
+        return Some((
+            code,
+            CliError {
+                message,
+                code: None,
+                data: Some(data),
+            },
+        ));
+    }
     let fallback = match kind {
         "logged_out" => "secret store: logged out — run `domios mem secret unlock`",
         "locked" => "secret store: vault locked — run `domios mem secret unlock`",
