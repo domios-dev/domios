@@ -78,6 +78,14 @@ import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } 
 import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
 
+type ViewOverflowState = "overflows" | "short" | "unknown";
+
+function measureViewOverflow(scrollRef?: MutableRefObject<HTMLDivElement | null>): ViewOverflowState {
+  const el = scrollRef?.current;
+  if (!el || el.clientHeight <= 0) return "unknown";
+  return el.scrollHeight > el.clientHeight + 1 ? "overflows" : "short";
+}
+
 /** Viewport projection over the committed transcript and the tab's sends: window anchor
  *  and enriched rows. It reads both stores and never keeps a copy of either. */
 export function useChatWindowView({
@@ -92,6 +100,7 @@ export function useChatWindowView({
   localAttempt,
   anchorKey,
   followTailRef,
+  scrollRef,
   loadOlderPage,
   loadHistoryPage,
   queueSendsBehindTurn = false,
@@ -116,6 +125,7 @@ export function useChatWindowView({
   localAttempt?: DeliverySend["localAttempt"];
   anchorKey: string | null;
   followTailRef: MutableRefObject<boolean>;
+  scrollRef?: MutableRefObject<HTMLDivElement | null>;
   loadOlderPage: (beforeOffset: number, maxBytes: number, signal: AbortSignal) => Promise<OlderChatPage | null>;
   loadHistoryPage?: (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>;
 }) {
@@ -128,7 +138,7 @@ export function useChatWindowView({
   const [readingSize, setReadingSize] = useState({ key: windowKey, size: CHAT_PAGE_SIZE });
   const windowSize = readingSize.key === windowKey ? readingSize.size : CHAT_PAGE_SIZE;
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
-  const initialFillRef = useRef(false);
+  const initialFillRef = useRef({ started: false, pages: 0, bytes: 0, done: false });
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
   const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
   const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
@@ -140,7 +150,7 @@ export function useChatWindowView({
     setPendingReveal(null);
     setPendingNewer(null);
     setNewerInterrupted(false);
-    initialFillRef.current = false;
+    initialFillRef.current = { started: false, pages: 0, bytes: 0, done: false };
     if (!historyReady) return;
     const lifetime = new AbortController();
     pagingLifetimeRef.current = lifetime;
@@ -470,21 +480,45 @@ export function useChatWindowView({
     return at - windowRange.start > CHAT_PAGE_SIZE;
   }, [allTimelineItems, followTailRef, mountedRangeKeysRef, windowKey, windowRange.start]);
 
-  /** One step older, or false when there is nothing to start. A `fill` only completes the page behind a reader
-   *  who still follows the newest message. */
+  const initialFillBudget = () => {
+    const fill = initialFillRef.current;
+    return {
+      pages: Math.max(0, INITIAL_FILL_PAGES - fill.pages),
+      bytes: Math.max(0, INITIAL_FILL_BYTES - fill.bytes),
+      exhausted: fill.done || fill.pages >= INITIAL_FILL_PAGES || fill.bytes >= INITIAL_FILL_BYTES,
+    };
+  };
+
+  /** One step older, or false when there is nothing to start. A `fill` only completes the viewport behind a reader
+   *  who still follows the newest message, bounded by the 8 MB initial-fill budget. */
   const loadOlder = useLatestCallback((fill = false): Promise<void> | false => {
     const signal = pagingLifetimeRef.current?.signal;
     const loaded = allTimelineItems.length + bounded.unprojectedOlderCount;
-    if (!signal || backfillInFlightRef.current || (fill && (initialFillRef.current || loaded >= CHAT_INITIAL_FILL_SIZE))) return false;
-    if (fill) initialFillRef.current = true;
-    else followTailRef.current = false;
-    if (hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder) return readOlder(signal, fill, loaded);
+    if (!signal || backfillInFlightRef.current) return false;
+    const overflow = fill ? measureViewOverflow(scrollRef) : "unknown";
+    if (fill) {
+      if (overflow === "overflows") {
+        initialFillRef.current.done = true;
+        return false;
+      }
+      if (overflow === "short") {
+        if (initialFillBudget().exhausted) return false;
+      } else if (initialFillRef.current.started || initialFillRef.current.done || loaded >= CHAT_INITIAL_FILL_SIZE) {
+        return false;
+      }
+    } else {
+      followTailRef.current = false;
+    }
+    if (hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder) {
+      if (fill) initialFillRef.current.started = true;
+      return readOlder(signal, fill, loaded, overflow);
+    }
     if (fill) return false;
     setPendingReveal(signal);
     return Promise.resolve();
-  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount]);
+  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount, scrollRef]);
 
-  const readOlder = async (signal: AbortSignal, fill: boolean, loaded: number) => {
+  const readOlder = async (signal: AbortSignal, fill: boolean, loaded: number, overflow: ViewOverflowState) => {
     setBackfillNotice(null);
     const first = allTimelineItems[windowRange.start];
     const firstKey = first ? timelineItemKey(first) : null;
@@ -500,23 +534,33 @@ export function useChatWindowView({
       if (!canReadServer && leadingGap) {
         const count = await gaps.load(leadingGap, signal);
         if (signal.aborted) return;
-        if (count === 0) setBackfillNotice("limit");
-        else if (!fill) setPendingReveal(signal);
+        if (fill) initialFillRef.current.pages += 1;
+        if (count === 0) {
+          if (fill) initialFillRef.current.done = true;
+          setBackfillNotice("limit");
+        } else if (!fill) setPendingReveal(signal);
         return;
       }
       let gained = 0;
       let shown = false;
+      let stepPages = 0;
+      let stepBytes = 0;
       let top = visibleMessages[0];
+      const budget = initialFillBudget();
       const end = await readOlderChatStep({
         before: backfillCursor!,
-        wanted: fill ? CHAT_INITIAL_FILL_SIZE - loaded : CHAT_PAGE_SIZE - hiddenMessageCount,
-        ...(fill ? { maxPages: INITIAL_FILL_PAGES, maxBytes: INITIAL_FILL_BYTES } : {}),
+        wanted: !fill ? CHAT_PAGE_SIZE - hiddenMessageCount
+          : overflow === "short" ? 1
+            : Math.max(1, CHAT_INITIAL_FILL_SIZE - loaded),
+        ...(fill ? { maxPages: budget.pages, maxBytes: budget.bytes } : {}),
         loadPage: async before => {
           const page = signal.aborted ? null : await loadOlderPage(before, CHAT_HISTORY_PAGE_BYTES, signal);
           return signal.aborted ? null : page;
         },
         // Counted with the message below it, so a run of commands over many pages is one row, as it is shown.
         onPage: page => {
+          stepPages += 1;
+          stepBytes += page.consumedBytes;
           const below = top ? [top] : [];
           gained += page.messages ? Math.max(0, conversationEntries([...page.messages, ...below], undefined, cwd).length - below.length) : page.rows;
           // Rows that only joined the group at the top are no new row, but they are there to see.
@@ -528,11 +572,16 @@ export function useChatWindowView({
         readerAway: fill ? undefined : readerAway,
       });
       if (signal.aborted) return;
+      if (fill) {
+        initialFillRef.current.pages += stepPages;
+        initialFillRef.current.bytes += stepBytes;
+        if (end === "silent" || end === "paused") initialFillRef.current.done = true;
+      }
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice("exhausted");
       else if (end === "lost") setBackfillNotice("lost");
-      else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
+      else if (end !== "enough") setBackfillNotice(shown ? "resting" : "limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -556,13 +605,28 @@ export function useChatWindowView({
   }, [backfillNotice]);
 
   useEffect(() => {
-    if (!historyReady || initialFillRef.current || transcript.authority == null || backfillInFlightRef.current) return;
-    if (allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE || !canBackfillOlder) return;
+    if (!historyReady || transcript.authority == null || backfillInFlightRef.current || !canBackfillOlder) return;
     // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
     if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
+    const overflow = measureViewOverflow(scrollRef);
+    if (overflow === "overflows") {
+      initialFillRef.current.done = true;
+      return;
+    }
+    if (overflow === "short") {
+      if (initialFillBudget().exhausted) {
+        if (backfillNotice == null) setBackfillNotice("resting");
+        return;
+      }
+      if (backfillNotice != null) return;
+      void loadOlder(true);
+      return;
+    }
+    if (initialFillRef.current.started || initialFillRef.current.done
+      || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) return;
     void loadOlder(true);
-  }, [allTimelineItems.length, attachmentGeneration, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
-    transcript.authority, windowKey]);
+  }, [allTimelineItems.length, attachmentGeneration, backfillLoading, backfillNotice, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
+    scrollRef, transcript.authority, windowKey]);
 
   /** Brings back the pages right below the reader, bounded like a step into older history. */
   const loadNewer = useLatestCallback(async () => {
@@ -670,11 +734,13 @@ export function useChatWindowView({
       showLatest();
       return;
     }
+    const wasFollowingTail = followTailRef.current;
     followTailRef.current = false;
+    if (wasFollowingTail && backfillNotice === "resting") setBackfillNotice(null);
     if (anchorKey != null) return;
     const first = allTimelineItems[windowRange.start];
     committedStartRef.current = first ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first)) : null;
-  }, [allTimelineItems, anchorKey, followTailRef, showLatest, windowRange.start]);
+  }, [allTimelineItems, anchorKey, backfillNotice, followTailRef, showLatest, windowRange.start]);
 
   const captureEchoBoundary = useLatestCallback(() =>
     captureSendEchoBoundary(transcript.authority ?? attachedAuthority, transcriptSourceRows(transcript), transcriptCommittedEnd(transcript)),

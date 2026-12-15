@@ -134,6 +134,7 @@ export function useChatSession({
   allowUnboundAuthority = false,
   localAttempt,
   followTailRef: suppliedFollowTailRef,
+  scrollRef,
   history,
   live = true,
   queueSendsBehindTurn = false,
@@ -157,6 +158,7 @@ export function useChatSession({
   allowUnboundAuthority?: boolean;
   localAttempt?: import("./chatDeliveryModel").DeliverySend["localAttempt"];
   followTailRef?: MutableRefObject<boolean>;
+  scrollRef?: MutableRefObject<HTMLDivElement | null>;
   /** Runtime history replay state; its completion re-reads the transcript snapshot. */
   history?: RuntimeHistoryState;
   /** Rows keep committing to the store; a held view renders them when live again. */
@@ -587,6 +589,7 @@ export function useChatSession({
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
     anchorKey,
     followTailRef,
+    scrollRef,
     loadOlderPage,
     loadHistoryPage,
   });
