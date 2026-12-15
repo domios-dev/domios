@@ -1037,8 +1037,11 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
     // Simulated daemon restart: reopen store from disk into a fresh ledger.
     let store2 = UserSendStore::open(dir.path()).unwrap();
     let ledger = ChatSendLedger::default();
+    for receipt in store2.receipts("tab").unwrap() {
+        ledger.restore_user_receipt(&receipt);
+    }
     let records = store2.records("tab").unwrap();
-    assert_eq!(records.len(), 2);
+    assert_eq!(records.len(), 1);
     for record in &records {
         ledger.restore_user_record(record);
     }
@@ -1060,11 +1063,7 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
         Some(RPC_SENDING_AFTER_STOP)
     );
 
-    let restored_uncertain = records
-        .iter()
-        .find(|record| record.send_id == m_uncertain.send_id)
-        .unwrap();
-    assert_eq!(restored_uncertain.state, UserSendState::Uncertain);
+    // Prior-epoch Uncertain record was retired into a receipt at load and never replays.
     let s_uncertain = ledger.status(&m_uncertain.send_id).unwrap();
     assert_eq!(s_uncertain.state, ChatSendState::Unknown);
 }
