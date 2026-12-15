@@ -474,7 +474,14 @@ fn assert_quiet_stopped(svc: &ServiceContext, tab: &str) {
         RuntimePhase::Unloaded { reason: None }
     ));
     assert!(session.process.lock().is_none());
-    assert_eq!(session.gate.available_permits(), 1);
+    crate::async_runtime::block_on(async {
+        let permit = tokio::time::timeout(Duration::from_secs(5), session.gate.acquire())
+            .await
+            .expect("session.gate must not stay held after Stop")
+            .expect("session.gate must remain open after Stop");
+        assert_eq!(session.gate.available_permits(), 0);
+        drop(permit);
+    });
 }
 
 #[test]
