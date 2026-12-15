@@ -217,6 +217,7 @@ impl BridgeTabPort for TestTab {
         _tab_id: &str,
         _prefixed: &str,
         _agent_type: Option<&str>,
+        _delivery_token: Option<&str>,
     ) -> Result<(), String> {
         unreachable!()
     }

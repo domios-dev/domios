@@ -20,6 +20,8 @@ fn text_msg() -> InboundMessage {
         text: "do the task".into(),
         attachments: vec![],
         message_id: Some(12345),
+        edit_date: None,
+        message_ids: Vec::new(),
         callback_data: None,
         reply_ctx: ReplyContext::Telegram {
             chat_id: 100000001,
@@ -223,6 +225,8 @@ fn voice_msg(path: &str) -> InboundMessage {
             mime_type: Some("audio/ogg".into()),
         }],
         message_id: Some(7),
+        edit_date: None,
+        message_ids: Vec::new(),
         callback_data: None,
         reply_ctx: ReplyContext::Telegram {
             chat_id: 99,
@@ -245,6 +249,8 @@ fn photo_msg(path: &str) -> InboundMessage {
             mime_type: Some("image/jpeg".into()),
         }],
         message_id: None,
+        edit_date: None,
+        message_ids: Vec::new(),
         callback_data: None,
         reply_ctx: ReplyContext::Telegram {
             chat_id: 99,
@@ -991,6 +997,56 @@ async fn spent_question_a_placed_message_reports_where_it_landed() {
         Some((100000001, 42)),
         "a locator round-trips through the one place that spells it"
     );
+}
+
+#[test]
+fn delivery_token_uses_raw_channel_ids_across_edits_merges_and_voice() {
+    let mut first = text_msg();
+    first.message_id = Some(202);
+    first.reply_ctx = ReplyContext::Telegram {
+        chat_id: 101,
+        thread_id: Some(55),
+        reply_to_message_id: None,
+    };
+    assert_eq!(
+        first.delivery_token().as_deref(),
+        Some("bridge:telegram:101:55:202")
+    );
+
+    let mut edited = first.clone();
+    edited.edit_date = Some(1_700_000_001);
+    assert_eq!(
+        edited.delivery_token().as_deref(),
+        Some("bridge:telegram:101:55:202@1700000001")
+    );
+
+    let mut second = first.clone();
+    second.message_id = Some(203);
+    second.text = "follow up".into();
+    let merged = threaded::merge(vec![first.clone(), second]);
+    assert_eq!(merged.message_id, Some(202));
+    assert_eq!(merged.message_ids, vec![(202, None), (203, None)]);
+    assert_eq!(
+        merged.delivery_token().as_deref(),
+        Some("bridge:telegram:101:55:202,203")
+    );
+    assert_ne!(merged.delivery_token(), first.delivery_token());
+
+    let mut voice_a = voice_msg("/tmp/download-1.oga");
+    voice_a.text = "first".into();
+    let mut voice_b = voice_msg("/tmp/download-2.oga");
+    voice_b.text = "second".into();
+    assert_eq!(voice_a.delivery_token(), voice_b.delivery_token());
+    assert_eq!(
+        voice_a.delivery_token().as_deref(),
+        Some("bridge:telegram:99:root:7")
+    );
+
+    assert_eq!(photo_msg("/tmp/pic.jpg").delivery_token(), None);
+
+    let mut callback = first;
+    callback.callback_data = Some("na:token".into());
+    assert_eq!(callback.delivery_token(), None);
 }
 
 mod notification_dispatch;

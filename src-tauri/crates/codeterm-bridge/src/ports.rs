@@ -32,6 +32,7 @@ pub trait BridgeTabPort: Send + Sync {
         tab_id: &str,
         prefixed: &str,
         agent_type: Option<&str>,
+        delivery_token: Option<&str>,
     ) -> Result<(), String>;
     fn queue_inbound(&self, tab_id: &str, prefixed: String);
     /// Offer a bridge-authenticated user's opaque button payload to the daemon.

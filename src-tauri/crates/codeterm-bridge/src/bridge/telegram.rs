@@ -455,6 +455,10 @@ impl TelegramService {
                         .get("message")
                         .and_then(|m| m.get("message_id"))
                         .and_then(|v| v.as_i64());
+                    let edit_date = cb
+                        .get("message")
+                        .and_then(|m| m.get("edit_date"))
+                        .and_then(|v| v.as_i64());
 
                     if !self.is_user_allowed(user_id) {
                         let _ = self.client.post(self.api_url("answerCallbackQuery"))
@@ -481,6 +485,8 @@ impl TelegramService {
                             text,
                             attachments: vec![],
                             message_id: msg_id,
+                            edit_date,
+                            message_ids: Vec::new(),
                             callback_data: Some(data.to_string()),
                             reply_ctx,
                         })
@@ -503,6 +509,7 @@ impl TelegramService {
                     .unwrap_or("unknown")
                     .to_string();
                 let message_id = msg.get("message_id").and_then(|v| v.as_i64());
+                let edit_date = msg.get("edit_date").and_then(|v| v.as_i64());
 
                 if !self.is_user_allowed(user_id) {
                     log::warn!("[telegram] rejected user {}", user_id);
@@ -534,6 +541,8 @@ impl TelegramService {
                         text,
                         attachments,
                         message_id,
+                        edit_date,
+                        message_ids: Vec::new(),
                         callback_data: None,
                         reply_ctx: reply_context(msg),
                     })

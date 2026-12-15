@@ -362,11 +362,26 @@ impl crate::service::ServiceContext {
         &self,
         tab_id: &str,
         frame: &FramedDelivery,
-    ) -> Result<super::Delivery, String> {
+        delivery_token: Option<&str>,
+    ) -> Result<(super::Delivery, bool), String> {
         self.require_admitted_input_allowed(tab_id, None)?;
         self.require_managed_delivery_allowed(tab_id, None)?;
-        let token = format!("bridge-{}", uuid::Uuid::new_v4().simple());
-        crate::service::agent_runtime::transport::send_envelope(self, tab_id, frame, &token, None)
+        let (token, dedup_hit) = match delivery_token.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(token) => {
+                let key = format!("runtime-envelope:{token}");
+                let hit = self
+                    .pending_delivery_payloads
+                    .user_sends
+                    .runtime_envelope_id(tab_id, &key)?
+                    .is_some();
+                (token.to_string(), hit)
+            }
+            None => (format!("bridge-{}", uuid::Uuid::new_v4().simple()), false),
+        };
+        let delivery = crate::service::agent_runtime::transport::send_envelope(
+            self, tab_id, frame, &token, None,
+        )?;
+        Ok((delivery, dedup_hit))
     }
 
     pub(crate) fn deliver_framed_input(
@@ -376,8 +391,8 @@ impl crate::service::ServiceContext {
     ) -> Result<(), String> {
         if self.tab_chat_backing(tab_id).is_some() {
             if crate::service::agent_runtime::requested_for_tab(self, tab_id) {
-                return match self.deliver_runtime_framed_input(tab_id, &frame)? {
-                    super::Delivery::Unconfirmed { .. } => {
+                return match self.deliver_runtime_framed_input(tab_id, &frame, None)? {
+                    (super::Delivery::Unconfirmed { .. }, false) => {
                         log::warn!("[framed-input] tab={tab_id} state=submit_unconfirmed");
                         Ok(())
                     }
