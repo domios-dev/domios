@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, nextUnconfirmedGraceEnd, queuedBehindTurn, reconcileDeliverySnapshot, UNCONFIRMED_GRACE_MS, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
 import { deliverySendForRow, sendMatchesRow, sendsForRow } from "./chatDeliveryModel";
-import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker } from "./chatSendDurableModel";
+import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker, mergeChatSendRecord } from "./chatSendDurableModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
 import { createDeliveryProjectionMemory, queuedDeliveryIds } from "./chatDeliveryProjection";
 import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends } from "./chatSendStore";
@@ -777,4 +777,65 @@ test("queued messages withdrawn on Stop stay after the stopped turn across next 
     visibleDeliveryRows(reloadedRetryProjection.rows, reloadedAfterRetry, reloadedRetryProjection.echoes).map(r => r.id),
     ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "host-m2-retry"],
   );
+});
+
+test("Resend of a withdrawn message never steals an unowned identical-text turn between Stop and Resend", () => {
+  const at = 1_800_000_000_000;
+  const tab = "resend-no-echo-steal";
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  const rows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "hello", timestamp: String(at + 1000), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "hi", timestamp: String(at + 1500), sourceSessionId: "s1" },
+    // Unowned committed Turn 2 row with the same text ("ok") as the withdrawn send (e.g. sent from another window/Telegram).
+    { id: "u2-ok", type: "user", content: "ok", timestamp: String(at + 2000), sourceSessionId: "s1" },
+    { id: "ans-2", type: "assistant", content: "done", timestamp: String(at + 2500), sourceSessionId: "s1" },
+  ];
+  const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+  const setupWithdrawn = (tabId: string) => {
+    forgetChatSendsInMemory();
+    addChatSend(tabId, {
+      id: "m-ok", correlationId: "m-ok", content: "ok", sentAtMs: at + 1005,
+      echoBoundary: { ...authority, lastRowId: "u1" },
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "host-ok", state: "held", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null, correlationId: "m-ok",
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "host-ok", state: "failed", sequence: 2, ledger_id: "ledger", retained_from: 1, error: "withdrawn_unread", correlationId: "m-ok",
+    });
+  };
+
+  // Both with a fresh transcript boundary (TabSessionChat) and without one (caller without transcript access),
+  // Resend must stay pending at the bottom and never claim u2-ok from Turn 2.
+  for (const options of [
+    { retriedAtMs: at + 5000, echoBoundary: { ...authority, lastRowId: "ans-2" } },
+    { retriedAtMs: at + 5000 },
+  ]) {
+    setupWithdrawn(tab);
+    const before = readChatSends(tab)[0];
+    const retried = beginChatSendRetry(tab, "m-ok", options)!;
+    assert.ok(retried);
+    assert.equal(retried.echo, undefined);
+    const projected = projectTranscript(state, deliveryProjectionSends([retried]));
+    assert.equal(projected.echoes.has("m-ok"), false, "Resend must not steal u2-ok's echo");
+    assert.deepEqual(projected.pending.map(s => s.id), ["m-ok"]);
+    assert.deepEqual(projected.rows.map(r => r.id), ["u1", "ans-1", "u2-ok", "ans-2", "m-ok"]);
+
+    // Once the resent message's own new row lands, it claims only that new row (never u2-ok).
+    const withNewRow = reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: null,
+      rows: [...rows, { id: "u3-ok", type: "user", content: "ok", timestamp: String(at + 5050), sourceSessionId: "s1" }],
+    }).state;
+    const claimed = projectTranscript(withNewRow, deliveryProjectionSends([retried]));
+    assert.deepEqual(claimed.pending, []);
+    assert.equal(claimed.echoes.get("m-ok")?.timestampMs, at + 5050);
+    assert.deepEqual(claimed.rows.map(r => r.id), ["u1", "ans-1", "u2-ok", "ans-2", "u3-ok"]);
+
+    // Cross-window merge of the retry adopts the fresh boundary and clears stale wasHeld/echo.
+    const stalePeer: DeliverySend = { ...before, wasHeld: true, echo: { content: "ok", timestampMs: at + 1005 } };
+    const merged = mergeChatSendRecord(stalePeer, before, retried);
+    assert.deepEqual(merged.echoBoundary, retried.echoBoundary);
+    assert.equal(merged.wasHeld, undefined);
+    assert.equal(merged.echo, undefined);
+  }
 });

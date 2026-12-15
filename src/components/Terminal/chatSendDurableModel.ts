@@ -357,6 +357,9 @@ export function mergeChatSendRecord(
       ...merged,
       correlationId: next.correlationId,
       status: next.status,
+      echo: next.echo,
+      echoBoundary: next.echoBoundary,
+      wasHeld: next.wasHeld,
       matchedRow: next.matchedRow,
       remoteFailure: next.remoteFailure,
       requestFailed: next.requestFailed,
@@ -370,7 +373,7 @@ export function mergeChatSendRecord(
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
