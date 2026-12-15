@@ -75,7 +75,7 @@ import {
   markTranscript,
   readHistoryPage,
 } from "./transcriptWindow.mjs";
-import { runCompaction } from "./compaction.mjs";
+import { runCompaction, runLiveCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
 import { loadPinnedSdk, requireRecordedSession } from "./sessionStartup.mjs";
@@ -134,6 +134,7 @@ export class ClaudeSdkSessionManager {
     this.liveModels = null;
     this.session = null;
     this.activeTurn = null;
+    this.compacting = false;
     this.startingTurns = createStartingTurns();
     this.pendingControls = new Map();
     this.unattended = false;
@@ -227,7 +228,7 @@ export class ClaudeSdkSessionManager {
       case "session/mcpToggle": return this.#handleMcpControl("toggle", params);
       case "session/stopTask": return this.#handleBackgroundControl("stop", params);
       case "session/taskOutput": return this.#handleBackgroundControl("output", params);
-      case "session/compact": return this.compactSession(params);
+      case "session/compact": return this.#inOrder(() => this.compactSession(params));
       case "session/close": return this.close();
       default:
         this.#fail(RPC_ERROR.METHOD_NOT_FOUND, `Unsupported Claude SDK method: ${method}`);
@@ -249,43 +250,19 @@ export class ClaudeSdkSessionManager {
     const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
     const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
 
-    this.sdk = sdk;
-    this.sdkVersion = sdkVersion;
-    this.executablePath = executablePath;
-    this.launchScope = {
-      installationId,
-      accountId,
-      launchProfile,
-      configDir: configDirCheck.ok ? configDirCheck.configDir : null,
-      configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
-      endpoint,
+    const scope = { installationId, accountId, launchProfile, endpoint, isolatedAccount, allowInheritedApiKey: false,
+      configDir: configDirCheck.ok ? configDirCheck.configDir : null, configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
-      isolatedAccount,
-      allowInheritedApiKey: false,
-      selectedBillingMethod,
-      billingBinding: this.env.DOMIOS_RUNTIME_BILLING_BINDING || null,
-      subscriptionScope,
-      useSubscription: false,
-    };
+      selectedBillingMethod, billingBinding: this.env.DOMIOS_RUNTIME_BILLING_BINDING || null, subscriptionScope, useSubscription: false };
+    this.sdk = sdk; this.sdkVersion = sdkVersion; this.executablePath = executablePath; this.launchScope = scope;
     this.ownerChat = this.env.DOMIOS_RUNTIME_OWNER_CHAT === "1";
     this.initialized = true;
 
     const account = await this.readAccount({ sharedCheck: sharedCheckFromEnv(this.env) });
     return {
-      agentName: "Claude Code",
-      binaryVersion: this.sdkVersion,
-      sdkPackage: expectedPackage,
-      sdkVersion: this.sdkVersion,
-      nodeVersion: this.nodeVersion,
-      midTurnInput: true,
-      sessionCapabilities: {
-        compact: true,
-        compactCommand: "compact",
-        fork: true,
-        assistantCursorFork: true,
-        list: true,
-        close: true,
-      },
+      agentName: "Claude Code", binaryVersion: this.sdkVersion, sdkPackage: expectedPackage,
+      sdkVersion: this.sdkVersion, nodeVersion: this.nodeVersion, midTurnInput: true,
+      sessionCapabilities: { compact: true, compactCommand: "compact", fork: true, assistantCursorFork: true, list: true, close: true },
       account,
     };
   }
@@ -468,7 +445,7 @@ export class ClaudeSdkSessionManager {
 
   async forkSession(params = {}) {
     this.#requireInitialized();
-    if (this.activeTurn) {
+    if (this.activeTurn || this.compacting) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "Cannot fork while a turn is active");
     }
     return executeForkSession({
@@ -601,7 +578,7 @@ export class ClaudeSdkSessionManager {
     if (!this.session) {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
     }
-    if (this.activeTurn) {
+    if (this.activeTurn || this.compacting) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     }
     if (starting.stopped) return cancelBeforeWrite();
@@ -648,7 +625,6 @@ export class ClaudeSdkSessionManager {
     const fingerprint = {
       ...buildQueryCompatibilityFingerprint({
         session: sessionWith(this.session, wanted),
-        promptSuggestionsEnabled,
         executablePath: this.executablePath,
         auth,
         launchScope: this.launchScope,
@@ -674,7 +650,7 @@ export class ClaudeSdkSessionManager {
       reusable = this.reusableQuery;
       queryReused = true;
     } else {
-      announceLostBackgroundWork(this.emit, this.session, this.reusableQuery);
+      announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, reuseCheck.reason);
       await this.#cancelSuggestionTail();
       if (starting.stopped) return cancelBeforeWrite(revertSettings);
       const sessionBindingOptions = {};
@@ -1082,34 +1058,37 @@ export class ClaudeSdkSessionManager {
 
   async compactSession(params = {}) {
     this.#requireInitialized();
-    if (!this.session) {
-      this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
-    }
-    if (this.activeTurn) {
-      this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
-    }
-    if (!this.session.persisted) {
-      this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
-    }
+    if (!this.session) this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
+    if (this.activeTurn || this.compacting) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
+    if (!this.session.persisted) this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
+    const typed = params?.typed === true;
+    if (!typed && hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction waits until background work ends");
     const auth = this.authState || (await this.readAccount());
     const origin = params.hostControlOrigin ?? params.hostTurnOrigin;
-    this.#assertTurnScopeAndAuthority(
-      { ...params, hostTurnOrigin: origin },
-      auth,
-      "Compaction requires verified account authority",
-    );
-    announceLostBackgroundWork(this.emit, this.session, this.reusableQuery);
+    this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority");
+    const scopedEnv = this.#turnEnv(auth, origin);
+    const live = typed && isOwnerOrigin(origin) ? this.reusableQuery : null;
+    const reuse = live ? await reuseWithSettings(live, buildQueryCompatibilityFingerprint({
+      session: this.session, executablePath: this.executablePath, auth, launchScope: this.launchScope, scopedEnv,
+    }), this.#settingsHost()) : { ok: false, reason: "compact" };
+    if (live && reuse.ok) {
+      const gen = this.liveHandleMeta.get(live.queryHandle)?.generation || 0;
+      const ctx = this.#streamContext(live, gen);
+      this.compacting = true;
+      try {
+        return await runLiveCompaction({
+          reusable: live, session: this.session, scopedEnv, streamContext: ctx, isClosed: () => this.closed,
+          userMessage: buildTurnUserMessage("/compact", [], { sessionId: this.session.sessionId, uuid: this.allocateSessionId(), fsPort: this.fsPort }),
+          fail: (code, message) => this.#fail(code, message),
+          onIdleFrame: (msg) => { handleIdleMessage(ctx, this.session, this.session.sessionId, msg, gen); this.#endQuestionsOfEndedWork(); },
+        });
+      } finally { this.compacting = false; }
+    }
+    announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, "compact");
     this.#cancelSuggestionTail();
-
     return runCompaction({
-      sdk: this.sdk,
-      session: this.session,
-      executablePath: this.executablePath,
-      scopedEnv: this.#turnEnv(auth, origin),
-      streamContext: this.#streamContext(),
-      isClosed: () => this.closed,
-      fail: (code, message) => this.#fail(code, message),
-      typed: params?.typed === true,
+      sdk: this.sdk, session: this.session, executablePath: this.executablePath, scopedEnv,
+      streamContext: this.#streamContext(), isClosed: () => this.closed, fail: (code, message) => this.#fail(code, message), typed,
     });
   }
 

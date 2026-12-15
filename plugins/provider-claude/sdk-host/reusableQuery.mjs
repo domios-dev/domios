@@ -376,6 +376,17 @@ export function createReusableQuerySession({
       if ("model" in settings) observed.model = null;
       if ("permissionMode" in settings) observed.permissionMode = settings.permissionMode || null;
     },
+    /** Latches late-arriving account metadata so a later change to another account is caught. */
+    adoptAuth: (nextAuth) => {
+      if (!fingerprint?.auth || !nextAuth) return;
+      if ((!fingerprint.auth.billingMode || fingerprint.auth.billingMode === "unknown")
+        && nextAuth.billingMode && nextAuth.billingMode !== "unknown") {
+        fingerprint.auth.billingMode = nextAuth.billingMode;
+      }
+      for (const field of ["accountLabel", "organization", "credentialFingerprint"]) {
+        if (!fingerprint.auth[field] && nextAuth[field]) fingerprint.auth[field] = nextAuth[field];
+      }
+    },
     updateSessionId: (nextSessionId) => {
       if (typeof nextSessionId === "string" && nextSessionId) {
         fingerprint.sessionId = nextSessionId;

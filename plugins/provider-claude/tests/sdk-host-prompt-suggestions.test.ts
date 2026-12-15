@@ -283,6 +283,7 @@ try {
     const lastQueryDiag = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_query").pop();
     assert.equal(lastQueryDiag.params.reuseReject, "model");
 
+    // Provider opt-out suppresses suggestions on the running process without killing it.
     env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false";
     const vetoed = await mgr.handle("turn/start", {
       prompt: "provider opted out",
@@ -290,15 +291,27 @@ try {
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[2].onClose.promise;
-    assert.equal(harness.queries.length, 4);
-    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
-    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "false");
+    assert.equal(harness.queries.length, 3);
+    assert.equal(harness.queries[2].closed, false);
     const vetoedTail = evs.find((e) => e.params?.turnId === vetoed.turnId && e.params?.stage === "sdk_tail");
     assert.equal(vetoedTail?.params.outcome, "disabled_provider");
 
-    // 3. Disabling promptSuggestions closes reusable query and starts fresh query without options.promptSuggestions.
+    // A fresh process after opt-out launches without options.promptSuggestions; disabling on a turn reuses it too.
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[2].onClose.promise;
+    await mgr.handle("turn/start", {
+      prompt: "fresh opted out",
+      sendId: "s-provider-veto-fresh",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(harness.queries.length, 4);
+    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "false");
+
     env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "true";
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[3].onClose.promise;
     await mgr.handle("turn/start", {
       prompt: "provider opted in",
       sendId: "s-provider-opt-in",
@@ -312,9 +325,8 @@ try {
       promptSuggestions: false,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[4].onClose.promise;
-    assert.equal(harness.queries.length, 6);
-    assert.equal(harness.queries[5].options.promptSuggestions, undefined);
+    assert.equal(harness.queries.length, 5);
+    assert.equal(harness.queries[4].closed, false);
     await mgr.close();
   }
 
@@ -512,7 +524,7 @@ try {
     assert.equal(harness.queries[0].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");
     assert.equal(hostEnv.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
 
-    // User settings.json promptSuggestionEnabled=false vetoes and breaks query reuse.
+    // User settings.json promptSuggestionEnabled=false vetoes suggestions without killing the running process.
     fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: false }));
     const vetoedBySettings = await mgr.handle("turn/start", {
       prompt: "settings opt-out",
@@ -520,14 +532,14 @@ try {
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[0].onClose.promise;
-    assert.equal(harness.queries.length, 2);
-    assert.equal(harness.queries[1].options.promptSuggestions, undefined);
-    assert.equal(harness.queries[1].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
+    assert.equal(harness.queries.length, 1);
+    assert.equal(harness.queries[0].closed, false);
     const settingsTail = evs.find((e) => e.params?.turnId === vetoedBySettings.turnId && e.params?.stage === "sdk_tail");
     assert.equal(settingsTail?.params.outcome, "disabled_provider");
 
-    // Re-enabling in user settings restores opt-in, while project local env opt-out wins over user settings.
+    // A fresh process after settings opt-out starts without promptSuggestions, and project local env opt-out wins over user settings.
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[0].onClose.promise;
     fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: true }));
     fs.writeFileSync(
       path.join(projDir, ".claude", "settings.local.json"),
@@ -541,16 +553,18 @@ try {
     });
     assert.equal(harness.queries.length, 2);
     assert.equal(harness.queries[1].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[1].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
 
-    // Clearing project opt-out re-enables for direct owner; non-owner turn never injects env=true.
+    // Clearing project opt-out takes effect on the next fresh query; non-owner turn never reuses or injects env=true.
     fs.rmSync(path.join(projDir, ".claude", "settings.local.json"));
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[1].onClose.promise;
     await mgr.handle("turn/start", {
       prompt: "re-enabled turn",
       sendId: "s-opt-4",
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[1].onClose.promise;
     assert.equal(harness.queries.length, 3);
     assert.equal(harness.queries[2].options.promptSuggestions, true);
     assert.equal(harness.queries[2].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");

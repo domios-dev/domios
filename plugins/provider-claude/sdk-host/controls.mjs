@@ -330,16 +330,23 @@ export function liveAnswerHandlers(getQuery, getSession) {
   };
 }
 
+const DECIDING_REUSE_ENV_RE = /^(?:ENABLE_CLAUDEAI_MCP_SERVERS|CLAUDE_CONFIG_DIR|ANTHROPIC_.*|CLAUDE_API_KEY|CLAUDE_CODE_USE_.*|AWS_.*|CLOUD_ML_.*|GOOGLE_.*|VERTEX_.*|AZURE_.*)$/i;
+
+export const DEFERRABLE_RESTART_REASONS = Object.freeze(new Set(["system_prompt", "executable", "tools"]));
+
+function normalizedRules(rules) {
+  return Array.isArray(rules) ? [...new Set(rules)].sort() : [];
+}
+
 export function buildQueryCompatibilityFingerprint({
   session,
-  promptSuggestionsEnabled,
   executablePath,
   auth,
   launchScope,
   scopedEnv,
 }) {
   const sortedEnv = Object.entries(scopedEnv || {})
-    .filter(([, v]) => v !== undefined)
+    .filter(([k, v]) => v !== undefined && DECIDING_REUSE_ENV_RE.test(k))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return {
     sessionRef: session,
@@ -350,25 +357,19 @@ export function buildQueryCompatibilityFingerprint({
     permissionMode: session?.permissionMode || "default",
     allowDangerouslySkipPermissions: Boolean(session?.allowDangerouslySkipPermissions),
     systemPrompt: session?.systemPrompt || "",
-    toolsKey: JSON.stringify({
-      disallowedTools: Array.isArray(session?.disallowedTools) ? session.disallowedTools : [],
-      allowedTools: Array.isArray(session?.allowedTools) ? session.allowedTools : [],
-    }),
-    promptSuggestionsEnabled: Boolean(promptSuggestionsEnabled),
+    allowedTools: normalizedRules(session?.allowedTools),
+    disallowedTools: normalizedRules(session?.disallowedTools),
     executablePath: executablePath || "",
-    authKey: JSON.stringify({
+    auth: {
       billingMode: auth?.billingMode || "",
-      entitlement: auth?.entitlement || "",
-      cliAuth: auth?.cliAuth || "",
-      sdkAuth: auth?.sdkAuth || "",
-      accountLabel: auth?.accountLabel || "",
       apiProvider: auth?.apiProvider || "",
+      accountLabel: auth?.accountLabel || "",
       organization: auth?.organization || "",
       credentialFingerprint: auth?.credentialFingerprint || "",
       targetInstallationId: auth?.targetInstallationId || "",
       targetAccountId: auth?.targetAccountId || "",
       confirmedBillingMethod: auth?.confirmedBillingMethod ?? null,
-    }),
+    },
     launchScopeKey: JSON.stringify({
       subscriptionScope: launchScope?.subscriptionScope || "",
       configDir: launchScope?.configDir || "",
@@ -378,6 +379,48 @@ export function buildQueryCompatibilityFingerprint({
     }),
     envKey: JSON.stringify(sortedEnv),
   };
+}
+
+function isKnownBillingMode(mode) {
+  return Boolean(mode) && mode !== "unknown";
+}
+
+export function matchesReusableAuth(live, next) {
+  if (!live || !next) return live === next;
+  if (live.targetInstallationId !== next.targetInstallationId) return false;
+  if (live.targetAccountId !== next.targetAccountId) return false;
+  if (live.apiProvider !== next.apiProvider) return false;
+  if (live.confirmedBillingMethod !== next.confirmedBillingMethod) return false;
+  if (isKnownBillingMode(live.billingMode) && isKnownBillingMode(next.billingMode) && live.billingMode !== next.billingMode) {
+    return false;
+  }
+  if (live.accountLabel && next.accountLabel && live.accountLabel !== next.accountLabel) return false;
+  if (live.organization && next.organization && live.organization !== next.organization) return false;
+  if (live.credentialFingerprint && next.credentialFingerprint && live.credentialFingerprint !== next.credentialFingerprint) {
+    const subscriptionRefresh = live.billingMode === "subscription" || next.billingMode === "subscription";
+    if (!subscriptionRefresh) return false;
+  }
+  return true;
+}
+
+function compareToolsPolicy(liveFp, nextFp) {
+  const liveAllowed = liveFp.allowedTools || [];
+  const nextAllowed = nextFp.allowedTools || [];
+  const liveDisallowed = liveFp.disallowedTools || [];
+  const nextDisallowed = nextFp.disallowedTools || [];
+  if (
+    liveAllowed.length === nextAllowed.length
+    && liveDisallowed.length === nextDisallowed.length
+    && liveAllowed.every((rule, i) => rule === nextAllowed[i])
+    && liveDisallowed.every((rule, i) => rule === nextDisallowed[i])
+  ) {
+    return null;
+  }
+  const prevDisallowed = new Set(liveDisallowed);
+  const nextAllowedSet = new Set(nextAllowed);
+  const restricted = nextDisallowed.some((rule) => !prevDisallowed.has(rule))
+    || liveAllowed.some((rule) => !nextAllowedSet.has(rule));
+  return restricted ? "tools_restricted" : "tools";
 }
 
 export function matchesReusableModel(liveModel, observedModel, candidateModel) {
@@ -409,6 +452,11 @@ export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
   if (liveFp.sessionRef !== nextFp.sessionRef) return { ok: false, reason: "session_ref" };
   if (liveFp.sessionId !== nextFp.sessionId) return { ok: false, reason: "session_id" };
   if (liveFp.cwd !== nextFp.cwd) return { ok: false, reason: "cwd" };
+  if (!matchesReusableAuth(liveFp.auth, nextFp.auth)) return { ok: false, reason: "auth" };
+  if (liveFp.launchScopeKey !== nextFp.launchScopeKey) return { ok: false, reason: "scope" };
+  if (liveFp.envKey !== nextFp.envKey) return { ok: false, reason: "env" };
+  const toolsChange = compareToolsPolicy(liveFp, nextFp);
+  if (toolsChange === "tools_restricted") return { ok: false, reason: "tools_restricted" };
   if (!matchesReusableModel(liveFp.model, observed?.model, nextFp.model)) {
     return { ok: false, reason: "model" };
   }
@@ -424,15 +472,9 @@ export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
   ) {
     return { ok: false, reason: "mode" };
   }
+  if (toolsChange) return { ok: false, reason: toolsChange };
   if (liveFp.systemPrompt !== nextFp.systemPrompt) return { ok: false, reason: "system_prompt" };
-  if (liveFp.toolsKey !== nextFp.toolsKey) return { ok: false, reason: "tools" };
-  if (liveFp.promptSuggestionsEnabled !== nextFp.promptSuggestionsEnabled) {
-    return { ok: false, reason: "prompt_suggestions" };
-  }
   if (liveFp.executablePath !== nextFp.executablePath) return { ok: false, reason: "executable" };
-  if (liveFp.authKey !== nextFp.authKey) return { ok: false, reason: "auth" };
-  if (liveFp.launchScopeKey !== nextFp.launchScopeKey) return { ok: false, reason: "scope" };
-  if (liveFp.envKey !== nextFp.envKey) return { ok: false, reason: "env" };
   return { ok: true, reason: "none" };
 }
 
