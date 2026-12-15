@@ -722,6 +722,40 @@ function withQueuedPrompt(entry) {
     message: { role: "user", content: prompt }
   };
 }
+function splitMergedUserBlocks(raw, baseId, parts) {
+  if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
+  const ids = [baseId];
+  const seen = /* @__PURE__ */ new Set([baseId]);
+  for (const candidate of raw.mergedSendUuids) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  }
+  if (ids.length <= 1) return null;
+  const textCount = parts.reduce((count5, part) => count5 + (part.kind === "text" ? 1 : 0), 0);
+  if (textCount !== ids.length) return null;
+  const buckets = ids.map((id) => ({ id, content: "", attachments: [] }));
+  let bucketIndex = 0;
+  for (const part of parts) {
+    if (part.kind === "attachment") {
+      buckets[Math.min(bucketIndex, ids.length - 1)].attachments.push(part);
+    } else if (part.kind === "text") {
+      const text2 = bucketIndex < ids.length - 1 && part.text.endsWith("\n") ? part.text.slice(0, -1) : part.text;
+      buckets[bucketIndex].content = text2.trim();
+      bucketIndex++;
+    }
+  }
+  return buckets.map((bucket) => ({
+    id: bucket.id,
+    content: bucket.content,
+    attachments: bucket.attachments.map((att, index) => ({
+      id: `${bucket.id}:${att.tag}:${index + 1}`,
+      mimeType: att.mimeType
+    }))
+  })).filter((bucket) => bucket.content || bucket.attachments.length > 0);
+}
 
 // plugins/provider-claude/src/recordPrefix.ts
 function storedRecordType(line) {
@@ -2318,6 +2352,7 @@ function projectClaudeRecords(sessionId, records) {
       if (!Array.isArray(msg.content)) continue;
       const textParts = [];
       const attachments = [];
+      const userParts = [];
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
         if (index === notice.skipIndex) continue;
@@ -2339,33 +2374,54 @@ function projectClaudeRecords(sessionId, records) {
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) textParts.push(block.text);
+          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            textParts.push(block.text);
+            userParts.push({ kind: "text", text: block.text });
+          }
         } else if (block.type === "image") {
           imageIndex++;
           const source = asObject3(block.source);
+          const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
           attachments.push({
             id: `${baseId}:img:${imageIndex}`,
-            mimeType: typeof source.media_type === "string" ? source.media_type : "image/png"
+            mimeType
           });
+          userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
           imageIndex++;
           const source = asObject3(block.source);
+          const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
           attachments.push({
             id: `${baseId}:doc:${imageIndex}`,
-            mimeType: typeof source.media_type === "string" ? source.media_type : "application/pdf"
+            mimeType
           });
+          userParts.push({ kind: "attachment", tag: "doc", mimeType });
         }
       }
-      const content = textParts.join("\n").trim();
-      if (content || attachments.length > 0) {
-        rows.push({
-          id: baseId,
-          seq: ++seq,
-          type: "user",
-          content,
-          ...attachments.length > 0 ? { attachments } : {},
-          ...timestamp2 ? { timestamp: timestamp2 } : {}
-        });
+      const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
+      if (splitRows) {
+        for (const entry of splitRows) {
+          rows.push({
+            id: entry.id,
+            seq: ++seq,
+            type: "user",
+            content: entry.content,
+            ...entry.attachments.length > 0 ? { attachments: entry.attachments } : {},
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          });
+        }
+      } else {
+        const content = textParts.join("\n").trim();
+        if (content || attachments.length > 0) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "user",
+            content,
+            ...attachments.length > 0 ? { attachments } : {},
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          });
+        }
       }
       if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
@@ -2598,6 +2654,7 @@ function initState(ctx, raw) {
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
+      withdrawnSends: Array.isArray(prev.withdrawnSends) ? [...prev.withdrawnSends] : [],
       children,
       ...prev.retryRow ? { retryRow: prev.retryRow } : {},
       ...prev.turnErrors ? { turnErrors: prev.turnErrors } : {}
@@ -2613,6 +2670,7 @@ function initState(ctx, raw) {
     streamItems: /* @__PURE__ */ Object.create(null),
     completedTurns: [],
     evidencedSends: [],
+    withdrawnSends: [],
     children: /* @__PURE__ */ Object.create(null)
   };
 }
@@ -2934,9 +2992,10 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "user/withdrawn": {
         const sendId = asText4(params.sendId);
-        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        const key = turnId && sendId ? `${turnId}:${sendId}` : void 0;
+        if (!turnId || !sendId || !key || state.evidencedSends.includes(sendId) || state.withdrawnSends.includes(key)) break;
         if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
-        rememberMarker(state.evidencedSends, sendId);
+        rememberMarker(state.withdrawnSends, key);
         events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
         break;
       }

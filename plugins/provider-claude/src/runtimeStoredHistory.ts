@@ -2,7 +2,12 @@ import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@c
 import { isImageDisplayMetadata } from "./imageMetadata";
 import { storedNotice, toolResultOutcome } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
-import { unansweredTurnReplies, withQueuedPrompt } from "../sdk-host/transcriptRecords.mjs";
+import {
+  splitMergedUserBlocks,
+  unansweredTurnReplies,
+  withQueuedPrompt,
+  type UserContentPart,
+} from "../sdk-host/transcriptRecords.mjs";
 
 interface StoredRecord {
   row: number;
@@ -470,6 +475,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       if (!Array.isArray(msg.content)) continue;
       const textParts: string[] = [];
       const attachments: ChatAttachment[] = [];
+      const userParts: UserContentPart[] = [];
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
         if (index === notice.skipIndex) continue;
@@ -492,33 +498,54 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) textParts.push(block.text);
+          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            textParts.push(block.text);
+            userParts.push({ kind: "text", text: block.text });
+          }
         } else if (block.type === "image") {
           imageIndex++;
           const source = asObject(block.source);
+          const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
           attachments.push({
             id: `${baseId}:img:${imageIndex}`,
-            mimeType: typeof source.media_type === "string" ? source.media_type : "image/png",
+            mimeType,
           });
+          userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
           imageIndex++;
           const source = asObject(block.source);
+          const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
           attachments.push({
             id: `${baseId}:doc:${imageIndex}`,
-            mimeType: typeof source.media_type === "string" ? source.media_type : "application/pdf",
+            mimeType,
           });
+          userParts.push({ kind: "attachment", tag: "doc", mimeType });
         }
       }
-      const content = textParts.join("\n").trim();
-      if (content || attachments.length > 0) {
-        rows.push({
-          id: baseId,
-          seq: ++seq,
-          type: "user",
-          content,
-          ...(attachments.length > 0 ? { attachments } : {}),
-          ...(timestamp ? { timestamp } : {}),
-        });
+      const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
+      if (splitRows) {
+        for (const entry of splitRows) {
+          rows.push({
+            id: entry.id,
+            seq: ++seq,
+            type: "user",
+            content: entry.content,
+            ...(entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
+      } else {
+        const content = textParts.join("\n").trim();
+        if (content || attachments.length > 0) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "user",
+            content,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
       }
       if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;

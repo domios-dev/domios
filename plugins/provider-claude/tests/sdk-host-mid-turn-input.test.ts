@@ -334,6 +334,36 @@ try {
     await t.mgr.close();
   }
 
+  // 13. Steered mid-turn messages merged by the CLI into one user frame with mergedSendUuids each emit user/delivered with their own itemId.
+  {
+    const t = await runningTurn();
+    await Promise.all([t.steer("m2"), t.steer("m3")]);
+    await flush();
+    const [p, m2, m3] = t.written;
+    t.emit({
+      type: "user",
+      isReplay: true,
+      uuid: m2.uuid,
+      mergedSendUuids: [m3.uuid],
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "text m2\n" },
+          { type: "text", text: "text m3" },
+        ],
+      },
+    });
+    await flush();
+    assert.deepEqual(
+      t.named("user/delivered").map((d) => [d.sendId, d.itemId]),
+      [["s1", p.uuid], ["m2", m2.uuid], ["m3", m3.uuid]],
+    );
+    t.result([p.uuid, m2.uuid, m3.uuid]);
+    assert.equal((await t.turn).status, "completed");
+    await t.mgr.close();
+  }
+
   console.log("sdk-host-mid-turn-input.test.ts: all assertions passed");
 } finally {
   cleanup();

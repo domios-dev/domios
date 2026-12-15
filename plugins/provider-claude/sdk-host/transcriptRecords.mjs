@@ -49,3 +49,61 @@ export function withQueuedPrompt(entry) {
     message: { role: "user", content: prompt },
   };
 }
+
+/** Every user message uuid represented by one stored or streamed user record, primary first. */
+export function userMessageUuids(record) {
+  const out = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+  add(record?.uuid);
+  if (Array.isArray(record?.mergedSendUuids)) {
+    for (const id of record.mergedSendUuids) add(id);
+  }
+  return out;
+}
+
+/** Splits a CLI-merged user record (`mergedSendUuids`) back into one row per original send when blocks align 1:1. */
+export function splitMergedUserBlocks(raw, baseId, parts) {
+  if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
+  const ids = [baseId];
+  const seen = new Set([baseId]);
+  for (const candidate of raw.mergedSendUuids) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  }
+  if (ids.length <= 1) return null;
+  const textCount = parts.reduce((count, part) => count + (part.kind === "text" ? 1 : 0), 0);
+  if (textCount !== ids.length) return null;
+  const buckets = ids.map((id) => ({ id, content: "", attachments: [] }));
+  let bucketIndex = 0;
+  for (const part of parts) {
+    if (part.kind === "attachment") {
+      buckets[Math.min(bucketIndex, ids.length - 1)].attachments.push(part);
+    } else if (part.kind === "text") {
+      const text = bucketIndex < ids.length - 1 && part.text.endsWith("\n")
+        ? part.text.slice(0, -1)
+        : part.text;
+      buckets[bucketIndex].content = text.trim();
+      bucketIndex++;
+    }
+  }
+  return buckets
+    .map((bucket) => ({
+      id: bucket.id,
+      content: bucket.content,
+      attachments: bucket.attachments.map((att, index) => ({
+        id: `${bucket.id}:${att.tag}:${index + 1}`,
+        mimeType: att.mimeType,
+      })),
+    }))
+    .filter((bucket) => bucket.content || bucket.attachments.length > 0);
+}

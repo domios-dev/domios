@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { unansweredTurnReplies, withQueuedPrompt } from "./transcriptRecords.mjs";
+import { unansweredTurnReplies, userMessageUuids, withQueuedPrompt } from "./transcriptRecords.mjs";
 
 export const WINDOW_BYTES = 1024 * 1024;
 /** A larger record is reported by its identity only. */
@@ -274,7 +274,7 @@ export function holdsConversation(env, session) {
 }
 
 export function holdsUserMessage(env, session, uuid) {
-  return transcriptHolds(env, session, (record) => record.type === "user" && record.uuid === uuid);
+  return transcriptHolds(env, session, (record) => record.type === "user" && userMessageUuids(record).includes(uuid));
 }
 
 /** Where the transcript ends now. Taken before a message is written, its record can only come after this. */
@@ -301,8 +301,12 @@ export async function userMessagesSince(env, { cwd, sessionId, persisted = false
       const window = await readWindow(handle, before);
       for (const { record } of window.records) {
         if (record.type === "oversized_record") return null;
-        const { type, uuid } = withQueuedPrompt(record);
-        if (type === "user" && uuids.includes(uuid)) found.add(uuid);
+        const normalized = withQueuedPrompt(record);
+        if (normalized.type === "user") {
+          for (const uuid of userMessageUuids(normalized)) {
+            if (uuids.includes(uuid)) found.add(uuid);
+          }
+        }
       }
       before = window.start;
     }

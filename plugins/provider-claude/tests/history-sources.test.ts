@@ -10,7 +10,7 @@ import { reduceToolEvents } from "../../../packages/chat-core/src/toolEvents";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import {
-  MAX_RECORD_BYTES, StaleHistoryCursor, WINDOW_BYTES, holdsUserMessage, readHistoryPage,
+  MAX_RECORD_BYTES, StaleHistoryCursor, WINDOW_BYTES, holdsUserMessage, markTranscript, readHistoryPage, userMessagesSince,
 } from "../sdk-host/transcriptWindow.mjs";
 import { runtimeStoredRecords } from "../src/runtimeStoredHistory";
 import { scriptedSession, SESSION, storeTranscript } from "./scripted-session";
@@ -252,6 +252,50 @@ try {
     assert.deepEqual(rowIds(rows), ["u1", "m-a1:text:0", "large", "m-a2:text:0", "huge", "m-a3:text:0"]);
     assert.equal(rows[2].content.length, large.length);
     assert.equal(rows[4].type, "system");
+  }
+  // Merged mid-turn user sends (mergedSendUuids) split into separate user rows in order across both history readers and transcript presence checks.
+  {
+    const mergedRecord = {
+      type: "user",
+      uuid: "u-m2",
+      mergedSendUuids: ["u-m3"],
+      parentUuid: "a-m1",
+      sessionId: SESSION,
+      timestamp: "2026-12-15T12:41:41.000Z",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "Reply with only AUTO_Q3_M2_ANS.\n" },
+          { type: "text", text: "Reply with only AUTO_Q3_M3_ANS." },
+        ],
+      },
+    };
+    const file = store([
+      user("u-m1", null, "Reply with only AUTO_Q3_M1_ANS."),
+      answer("a-m1", "u-m1"),
+      mergedRecord,
+      answer("a-m2", "u-m2"),
+    ]);
+    const fromHost = (await hostPages()).flat();
+    const fromStored = storedWindow(file, fs.statSync(file).size, 256 * 1024).rows;
+    for (const rows of [fromHost, fromStored]) {
+      const users = rows.filter((row) => row.type === "user");
+      assert.deepEqual(
+        users.map((row) => [row.id, row.content]),
+        [
+          ["u-m1", "Reply with only AUTO_Q3_M1_ANS."],
+          ["u-m2", "Reply with only AUTO_Q3_M2_ANS."],
+          ["u-m3", "Reply with only AUTO_Q3_M3_ANS."],
+        ],
+      );
+    }
+    assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "u-m2"), true);
+    assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "u-m3"), true);
+    const emptyMark = { file: null, offset: 0, persisted: false };
+    const found = await userMessagesSince(env, { cwd, sessionId: SESSION }, emptyMark, ["u-m2", "u-m3", "u-missing"]);
+    assert.deepEqual([...(found ?? [])].sort(), ["u-m2", "u-m3"]);
+    const afterMark = await markTranscript(env, { cwd, sessionId: SESSION, persisted: true });
+    assert.deepEqual([...((await userMessagesSince(env, { cwd, sessionId: SESSION, persisted: true }, afterMark, ["u-m3"])) ?? [])], []);
   }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
