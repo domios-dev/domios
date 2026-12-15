@@ -157,7 +157,8 @@ fn bind_commit_emits_one_ready_event_with_booting_and_session_bound() {
         ));
     })
     .unwrap();
-    assert!(!tab.restored_from_snapshot);
+    // Restored-worker finalization runs after bind, so commit_runtime_binding keeps the flag intact.
+    assert!(tab.restored_from_snapshot);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["stage"], "agent_ready");
     assert_eq!(events[0]["agent_booting"], false);
@@ -168,7 +169,6 @@ fn bind_commit_emits_one_ready_event_with_booting_and_session_bound() {
     );
     assert_eq!(tab.agent_session_id.as_deref(), Some("thread"));
     let mut rejected_events = 0;
-    tab.restored_from_snapshot = true;
     assert!(
         commit_runtime_binding(tab, "stale", "thread", true, |_| rejected_events += 1).is_err()
     );

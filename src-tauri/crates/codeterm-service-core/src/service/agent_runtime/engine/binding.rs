@@ -142,7 +142,6 @@ pub(super) fn commit_runtime_binding(
             .get_or_insert_with(|| serde_json::json!({}));
         config["unusedThreadId"] = Value::String(thread.into());
     }
-    tab.restored_from_snapshot = false;
     tab.agent_booting = false;
     crate::service::boot_stage::apply_boot_stage(
         tab,
@@ -155,4 +154,15 @@ pub(super) fn commit_runtime_binding(
     }
     publish(tab);
     Ok(())
+}
+
+/// Clears snapshot-restored state only after bind, worker finalization, and session load all succeeded.
+pub(super) fn clear_restored(svc: &ServiceContext, tab: &str, nonce: &str, thread: &str) {
+    if let Some(target) = svc.mux.write().get_tab_mut(tab) {
+        if target.session_binding_nonce.as_deref() == Some(nonce)
+            && target.agent_session_id.as_deref() == Some(thread)
+        {
+            target.restored_from_snapshot = false;
+        }
+    }
 }

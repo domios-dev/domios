@@ -445,3 +445,147 @@ fn stopped_tab_transcript_page_reads_kept_history_without_starting_runtime() {
     assert_eq!(attempts.load(Ordering::Acquire), 1);
     assert!(person_stopped(&tab));
 }
+
+#[test]
+fn restored_worker_finalizes_attempt_before_clearing_restored_flag() {
+    let (mut fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let store = crate::service::plan::PlanStore::new_for_test(fixture.temp.path());
+    let plan = store
+        .create_plan_for_team(
+            "Restored worker".into(),
+            fixture.temp.path().display().to_string(),
+            crate::plan::OrchestratorRef::from_tab("orch"),
+            "team-orch".into(),
+            vec![],
+            1,
+        )
+        .unwrap();
+    let mut plan_doc = store.get(&plan.id).unwrap();
+    plan_doc.mode = crate::plan::PlanMode::Approved;
+    store.save(&mut plan_doc, 2).unwrap();
+    let task_id = store
+        .add_task(
+            &plan.id,
+            crate::service::plan::NewTask {
+                name: "restored-worker-task".into(),
+                handle: Some("restored-worker".into()),
+                personality: Some("Ada".into()),
+                role_guidance: Some("Keep it bounded.".into()),
+                body: "Verify restored runtime binding.".into(),
+                acceptance_criteria: vec!["Finalizes attempt.".into()],
+                ..Default::default()
+            },
+            3,
+        )
+        .unwrap();
+    fixture.service.plan_store = Arc::new(store);
+    let svc = &fixture.service;
+    let (provider, nonce) = {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.role = Some(crate::multiplexer::types::AgentRole::Worker);
+        (
+            target.agent_type.clone().unwrap(),
+            target.session_binding_nonce.clone().unwrap(),
+        )
+    };
+    let mut params = crate::service::SpawnAgentParams {
+        agent: Some(provider),
+        role: Some("Worker".into()),
+        plan_id: Some(plan.id.clone()),
+        plan_task: Some(task_id.clone()),
+        execution_intent: Some(crate::plan::ExecutionIntent::ReadOnly),
+        ..Default::default()
+    };
+    svc.prepare_worker_plan_task_spawn(&mut params).unwrap();
+    svc.prepare_runtime_worker_binding(&params, &tab).unwrap();
+    let attempt_id = params
+        .task_launch_authority
+        .as_ref()
+        .unwrap()
+        .attempt_id
+        .clone();
+    let lane = svc
+        .plan_store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task
+        .lane;
+    svc.plan_store
+        .finish_task_dispatch(
+            &plan.id,
+            &task_id,
+            &tab,
+            &attempt_id,
+            "own-thread",
+            "old-nonce",
+            lane,
+            10,
+        )
+        .unwrap();
+    svc.plan_store
+        .acknowledge_task_attempt(&plan.id, &task_id, &tab, &attempt_id, 11)
+        .unwrap();
+
+    prepare_sleeping_runtime_tab(svc, &tab);
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .task_binding
+        .as_mut()
+        .unwrap()
+        .attempt_id = None;
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            match calls.fetch_add(1, Ordering::AcqRel) {
+                0 => Err(RuntimeFailure::SpawnFailed {
+                    reason: "opaque startup failure".into(),
+                }),
+                1 => Ok(serve_session_resume(None, None, None)),
+                _ => panic!("unexpected extra start attempt"),
+            }
+        })))
+        .is_ok());
+
+    // A failed start keeps restored_from_snapshot intact for the subsequent wake.
+    assert!(svc.wake_frozen_tab(&tab).is_err());
+    assert!(svc.mux.read().get_tab(&tab).unwrap().restored_from_snapshot);
+    assert!(svc
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .task_binding
+        .as_ref()
+        .unwrap()
+        .attempt_id
+        .is_none());
+
+    // Succeeding start runs bind_restored_runtime_task_session before clearing restored_from_snapshot.
+    crate::async_runtime::block_on(crate::service::agent_runtime::engine::ensure(svc, &tab))
+        .unwrap();
+    let target = svc.mux.read().get_tab(&tab).unwrap().clone();
+    assert!(!target.restored_from_snapshot);
+    assert_eq!(
+        target
+            .task_binding
+            .as_ref()
+            .and_then(|binding| binding.attempt_id.as_deref()),
+        Some(attempt_id.as_str())
+    );
+    let detail = svc.plan_store.inspect_task_for_test(&task_id).unwrap();
+    assert_eq!(detail.task.execution_attempts.len(), 1);
+    let attempt = &detail.task.execution_attempts[0];
+    assert_eq!(attempt.id, attempt_id);
+    assert_eq!(attempt.session_id.as_deref(), Some("own-thread"));
+    assert_eq!(
+        attempt.session_binding_nonce.as_deref(),
+        Some(nonce.as_str())
+    );
+    assert_eq!(attempt.acknowledged_at, Some(11));
+    assert!(crate::service::agent_runtime::user_delivery::ready_session(svc, &tab).is_some());
+}
