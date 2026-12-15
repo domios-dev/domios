@@ -44,7 +44,7 @@ import {
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
 import { chatWindowRows } from "./chatWindowRowsModel";
-import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, historyProgressLabel, newerMessageLabel,
+import { CHAT_INITIAL_FILL_SIZE, CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, historyProgressLabel, newerMessageLabel,
   revealEarlierMessages, revealNewerMessages, rowsBesideHole, timelineSourceIds } from "./chatPagingModel";
 import {
   addChatSend,
@@ -75,7 +75,7 @@ import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
-import { CHAT_HISTORY_PAGE_BYTES, NEWER_STEP_PAGES, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
+import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
 
 /** Viewport projection over the committed transcript and the tab's sends: window anchor
@@ -475,8 +475,9 @@ export function useChatWindowView({
   const loadOlder = useLatestCallback((fill = false): Promise<void> | false => {
     const signal = pagingLifetimeRef.current?.signal;
     const loaded = allTimelineItems.length + bounded.unprojectedOlderCount;
-    if (!signal || backfillInFlightRef.current || (fill && loaded >= CHAT_PAGE_SIZE)) return false;
-    if (!fill) followTailRef.current = false;
+    if (!signal || backfillInFlightRef.current || (fill && (initialFillRef.current || loaded >= CHAT_INITIAL_FILL_SIZE))) return false;
+    if (fill) initialFillRef.current = true;
+    else followTailRef.current = false;
     if (hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder) return readOlder(signal, fill, loaded);
     if (fill) return false;
     setPendingReveal(signal);
@@ -508,7 +509,8 @@ export function useChatWindowView({
       let top = visibleMessages[0];
       const end = await readOlderChatStep({
         before: backfillCursor!,
-        wanted: CHAT_PAGE_SIZE - (fill ? loaded : hiddenMessageCount),
+        wanted: fill ? CHAT_INITIAL_FILL_SIZE - loaded : CHAT_PAGE_SIZE - hiddenMessageCount,
+        ...(fill ? { maxPages: INITIAL_FILL_PAGES, maxBytes: INITIAL_FILL_BYTES } : {}),
         loadPage: async before => {
           const page = signal.aborted ? null : await loadOlderPage(before, CHAT_HISTORY_PAGE_BYTES, signal);
           return signal.aborted ? null : page;
@@ -530,7 +532,7 @@ export function useChatWindowView({
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice("exhausted");
       else if (end === "lost") setBackfillNotice("lost");
-      else if (end !== "enough") setBackfillNotice(shown ? "resting" : "limit");
+      else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -555,10 +557,9 @@ export function useChatWindowView({
 
   useEffect(() => {
     if (!historyReady || initialFillRef.current || transcript.authority == null || backfillInFlightRef.current) return;
-    if (allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_PAGE_SIZE || !canBackfillOlder) return;
+    if (allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE || !canBackfillOlder) return;
     // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
     if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
-    initialFillRef.current = true;
     void loadOlder(true);
   }, [allTimelineItems.length, attachmentGeneration, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
     transcript.authority, windowKey]);

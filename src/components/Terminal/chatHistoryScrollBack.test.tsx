@@ -114,10 +114,27 @@ it("a chat of 30 rows shows all of them and reads nothing", async () => {
   expect(chat.sources().size).toBe(30);
 });
 
-it("a short newest page fills while the reader is still at the bottom", async () => {
-  const chat = await open(20, page => many(30, at => text(`f${page}-${at}`)));
-  expect(chat.view().enrichedMessages).toHaveLength(100);
-  expect(chat.reads).toEqual([18, 17, 16]);
+it("a tail with 25 rows reads no extra pages on open, then loads older pages on scroll up", async () => {
+  const chat = await open(20, page => many(25, at => text(`t${page}-${at}`)));
+  expect(chat.reads).toEqual([]);
+  expect(chat.view().enrichedMessages).toHaveLength(25);
+  await chat.leaveBottom();
+  expect(chat.reads[0]).toBe(18);
+  expect(chat.view().canBackfillOlder).toBe(false);
+  expect(chat.sources().has("t0-0")).toBe(true);
+});
+
+it("a 0-row tail behind silent image pages scans within the 8 MB budget until a screenful appears, then stops", async () => {
+  const chat = await open(20, page => page >= 14 ? [] : many(25, at => text(`img${page}-${at}`)));
+  expect(chat.reads).toEqual([18, 17, 16, 15, 14, 13]);
+  expect(chat.view().enrichedMessages).toHaveLength(25);
+  expect(chat.sources().has("img13-0")).toBe(true);
+});
+
+it("a short newest page below a screenful fills to a screenful while at the bottom", async () => {
+  const chat = await open(20, page => many(10, at => text(`f${page}-${at}`)));
+  expect(chat.view().enrichedMessages).toHaveLength(20);
+  expect(chat.reads).toEqual([18]);
 });
 
 it("a command-heavy chat reaches its first message, counting a run over many pages as one row", async () => {
