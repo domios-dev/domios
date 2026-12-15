@@ -34,7 +34,12 @@ mod reduce;
 #[path = "subscriber/batch.rs"]
 mod batch;
 
-pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, process: Arc<Process>) {
+pub fn start(
+    svc: ServiceContext,
+    _provider: String,
+    session: Arc<Session>,
+    process: Arc<Process>,
+) -> crate::async_runtime::JoinHandle<()> {
     super::background::watch(&svc, &session, &process);
     process.client.trace_binding(&session.context.lock());
     let mut events = process.client.subscribe();
@@ -181,17 +186,19 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 permit.is_some(),
             )
             .await;
-            drop(permit);
-            if session.context.lock().epoch != epoch {
-                return;
-            }
+            let expired = {
+                let context = session.context.lock();
+                if context.epoch != epoch {
+                    return;
+                }
+                context.clone()
+            };
             let reason = observed_exit(
                 exited.borrow().clone(),
                 ended.borrow().clone(),
                 process.stop_requested(),
             )
             .unwrap_or(RuntimeFailure::PipeEof);
-            let expired = session.context.lock().clone();
             // Also after a wanted stop: nobody answers for its Workers until it runs again.
             super::agent_left(&svc, &expired.tab_id);
             if crate::service::background_work::invalidate_runtime_session(
@@ -205,16 +212,10 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::service::tab_lifecycle::append_minted(
-                    &journal,
-                    &tab,
-                    "runtime-exit",
-                    crate::session::lifecycle::LifecycleTransition::RuntimeExited { diagnostics },
-                );
-            })
-            .await;
             if let Err(reason) = cleanup {
+                if session.context.lock().epoch != epoch {
+                    return;
+                }
                 svc.chat_send_ledger
                     .mark_rpc_launch_ended(&expired.tab_id, Some(&expired.binding_nonce));
                 session.state.lock().degrade(epoch, &reason);
@@ -224,7 +225,24 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     "[agent-runtime] tab={} owned process cleanup failed: {reason}",
                     expired.tab_id
                 );
-                if unexpected && was_ready && idle && engine::recovery::transient(&reason) {
+                drop(permit);
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::service::tab_lifecycle::append_minted(
+                        &journal,
+                        &tab,
+                        "runtime-exit",
+                        crate::session::lifecycle::LifecycleTransition::RuntimeExited {
+                            diagnostics,
+                        },
+                    );
+                })
+                .await;
+                if unexpected
+                    && was_ready
+                    && idle
+                    && engine::recovery::transient(&reason)
+                    && session.context.lock().epoch == epoch
+                {
                     engine::recovery::after_idle_exit(
                         svc.clone(),
                         session.clone(),
@@ -234,6 +252,10 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                         exit_handling,
                     );
                 }
+                return;
+            }
+            // Re-check epoch with no await before clearing session state (covers permit == None too).
+            if session.context.lock().epoch != epoch {
                 return;
             }
             super::login::forget(&session);
@@ -269,6 +291,17 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 && was_ready
                 && engine::for_tab(&expired.tab_id)
                     .is_some_and(|current| Arc::ptr_eq(&current, &session));
+            // Fast in-memory teardown is done; release session.gate before blocking exit I/O.
+            drop(permit);
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::service::tab_lifecycle::append_minted(
+                    &journal,
+                    &tab,
+                    "runtime-exit",
+                    crate::session::lifecycle::LifecycleTransition::RuntimeExited { diagnostics },
+                );
+            })
+            .await;
             let owner = svc.clone();
             let ending = expired.clone();
             let detail = format!("runtime process ended: {reason}");
@@ -278,7 +311,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     .runtime_process_exited(&owner, &ending, detail);
             })
             .await;
-            if will_recover {
+            if will_recover && session.context.lock().epoch == epoch {
                 // An always-on Tab has one restart policy for every unexpected stop.
                 let always_on = svc
                     .mux
@@ -326,7 +359,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 }
             }
         }
-    });
+    })
 }
 
 fn observed_exit(

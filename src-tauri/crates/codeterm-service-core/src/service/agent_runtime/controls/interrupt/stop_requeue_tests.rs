@@ -173,6 +173,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
     let (waiting_queued_tx, waiting_queued_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
+    let server_tab = tab.clone();
     let server_thread = thread.clone();
     let m0_id = m0.send_id.clone();
 
@@ -233,7 +234,9 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
             .await
             .unwrap();
 
-        // 4. After Stop, m1 opens the next turn (below Marker::Interrupted), then m2 follows.
+        // 4. After Stop, m1 opens the next turn (below Marker::Interrupted), then m2 joins m1's
+        // running turn in FIFO order (the real mid-turn Queued path, since publish_written_activity
+        // marks m1 Working as soon as its submit is written).
         let next1 = read_json_5s(&mut peer, "re-queued m1 next turn submit").await;
         assert_eq!(next1["method"], "fixture/submit");
         assert_eq!(next1["params"]["sendId"], m1_id);
@@ -248,26 +251,41 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
                 .any(|row| row.system_subtype.as_deref() == Some("turn_interrupted")),
             "Interrupted marker must be appended before the re-queued turn starts"
         );
-        // Record m1's TurnState::Idle before SendEvidence in one batch so completions marks m1
-        // ended before SendEvidence wakes drain for m2 (avoiding a mid-turn join into m1).
+        // Ensure m1 is Working and drain is woken even if drain checked before publish_written_activity.
+        publish_working(&server_svc, &server_session, epoch, &server_thread, &m1_id).await;
+        server_svc.wake_user_owner_on_state_change(&server_tab);
+
+        let next2 = read_json_5s(&mut peer, "re-queued m2 joined submit").await;
+        assert_eq!(next2["method"], "fixture/submit");
+        assert_eq!(next2["params"]["sendId"], m2_id);
+        assert_eq!(next2["params"]["text"], "second follow-up");
+        assert_eq!(next2["params"]["joined"], true);
+        let reply2 = json!({"id": next2["id"], "result": {"queued": true}});
+        peer.get_mut()
+            .write_all(format!("{reply2}\n").as_bytes())
+            .await
+            .unwrap();
+        let gate = wait_5s(
+            "session.gate after m2 joined m1",
+            server_session.gate.acquire(),
+        )
+        .await
+        .unwrap();
+        drop(gate);
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
             epoch,
             vec![
-                AgentRuntimeEvent::TurnState {
-                    thread_id: server_thread.clone(),
-                    turn_id: Some(m1_id.clone()),
-                    parent_thread_id: None,
-                    state: RuntimeTurnState::Idle,
-                    detail: None,
-                    status_line: None,
-                    started_at: None,
-                    completed_at: None,
-                },
                 AgentRuntimeEvent::SendEvidence {
                     thread_id: server_thread.clone(),
                     send_id: m1_id.clone(),
+                    turn_id: m1_id.clone(),
+                    item_id: None,
+                },
+                AgentRuntimeEvent::SendEvidence {
+                    thread_id: server_thread.clone(),
+                    send_id: m2_id.clone(),
                     turn_id: m1_id.clone(),
                     item_id: None,
                 },
@@ -279,31 +297,6 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
         let reply1 = json!({"id": next1["id"], "result": {"stopReason": "end_turn"}});
         peer.get_mut()
             .write_all(format!("{reply1}\n").as_bytes())
-            .await
-            .unwrap();
-
-        let next2 = read_json_5s(&mut peer, "re-queued m2 next turn submit").await;
-        assert_eq!(next2["method"], "fixture/submit");
-        assert_eq!(next2["params"]["sendId"], m2_id);
-        assert_eq!(next2["params"]["text"], "second follow-up");
-        assert_eq!(next2["params"]["joined"], false);
-        super::super::super::subscriber::publish_events(
-            &server_svc,
-            &server_session,
-            epoch,
-            vec![AgentRuntimeEvent::SendEvidence {
-                thread_id: server_thread.clone(),
-                send_id: m2_id.clone(),
-                turn_id: m2_id.clone(),
-                item_id: None,
-            }],
-            4,
-        )
-        .await
-        .unwrap();
-        let reply2 = json!({"id": next2["id"], "result": {"stopReason": "end_turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply2}\n").as_bytes())
             .await
             .unwrap();
         peer
@@ -635,6 +628,7 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
     let (m1_started_tx, m1_started_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
+    let server_tab = tab.clone();
     let server_thread = thread.clone();
     let m0_id = m0.send_id.clone();
 
@@ -692,23 +686,51 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
             .await
             .unwrap();
 
-        // m1 starts as the next turn (not yet Working, so m2 deterministically waits behind it).
+        // m1 opens the next turn and m2 deterministically joins it (the mid-turn Queued path).
         let req1 = read_json_5s(&mut peer, "re-queued m1 start submit").await;
+        assert_eq!(req1["method"], "fixture/submit");
         assert_eq!(req1["params"]["sendId"], m1_id);
+        assert_eq!(req1["params"]["joined"], false);
+        publish_working(&server_svc, &server_session, epoch, &server_thread, &m1_id).await;
+        server_svc.wake_user_owner_on_state_change(&server_tab);
+
+        let req2 = read_json_5s(&mut peer, "re-queued m2 joined m1 submit").await;
+        assert_eq!(req2["method"], "fixture/submit");
+        assert_eq!(req2["params"]["sendId"], m2_id);
+        assert_eq!(req2["params"]["joined"], true);
+        let reply2 = json!({"id": req2["id"], "result": {"queued": true}});
+        peer.get_mut()
+            .write_all(format!("{reply2}\n").as_bytes())
+            .await
+            .unwrap();
+        let gate = wait_5s(
+            "session.gate after m2 joined m1",
+            server_session.gate.acquire(),
+        )
+        .await
+        .unwrap();
+        drop(gate);
         m1_started_tx.send(()).unwrap();
 
-        // Stop #2 while m1 is starting/running: withdraws m1 and m2 for good, no third submit.
+        // Stop #2 while m1 is running with joined m2: withdraws both for good, no third submit.
         let cancel2 = read_json_5s(&mut peer, "fixture/cancel #2").await;
         assert_eq!(cancel2["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
             epoch,
-            vec![AgentRuntimeEvent::SendWithdrawn {
-                thread_id: server_thread.clone(),
-                send_id: m1_id.clone(),
-                turn_id: m1_id.clone(),
-            }],
+            vec![
+                AgentRuntimeEvent::SendWithdrawn {
+                    thread_id: server_thread.clone(),
+                    send_id: m1_id.clone(),
+                    turn_id: m1_id.clone(),
+                },
+                AgentRuntimeEvent::SendWithdrawn {
+                    thread_id: server_thread.clone(),
+                    send_id: m2_id.clone(),
+                    turn_id: m1_id.clone(),
+                },
+            ],
             3,
         )
         .await
