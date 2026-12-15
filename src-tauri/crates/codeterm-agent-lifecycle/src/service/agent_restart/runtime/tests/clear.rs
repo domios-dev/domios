@@ -100,6 +100,53 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
     let mux = fixture.service.mux.read();
     let archives = &mux.get_tab(&fixture.tab).unwrap().context_epoch_archives;
     assert_eq!(archives.len(), 2);
+    // The shared fixture returns a history message for every opened thread, so neither epoch is empty.
+    assert!(!archives[0].empty);
+    assert!(!archives[1].empty);
+}
+
+#[test]
+fn clear_twice_marks_only_the_empty_second_session_as_empty() {
+    const EMPTY_AFTER_CLEAR_SOURCE: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    const method = op.kind === 'control' && op.action === 'restoreContext' ? 'thread/inject_items' : op.kind;
+    return {action:{kind:'request',call:{method,params:op}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    let result = {kind:'done'};
+    if (op.kind === 'initialize') result = {kind:'initialized',binaryVersion:'fixture-runtime'};
+    if (op.kind === 'resumeThread' || op.kind === 'openThread')
+      result = {kind:'threadLoaded',threadId:op.threadId || ctx.bindingNonce,settings:op.settings};
+    if (op.kind === 'readHistory') {
+      const items = op.threadId === 'own-thread'
+        ? [{id:op.threadId+'-history',seq:0,type:'assistant',content:op.threadId+' history'}]
+        : [];
+      result = {kind:'historyPage',threadId:op.threadId,items,openItems:[]};
+    }
+    return {kind:'complete',result};
+  },
+  runtimeReduce(ctx, state, frames) { return {state:null,events:[]}; }
+};
+"#;
+    let fixture = RuntimeFixture::with_source(EMPTY_AFTER_CLEAR_SOURCE);
+    let thread = || {
+        let mux = fixture.service.mux.read();
+        mux.get_tab(&fixture.tab).unwrap().agent_session_id.clone()
+    };
+
+    for _ in 0..2 {
+        let before = thread();
+        fixture
+            .service
+            .clear_conversation(&fixture.tab, before.as_deref())
+            .unwrap();
+        assert_ne!(thread(), before);
+    }
+
+    let mux = fixture.service.mux.read();
+    let archives = &mux.get_tab(&fixture.tab).unwrap().context_epoch_archives;
+    assert_eq!(archives.len(), 2);
     assert!(!archives[0].empty);
     assert!(archives[1].empty);
 }
