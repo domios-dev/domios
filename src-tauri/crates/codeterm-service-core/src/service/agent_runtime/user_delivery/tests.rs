@@ -915,3 +915,167 @@ fn explicit_restart_release_delivers_held_after_stop_envelope() {
         Poll::Pending
     ));
 }
+
+#[test]
+fn wake_tab_on_request_does_not_release_held_after_stop_envelope() {
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "wake-passive-1",
+        "<domios from=\"tab\" label=\"Worker\">passive wake stay held</domios>",
+    );
+
+    svc.wake_tab_on_request(&tab).unwrap();
+    assert!(matches!(drain(svc, &tab).unwrap(), UserDrain::Idle));
+
+    let queued = svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].send_id, held.send_id);
+    assert!(queued[0].held_after_stop);
+    let status = svc.chat_send_ledger.status(&held.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Pending);
+    assert_eq!(status.pending_reason.as_deref(), Some("stopped_by_person"));
+    let mut peer = BufReader::new(peer);
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}
+
+#[test]
+fn reconcile_held_after_stop_keeps_envelope_when_session_or_provider_temporarily_unknown() {
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = ready_session(svc, &tab).unwrap();
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "unknown-start-1",
+        "<domios from=\"tab\" label=\"Worker\">unknown session stay held</domios>",
+    );
+
+    // Temporarily unknown session while runtime starts or restores from snapshot.
+    session.context.lock().thread_id = None;
+    svc.mux.write().get_tab_mut(&tab).unwrap().agent_session_id = None;
+    assert!(ready_session(svc, &tab).is_none());
+    assert!(matches!(drain(svc, &tab).unwrap(), UserDrain::Idle));
+    let queued = svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].send_id, held.send_id);
+    assert!(queued[0].held_after_stop);
+    assert_eq!(
+        svc.chat_send_ledger.status(&held.send_id).unwrap().state,
+        ChatSendState::Pending
+    );
+
+    // Temporarily unknown/empty provider must not be treated as a provider change either.
+    svc.mux.write().get_tab_mut(&tab).unwrap().agent_type = None;
+    reconcile_held_after_stop(svc, &tab, &queued).unwrap();
+    let queued_after = svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap();
+    assert_eq!(queued_after.len(), 1);
+    assert_eq!(queued_after[0].send_id, held.send_id);
+    assert!(queued_after[0].held_after_stop);
+    assert_eq!(
+        svc.chat_send_ledger.status(&held.send_id).unwrap().state,
+        ChatSendState::Pending
+    );
+    let mut peer = BufReader::new(peer);
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}
+
+#[test]
+fn reconcile_held_after_stop_degraded_branch_settles_only_held_after_stop_records() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = ready_session(svc, &tab).unwrap();
+    let epoch = session.state.lock().epoch;
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "degraded-race-1",
+        "<domios from=\"tab\" label=\"Worker\">held degraded report</domios>",
+    );
+    let person = admit_plain(svc, &tab, "racing person send");
+
+    session.state.lock().degrade(
+        epoch,
+        &super::super::model::RuntimeFailure::Refused("opaque".into()),
+    );
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_runtime_state = Some(json!({"state": "degraded"}));
+    assert!(ready_session(svc, &tab).is_none());
+
+    reconcile_held_after_stop(svc, &tab, &[held.clone()]).unwrap();
+
+    let held_status = svc.chat_send_ledger.status(&held.send_id).unwrap();
+    assert_eq!(held_status.state, ChatSendState::Failed);
+    assert_eq!(
+        held_status.error.as_deref(),
+        Some("launch_degraded_before_write")
+    );
+    let person_status = svc.chat_send_ledger.status(&person.send_id).unwrap();
+    assert_eq!(person_status.state, ChatSendState::Pending);
+    let queued = svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].send_id, person.send_id);
+    assert!(!queued[0].held_after_stop);
+}
+
+#[test]
+fn has_unsettled_update_input_still_blocks_person_send_with_stopped_by_person_reason() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "update-guard-env",
+        "<domios from=\"tab\" label=\"Worker\">parked envelope</domios>",
+    );
+    assert!(svc
+        .chat_send_ledger
+        .status(&held.send_id)
+        .unwrap()
+        .system_send
+        .is_some());
+    assert!(!svc.chat_send_ledger.has_unsettled_update_input(&tab));
+
+    let person = admit_plain(svc, &tab, "person send stopped during ensure");
+    svc.chat_send_ledger
+        .set_user_pending_reason(&person.send_id, Some("stopped_by_person"));
+    let person_status = svc.chat_send_ledger.status(&person.send_id).unwrap();
+    assert!(person_status.system_send.is_none());
+    assert_eq!(
+        person_status.pending_reason.as_deref(),
+        Some("stopped_by_person")
+    );
+    assert!(svc.chat_send_ledger.has_unsettled_update_input(&tab));
+}

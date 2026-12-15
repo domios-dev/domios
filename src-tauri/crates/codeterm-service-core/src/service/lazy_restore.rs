@@ -346,19 +346,14 @@ impl ServiceContext {
             return match crate::async_runtime::block_on(super::agent_runtime::engine::ensure(
                 self, &resolved,
             )) {
-                Ok(_) => {
-                    super::agent_runtime::user_delivery::release_held_after_stop(self, &resolved);
-                    Ok(())
-                }
+                Ok(_) => Ok(()),
                 Err(error) if super::agent_runtime::engine::is_person_stop(&error) => Ok(()),
                 Err(error) => Err(super::agent_runtime::lost_session::wake_failure(
                     self, &resolved, &error,
                 )),
             };
         }
-        self.wake_tab(tab_id, true, WakeIntent::Resume)?;
-        super::agent_runtime::user_delivery::release_held_after_stop(self, &resolved);
-        Ok(())
+        self.wake_tab(tab_id, true, WakeIntent::Resume)
     }
 
     pub(super) fn wake_tab_on_open(&self, tab_id: &str) -> Result<(), String> {

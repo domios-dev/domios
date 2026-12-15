@@ -415,16 +415,22 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
 
         let cancel = read_json_5s(&mut peer, "fixture/cancel for m0").await;
         assert_eq!(cancel["method"], "fixture/cancel");
-        // Even a bogus late SendWithdrawn for an already-Sent message must not re-queue it.
+        // A late SendWithdrawn for an already-Sent message is ignored quietly and never breaks the batch.
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
             epoch,
-            vec![AgentRuntimeEvent::SendWithdrawn {
-                thread_id: server_thread.clone(),
-                send_id: m_read_id.clone(),
-                turn_id: m0_id.clone(),
-            }],
+            vec![
+                AgentRuntimeEvent::SendWithdrawn {
+                    thread_id: server_thread.clone(),
+                    send_id: m_read_id.clone(),
+                    turn_id: m0_id.clone(),
+                },
+                AgentRuntimeEvent::Notice {
+                    thread_id: server_thread.clone(),
+                    message: "sibling-event-survived".into(),
+                },
+            ],
             3,
         )
         .await
@@ -466,6 +472,11 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
             .unwrap()
             .state,
         ChatSendState::Sent
+    );
+    assert_eq!(
+        session.state.lock().notice.as_deref(),
+        Some("sibling-event-survived"),
+        "a late SendWithdrawn must not break sibling events in the same batch"
     );
     let mut changes = session.control_changes.subscribe();
     crate::async_runtime::block_on(wait_5s("m_uncertain turn_requests settlement", async {
@@ -1057,3 +1068,5 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
     let s_uncertain = ledger.status(&m_uncertain.send_id).unwrap();
     assert_eq!(s_uncertain.state, ChatSendState::Unknown);
 }
+
+mod late_withdrawal;

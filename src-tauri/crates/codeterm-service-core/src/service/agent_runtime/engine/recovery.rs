@@ -56,6 +56,17 @@ struct StopClock {
     quiet_stop: bool,
 }
 
+const MAX_STOPPED_TURNS: usize = 16;
+const MAX_STOPPED_BEFORE_FIRST_SENDS: usize = 32;
+
+/// Turns ended by a person's Stop in the current epoch, so late withdrawals still re-queue.
+#[derive(Default)]
+struct StoppedTurns {
+    epoch: u64,
+    turns: std::collections::VecDeque<(String, String)>,
+    before_first_sends: std::collections::VecDeque<(String, String)>,
+}
+
 #[derive(Default)]
 pub(in crate::service::agent_runtime) struct Control {
     cancelled: watch::Sender<bool>,
@@ -66,6 +77,7 @@ pub(in crate::service::agent_runtime) struct Control {
     starting: AtomicBool,
     waiting_start: AtomicUsize,
     stop_clock: Mutex<StopClock>,
+    stopped_turns: Mutex<StoppedTurns>,
     /// The stored chat is large, or only its agent knows its size.
     may_be_large: AtomicBool,
     /// The chat is known to be large, or it already takes as long as one.
@@ -205,9 +217,69 @@ impl Control {
 
     pub(in crate::service::agent_runtime) fn reset(&self) {
         self.stop_clock.lock().quiet_stop = false;
+        *self.stopped_turns.lock() = StoppedTurns::default();
         self.terminal.lock().take();
         self.exhausted.lock().take();
         self.recovering.lock().take();
+    }
+
+    pub(in crate::service::agent_runtime) fn record_person_stopped_turn(
+        &self,
+        epoch: u64,
+        turns: Vec<(String, String)>,
+        before_first_sends: Vec<(String, String)>,
+    ) {
+        let mut state = self.stopped_turns.lock();
+        if state.epoch != epoch {
+            state.epoch = epoch;
+            state.turns.clear();
+            state.before_first_sends.clear();
+        }
+        for entry in turns {
+            if !state.turns.contains(&entry) {
+                if state.turns.len() >= MAX_STOPPED_TURNS {
+                    state.turns.pop_front();
+                }
+                state.turns.push_back(entry);
+            }
+        }
+        for entry in before_first_sends {
+            if !state.before_first_sends.contains(&entry) {
+                if state.before_first_sends.len() >= MAX_STOPPED_BEFORE_FIRST_SENDS {
+                    state.before_first_sends.pop_front();
+                }
+                state.before_first_sends.push_back(entry);
+            }
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn was_stopped_by_person(
+        &self,
+        epoch: u64,
+        thread_id: &str,
+        turn_id: &str,
+        send_id: &str,
+    ) -> bool {
+        let mut state = self.stopped_turns.lock();
+        if state.epoch != epoch {
+            return false;
+        }
+        if state
+            .turns
+            .iter()
+            .any(|(thread, turn)| thread == thread_id && turn == turn_id)
+        {
+            return true;
+        }
+        if let Some(pos) = state
+            .before_first_sends
+            .iter()
+            .position(|(thread, send)| thread == thread_id && send == send_id)
+        {
+            state.before_first_sends.remove(pos);
+            return true;
+        }
+        false
     }
 
     pub(super) fn exhausted_counts(&self) -> Option<(u32, u32)> {

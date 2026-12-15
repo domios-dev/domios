@@ -234,9 +234,20 @@ fn published_state(svc: &ServiceContext, tab: &str) -> Option<String> {
 }
 
 fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
+    settle_held_sends_filtered(svc, tab, false)
+}
+
+fn settle_held_sends_filtered(
+    svc: &ServiceContext,
+    tab: &str,
+    held_after_stop_only: bool,
+) -> Result<(), String> {
     let _ = svc.restore_durable_user_statuses(tab);
     let store = &svc.pending_delivery_payloads.user_sends;
     for record in store.queued(tab)? {
+        if held_after_stop_only && !record.held_after_stop {
+            continue;
+        }
         svc.chat_send_ledger.restore_user_record(&record);
         if svc
             .chat_send_ledger
@@ -328,7 +339,7 @@ fn reconcile_held_after_stop(
     if !svc.runtime_recovery_owns_sends(tab)
         && published_state(svc, tab).as_deref() == Some("degraded")
     {
-        return settle_held_sends(svc, tab);
+        return settle_held_sends_filtered(svc, tab, true);
     }
     let current = if let Some(session) = ready_session(svc, tab) {
         Some((
@@ -348,12 +359,11 @@ fn reconcile_held_after_stop(
         .filter(|record| match &current {
             None => true,
             Some((provider, thread)) => {
-                provider != &record.authority.provider_id
-                    || record
-                        .authority
-                        .observed_session_id
-                        .as_deref()
-                        .is_some_and(|expected| thread.as_deref() != Some(expected))
+                (!provider.is_empty() && provider != &record.authority.provider_id)
+                    || crate::service::pending_delivery_payloads::user_sends::continuity::known_session_changed(
+                        record.authority.observed_session_id.as_deref(),
+                        thread.as_deref(),
+                    )
             }
         })
         .collect();

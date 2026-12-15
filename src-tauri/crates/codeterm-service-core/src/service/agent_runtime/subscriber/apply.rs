@@ -38,11 +38,24 @@ async fn settle_withdrawn(
     turn_id: &str,
 ) {
     use crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue;
+    let has_live_claim = session
+        .context
+        .lock()
+        .claimed_sends
+        .iter()
+        .any(|claim| claim.send_id == send_id && claim.thread_id == thread_id);
+    if !has_live_claim {
+        return;
+    }
     let joined_input = super::super::turn_requests::is_joined_input(session, send_id);
     if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
         return;
     }
-    let prepared = if joined_input {
+    let stopped_by_person = joined_input
+        && session
+            .recovery
+            .was_stopped_by_person(context.epoch, thread_id, turn_id, send_id);
+    let prepared = if stopped_by_person {
         let store = svc.pending_delivery_payloads.user_sends.clone();
         let tab = context.tab_id.clone();
         let send = send_id.to_owned();

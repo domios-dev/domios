@@ -354,6 +354,31 @@ fn interrupt_pressed(
             }
         }
         if had_turn {
+            let mut stopped_turns = Vec::new();
+            for turn in &target.turns {
+                stopped_turns.push((turn.thread_id.clone(), turn.turn_id.clone()));
+                if let Some(control) = &turn.control_turn_id {
+                    stopped_turns.push((turn.thread_id.clone(), control.clone()));
+                }
+            }
+            for turn_id in super::super::turn_requests::open_turns(&session, &context) {
+                stopped_turns.push((target.thread.clone(), turn_id));
+            }
+            let before_first_sends = if stopped_turns.is_empty() && before_first {
+                context
+                    .claimed_sends
+                    .iter()
+                    .filter(|claim| claim.thread_id == target.thread)
+                    .map(|claim| (claim.thread_id.clone(), claim.send_id.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            session.recovery.record_person_stopped_turn(
+                target.epoch,
+                stopped_turns,
+                before_first_sends,
+            );
             let store = &svc.pending_delivery_payloads.user_sends;
             for record in store
                 .withdraw_requeued_on_second_stop(tab)
