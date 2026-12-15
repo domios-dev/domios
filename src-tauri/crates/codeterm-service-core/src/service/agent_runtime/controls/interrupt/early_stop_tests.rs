@@ -665,3 +665,162 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
         .as_deref()
         .is_some_and(|reason| reason.starts_with(RPC_MAY_HAVE_READ)));
 }
+
+/// M1: ledger transitions BEFORE UserSendStore commits Queued; concurrent dismissal or nonce
+/// rotation between prepare/ledger and commit rolls back the ledger and leaves zero Queued records.
+#[test]
+fn withdrawn_requeue_rolls_back_cleanly_on_concurrent_dismissal_and_nonce_rotation() {
+    use crate::service::{
+        chat_send_transaction::{
+            ChatSendLedger, ChatSendState, SendLiveBinding, RPC_SENDING_AFTER_STOP,
+            RPC_WITHDRAWN_UNREAD,
+        },
+        pending_delivery_payloads::user_sends::{
+            continuity::WithdrawnRequeue,
+            dismissal::{DismissedBubble, UserSendDismissal},
+            UserSendAuthority, UserSendStore,
+        },
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(dir.path()).unwrap();
+    let ledger = ChatSendLedger::default();
+    let authority = || UserSendAuthority {
+        tab_id: "tab".into(),
+        pty_id: None,
+        binding_nonce: "nonce-1".into(),
+        pty_session_generation: None,
+        provider_id: "provider".into(),
+        session_id: Some("thread".into()),
+        observed_session_id: Some("thread".into()),
+        prelaunch: false,
+    };
+
+    // Case 1: concurrent dismissal between ledger requeue and store commit.
+    let m_dismiss = {
+        let r = store
+            .reserve(authority(), Some("m1-dismiss".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 1)
+            })
+            .unwrap();
+        store
+            .admit(&r, "dismissed mid-requeue", "dismissed mid-requeue", None)
+            .unwrap()
+    };
+    ledger.admit_user(&m_dismiss);
+    assert!(store.claim(&m_dismiss, Some("thread")).unwrap());
+    store.finish_handoff(&m_dismiss, false).unwrap();
+    assert!(ledger.bind_rpc_send(
+        &m_dismiss.send_id,
+        SendLiveBinding {
+            session_id: Some("thread".into()),
+            binding_nonce: Some("nonce-1".into()),
+        },
+    ));
+    ledger.mark_rpc_queued_by_agent(&m_dismiss.send_id).unwrap();
+
+    // Step 1: read-only prepare leaves record Uncertain (never visible to drain).
+    assert!(matches!(
+        store
+            .prepare_withdrawn_requeue("tab", &m_dismiss.send_id, "nonce-1")
+            .unwrap(),
+        WithdrawnRequeue::PersonNextTurn(_)
+    ));
+    assert!(store.queued("tab").unwrap().is_empty());
+
+    // Step 2: ledger transitions first (removing rpc_by_id).
+    let (requeued_status, rollback) = ledger
+        .requeue_withdrawn_rpc_send(
+            "tab",
+            "thread",
+            "nonce-1",
+            &m_dismiss.send_id,
+            m_dismiss.authority.clone(),
+            RPC_SENDING_AFTER_STOP,
+        )
+        .unwrap();
+    assert_eq!(requeued_status.state, ChatSendState::Pending);
+    assert!(!ledger.has_rpc_handoff(&m_dismiss.send_id));
+
+    // Concurrent dismissal arrives before Step 3 commits Queued to disk.
+    store
+        .cancel_or_dismiss(
+            "tab",
+            UserSendDismissal {
+                send_id: m_dismiss.send_id.clone(),
+                send: DismissedBubble {
+                    id: m_dismiss.send_id.clone(),
+                    correlation_id: "m1-dismiss".into(),
+                    content: "dismissed mid-requeue".into(),
+                    sent_at_ms: 1,
+                    echo: None,
+                },
+            },
+        )
+        .unwrap();
+
+    // Step 3 refuses to commit Queued; explicit rollback restores rpc_by_id so withdraw_rpc_send settles it.
+    assert!(matches!(
+        store
+            .commit_withdrawn_requeue("tab", &m_dismiss.send_id, "nonce-1")
+            .unwrap(),
+        WithdrawnRequeue::NotRequeued
+    ));
+    assert!(store.queued("tab").unwrap().is_empty());
+    ledger.rollback_requeued_rpc_send(rollback);
+    assert!(ledger.has_rpc_handoff(&m_dismiss.send_id));
+    let failed = ledger
+        .withdraw_rpc_send("tab", "thread", "nonce-1", &m_dismiss.send_id)
+        .unwrap();
+    assert_eq!(failed.state, ChatSendState::Failed);
+    assert_eq!(failed.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+    store.persist_runtime_status(&failed).unwrap();
+    assert!(store.records("tab").unwrap().is_empty());
+
+    // Case 2: binding_nonce rotates between prepare and ledger/commit -> never queued on disk.
+    let m_rotate = {
+        let r = store
+            .reserve(authority(), Some("m1-rotate".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 2)
+            })
+            .unwrap();
+        store
+            .admit(&r, "rotated mid-requeue", "rotated mid-requeue", None)
+            .unwrap()
+    };
+    ledger.admit_user(&m_rotate);
+    assert!(store.claim(&m_rotate, Some("thread")).unwrap());
+    store.finish_handoff(&m_rotate, false).unwrap();
+    assert!(ledger.bind_rpc_send(
+        &m_rotate.send_id,
+        SendLiveBinding {
+            session_id: Some("thread".into()),
+            binding_nonce: Some("nonce-1".into()),
+        },
+    ));
+    ledger.mark_rpc_queued_by_agent(&m_rotate.send_id).unwrap();
+
+    assert!(matches!(
+        store
+            .prepare_withdrawn_requeue("tab", &m_rotate.send_id, "nonce-1")
+            .unwrap(),
+        WithdrawnRequeue::PersonNextTurn(_)
+    ));
+    assert!(ledger
+        .requeue_withdrawn_rpc_send(
+            "tab",
+            "thread",
+            "nonce-2",
+            &m_rotate.send_id,
+            m_rotate.authority.clone(),
+            RPC_SENDING_AFTER_STOP,
+        )
+        .is_none());
+    assert!(matches!(
+        store
+            .commit_withdrawn_requeue("tab", &m_rotate.send_id, "nonce-2")
+            .unwrap(),
+        WithdrawnRequeue::NotRequeued
+    ));
+    assert!(store.queued("tab").unwrap().is_empty());
+}

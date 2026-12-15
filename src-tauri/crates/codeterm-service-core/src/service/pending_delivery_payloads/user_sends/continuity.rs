@@ -250,10 +250,66 @@ impl UserSendStore {
         Ok(Some(record))
     }
 
-    pub(crate) fn requeue_withdrawn(
+    fn eligible_withdrawn_requeue(
+        &self,
+        tab: &UserTab,
+        index: &UserIndex,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> WithdrawnRequeue {
+        let Some(record) = index
+            .records
+            .iter()
+            .find(|item| item.send_id == send_id && item.state == UserSendState::Uncertain)
+            .cloned()
+        else {
+            return WithdrawnRequeue::NotRequeued;
+        };
+        if record.owner_epoch != self.epoch || record.authority.binding_nonce != expected_nonce {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if index.dismissals.iter().any(|item| {
+            item.send_id == record.send_id
+                || record.client_token.as_deref() == Some(item.send.correlation_id.as_str())
+        }) {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if index
+            .receipts
+            .iter()
+            .any(|receipt| receipt.send_id == send_id && receipt.state == ReceiptState::Delivered)
+        {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        let person = record.is_person_message();
+        if person && record.requeued_after_stop {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        let payload_suffix = if record.prepared_finalized {
+            "prepared_final"
+        } else {
+            "prepared"
+        };
+        if !tab
+            .payload_path(&record.send_id, payload_suffix)
+            .is_ok_and(|path| path.is_file())
+        {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if person {
+            WithdrawnRequeue::PersonNextTurn(record)
+        } else {
+            WithdrawnRequeue::HeldEnvelope(record)
+        }
+    }
+
+    /// Read-only eligibility check: leaves the record `Uncertain` (invisible to drain) until the
+    /// ledger transition succeeds.
+    pub(crate) fn prepare_withdrawn_requeue(
         &self,
         tab_id: &str,
         send_id: &str,
+        expected_nonce: &str,
     ) -> Result<WithdrawnRequeue, String> {
         if !self.has_unsettled(tab_id) {
             return Ok(WithdrawnRequeue::NotRequeued);
@@ -265,47 +321,34 @@ impl UserSendStore {
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
-        let Some(record) = loaded
-            .index
-            .records
-            .iter()
-            .find(|item| item.send_id == send_id && item.state == UserSendState::Uncertain)
-            .cloned()
-        else {
+        Ok(self.eligible_withdrawn_requeue(&tab, &loaded.index, send_id, expected_nonce))
+    }
+
+    /// Commits a previously prepared withdrawn requeue to `Queued` on disk after the ledger has
+    /// already transitioned. Re-checks dismissal, nonce, delivery receipt, and payload presence.
+    pub(crate) fn commit_withdrawn_requeue(
+        &self,
+        tab_id: &str,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Result<WithdrawnRequeue, String> {
+        if !self.has_unsettled(tab_id) {
             return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let eligibility =
+            self.eligible_withdrawn_requeue(&tab, &loaded.index, send_id, expected_nonce);
+        let person = match eligibility {
+            WithdrawnRequeue::PersonNextTurn(_) => true,
+            WithdrawnRequeue::HeldEnvelope(_) => false,
+            WithdrawnRequeue::NotRequeued => return Ok(WithdrawnRequeue::NotRequeued),
         };
-        if record.owner_epoch != self.epoch {
-            return Ok(WithdrawnRequeue::NotRequeued);
-        }
-        if loaded.index.dismissals.iter().any(|item| {
-            item.send_id == record.send_id
-                || record.client_token.as_deref() == Some(item.send.correlation_id.as_str())
-        }) {
-            return Ok(WithdrawnRequeue::NotRequeued);
-        }
-        if loaded
-            .index
-            .receipts
-            .iter()
-            .any(|receipt| receipt.send_id == send_id && receipt.state == ReceiptState::Delivered)
-        {
-            return Ok(WithdrawnRequeue::NotRequeued);
-        }
-        let person = record.is_person_message();
-        if person && record.requeued_after_stop {
-            return Ok(WithdrawnRequeue::NotRequeued);
-        }
-        let payload_suffix = if record.prepared_finalized {
-            "prepared_final"
-        } else {
-            "prepared"
-        };
-        if !tab
-            .payload_path(&record.send_id, payload_suffix)
-            .is_ok_and(|path| path.is_file())
-        {
-            return Ok(WithdrawnRequeue::NotRequeued);
-        }
         let mut next = loaded.index.clone();
         let current = next
             .records

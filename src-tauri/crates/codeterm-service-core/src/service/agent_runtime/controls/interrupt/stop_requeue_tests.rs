@@ -1029,7 +1029,7 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
     // Stop proved m_requeued unread -> moved to Queued + requeued_after_stop before crash.
     assert!(matches!(
         store1
-            .requeue_withdrawn("tab", &m_requeued.send_id)
+            .commit_withdrawn_requeue("tab", &m_requeued.send_id, "launch")
             .unwrap(),
         WithdrawnRequeue::PersonNextTurn(_)
     ));

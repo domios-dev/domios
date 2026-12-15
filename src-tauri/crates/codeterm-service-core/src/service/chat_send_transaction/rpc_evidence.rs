@@ -6,6 +6,15 @@ use super::{
 };
 use crate::service::pending_delivery_payloads::user_sends::UserSendAuthority;
 
+pub(crate) struct RequeuedRpcRollback {
+    send_id: String,
+    previous_status: ChatSendStatus,
+    rpc_binding: SendLiveBinding,
+    live_binding: Option<SendLiveBinding>,
+    previous_owned: Option<(UserSendAuthority, bool)>,
+    had_process_ended: bool,
+}
+
 impl ChatSendLedger {
     pub(crate) fn trace_rpc_turn(
         &self,
@@ -159,31 +168,9 @@ impl ChatSendLedger {
         self.confirm_send_with_row(client_id, source.as_ref())
     }
 
-    /// Whether a send with verified unread withdrawal is still open in the ledger and bound here.
-    pub(crate) fn can_requeue_rpc_send(
-        &self,
-        tab: &str,
-        thread: &str,
-        nonce: &str,
-        send_id: &str,
-    ) -> bool {
-        let state = self.state.lock();
-        let Some(binding) = state.rpc_by_id.get(send_id) else {
-            return false;
-        };
-        if binding.session_id.as_deref() != Some(thread)
-            || binding.binding_nonce.as_deref() != Some(nonce)
-        {
-            return false;
-        }
-        state.by_id.get(send_id).is_some_and(|status| {
-            status.tab_id == tab
-                && !matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
-        })
-    }
-
-    /// Returns a proven-unread mid-turn send to held/queued with the same send identity so the
-    /// owner can deliver it once after Stop without passing through a false failure.
+    /// Returns a proven-unread mid-turn send to held/queued with the same send identity BEFORE the
+    /// durable store exposes it as `Queued` to drain. Returns a rollback token in case the store
+    /// commit refuses (e.g. concurrent dismissal or nonce rotation).
     pub(crate) fn requeue_withdrawn_rpc_send(
         &self,
         tab: &str,
@@ -192,33 +179,79 @@ impl ChatSendLedger {
         send_id: &str,
         authority: UserSendAuthority,
         pending_reason: &str,
-    ) -> Option<ChatSendStatus> {
+    ) -> Option<(ChatSendStatus, RequeuedRpcRollback)> {
         let mut state = self.state.lock();
-        let binding = state.rpc_by_id.get(send_id)?;
+        let binding = state.rpc_by_id.get(send_id)?.clone();
         if binding.session_id.as_deref() != Some(thread)
             || binding.binding_nonce.as_deref() != Some(nonce)
         {
             return None;
         }
-        let status = state.by_id.get_mut(send_id)?;
-        if status.tab_id != tab
-            || matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
+        let previous_status = state.by_id.get(send_id)?.clone();
+        if previous_status.tab_id != tab
+            || matches!(
+                previous_status.state,
+                ChatSendState::Sent | ChatSendState::Failed
+            )
         {
             return None;
         }
+        let status = state.by_id.get_mut(send_id)?;
         status.state = ChatSendState::Pending;
         status.error = None;
         status.pending_reason = Some(pending_reason.to_owned());
         let status = status.clone();
         state.rpc_by_id.remove(send_id);
-        state.live_binding_by_id.remove(send_id);
+        let live_binding = state.live_binding_by_id.remove(send_id);
         state.written_deadlines.remove(send_id);
-        state.process_ended_by_id.remove(send_id);
-        state.owned.insert(send_id.into(), (authority, false));
+        let had_process_ended = state.process_ended_by_id.remove(send_id);
+        let previous_owned = state.owned.insert(send_id.into(), (authority, false));
         let status = Self::with_retention_window(&state, status);
+        let rollback = RequeuedRpcRollback {
+            send_id: send_id.into(),
+            previous_status,
+            rpc_binding: binding,
+            live_binding,
+            previous_owned,
+            had_process_ended,
+        };
         drop(state);
-        self.wake_owner(&status.tab_id);
-        Some(status)
+        Some((status, rollback))
+    }
+
+    /// Reverts `requeue_withdrawn_rpc_send` if the durable store refused to commit `Queued`
+    /// (for example due to a concurrent dismissal or binding rotation).
+    pub(crate) fn rollback_requeued_rpc_send(&self, rollback: RequeuedRpcRollback) {
+        let mut state = self.state.lock();
+        if let Some(current) = state.by_id.get_mut(&rollback.send_id) {
+            if current.state == ChatSendState::Pending {
+                *current = rollback.previous_status;
+                state
+                    .rpc_by_id
+                    .insert(rollback.send_id.clone(), rollback.rpc_binding);
+                if let Some(live) = rollback.live_binding {
+                    state
+                        .live_binding_by_id
+                        .insert(rollback.send_id.clone(), live);
+                }
+                if rollback.had_process_ended {
+                    state.process_ended_by_id.insert(rollback.send_id.clone());
+                }
+                match rollback.previous_owned {
+                    Some(owned) => {
+                        state.owned.insert(rollback.send_id, owned);
+                    }
+                    None => {
+                        state.owned.remove(&rollback.send_id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Notifies the tab's user-send owner once a re-queued send is committed to durable storage.
+    pub(crate) fn wake_requeued_owner(&self, tab: &str) {
+        self.wake_owner(tab);
     }
 
     /// Settles a send the agent proved unread. It may still be pending here: the proof can be
