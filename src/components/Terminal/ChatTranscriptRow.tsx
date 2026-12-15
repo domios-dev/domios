@@ -15,7 +15,7 @@ import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
-import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
@@ -190,6 +190,11 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;
+  const waitingNotice = waitsForLargeChat
+    ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
+    : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
+      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
+      : undefined;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
@@ -221,10 +226,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userFooter={deliverySend ? <>
               {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
-              {waitsForLargeChat && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>}
-              {!waitsForLargeChat && (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend.status?.pending_reason === "stopped_by_person")) && (
-                <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
-              )}
+              {waitingNotice}
               <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
@@ -234,6 +236,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
               <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
+            noticeFooter={waitingNotice}
             item={item.kind === "tool" ? item : undefined}
             isLatestFailedToolCall={latestFailedToolCall}
             origin={originProps?.origin ?? origin}

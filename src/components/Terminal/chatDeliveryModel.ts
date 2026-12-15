@@ -166,6 +166,8 @@ export const ACTIVE_TURN_HOLD = "held_active_turn";
 export const QUEUED_IN_TURN = "queued_in_turn";
 /** Unread waiting message re-queued on Stop so it runs immediately as the next turn. */
 export const SENDING_AFTER_STOP = "sending_after_stop";
+/** Non-person envelope parked on Stop until the person sends a message or restarts. */
+export const STOPPED_BY_PERSON = "stopped_by_person";
 
 export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
 
@@ -214,10 +216,14 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
+  let requeuedFromMidTurn = false;
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
+    requeuedFromMidTurn = send.status.state === "written"
+      && (send.status.pending_reason === QUEUED_IN_TURN || send.status.pending_reason === AWAITING_AGENT_READ)
+      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON);
     if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
-      && !(send.status.state === "written" && send.status.pending_reason === QUEUED_IN_TURN && status.pending_reason === SENDING_AFTER_STOP)) return send;
+      && !requeuedFromMidTurn) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;
   }
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
@@ -238,7 +244,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
       ? { requestError: nextStatus.state === "failed" ? chatSendFailureReason(nextStatus.error || send.requestError) : undefined } : {}),
     requestUncertain: false,
     remoteFailure: undefined,
-    echo: nextStatus.state === "failed" ? undefined : send.echo,
+    echo: nextStatus.state === "failed" || requeuedFromMidTurn ? undefined : send.echo,
     ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
   };
 }

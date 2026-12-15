@@ -657,3 +657,44 @@ test("phone resuming a day later does not pin yesterday's queued/delivered send 
   const afterFold = queuedDeliveryIds([afterCompactSummary], true, compactMemory, today + 1_200, compactLedger, foldedBoundaryRows);
   assert.equal(afterFold.has("live-cmp-qit"), true, "compaction folding lastRowId must not evict live waiting send from the tail");
 });
+
+test("settled uncertain (agent_may_have_read) sends release immediately on Stop instead of hanging under the next turn until reload", () => {
+  const authority = { sourceSessionId: "codex-s1", sessionBindingNonce: "launch-1" };
+  const base = send.sentAtMs;
+  const row = (id: string, type: NormalizedChatMessage["type"], offset: number, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage => ({
+    id, type, content: id, sourceSessionId: authority.sourceSessionId, timestamp: String(base + offset), ...extra,
+  });
+  const makePending = (id: string, seq: number, offset: number): DeliverySend => ({
+    id, correlationId: id, content: id, sentAtMs: base + offset,
+    status: { tab_id: "tab", send_id: `tx-${id}`, correlationId: id, state: "written", sequence: seq, ledger_id: "ledger", retained_from: 1, error: null },
+  });
+  const m2Pending = makePending("m2", 2, 20);
+  const m3Pending = makePending("m3", 3, 30);
+  const liveMemory = memory();
+  const project = (sends: DeliverySend[], rows: NormalizedChatMessage[], turnRunning: boolean, mem: ReturnType<typeof memory>) => {
+    const queued = queuedDeliveryIds(sends, turnRunning, mem, base + 200, undefined, rows);
+    const projectedSends = deliveryProjectionSends(sends, null, queued, mem.deliveredAt);
+    const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    return projectTranscript(transcript, projectedSends, "source").rows.map(item => item.id);
+  };
+
+  // Turn 1 running: M1 echoes, M2 and M3 enter memory.queued.
+  const duringTurn1 = [row("base-turn", "user", 0), row("m1", "user", 10)];
+  assert.deepEqual(project([m2Pending, m3Pending], duringTurn1, true, liveMemory), ["base-turn", "m1", "m2", "m3"]);
+
+  // Stop ends Turn 1 and settles M2/M3 with explicit agent_may_have_read verdict (only 1 turnEnd).
+  const settle = (item: DeliverySend): DeliverySend => ({
+    ...item,
+    status: { ...item.status!, state: "submit_unconfirmed", error: "agent_may_have_read: The agent stopped before it showed it had read this message." },
+  });
+  const settled = [settle(m2Pending), settle(m3Pending)];
+  const withNextTurn = [
+    ...duringTurn1,
+    row("interrupted", "system", 40, { systemSubtype: "turn_interrupted", content: "" }),
+    row("after-ok", "user", 100),
+    row("after-reply", "assistant", 110),
+  ];
+  const expectedOrder = ["base-turn", "m1", "m2", "m3", "interrupted", "after-ok", "after-reply"];
+  assert.deepEqual(project(settled, withNextTurn, true, liveMemory), expectedOrder, "settled agent_may_have_read sends must not stay pinned below the next turn live");
+  assert.deepEqual(project(settled.map(item => ({ ...item, restored: true })), withNextTurn, false, memory()), expectedOrder);
+});

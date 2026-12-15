@@ -88,6 +88,8 @@ interface MessageBubbleProps {
   userFooter?: React.ReactNode;
   /** A system notice's own send state, shown in its header while the body stays collapsed. */
   noticeStatus?: React.ReactNode;
+  /** Plain waiting notice shown on a parked inbound card even while collapsed. */
+  noticeFooter?: React.ReactNode;
   userProgress?: React.ReactNode;
   /** The message still waits in the tab's queue (under the Queued divider). */
   queued?: boolean;
@@ -147,7 +149,7 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
@@ -321,6 +323,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
           status={noticeStatus}
+          footer={noticeFooter}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -402,6 +405,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
           queued={queued}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
@@ -419,6 +424,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
@@ -438,6 +445,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }

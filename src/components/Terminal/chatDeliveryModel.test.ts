@@ -951,3 +951,46 @@ test("waiting message delivered right after Stop stays one bubble below Interrup
   assert.equal(win2.contents.filter(c => c === "follow up after stop").length, 1, "one copy in second window");
   assert.equal(canRetryChatSend(delivered), false);
 });
+
+test("held agent message parked after Stop (stopped_by_person) transitions from queued_in_turn and sits below Interrupted live and after wake", () => {
+  const authority = { sourceSessionId: "s-claude", sessionBindingNonce: "launch-1" };
+  const at = 1_800_000_000_000;
+  const tab = "tab-held-agent";
+  const wire = '<domios from="tab" label="Peer" tab="peer0001">hello from peer</domios>';
+  const statusBase = {
+    tab_id: tab, send_id: "tx-peer", correlationId: "peer-1", sequence: 2, ledger_id: "ledger",
+    retained_from: 1, error: null, system_send: { content: wire, sent_at_ms: at + 150 },
+  };
+  const initial: DeliverySend = { id: "tx-peer", correlationId: "peer-1", content: wire, sentAtMs: at + 150 };
+  const admitted = applyDeliveryStatus(initial, { ...statusBase, state: "held" });
+  const writtenMidTurn = applyDeliveryStatus(admitted, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
+
+  // Owner clicks Stop -> daemon parks the unread agent message as held (stopped_by_person).
+  const parked = applyDeliveryStatus(writtenMidTurn, { ...statusBase, state: "held", pending_reason: "stopped_by_person" });
+  assert.equal(parked.status?.state, "held", "written(queued_in_turn) -> held(stopped_by_person) must be admitted");
+  assert.equal(parked.status?.pending_reason, "stopped_by_person");
+  assert.equal(deliveryState(parked), "queued");
+
+  const rows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "start", sourceSessionId: "s-claude", timestamp: String(at) },
+    { id: "ans-1", type: "assistant", content: "working", sourceSessionId: "s-claude", timestamp: String(at + 100) },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", sourceSessionId: "s-claude", timestamp: String(at + 300) },
+  ];
+  const project = (sendItem: DeliverySend, mem: ReturnType<typeof createDeliveryProjectionMemory>) => {
+    const ledger = sendItem.status ? new Map([[sendItem.status.send_id, sendItem.status]]) : new Map();
+    const queued = queuedDeliveryIds([sendItem], false, mem, at + 400, ledger);
+    const sends = deliveryProjectionSends([sendItem], null, queued, mem.deliveredAt, ledger);
+    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    return projectTranscript(state, sends, "source").rows.map(r => r.id);
+  };
+
+  // Both immediately after Stop and after sleep+wake/reload, parked agent message sits BELOW Interrupted.
+  assert.deepEqual(project(parked, createDeliveryProjectionMemory("live")), ["u1", "ans-1", "int-1", "tx-peer"]);
+  const decoded = decodeChatSend(encodeChatSend(tab, parked))!;
+  assert.deepEqual(project({ ...decoded, restored: true }, createDeliveryProjectionMemory("wake")), ["u1", "ans-1", "int-1", "tx-peer"]);
+
+  // Once resumed and written for real (pending_reason: undefined), a stale late replay of stopped_by_person is rejected.
+  const resumed = applyDeliveryStatus(parked, { ...statusBase, state: "written", pending_reason: undefined });
+  assert.equal(resumed.status?.state, "written");
+  assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: "stopped_by_person" }), resumed);
+});
