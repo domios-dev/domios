@@ -7,6 +7,18 @@ pub struct StatusLine {
     pub elapsed_ms: Option<u64>,
 }
 
+impl StatusLine {
+    /// The widget counts tokens received from the model, which a merely submitted turn has none of.
+    pub fn received_output(&self) -> bool {
+        self.line.split_once('↓').is_some_and(|(_, received)| {
+            let mut words = received.split_whitespace();
+            let count = words.next().unwrap_or_default();
+            count.contains(|digit| ('1'..='9').contains(&digit))
+                && words.next().is_some_and(|unit| unit.starts_with("token"))
+        })
+    }
+}
+
 /// Glyphs distinctive enough to IDENTIFY a status widget. Deliberately narrow:
 /// a middle dot separates fields in almost every status line, so admitting one
 /// here would make any line carrying an elapsed time look like a spinner.
@@ -471,6 +483,7 @@ mod tests {
         let status = extract_status_line(&screen).expect("status line");
 
         assert_eq!(status.line, "Creating… (4s · ↓64 tokens)");
+        assert!(status.received_output());
     }
 
     #[test]
@@ -480,6 +493,7 @@ mod tests {
         assert_eq!(status.phase.as_deref(), Some("work"));
         assert_eq!(status.elapsed_ms, None);
         assert!(status.line.starts_with("Fluttering…"), "{}", status.line);
+        assert!(!status.received_output());
     }
 
     #[test]

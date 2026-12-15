@@ -1,4 +1,4 @@
-export const mapKeys=["items","controls","warnings","offsetById"] as const;
+export const mapKeys=["items","controls","offsetById"] as const;
 type MapKey=typeof mapKeys[number];
 type Maps=Record<MapKey,Record<string,unknown>>;
 type Totals=Record<MapKey,number>;
@@ -24,7 +24,7 @@ function contribution(id:string, value:unknown):number {
 function totals(state:Maps):Totals {
   let cached=totalsByState.get(state);
   if (!cached) {
-    cached={items:0,controls:0,warnings:0,offsetById:0};
+    cached={items:0,controls:0,offsetById:0};
     for (const key of mapKeys) for (const [id,value] of Object.entries(state[key])) cached[key]+=contribution(id,value);
     totalsByState.set(state,cached);
   }

@@ -78,8 +78,39 @@ test("distinct compactions remain distinct even without intervening messages", (
   assert.equal(reduceToolEvents(projected).length, 3);
 });
 
-test("a paged window cannot move a historical marker into an unrelated older page", () => {
-  const history = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "other" });
+test("a paged window cannot move a historical marker into an unrelated older or newer page", () => {
+  const history = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "other", at: start.at + 1000 });
   const old: NormalizedChatMessage[] = [{ id: "old", type: "assistant", content: "old", timestamp: String(start.at - 10000) }];
   assert.deepEqual(projectCompactionRows(old, history), old);
+  const newer: NormalizedChatMessage[] = [{ id: "newer", type: "assistant", content: "newer", timestamp: String(start.at + 60_000) }];
+  assert.deepEqual(projectCompactionRows(newer, history), newer);
+  const withProvider = reconcileCompactionRows(history, [
+    rows[0],
+    { id: "provider-old", type: "system", content: "", timelineMarker: { kind: "context_compaction" }, timestamp: String(start.at + 500) },
+  ], start.at + 500);
+  assert.deepEqual(projectCompactionRows(newer, withProvider), newer);
+});
+
+test("reconciled provider compaction keeps /compact before the marker and preserves its expandable summary", () => {
+  const started = observeCompaction(emptyCompactionHistory, start);
+  const messages: NormalizedChatMessage[] = [
+    rows[0],
+    { id: "compact-cmd", type: "user", content: "/compact", timestamp: String(start.at + 10) },
+    {
+      id: "provider-cmp",
+      type: "system",
+      systemSubtype: "compact_boundary",
+      timelineMarker: { kind: "context_compaction" },
+      content: "Summary carried by provider.",
+      isCompactSummary: true,
+      collapsed: true,
+      timestamp: String(start.at + 20),
+    },
+  ];
+  const completed = reconcileCompactionRows(started, messages, start.at + 50);
+  const projected = projectCompactionRows(messages, completed);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "compact-1"]);
+  assert.equal(projected[2].isCompactSummary, true);
+  assert.equal(projected[2].collapsed, true);
+  assert.equal(projected[2].content, "Summary carried by provider.");
 });

@@ -1,6 +1,6 @@
 use codeterm_plugin::js_runtime::{forget_resolved_bin, probe_bin_with_extra_dirs, BinResolution};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const MIN_NODE_VERSION: &str = "22.14.0";
 
@@ -17,7 +17,7 @@ fn requirement(found_version: Option<String>) -> NodeRuntimeRequirement {
         runtime: "node".into(),
         min_version: MIN_NODE_VERSION.into(),
         found_version,
-        install_supported: cfg!(any(windows, target_os = "macos", target_os = "linux")),
+        install_supported: super::node_install::available(),
     }
 }
 
@@ -31,7 +31,7 @@ fn evaluate(version: Option<&str>) -> Result<Option<NodeRuntimeRequirement>, Str
     Ok((parsed < minimum).then(|| requirement(Some(parsed.to_string()))))
 }
 
-fn managed_node(root: &std::path::Path, executable: &str) -> Option<PathBuf> {
+fn managed_node(root: &Path, executable: &str) -> Option<PathBuf> {
     std::fs::read_dir(root)
         .ok()?
         .filter_map(Result::ok)
@@ -45,27 +45,45 @@ fn managed_node(root: &std::path::Path, executable: &str) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
+/// Domios' verified copy, else the one its Workspace Apps installer got.
+fn managed() -> Option<PathBuf> {
+    if let Some(path) = super::node_install::installed() {
+        return Some(path);
+    }
+    let (root, executable) = if cfg!(windows) {
+        (".domios/node-fnm/node-versions", "installation/node.exe")
+    } else {
+        (".domios/node-nvm/versions/node", "bin/node")
+    };
+    managed_node(&dirs::home_dir()?.join(root), executable)
+}
+
+/// The person's own Node.js comes first; Domios' copy serves only when that one is missing or old.
+fn preferred(
+    own: Option<PathBuf>,
+    recent: impl FnOnce(&Path) -> bool,
+    managed: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match own {
+        Some(own) if recent(&own) => Some(own),
+        own => managed().or(own),
+    }
+}
+
 pub fn resolved_node() -> Result<Option<PathBuf>, String> {
-    #[cfg(unix)]
-    if let Some(path) = dirs::home_dir()
-        .and_then(|home| managed_node(&home.join(".domios/node-nvm/versions/node"), "bin/node"))
-    {
-        return Ok(Some(path));
-    }
-    #[cfg(windows)]
-    if let Some(path) = dirs::home_dir().and_then(|home| {
-        managed_node(
-            &home.join(".domios/node-fnm/node-versions"),
-            "installation/node.exe",
-        )
-    }) {
-        return Ok(Some(path));
-    }
     forget_resolved_bin("node");
-    match probe_bin_with_extra_dirs("node", &[]).resolution {
-        BinResolution::Found(path) => Ok(Some(path)),
-        BinResolution::Missing => Ok(None),
-        BinResolution::Unknown => Err("Unable to search for Node.js".into()),
+    let (own, searched) = match probe_bin_with_extra_dirs("node", &[]).resolution {
+        BinResolution::Found(path) => (Some(path), true),
+        BinResolution::Missing => (None, true),
+        BinResolution::Unknown => (None, false),
+    };
+    let recent = |path: &Path| {
+        let version = codeterm_plugin::provider_version::refresh(path).version;
+        version.is_some_and(|version| matches!(evaluate(Some(&version)), Ok(None)))
+    };
+    match preferred(own, recent, managed) {
+        None if !searched => Err("Unable to search for Node.js".into()),
+        node => Ok(node),
     }
 }
 

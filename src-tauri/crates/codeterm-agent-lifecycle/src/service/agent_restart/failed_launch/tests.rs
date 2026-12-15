@@ -767,3 +767,49 @@ fn failed_launch_recovery_enforces_one_flight_and_late_binding_fences() {
     ));
     drop(racing);
 }
+
+#[test]
+fn failed_start_retries_its_own_saved_session_without_a_journal_record() {
+    for (exists, shared, restored, expected) in [
+        (true, false, true, Some(Some("saved-session"))),
+        (true, true, true, None),
+        (false, false, true, None),
+        (false, false, false, Some(None)),
+    ] {
+        let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some("fixture-provider".into());
+        tab.agent_session_id = Some("saved-session".into());
+        tab.cwd = Some("D:/fixture".into());
+        tab.boot_stage = Some(BootStage::SpawnFailed);
+        tab.restored_from_snapshot = restored;
+        if shared {
+            let workspace = mux.get_active_workspace().unwrap().id.clone();
+            let other = mux.create_tab(&workspace).unwrap();
+            mux.get_tab_mut(&other).unwrap().agent_session_id = Some("saved-session".into());
+        }
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        fixture.set_agent_full_access(false);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(if exists {
+                crate::agent::test_provider::MockProvider::with_session(
+                    "fixture-provider",
+                    "saved-session",
+                )
+            } else {
+                crate::agent::test_provider::MockProvider::new("fixture-provider")
+            }));
+        let selected = fixture
+            .service
+            .failed_launch_restart_snapshot(&id)
+            .ok()
+            .map(|snap| snap.unwrap().session_id);
+        assert_eq!(
+            selected,
+            expected.map(|session| session.map(str::to_owned)),
+            "exists={exists} shared={shared} restored={restored}"
+        );
+    }
+}

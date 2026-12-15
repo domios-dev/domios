@@ -143,6 +143,11 @@ fn exact_paths_entities_json_gallery_and_preview_bounds_are_preserved() {
     let scan = scan_artifacts(&source, true);
     assert_eq!(scan.cards.len(), 32);
     assert!(scan.overflow);
+    let pair = "<ds-compare before='/a.png' after='/b.png' />\n";
+    let scan = scan_artifacts(&pair.repeat(128), true);
+    assert_eq!(scan.cards.len(), 128);
+    assert!(!scan.overflow);
+    assert!(scan_artifacts(&pair.repeat(129), true).overflow);
     for source in [
         "<ds-image src='/a.png'",
         "<ds-image src='/a.png' /",

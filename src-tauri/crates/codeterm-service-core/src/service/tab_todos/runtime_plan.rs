@@ -63,7 +63,7 @@ pub(super) fn extract_plan_entries(item: &ChatMsg) -> Option<Vec<RuntimePlanEntr
             .unwrap_or("pending");
         let state = match status {
             "completed" | "done" => TabTodoState::Done,
-            "in_progress" => TabTodoState::InProgress,
+            "in_progress" | "inProgress" => TabTodoState::InProgress,
             _ => TabTodoState::Open,
         };
         let priority = object
@@ -313,6 +313,30 @@ mod tests {
         assert_eq!(merged.items[2].title, "Run focused checks");
         assert_eq!(merged.items[2].state, TabTodoState::Open);
         assert_eq!(merged.revision, 5);
+    }
+
+    #[test]
+    fn app_server_plan_steps_keep_their_active_step() {
+        let mut msg = ChatMsg::default();
+        msg.tool_name = Some("update_plan".into());
+        msg.tool_input = Some(json!({"plan": [
+            { "step": "Inspect source", "status": "completed" },
+            { "step": "Apply fix", "status": "inProgress" },
+            { "step": "Run checks", "status": "pending" }
+        ]}));
+        let states: Vec<_> = extract_plan_entries(&msg)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.state)
+            .collect();
+        assert_eq!(
+            states,
+            [
+                TabTodoState::Done,
+                TabTodoState::InProgress,
+                TabTodoState::Open
+            ]
+        );
     }
 
     #[test]

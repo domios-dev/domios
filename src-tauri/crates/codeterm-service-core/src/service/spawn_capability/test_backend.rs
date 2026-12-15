@@ -103,6 +103,7 @@ impl ChatBackendProvider for RuntimeTestBackend {
             store_environment: Vec::new(),
             login: None,
             turn_scoped_requests: Vec::new(),
+            unwritten_refusal_codes: Vec::new(),
             request_methods: Default::default(),
             notification_methods: Vec::new(),
         });

@@ -83,3 +83,28 @@ fn accumulated_windows_keep_the_runtime_resource_bound() {
     assert_eq!(replaced.value.len(), 1);
     assert_eq!(replaced.value[0].window, "new");
 }
+
+#[test]
+fn a_models_limit_is_named_by_its_real_window() {
+    assert_eq!(scoped_label("Large", None), "Weekly · Large");
+    assert_eq!(scoped_label("Large", Some(10_080)), "Weekly · Large");
+    assert_eq!(scoped_label("Large#primary", Some(300)), "5-hour · Large");
+    assert_eq!(scoped_label("Large#primary", Some(1440)), "1-day · Large");
+    assert_eq!(scoped_label("Large#primary", None), "Large");
+}
+
+#[test]
+fn many_model_limits_leave_room_for_the_account_windows() {
+    let models = |from: usize| {
+        (from..from + 6)
+            .map(|index| window(&format!("model:{index}"), Some(900)))
+            .collect::<Vec<_>>()
+    };
+    let held = merge(Some(merge(None, models(0), 100)), models(6), 200);
+    let held = merge(
+        Some(held),
+        vec![window("primary", Some(500)), window("secondary", Some(900))],
+        300,
+    );
+    assert_eq!(held.value.len(), 8);
+}

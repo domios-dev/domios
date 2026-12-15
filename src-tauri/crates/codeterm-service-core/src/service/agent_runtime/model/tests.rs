@@ -979,10 +979,12 @@ fn a_settings_reply_can_end_a_turn_but_never_open_one() {
             &turn(RuntimeTurnState::Idle)
         ));
     }
-    assert!(reply_may_report_turn(
-        &control("compact"),
-        &turn(RuntimeTurnState::Working)
-    ));
+    for action in ["compact", "review"] {
+        assert!(reply_may_report_turn(
+            &control(action),
+            &turn(RuntimeTurnState::Working)
+        ));
+    }
     assert!(reply_may_report_turn(
         &RuntimeOperation::Interrupt {
             thread_id: "own".into(),
@@ -1002,4 +1004,67 @@ fn degrading_ends_turn_timing_but_a_sign_in_wait_keeps_it() {
     assert!(state.degrade(epoch, &RuntimeFailure::Deadline));
     assert_eq!(state.active_turn_started_at_ms, None);
     assert!(state.snapshot().active_turn_started_at_ms.is_none());
+}
+
+#[test]
+fn requested_exit_unloads_cleanly_without_failure_code_or_reason() {
+    for requested_stop in [
+        RuntimeFailure::ProcessExited {
+            code: Some(1),
+            signal: None,
+            stderr: "terminated".into(),
+            requested: true,
+        },
+        RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        },
+        RuntimeFailure::ProcessExited {
+            code: None,
+            signal: Some(15),
+            stderr: String::new(),
+            requested: true,
+        },
+        RuntimeFailure::StoppedByPerson,
+    ] {
+        assert!(requested_stop.is_requested_stop());
+        assert_eq!(requested_stop.code(), None);
+        let mut state = RuntimeState::unloaded(Some("own".into()));
+        let epoch = state.begin();
+        assert!(state.load(epoch, "own"));
+        assert!(state.unload(epoch, &requested_stop));
+        assert!(matches!(
+            state.phase,
+            RuntimePhase::Unloaded { reason: None }
+        ));
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.state, "unloaded");
+        assert_eq!(snapshot.reason, None);
+        assert_eq!(snapshot.failure_code, None);
+    }
+
+    let crash = RuntimeFailure::ProcessExited {
+        code: Some(1),
+        signal: None,
+        stderr: "crash".into(),
+        requested: false,
+    };
+    assert!(!crash.is_requested_stop());
+    assert_eq!(
+        crash.code(),
+        Some(codeterm_plugin::agent_runtime::RuntimeFailureCode::ProcessUnavailable)
+    );
+    let mut state = RuntimeState::unloaded(Some("own".into()));
+    let epoch = state.begin();
+    assert!(state.load(epoch, "own"));
+    assert!(state.unload(epoch, &crash));
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.state, "unloaded");
+    assert!(snapshot.reason.is_some());
+    assert_eq!(
+        snapshot.failure_code,
+        Some(codeterm_plugin::agent_runtime::RuntimeFailureCode::ProcessUnavailable)
+    );
 }

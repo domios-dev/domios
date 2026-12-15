@@ -37,21 +37,32 @@ export function isSessionStoreUnavailable(input: unknown): boolean {
   return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
 }
 
+/** The daemon's words for a start without Node.js, see `missing_host_runtime_diagnostic`. */
+const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
+/** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
+const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
+const NODE_BLOCKED_NEXT = "A virus scanner may still be checking it. Wait a moment, then try again.";
+/** A system without a Node.js build for it,see `unsupported_host_runtime_diagnostic`. */
+const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domios has no copy that runs on this system\./;
+
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
-  [RUNTIME_RECOVERY_REQUIRED, "The agent runtime needs recovery", "The runtime stopped responding. Restart it to continue."],
-  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, "The agent runtime exceeded its size limit", "The runtime could not accept more data. Review the details and start a new session if needed."],
-  [/^(?:SpawnFailed\b|Runtime could not start:)/, "The agent runtime could not start", "The runtime program failed to start. Check its installation before trying again."],
-  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, "The agent runtime stopped", "The runtime process ended. Retry to reconnect to the agent."],
-  [/^(?:PipeEof\b|Runtime connection closed)/, "The connection to the agent runtime closed", "The runtime connection ended. Retry to reconnect."],
-  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, "The connection to the agent runtime failed", "Domios could not communicate with the runtime. Retry to reconnect."],
-  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, "The agent runtime sent an invalid response", "Domios could not read the runtime response. Review the details and retry."],
-  [/^(?:HookFailed\b|Provider operation failed:)/, "The harness plugin failed while handling a response", "The plugin could not finish this operation. Review its details before retrying."],
-  [/^(?:Refused\b|Provider refused:)/, "The harness refused the operation", "The harness did not allow this operation. Review the details before trying again."],
-  [/^(?:PrewriteRefused\b|Input was not sent:)/, "The input could not be sent to the agent runtime", "The runtime did not accept the input. Check the agent before retrying."],
-  [/^(?:Superseded\b|Runtime session changed;)/, "The agent session changed and the operation was canceled", "This operation belonged to an earlier session. Check the current session before continuing."],
+  [RUNTIME_RECOVERY_REQUIRED, "The agent stopped responding", "Restart it to continue."],
+  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, "This is too much data for the agent", "Send less at once, or start a new conversation."],
+  [/^(?:SpawnFailed\b|Runtime could not start:)/, "The agent could not start", "Check that its program is installed, then try again."],
+  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, "The agent stopped", "Try again to start it."],
+  [/^(?:PipeEof\b|Runtime connection closed)/, "The agent closed its connection", "Try again to reconnect."],
+  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, "Domios lost contact with the agent", "Try again to reconnect."],
+  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, "Domios could not understand the agent's answer", "Update the agent's program and Domios, then try again."],
+  [/^(?:HookFailed\b|Provider operation failed:)/, "The agent could not finish this", "Try again. The details below say what went wrong."],
+  [/^(?:Refused\b|Provider refused:)/, "The agent did not accept this", "The details below say why. Fix that, then try again."],
+  [/^(?:PrewriteRefused\b|Input was not sent:)/, "Your message was not sent", "Check that the agent is running, then send it again."],
+  [/^(?:Superseded\b|Runtime session changed;)/, "The agent restarted in the meantime", "Nothing more was done. Try again in the current conversation."],
 ];
+
+/** The daemon's refusals of first-start answers that no longer fit, see `first_run_consent.rs`. */
+const FIRST_RUN_ANSWERS_OUTDATED = /\bfirst-run (?:consent|onboarding|picker)\b/i;
 
 const knownNotices: Record<string, readonly [string, string]> = {
   frontend_version_mismatch: ["The interface needs an update", "The interface and daemon use incompatible API versions. Update Domios, then reload the interface."],
@@ -86,15 +97,29 @@ function serialize(input: unknown): string {
 interface UnpackedError {
   raw: string;
   code: string;
+  reason?: string;
+  className?: string;
+  path?: string;
   status: unknown;
   message: string;
   cause?: string;
   detailRaw?: string;
   reported?: string;
+  errorText?: string;
   tabState?: string;
   promptQuestion?: string;
   promptKind?: string;
   recoveryCapability?: string;
+}
+
+export interface MissingFolderFailure {
+  path: string | null;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  try { return record(JSON.parse(text.slice(start))); } catch { return null; }
 }
 
 const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
@@ -140,18 +165,26 @@ function unpack(input: unknown): UnpackedError {
   const raw = input == null ? "" : typeof input === "string" ? input : typeof object?.body === "string" ? object.body
     : input instanceof Error ? input.message : typeof object?.raw === "string" ? object.raw
     : typeof object?.message === "string" ? object.message : serialize(input);
-  let parsed = object;
-  const start = raw.indexOf("{");
-  if (start >= 0) {
-    try { parsed = record(JSON.parse(raw.slice(start))) ?? object; } catch { /* Transport messages may not be JSON. */ }
-  }
-  const detail = record(parsed?.error) ?? parsed;
-  const recovery = record(object?.recovery) ?? record(detail?.recovery);
-  return { raw, code: String(object?.code ?? object?.kind ?? detail?.code ?? detail?.kind ?? ""), status: detail?.status ?? object?.status,
-    message: typeof detail?.message === "string" ? detail.message : raw,
-    cause: typeof detail?.cause === "string" ? detail.cause : undefined,
+  const parsed = parseJsonObject(raw) ?? object;
+  const errorField = parsed?.error;
+  const errorObject = record(errorField) ?? (typeof errorField === "string" ? parseJsonObject(errorField) : null);
+  const detail = errorObject ?? parsed;
+  const nestedDetail = typeof detail?.detail === "string" ? parseJsonObject(detail.detail) : null;
+  const outerCode = nonEmptyString(object?.code) ?? nonEmptyString(object?.kind);
+  const detailCode = nonEmptyString(detail?.code) ?? nonEmptyString(detail?.kind);
+  const effectiveDetail = !outerCode && (!detailCode || detailCode === "tab_busy_refused") && nestedDetail ? nestedDetail : detail;
+  const recovery = record(object?.recovery) ?? record(effectiveDetail?.recovery) ?? record(detail?.recovery);
+  return { raw,
+    code: String(outerCode ?? effectiveDetail?.code ?? effectiveDetail?.kind ?? detail?.code ?? detail?.kind ?? ""),
+    reason: nonEmptyString(object?.reason) ?? nonEmptyString(effectiveDetail?.reason) ?? nonEmptyString(detail?.reason),
+    className: nonEmptyString(object?.class) ?? nonEmptyString(effectiveDetail?.class) ?? nonEmptyString(detail?.class),
+    path: nonEmptyString(object?.path) ?? nonEmptyString(effectiveDetail?.path) ?? nonEmptyString(detail?.path),
+    status: detail?.status ?? object?.status,
+    message: typeof effectiveDetail?.message === "string" ? effectiveDetail.message : typeof detail?.message === "string" ? detail.message : raw,
+    cause: typeof effectiveDetail?.cause === "string" ? effectiveDetail.cause : typeof detail?.cause === "string" ? detail.cause : undefined,
     detailRaw: typeof detail?.raw === "string" ? detail.raw : undefined,
-    reported: typeof detail?.message === "string" ? detail.message : undefined,
+    reported: typeof effectiveDetail?.message === "string" ? effectiveDetail.message : typeof detail?.message === "string" ? detail.message : undefined,
+    errorText: typeof errorField === "string" && !errorObject ? nonEmptyString(errorField) : undefined,
     tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
     promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
       ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
@@ -159,8 +192,32 @@ function unpack(input: unknown): UnpackedError {
     recoveryCapability: nonEmptyString(recovery?.capability) };
 }
 
+/** Recognizes typed missing-folder refusals (`workspace_cwd_missing` / `requires_workspace_repair`), including double-encoded transport bodies. */
+export function parseMissingFolderFailure(input: unknown, fallbackPath?: string | null): MissingFolderFailure | null {
+  if (input == null || input === "") return null;
+  const unpacked = unpack(input);
+  const kind = unpacked.code.toLowerCase();
+  const className = unpacked.className?.toLowerCase();
+  if (kind !== "workspace_cwd_missing" && className !== "requires_workspace_repair") return null;
+  return { path: unpacked.path ?? nonEmptyString(fallbackPath) ?? null };
+}
+
+export function findMissingFolderFailure(inputs: readonly unknown[], fallbackPath?: string | null): MissingFolderFailure | null {
+  for (const input of inputs) {
+    const parsed = parseMissingFolderFailure(input, fallbackPath);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
   const {raw, code, reported: message} = unpack(input);
+  const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
+  if (agent) return { title: `${agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.`, cause: "", actions: ["retry"], raw };
+  const blocked = raw.match(NODE_BLOCKED)?.[1];
+  if (blocked) return { title: `${blocked} needs Node.js, and the copy Domios downloaded did not start. ${NODE_BLOCKED_NEXT}`, cause: "", actions: ["retry"], raw };
+  const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
+  if (unsupported) return { title: `${unsupported}. Install Node.js, then try again.`, cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
     provider_refused: "The agent refused this operation.",
     authentication_required: "Sign in to continue.",
@@ -196,8 +253,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
   if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
+  const commandRefusal = describeCommandRefusal(kind, context.providerName, message)
+    ?? describeCommandRefusal((unpacked.reason ?? "").toLowerCase(), context.providerName, message);
+  if (commandRefusal) return { title: commandRefusal, cause: "", actions: [], raw: "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
+  }
+  const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
+  if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
+  const blocked = raw.match(NODE_BLOCKED)?.[1];
+  if (blocked) return result("Node.js did not start", `${blocked} needs it to run. ${NODE_BLOCKED_NEXT}`, ["retry"]);
+  const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
+  if (unsupported) return result("Node.js is not installed", `${unsupported}. Install Node.js, then try again.`, ["retry"]);
+  if (FIRST_RUN_ANSWERS_OUTDATED.test(raw)) {
+    return result("The setup changed while it was open", "Nothing was started. Start again to see the current questions.", ["retry"]);
   }
   const refusal = parseAccountRefusal(input);
   if (refusal) {
@@ -263,6 +332,28 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
   }
+  if (kind === "tab_busy") {
+    const reason = unpacked.reason?.toLowerCase() ?? "";
+    const reportedBackground = reason === "tab_busy_background_work" && unpacked.errorText
+      && unpacked.errorText.startsWith("Background work is running")
+      && unpacked.errorText.length <= 240
+      && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(unpacked.errorText)
+      ? unpacked.errorText
+      : undefined;
+    const busyCause = reportedBackground ?? ({
+      tab_busy_working: "The agent is working.",
+      tab_busy_background_work: "Background work is running. Stop it or wait for it to finish before sleeping this tab.",
+      tab_busy_sending_message: "A message is being sent.",
+      tab_busy_awaiting_answer: "It is waiting for your answer.",
+    } as Record<string, string>)[reason] ?? "The agent is working.";
+    return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
+  }
+  if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
+  if (kind === "already_asleep") return { title: "This tab is already asleep", cause: "", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: "This tab can't sleep", cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
+    return { title: "This tab can't sleep yet", cause: "The tab is changing state.", actions: [], raw: "" };
+  }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
   if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);
   if (kind === "tab_close_refused") return result(message || "The close was refused.", "The tab stays open.", []);
@@ -306,9 +397,11 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "close_failed" || inferred && /close|closing|still open/i.test(context.operation ?? "")) {
     return result("The workspace or Team could not close", "Some resources may still be open. Review the details and retry to finish closing.", ["retry"]);
   }
-  if (kind === "workspace_cwd_missing" || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
-    return result("The tab's folder no longer exists", context.cwd
-      ? `This tab was started in ${context.cwd}, which is no longer available. Choose its new location to continue.`
+  if (kind === "workspace_cwd_missing" || unpacked.className?.toLowerCase() === "requires_workspace_repair"
+    || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
+    const missingPath = unpacked.path ?? context.cwd;
+    return result("The tab's folder no longer exists", missingPath
+      ? `This tab was started in ${missingPath}, which is no longer available. Choose its new location to continue.`
       : "The tab's starting folder is no longer available. Choose its new location to continue.", ["choose-folder"]);
   }
   if (["attachment_too_large", "payload_too_large"].includes(kind) || inferred && (status === 413 || /HTTP 413\b/.test(raw))) {
@@ -321,7 +414,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);
   }
   if (isPendingRuntimeDeadline(input)) {
-    return result("The agent runtime is taking longer than usual", "The runtime response is still pending.", [], true);
+    return result("The agent is taking longer than usual", "It is still working. This message goes away when it answers.", [], true);
   }
   const notInstalled = parseProviderNotInstalled(raw);
   if (notInstalled) {
@@ -355,4 +448,41 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
     "The operation could not finish. Review the details before trying again.", ["retry"]);
+}
+
+function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {
+  const agent = providerName?.split(" · ")[0].trim() || "This agent";
+  switch (kind) {
+    case "clear_extra_input": return "/clear takes no text after it";
+    case "clear_agent_working": return "The agent is working. Stop it or wait, then clear.";
+    case "clear_background_work": return "Background work is running. Stop it or wait, then clear.";
+    case "clear_waiting_for_answer": return "Answer the question first, then clear.";
+    case "clear_message_in_flight": return "A message is still being sent. Wait for it, then clear.";
+    case "clear_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "clear_task_bound": return "This chat works on a task and needs its history. Open a new chat.";
+    case "clear_unsupported": return `${agent} can't clear its context here. Open a new chat instead.`;
+    case "compact_extra_input": return "/compact takes no text after it";
+    case "compact_agent_working": return "The agent is working. Stop it or wait, then compact.";
+    case "compact_waiting_for_answer": return "Answer the question first, then compact.";
+    case "compact_unsupported": return `${agent} can't compact its context here. Open a new chat instead.`;
+    case "compact_not_ready": return "The agent is still starting. Try /compact again in a moment.";
+    case "compact_already_running": return "Context compaction is already in progress.";
+    case "compact_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "compact_refused": {
+      const clean = message?.trim();
+      return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b/.test(clean)
+        ? clean
+        : "Context compaction could not finish. Try again in a moment.";
+    }
+    case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    case "stop_refused": {
+      const clean = message?.trim();
+      return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(clean)
+        ? clean
+        : "The agent couldn't stop this turn. Try again in a moment.";
+    }
+    case "stop_superseded": return "The session restarted while stopping. Check the chat before trying again.";
+    case "stop_unconfirmed": return "The agent didn't confirm that it stopped. Wait a moment and try again.";
+    default: return null;
+  }
 }

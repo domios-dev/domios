@@ -21,6 +21,8 @@ pub fn of_tab(tab: &crate::multiplexer::types::Tab) -> Option<String> {
 
 pub(super) struct ResolvedLaunch {
     pub binary: PathBuf,
+    /// The provider CLI that answers: `binary`, or the one its SDK host starts.
+    pub cli: PathBuf,
     pub capability: AgentRuntimeCapability,
     pub env: BTreeMap<String, String>,
     pub extra_bin_dirs: Vec<PathBuf>,
@@ -35,6 +37,7 @@ impl ResolvedLaunch {
     pub(super) fn unprofiled(binary: &str, capability: AgentRuntimeCapability) -> Self {
         Self {
             binary: PathBuf::from(binary),
+            cli: PathBuf::from(binary),
             capability,
             env: BTreeMap::new(),
             extra_bin_dirs: Vec::new(),
@@ -94,7 +97,11 @@ pub enum LaunchProfileError {
 }
 impl std::fmt::Display for LaunchProfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Runtime launch profile: {self:?}")
+        match self {
+            Self::BindingMismatch => f.write_str("the agent changed while it was starting"),
+            Self::InvalidReference => f.write_str("the saved launch profile is not valid"),
+            Self::Declaration(reason) => write!(f, "the launch profile cannot be used: {reason}"),
+        }
     }
 }
 
@@ -147,7 +154,6 @@ fn command_from_receipt(mut command: AgentRuntimeCommand) -> AgentRuntimeCommand
 
 fn runtime_binary_failure(
     adapter: &dyn AgentProvider,
-    capability: &AgentRuntimeCapability,
     binary: &str,
     error: codeterm_plugin::js_runtime::manifest::RuntimeManifestError,
 ) -> RuntimeFailure {
@@ -156,16 +162,6 @@ fn runtime_binary_failure(
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable
     ) {
         let probe = adapter.probe_cli_binary(binary);
-        if let Some(sdk) = capability.sdk_runtime.as_ref() {
-            return RuntimeFailure::SpawnFailed {
-                reason: super::sdk_runtime_preflight::missing_host_runtime_diagnostic(
-                    adapter,
-                    binary,
-                    &sdk.min_host_runtime_version,
-                    &probe.searched,
-                ),
-            };
-        }
         let platform = crate::agent::provider::current_platform_tag();
         let preflight = crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
             provider_id: adapter.id().to_string(),
@@ -190,16 +186,44 @@ fn verify_min_runtime_version(
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })
 }
 
+/// The program the launch runs. An absent SDK host runtime is left to `resolve_sdk_runtime`,
+/// which may use Domios' own copy.
+fn authorize_binary(
+    adapter: &dyn AgentProvider,
+    authority: &LaunchAuthority,
+    selected: &SelectedLaunch,
+) -> Result<Option<PathBuf>, RuntimeFailure> {
+    use codeterm_plugin::js_runtime::manifest::RuntimeManifestError;
+    match adapter.authorize_agent_runtime(authority, selected.profile.as_deref()) {
+        Ok(path) => Ok(Some(path)),
+        Err(RuntimeManifestError::BinaryUnavailable)
+            if selected.capability.sdk_runtime.is_some() =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(runtime_binary_failure(
+            adapter,
+            &selected.capability.command.binary,
+            error,
+        )),
+    }
+}
+
+/// The program to start, and the provider CLI that answers: the same one unless an SDK host starts it.
 fn resolve_sdk_runtime(
     svc: &crate::service::ServiceContext,
     tab: &str,
     adapter: &dyn AgentProvider,
-    binary: &std::path::Path,
+    binary: Option<PathBuf>,
     selected: &mut SelectedLaunch,
-) -> Result<(), RuntimeFailure> {
+) -> Result<(PathBuf, PathBuf), RuntimeFailure> {
     let Some(sdk) = selected.capability.sdk_runtime.clone() else {
-        return Ok(());
+        let binary = binary.ok_or_else(|| RuntimeFailure::SpawnFailed {
+            reason: format!("{} executable is unavailable", adapter.display_name()),
+        })?;
+        return Ok((binary.clone(), binary));
     };
+    let mut cli = None;
     super::sdk_runtime_preflight::verify_plugin_trust(adapter)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let bundle_dir = adapter
@@ -227,13 +251,6 @@ fn resolve_sdk_runtime(
         &script,
         &bundle_dir,
         &sdk,
-    )
-    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
-    super::sdk_runtime_preflight::verify_executable_binary(binary, "Host runtime")
-        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
-    let host_version = super::sdk_runtime_preflight::probe_host_runtime_version(
-        binary,
-        &sdk.min_host_runtime_version,
     )
     .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let script_arg = codeterm_paths::strip_verbatim_prefix(&script.to_string_lossy());
@@ -274,7 +291,18 @@ fn resolve_sdk_runtime(
             sdk.executable_env.clone(),
             codeterm_paths::strip_verbatim_prefix(&resolved_cli.to_string_lossy()),
         );
+        cli = Some(resolved_cli);
     }
+    let (binary, host_version) = super::host_runtime::select(
+        binary,
+        &selected.capability.command.binary,
+        &sdk.min_host_runtime_version,
+    )
+    .ok_or_else(|| RuntimeFailure::SpawnFailed {
+        reason: super::sdk_runtime_preflight::missing_host_runtime_diagnostic(
+            adapter.display_name(),
+        ),
+    })?;
     selected
         .env
         .insert("DOMIOS_SDK_PACKAGE".into(), sdk.sdk_package);
@@ -298,40 +326,48 @@ fn resolve_sdk_runtime(
             profile_name.to_owned(),
         );
     }
-    let (account_id, billing_method, subscription_scope) = {
+    let (account_id, billing_answer, subscription_scope, owner_chat) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
                 let account =
                     crate::service::provider_accounts::selected_account(target).to_owned();
-                let billing = crate::service::provider_accounts::selected_billing_method(
+                let billing = crate::service::provider_accounts::selected_billing_answer(
                     svc,
-                    target,
                     adapter.id(),
                     &account,
                     selected.profile.as_deref(),
                 );
                 let scope = super::login::subscription_scope_for_tab(svc, target);
-                (Some(account), billing, scope)
+                let owner_chat = crate::service::tab_conditions::is_owner_chat(target);
+                (Some(account), billing, scope, owner_chat)
             })
-            .unwrap_or((None, None, "none"))
+            .unwrap_or((None, None, "none", false))
     };
     if let Some(account_id) = account_id {
         selected
             .env
             .insert("DOMIOS_RUNTIME_ACCOUNT_ID".into(), account_id);
     }
-    if let Some(method) = billing_method {
+    if let Some(answer) = billing_answer {
         selected
             .env
-            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
+            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), answer.method);
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_BILLING_BINDING".into(), answer.binding);
     }
     // The subscription scope is host-owned and derived from live tab and capability state.
     selected.env.insert(
         "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
         subscription_scope.into(),
     );
-    Ok(())
+    selected.env.insert(
+        "DOMIOS_RUNTIME_OWNER_CHAT".into(),
+        if owner_chat { "1" } else { "0" }.into(),
+    );
+    let cli = cli.unwrap_or_else(|| binary.clone());
+    Ok((binary, cli))
 }
 
 pub(super) fn resolve(
@@ -381,32 +417,14 @@ pub(super) fn resolve(
                     )
                 })?;
             selected.capability.command = command_from_receipt(receipt.command.clone());
-            PathBuf::from(receipt.command.binary)
+            Some(PathBuf::from(receipt.command.binary))
         } else {
-            adapter
-                .authorize_agent_runtime(authority, selected.profile.as_deref())
-                .map_err(|error| {
-                    runtime_binary_failure(
-                        adapter,
-                        &selected.capability,
-                        &selected.capability.command.binary,
-                        error,
-                    )
-                })?
+            authorize_binary(adapter, authority, &selected)?
         }
     } else {
-        adapter
-            .authorize_agent_runtime(authority, selected.profile.as_deref())
-            .map_err(|error| {
-                runtime_binary_failure(
-                    adapter,
-                    &selected.capability,
-                    &selected.capability.command.binary,
-                    error,
-                )
-            })?
+        authorize_binary(adapter, authority, &selected)?
     };
-    resolve_sdk_runtime(svc, tab, adapter, &binary, &mut selected)?;
+    let (binary, cli) = resolve_sdk_runtime(svc, tab, adapter, binary, &mut selected)?;
     let working_directory = match (selected.profile.as_deref(), profile) {
         (Some(name), Some(profile)) => {
             super::working_directory::resolve(&authority.binding().provider_id, name, profile)?
@@ -430,6 +448,7 @@ pub(super) fn resolve(
     let extra_bin_dirs = adapter.cli_install_dirs(crate::agent::provider::current_platform_tag());
     Ok(ResolvedLaunch {
         binary,
+        cli,
         capability: selected.capability,
         env: selected.env,
         extra_bin_dirs,

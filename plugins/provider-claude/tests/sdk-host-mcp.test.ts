@@ -119,7 +119,7 @@ function createMcpHarness({
         gen.initializationResult = async () => ({ commands: [] });
         gen.close = async () => { handle.closed = true; endStream(); handle.onClose.resolve(); };
         gen.interrupt = async () => {};
-        gen.setModel = async () => {};
+        // This Claude cannot change its model while it runs, so a change replaces the process.
         gen.setPermissionMode = async () => {};
         gen.mcpServerStatus = async () => servers.map((s) => structuredClone(s));
         gen.reconnectMcpServer = async (name: string) => {
@@ -441,6 +441,7 @@ try {
     // Rebind to a successor session with valid auth and live handle.
     mgr.authState = {
       billingMode: "api",
+      confirmedBillingMethod: "api",
       cliAuth: "authenticated",
       sdkAuth: "authorized",
       entitlement: "api_key_authorized",

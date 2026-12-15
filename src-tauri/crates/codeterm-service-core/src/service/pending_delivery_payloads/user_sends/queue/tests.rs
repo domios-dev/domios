@@ -46,7 +46,7 @@ fn append_persists_same_id_attachments_and_order_and_invalidates_stale_claim() {
         .append_queued(&first, addition(&key, "look at the edge"), None)
         .unwrap());
     assert!(!store.claim(&first, "thread").unwrap());
-    assert!(!store.cancel_queued("tab", &key).unwrap());
+    assert!(!store.cancel_queued("tab", &key, WorkOrigin::Owner).unwrap());
     assert!(!store
         .append_queued(&first, addition(&key, "duplicate"), None)
         .unwrap());
@@ -72,8 +72,12 @@ fn append_persists_same_id_attachments_and_order_and_invalidates_stale_claim() {
         reopened.original("tab", &first.send_id).unwrap(),
         format!("{original}\n\nlook at the edge")
     );
-    assert!(reopened.cancel_queued("tab", &queue.items[0].key).unwrap());
-    assert!(reopened.cancel_queued("tab", &queue.items[0].key).unwrap());
+    assert!(reopened
+        .cancel_queued("tab", &queue.items[0].key, WorkOrigin::Owner)
+        .unwrap());
+    assert!(reopened
+        .cancel_queued("tab", &queue.items[0].key, WorkOrigin::Owner)
+        .unwrap());
     assert_eq!(
         reopened.head("tab").unwrap().unwrap().send_id,
         second.send_id
@@ -109,13 +113,13 @@ fn durable_claim_wins_cancel_and_append_even_if_a_zero_write_requeues_it() {
     let projection = store.composer_queue("tab").unwrap();
     assert!(projection.items.is_empty());
     assert_eq!(projection.claimed, [queued.send_id.clone()]);
-    assert!(!store.cancel_queued("tab", &key).unwrap());
+    assert!(!store.cancel_queued("tab", &key, WorkOrigin::Owner).unwrap());
     assert!(!store
         .append_queued(&prepared, addition(&key, "loser"), None)
         .unwrap());
     release.send(()).unwrap();
     writer.join().unwrap();
-    assert!(!store.cancel_queued("tab", &key).unwrap());
+    assert!(!store.cancel_queued("tab", &key, WorkOrigin::Owner).unwrap());
     assert!(!store
         .append_queued(&prepared, addition(&key, "loser"), None)
         .unwrap());
@@ -125,7 +129,9 @@ fn durable_claim_wins_cancel_and_append_even_if_a_zero_write_requeues_it() {
     let reopened = UserSendStore::open(dir.path()).unwrap();
     assert!(reopened.head("tab").unwrap().is_none());
     assert_eq!(reopened.receipts("tab").unwrap().len(), 1);
-    assert!(!reopened.cancel_queued("tab", &key).unwrap());
+    assert!(!reopened
+        .cancel_queued("tab", &key, WorkOrigin::Owner)
+        .unwrap());
     assert!(!reopened.claim(&queued, "thread").unwrap());
 }
 
@@ -140,4 +146,132 @@ fn added_text_cannot_mint_attachments_or_exceed_the_cumulative_bound() {
         append_suffix("", "ordinary text").unwrap(),
         "\n\nordinary text"
     );
+}
+
+fn admit_origin(
+    store: &UserSendStore,
+    tab_id: &str,
+    sequence: u64,
+    text: &str,
+    origin: WorkOrigin,
+) -> UserSendRecord {
+    let authority = UserSendAuthority {
+        tab_id: tab_id.into(),
+        pty_id: Some("pty".into()),
+        binding_nonce: "launch".into(),
+        pty_session_generation: None,
+        provider_id: "provider".into(),
+        session_id: Some("thread".into()),
+        observed_session_id: Some("thread".into()),
+        prelaunch: false,
+    };
+    let mut reservation = store
+        .reserve(authority, Some(format!("token-{sequence}")), || {
+            (uuid::Uuid::new_v4().to_string(), sequence)
+        })
+        .unwrap();
+    reservation.composer_pipeline = Some(false);
+    store
+        .admit_with_follow_up_deferred_with_origin(
+            &reservation,
+            text,
+            text,
+            None,
+            None,
+            true,
+            false,
+            origin,
+        )
+        .unwrap()
+}
+
+#[test]
+fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, tab) = MultiplexerState::new();
+    {
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.pty_id = Some("pty".into());
+        target.agent_type = Some("provider".into());
+        target.session_binding_nonce = Some("launch".into());
+        target.agent_session_id = Some("thread".into());
+        target.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+    }
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let store = &svc.pending_delivery_payloads.user_sends;
+
+    let owner_msg = admit_origin(store, &tab, 1, "owner queued", WorkOrigin::Owner);
+    let direct_msg = admit_origin(
+        store,
+        &tab,
+        2,
+        "direct owner queued",
+        WorkOrigin::DirectOwner,
+    );
+    let peer_msg = admit_origin(store, &tab, 3, "peer queued", WorkOrigin::LimitedPeer);
+
+    let owner_key = owner_msg.queue_key().unwrap();
+    let direct_key = direct_msg.queue_key().unwrap();
+    let peer_key = peer_msg.queue_key().unwrap();
+
+    assert!(svc
+        .change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Cancel {
+                key: owner_key.clone(),
+            },
+            WorkOrigin::LimitedPeer,
+        )
+        .is_err());
+    assert!(svc
+        .change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Cancel {
+                key: direct_key.clone(),
+            },
+            WorkOrigin::LimitedPeer,
+        )
+        .is_err());
+    assert!(svc
+        .change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Append {
+                key: direct_key.clone(),
+                text: "extra".into(),
+            },
+            WorkOrigin::Owner,
+        )
+        .is_err());
+
+    assert!(matches!(
+        svc.change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Cancel { key: peer_key },
+            WorkOrigin::LimitedPeer,
+        )
+        .unwrap(),
+        QueuedSendOutcome::Cancelled
+    ));
+    assert!(matches!(
+        svc.change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Cancel { key: direct_key },
+            WorkOrigin::Owner,
+        )
+        .unwrap(),
+        QueuedSendOutcome::Cancelled
+    ));
+    assert!(matches!(
+        svc.change_composer_send_queue_with_origin(
+            &tab,
+            QueuedSendAction::Cancel { key: owner_key },
+            WorkOrigin::Owner,
+        )
+        .unwrap(),
+        QueuedSendOutcome::Cancelled
+    ));
+    assert!(store.queued(&tab).unwrap().is_empty());
 }

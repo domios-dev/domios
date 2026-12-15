@@ -723,6 +723,96 @@ async fn declared_envelope_covers_requests_notifications_and_replies_without_cha
     }
 }
 
+#[test]
+fn a_malformed_line_is_named_by_its_top_level_fields_only() {
+    let reply = || frame::Origin::Reply(RpcId::Number(7));
+    let cases: [(&[u8], frame::Origin); 10] = [
+        (b"npm warn deprecated", frame::Origin::Unrelated),
+        (b"[1,2]", frame::Origin::Unrelated),
+        (b"{\"level\":\"info\"}", frame::Origin::Unrelated),
+        (b"{\"id\":7,\"result\":{\"a\":", reply()),
+        (b"{\"error\":{\"a\":tru},\"id\":7}", reply()),
+        (
+            b"{\"method\":\"x\",\"params\":{\"id\":7,\"result\":",
+            frame::Origin::Event,
+        ),
+        (
+            b"{\"method\":\"x\",\"params\":{\"t\":\"\xff\"}}",
+            frame::Origin::Event,
+        ),
+        (b"{\"id\":7,\"par", frame::Origin::Unclear),
+        (b"{\"result\":{\"a\":", frame::Origin::Unclear),
+        (b"{\"id\":null,\"error\":{}}", frame::Origin::Unclear),
+    ];
+    for (line, expected) in cases {
+        assert_eq!(
+            frame::origin(line),
+            expected,
+            "{}",
+            String::from_utf8_lossy(line)
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_lines_cost_only_themselves_or_the_request_they_answer() {
+    let (host, peer) = tokio::io::duplex(4096);
+    let (read, write) = tokio::io::split(host);
+    let client = Client::attach(read, write);
+    let mut events = client.subscribe();
+    let call = |method: &str| RpcCall {
+        target: None,
+        method: method.into(),
+        params: Value::Null,
+    };
+    let server = async {
+        let mut peer = BufReader::new(peer);
+        let mut ids = HashMap::new();
+        for _ in 0..2 {
+            let mut line = String::new();
+            peer.read_line(&mut line).await.unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            ids.insert(
+                request["method"].as_str().unwrap().to_owned(),
+                request["id"].clone(),
+            );
+        }
+        let broken = format!("{{\"id\":{},\"result\":{{\"cut\":\n", ids["broken"]);
+        let whole = format!("{}\n", json!({"id":ids["whole"],"result":"ok"}));
+        for line in [
+            &b"plain log text\n"[..],
+            b"{\"method\":\"cut\",\"params\":{\n",
+            b"{\"method\":\"bytes\",\"params\":\"\xff\"}\n",
+            broken.as_bytes(),
+            b"{\"method\":\"later\",\"params\":{}}\n",
+            whole.as_bytes(),
+        ] {
+            peer.write_all(line).await.unwrap();
+        }
+        peer
+    };
+    let (broken_call, whole_call) = (call("broken"), call("whole"));
+    let (broken, whole, _peer) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            client.request_guarded(&broken_call, None),
+            client.request_guarded(&whole_call, None),
+            server
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(broken, Err(RuntimeFailure::InvalidFrame(_))));
+    assert_eq!(whole, Ok(Ok(json!("ok"))));
+    assert!(client.ended().borrow().is_none());
+    for _ in 0..2 {
+        assert!(events.try_recv().unwrap().frame.is_none());
+    }
+    assert!(matches!(
+        events.try_recv().unwrap().frame,
+        Some(RuntimeFrame::Notification { method, .. }) if method == "later"
+    ));
+}
+
 #[tokio::test]
 async fn unattributable_agent_error_closes_epoch_and_all_pending_requests() {
     let (host, peer) = tokio::io::duplex(4096);

@@ -55,7 +55,6 @@ async function mount(overrides: Partial<ChatHistoryTopSentinelProps> = {}, rows?
     railsVisible: true,
     hasMore: true,
     loading: false,
-    paused: false,
     stalled: false,
     olderMessageLabel: "Load previous 100 messages",
     sessionKey: "tab-1:session-1",

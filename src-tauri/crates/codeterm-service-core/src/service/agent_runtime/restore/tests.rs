@@ -622,9 +622,11 @@ fn materialize_strips_stale_auth_authority_from_restored_tab_without_live_sessio
             "entitlement": "blocked_unverified",
             "allowedForInference": false,
             "skipLogin": true
-        }
+        },
+        "accountInUse": {"change": {"from": "a", "to": "b", "id": "c"}}
     }));
     assert!(super::materialize(tab, true));
+    assert!(tab.agent_runtime_state.as_ref().unwrap()["accountInUse"].is_null());
     assert!(tab
         .agent_runtime_state
         .as_ref()

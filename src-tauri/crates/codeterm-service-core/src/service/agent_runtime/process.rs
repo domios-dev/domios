@@ -233,6 +233,9 @@ impl Process {
     pub fn stop(&self) {
         self.signal_stop(true);
     }
+    pub(super) fn stop_requested(&self) -> bool {
+        *self.stop.borrow() == Some(true)
+    }
     fn signal_stop(&self, requested: bool) {
         signal_stop(&self.stop, requested);
     }
@@ -289,7 +292,7 @@ pub(super) fn spawn_with_env_removals(
         });
     }
     let (binary, cap) = (launch.binary.as_path(), &launch.capability);
-    let binary_fingerprint = codeterm_plugin::model_catalog::fingerprint_path(binary);
+    let binary_fingerprint = codeterm_plugin::model_catalog::fingerprint_path(&launch.cli);
     let cwd = launch.process_cwd(tab_cwd);
     #[cfg(any(test, feature = "test-support"))]
     if let Some(factory) = test_ports::factory(_tab) {
@@ -300,7 +303,7 @@ pub(super) fn spawn_with_env_removals(
     let http_transport = http.is_some();
     if let Some(problem) = crate::service::spawn_cwd::cwd_problem(cwd) {
         return Err(RuntimeFailure::SpawnFailed {
-            reason: format!("Runtime cwd {cwd:?}: {problem}"),
+            reason: format!("the working folder {problem}"),
         });
     }
     let mut command = tokio::process::Command::from(

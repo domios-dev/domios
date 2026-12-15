@@ -7,6 +7,7 @@ const providerErrorLabels: Record<ProviderErrorKind, string> = {
   server_overloaded: "Provider overloaded",
   auth_expiry: "Sign-in expired",
   authentication: "Sign in to continue",
+  billing: "Billing problem",
   other: "Provider error",
 };
 

@@ -111,6 +111,10 @@ pub struct UserSendRecord {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) deferred_image_prep: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) requeued_after_stop: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) held_after_stop: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prepared_finalized: bool,
     original_digest: String,
     original_bytes: usize,
@@ -466,6 +470,8 @@ impl UserSendStore {
             edit: None,
             queue_claimed: false,
             deferred_image_prep: runtime.deferred_image_prep,
+            requeued_after_stop: false,
+            held_after_stop: false,
             prepared_finalized: false,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),

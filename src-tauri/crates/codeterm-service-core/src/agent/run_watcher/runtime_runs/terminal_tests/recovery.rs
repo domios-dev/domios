@@ -793,6 +793,16 @@ pub(super) fn staged_cron_retained_provisioning_stays_pending_without_process_or
     })
     .unwrap();
     reached.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(svc
+        .set_ext(provisioning::QueueLimit(Duration::ZERO))
+        .is_ok());
+    // The stage routes the usual sign-in through the queue, as a named account is.
+    assert!(svc
+        .set_ext(engine::ExpectedLaunchCommit {
+            stage: "account_provision",
+            callback: Mutex::new(None),
+        })
+        .is_ok());
     let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = starts.clone();
     let _process = crate::service::agent_runtime::process::test_ports::register(&tab, move || {

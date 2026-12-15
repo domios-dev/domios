@@ -1,5 +1,5 @@
 import type {AgentEvent, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction} from "@codeterm/plugin-sdk";
-import {attachmentUrl, fail, json, object, text, utf8Length} from "./runtimeProtocol";
+import {attachmentUrl, json, object, text, utf8Length} from "./runtimeProtocol";
 import {partRow} from "./runtimeProjection";
 import {requestPrompt} from "./runtimeRequests";
 import {binding, modelContextLimit} from "./runtimeState";
@@ -48,7 +48,7 @@ function failTurn(ctx:RuntimeContext, state:State, turn:string|undefined, error:
   const interrupted=error.name === "MessageAbortedError";
   if (!interrupted) {
     const {content,remediation}=classifiedTurnError(error,ctx.settings.model,fallback);
-    events.push(...runtimeTurnErrorEvents(ctx.threadId!,turn,turn ? ++state.seq : state.seq,content,remediation));
+    events.push(...runtimeTurnErrorEvents(ctx.threadId!,turn,state.completed[state.completed.length-1],++state.seq,content,remediation));
   }
   if (turn) completeTurn(state,turn);
   events.push({kind:"turnState",threadId:ctx.threadId!,...(turn ? {turnId:turn} : {}),state:"idle",detail:interrupted ? "interrupted" : "failed"});
@@ -220,6 +220,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     }
   }
   bounded(state.echoes,32);
-  if (utf8Length(JSON.stringify(state)) > 240*1024) fail("size_limit","OpenCode reducer state exceeds its bounded budget");
+  // Copies of running sub-agents are the only large entries; without them a child's steps stop updating its row.
+  if (utf8Length(JSON.stringify(state)) > 192*1024) {delete state.agents;delete state.children;}
   return {state:json(state),events};
 }

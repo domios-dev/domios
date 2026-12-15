@@ -75,10 +75,54 @@ pub struct InboundMessage {
     pub attachments: Vec<InboundAttachment>,
     /// Telegram message_id (for reactions, replies).
     pub message_id: Option<i64>,
+    /// Telegram `edit_date` when an edited update arrives with an existing `message_id`.
+    pub edit_date: Option<i64>,
+    /// All `(message_id, edit_date)` identities in a debounced/merged group.
+    /// Empty for a single unmerged message (falls back to `(message_id, edit_date)`).
+    pub message_ids: Vec<(i64, Option<i64>)>,
     /// The opaque payload of a tapped inline button, when this arrived as one.
     /// Never the visible text: what the daemon reads back is the token it sent.
     pub callback_data: Option<String>,
     pub reply_ctx: ReplyContext,
+}
+
+impl InboundMessage {
+    /// Stable idempotency token from raw channel metadata (service, chat, thread,
+    /// every message id and edit_date in the group), independent of transcription
+    /// or downloaded attachment paths. Returns `None` when no message id exists.
+    pub fn delivery_token(&self) -> Option<String> {
+        if self.callback_data.is_some() {
+            return None;
+        }
+        let ids: Vec<(i64, Option<i64>)> = if !self.message_ids.is_empty() {
+            self.message_ids.clone()
+        } else if let Some(id) = self.message_id {
+            vec![(id, self.edit_date)]
+        } else {
+            return None;
+        };
+        let ReplyContext::Telegram {
+            chat_id, thread_id, ..
+        } = &self.reply_ctx;
+        let thread = thread_id
+            .as_ref()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "root".into());
+        let parts: Vec<String> = ids
+            .into_iter()
+            .map(|(id, edit)| match edit {
+                Some(ts) => format!("{id}@{ts}"),
+                None => id.to_string(),
+            })
+            .collect();
+        Some(format!(
+            "bridge:{}:{}:{}:{}",
+            self.service,
+            chat_id,
+            thread,
+            parts.join(",")
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

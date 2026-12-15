@@ -23,6 +23,52 @@ fn server(name: &str, status: RuntimeMcpServerStatus) -> RuntimeMcpServer {
         error: None,
         can_reconnect: status != RuntimeMcpServerStatus::Disabled,
         can_toggle: true,
+        can_sign_in: false,
+        sign_in_url: None,
+    }
+}
+
+#[test]
+fn sign_in_is_pending_only_with_a_page_and_reload_names_no_server() {
+    let current = binding();
+    let sign_in = McpRequest {
+        action: McpControlAction::SignIn,
+        binding: Some(current.clone()),
+        server_name: Some("alpha".into()),
+        enabled: None,
+    };
+    let mut target = server("alpha", RuntimeMcpServerStatus::NeedsAuth);
+    assert_eq!(
+        evaluate_target_outcome(&sign_in, &target).status,
+        McpOutcomeStatus::Failed
+    );
+    target.sign_in_url = Some("https://signin.example/authorize".into());
+    assert_eq!(
+        evaluate_target_outcome(&sign_in, &target).status,
+        McpOutcomeStatus::Pending
+    );
+
+    let reload = McpRequest {
+        action: McpControlAction::Reload,
+        server_name: None,
+        ..sign_in.clone()
+    };
+    assert_eq!(authorize_request(&reload, &current).unwrap(), Some(2));
+    for refused in [
+        McpRequest {
+            server_name: Some("alpha".into()),
+            ..reload.clone()
+        },
+        McpRequest {
+            binding: None,
+            ..reload
+        },
+        McpRequest {
+            server_name: None,
+            ..sign_in
+        },
+    ] {
+        assert!(authorize_request(&refused, &current).is_err());
     }
 }
 
@@ -241,6 +287,18 @@ fn parse_result_verifies_generation_and_actual_target_disposition() {
         verified.outcome.as_ref().unwrap().status,
         McpOutcomeStatus::Verified
     );
+}
+
+#[test]
+fn only_a_reload_waits_for_the_agent_to_finish() {
+    let working = RuntimeContext {
+        active_turn_id: Some("turn".into()),
+        ..Default::default()
+    };
+    assert!(reload_refusal(McpControlAction::Reload, &working).is_some());
+    assert!(reload_refusal(McpControlAction::Reload, &RuntimeContext::default()).is_none());
+    assert!(reload_refusal(McpControlAction::Status, &working).is_none());
+    assert!(reload_refusal(McpControlAction::SignIn, &working).is_none());
 }
 
 #[test]

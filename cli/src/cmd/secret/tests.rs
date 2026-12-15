@@ -101,4 +101,25 @@ fn validates_closed_target_syntax_and_renders_status_without_secrets() {
     assert!(rendered.contains("pending"));
     assert!(rendered.contains("rollacodebot"));
     assert!(rendered.contains("plugin-input:telegram-client:login_password"));
+
+    let allowed = render_human(&serde_json::json!({
+        "requestId": "sir_open",
+        "status": "delivered",
+        "targetMachineName": "local",
+        "targetLabel": "vault:demo-key",
+        "kind": "key",
+        "agentUsable": true,
+    }));
+    assert!(allowed.contains("agent_access: allowed"));
+
+    let protected = render_human(&serde_json::json!({
+        "requestId": "sir_closed",
+        "status": "delivered",
+        "targetMachineName": "local",
+        "targetLabel": "vault:demo-key",
+        "kind": "key",
+        "agentUsable": false,
+    }));
+    assert!(protected.contains("agent_access: protected"));
+    assert!(protected.contains("Settings > Secrets"));
 }

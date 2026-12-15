@@ -96,6 +96,28 @@ pub enum AgentRestartError {
     Internal(String),
 }
 
+impl std::fmt::Display for AgentRestartError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BackgroundWork { items } => write!(
+                formatter,
+                "background work is still running: {}",
+                items.join(", ")
+            ),
+            Self::RuntimeProviderHandoffUnsupported => {
+                formatter.write_str("this agent cannot restart with another provider")
+            }
+            Self::NotFound(reason) | Self::BadRequest(reason) | Self::Internal(reason) => {
+                formatter.write_str(reason)
+            }
+            Self::RateLimited { retry_after_secs } => write!(
+                formatter,
+                "it restarted moments ago; try again in {retry_after_secs} seconds"
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RestartOutcome {
     pub tab_id: String,
@@ -177,6 +199,15 @@ pub enum RestartAttemptError {
         reason: String,
         timed_out: bool,
     },
+}
+
+impl std::fmt::Display for RestartAttemptError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Request(error) => error.fmt(formatter),
+            Self::Failed { reason, .. } => formatter.write_str(reason),
+        }
+    }
 }
 
 impl From<AgentRestartError> for RestartAttemptError {

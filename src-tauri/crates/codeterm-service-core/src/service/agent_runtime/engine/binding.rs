@@ -51,7 +51,7 @@ pub fn validate_binding(svc: &ServiceContext, session: &Session) -> Result<(), R
     validate_binding_inner(svc, session, true)
 }
 
-pub(in crate::service::agent_runtime) fn validate_restart_binding(
+pub(in crate::service) fn validate_restart_binding(
     svc: &ServiceContext,
     session: &Session,
 ) -> Result<(), RuntimeFailure> {
@@ -72,7 +72,7 @@ fn validate_binding_inner(
     ) {
         return Err(RuntimeFailure::Superseded);
     }
-    if session.adapter.lock().is_none()
+    if (require_thread && session.adapter.lock().is_none())
         || svc.agent_registry.provider_arc(&session.provider).is_none()
     {
         return Err(RuntimeFailure::Superseded);
@@ -154,4 +154,15 @@ pub(super) fn commit_runtime_binding(
     }
     publish(tab);
     Ok(())
+}
+
+/// Clears snapshot-restored state only after bind, worker finalization, and session load all succeeded.
+pub(super) fn clear_restored(svc: &ServiceContext, tab: &str, nonce: &str, thread: &str) {
+    if let Some(target) = svc.mux.write().get_tab_mut(tab) {
+        if target.session_binding_nonce.as_deref() == Some(nonce)
+            && target.agent_session_id.as_deref() == Some(thread)
+        {
+            target.restored_from_snapshot = false;
+        }
+    }
 }

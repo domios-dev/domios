@@ -41,7 +41,9 @@ pub(super) fn provider_busy(service: &ServiceContext, provider: &str) -> bool {
         if tab.agent_type.as_deref() != Some(provider) {
             return false;
         }
-        if !crate::service::background_work::running(service, id).is_empty() {
+        if crate::service::background_work::has_active_for_tab(tab)
+            || !crate::service::background_work::running(service, id).is_empty()
+        {
             return true;
         }
         if runtime_tab_busy(tab, id) {

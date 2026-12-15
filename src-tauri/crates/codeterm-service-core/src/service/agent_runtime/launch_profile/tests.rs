@@ -54,6 +54,7 @@ fn nonce_mismatch_refuses() {
 fn sandbox_environment_overrides_profile_collision() {
     let launch = ResolvedLaunch {
         binary: PathBuf::from("fixed-engine"),
+        cli: PathBuf::from("fixed-engine"),
         capability: capability(),
         env: BTreeMap::from([
             ("SANDBOX_POLICY".into(), "profile-override".into()),
@@ -189,10 +190,8 @@ fn missing_runtime_binary_reports_provider_not_installed_with_install_hint() {
         PluginVm::from_source("missing-runtime-fixture", "module.exports = {};".into()).unwrap();
     let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
 
-    let cap = adapter.agent_runtime().unwrap();
     let failure = runtime_binary_failure(
         &adapter,
-        &cap,
         "domios-missing-runtime-fixture-bin",
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
     );
@@ -215,9 +214,33 @@ fn verify_min_runtime_version_accepts_supported_and_rejects_old_or_malformed() {
         "22.14.0"
     );
     assert_eq!(
-        verify_min_runtime_version("v18.14.0", "18.14.0").unwrap(),
-        "18.14.0"
+        verify_min_runtime_version("v18.20.2", "18.20.2").unwrap(),
+        "18.20.2"
     );
+    // Such a Node.js hands arguments to cmd.exe on Windows, so Domios' own copy is used there.
+    assert_eq!(
+        verify_min_runtime_version("v18.20.1", "18.14.0").is_ok(),
+        !cfg!(windows)
+    );
+    for (version, starts) in [
+        ("18.14.0", true),
+        ("18.20.1", true),
+        ("18.20.2", false),
+        ("19.9.0", true),
+        ("20.12.1", true),
+        ("20.12.2", false),
+        ("21.7.2", true),
+        ("21.7.3", false),
+        ("22.0.0", false),
+        ("24.1.0", false),
+    ] {
+        let node = semver::Version::parse(version).unwrap();
+        assert_eq!(
+            super::super::sdk_runtime_preflight::starts_batch_files(&node),
+            starts,
+            "{version}"
+        );
+    }
     assert!(verify_min_runtime_version("v18.13.9", "18.14.0").is_err());
     assert!(verify_min_runtime_version("unrecognized", "18.14.0").is_err());
     assert!(verify_min_runtime_version("v22.0.0", "invalid").is_err());
@@ -235,59 +258,6 @@ fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
     assert_eq!(normalize_billing_method("api_key"), Some("api"));
     assert_eq!(normalize_billing_method("sso"), Some("sso"));
     assert_eq!(normalize_billing_method("unknown"), None);
-}
-
-#[test]
-fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_installer() {
-    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
-
-    let platform = crate::agent::provider::current_platform_tag();
-    let manifest_json = json!({
-        "id": "sdk-missing-host-fixture",
-        "version": "1.15.0",
-        "displayName": "SDK Runtime Fixture",
-        "binaryName": "fixture-cli",
-        "cliBinary": "fixture-cli",
-        "installer": { platform: "opaque-fixture-cli-installer" },
-        "capabilities": {
-            "agentProvider": true,
-            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
-            "agentRuntime": {
-                "runtime": "stdio-jsonrpc",
-                "command": { "binary": "node", "args": [] },
-                "sdkRuntime": {
-                    "bundleScript": "sdk-host/index.mjs",
-                    "sdkPackage": "@fixture/runtime-sdk",
-                    "sdkVersion": "0.3.321",
-                    "minHostRuntimeVersion": "18.14.0",
-                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
-                    "requiredCliBinary": "fixture-cli"
-                },
-                "requestMethods": { "initialize": ["initialize"] },
-                "notificationMethods": []
-            }
-        },
-        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
-    })
-    .to_string();
-    let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
-    let vm =
-        PluginVm::from_source("sdk-missing-host-fixture", "module.exports = {};".into()).unwrap();
-    let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
-    let cap = adapter.agent_runtime().unwrap();
-
-    let failure = runtime_binary_failure(
-        &adapter,
-        &cap,
-        "node",
-        codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
-    );
-    let RuntimeFailure::SpawnFailed { reason } = failure else {
-        panic!("expected SpawnFailed, got {failure:?}");
-    };
-    assert!(reason.contains("Node.js >= 18.14.0"), "{reason}");
-    assert!(!reason.contains("opaque-fixture-cli-installer"), "{reason}");
-    assert!(reason.contains("does not download runtimes"), "{reason}");
 }
 
 #[test]
@@ -380,6 +350,7 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         required_cli_binary: Some("fixture-cli".into()),
         native_local_owner_subscription: false,
         native_prompt_suggestions: false,
+        prompt_cache_lifetime: false,
         live_mcp_controls: false,
     };
 

@@ -1,9 +1,12 @@
 import type { ChatMsg, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { boundHistoryRows, historyItem } from "./runtimeHistoryBounds";
+import { isLegacyRecord, legacyItem, legacyOutputRow } from "./runtimeLegacyHistory";
 import { json, runtimeItems } from "./runtimeMessages";
 import { object, text } from "./runtimeProtocol";
 import { durationMilliseconds } from "./activity";
 import { commandText } from "./execWrapper";
+import { findingsRow, saidStart } from "./runtimeReview";
+import { windowsStoreShellWarningRow } from "./runtimeWarnings";
 
 export function storedHistoryAvailable(sessionId: string, head: string | null): boolean {
   if (!sessionId || !head) return false;
@@ -16,11 +19,24 @@ export function storedHistoryAvailable(sessionId: string, head: string | null): 
   }
 }
 
-export function projectHistoryItem(raw: unknown, seq: number, turn: string, timestamp: unknown, parent?: string): ChatMsg[] {
+export function interruptedTurnRow(turn: string, seq: number, timestamp?: string): ChatMsg {
+  return {
+    id: `turn-interrupted:${turn}`,
+    seq,
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "",
+    toolFlowId: turn,
+    ...(timestamp ? { timestamp } : {}),
+  };
+}
+
+export function projectHistoryItem(raw: unknown, seq: number, turn: string | undefined, timestamp: unknown, parent?: string, next?: string): ChatMsg[] {
   const source = object(raw);
+  const found = findingsRow(source,seq,next);
   const rows:ChatMsg[] = source.historyTruncated === true
     ? [{id:String(source.id),seq,type:"system",content:"[content truncated: history item exceeds display budget]"}]
-    : boundHistoryRows(runtimeItems(historyItem(raw), seq));
+    : boundHistoryRows([...runtimeItems(historyItem(raw), seq),...(found ? [found] : [])]);
   for (const row of rows) {
     const spawn = source.type === "collabAgentToolCall" && source.tool === "spawnAgent" && source.senderThreadId === parent;
     const started = source.type === "subAgentActivity" && source.kind === "started"
@@ -29,7 +45,7 @@ export function projectHistoryItem(raw: unknown, seq: number, turn: string, time
       const input=object(row.toolInput);
       row.toolInput = json({...input, agent_parent_thread_id: parent, agent_ordinal:input.agent_ordinal ?? 1});
     }
-    row.toolFlowId = turn;
+    if (turn) row.toolFlowId = turn;
     if (typeof timestamp === "number" && Number.isFinite(timestamp)) row.timestamp = new Date(timestamp).toISOString();
   }
   return rows;
@@ -71,14 +87,14 @@ export function storedRecordType(line: string): string | undefined {
 }
 
 export function runtimeStoredHistory(sessionId: string, records: string): ChatMsg[] {
-  return projectStoredRecords(sessionId, textRecords(records));
+  return projectStoredRecords(sessionId, textRecords(records), true);
 }
 
 function* textRecords(records: string): Generator<unknown> {
   for (const line of records.split("\n")) {
     if (!line.trim()) continue;
     const type = storedRecordType(line);
-    if (type !== undefined && type !== "event_msg" && type !== "session_meta") continue;
+    if (type !== undefined && type !== "event_msg" && type !== "session_meta" && type !== "response_item") continue;
     yield JSON.parse(line);
   }
 }
@@ -87,23 +103,69 @@ export function runtimeStoredRecords(sessionId: string, records: readonly Parsed
   return projectStoredRecords(sessionId, records.map(record => {
     if (!record.oversized) return record.value;
     const value = object(record.value), payload = object(value.payload);
-    return {...value,payload:{...payload,item:{...object(payload.item),historyTruncated:true}}};
-  }));
+    return {...value,payload:{...payload,historyTruncated:true,item:{...object(payload.item),historyTruncated:true}}};
+  }), records[0]?.offset === 0);
 }
 
-function projectStoredRecords(sessionId: string, records: Iterable<unknown>): ChatMsg[] {
+function unreadableNotice(sessionId: string, turn: string): ChatMsg {
+  return {id:`unreadable:${turn}`,seq:0,type:"system",
+    content:`Some messages here were saved by Codex in a form Domios cannot show. They are still in the chat's file. To read them, run "codex resume ${sessionId}" in a terminal.`};
+}
+
+function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fromStart: boolean): ChatMsg[] {
   const rows = new Map<string, ChatMsg>();
-  for (const raw of records) {
-    const record = object(raw);
-    const payload = object(record.payload);
-    if (record.type === "session_meta" && text(payload.id) !== sessionId) throw new Error("Stored session identity differs");
-    if (record.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
-    const turn = text(payload.turn_id);
-    if (!turn || !text(object(payload.item).id)) throw new Error("Stored runtime item identity missing");
-    const projected = projectHistoryItem(recordedItem(payload.item), rows.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+  let review: Record<string, unknown> | undefined;
+  let turn: string | undefined, started: {turn: string; rows: number} | undefined, unreadable = false, storeShellWarned = false, first = fromStart;
+  const add = (projected: ChatMsg[]) => {
     for (const row of projected) {
       row.seq = rows.get(row.id)?.seq ?? rows.size;
       rows.set(row.id, row);
+    }
+  };
+  for (const raw of records) {
+    const record = object(raw), payload = object(record.payload), legacy = isLegacyRecord(record);
+    // The file's first record names its chat; a legacy fork also keeps its parent's header further on.
+    if (record.type === "session_meta" && (first || !legacy) && text(payload.id) !== sessionId) throw new Error("Stored session identity differs");
+    first = false;
+    if (record.type === "event_msg" && payload.type === "task_started") {
+      turn = text(payload.turn_id);
+      started = turn ? {turn,rows:rows.size} : undefined;
+    } else if (record.type === "event_msg" && payload.type === "task_complete") {
+      if (started && started.turn === payload.turn_id && started.rows === rows.size && !unreadable) {
+        unreadable = true;
+        add([unreadableNotice(sessionId,started.turn)]);
+      }
+      turn = started = undefined;
+    } else if (record.type === "event_msg" && payload.type === "turn_aborted") {
+      if (payload.reason === "interrupted") {
+        const abortedTurn = text(payload.turn_id) ?? text(payload.root_turn_id) ?? turn;
+        if (abortedTurn) add([interruptedTurnRow(abortedTurn, rows.size, text(record.timestamp))]);
+      }
+      turn = started = undefined;
+    } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
+      const itemTurn = text(payload.turn_id);
+      if (!itemTurn || !text(object(payload.item).id)) throw new Error("Stored runtime item identity missing");
+      const item = recordedItem(payload.item), said = saidStart(item);
+      const projected = projectHistoryItem(item, rows.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+      if (!storeShellWarned) {
+        const storeWarning = windowsStoreShellWarningRow(item, sessionId, rows.size + projected.length);
+        if (storeWarning) {
+          storeShellWarned = true;
+          storeWarning.toolFlowId = itemTurn;
+          const timestamp = payload.started_at_ms ?? payload.completed_at_ms;
+          if (typeof timestamp === "number" && Number.isFinite(timestamp)) storeWarning.timestamp = new Date(timestamp).toISOString();
+          projected.push(storeWarning);
+        }
+      }
+      const found = review && said && `${review.id}:findings`;
+      if (found && rows.get(found)?.toolFlowId === itemTurn && !findingsRow(review!,0,said)) rows.delete(found);
+      review = item;
+      add(projected);
+    } else if (legacy) {
+      const at = Date.parse(String(record.timestamp)), output = legacyOutputRow(record), item = legacyItem(record);
+      if (output) add(boundHistoryRows([output]).map(row => ({...row,...(turn ? {toolFlowId:turn} : {})})));
+      else if (item) add(projectHistoryItem({...item,...(payload.historyTruncated === true ? {historyTruncated:true} : {})},
+        rows.size, turn, at, sessionId));
     }
   }
   return [...rows.values()];

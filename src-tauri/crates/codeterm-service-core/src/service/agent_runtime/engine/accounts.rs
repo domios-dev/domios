@@ -158,7 +158,14 @@ pub(super) async fn ensure(
     tab: &str,
     fork: Option<(String, String)>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
-    ensure_account(svc, tab, fork, None, None).await
+    ensure_account(svc, tab, fork, None, None, false).await
+}
+
+pub(super) async fn ensure_if_not_stopped(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    ensure_account(svc, tab, None, None, None, true).await
 }
 
 #[cfg(test)]
@@ -186,6 +193,7 @@ pub(crate) async fn ensure_expected_observed(
         fork.map(|(thread, turn)| (thread.into(), turn.into())),
         Some(expected_nonce.into()),
         observation.clone(),
+        false,
     )
     .await;
     ExpectedEnsureOutcome {
@@ -201,6 +209,7 @@ async fn ensure_account(
     fork: Option<(String, String)>,
     expected_nonce: Option<String>,
     acquisition: Option<Arc<ExpectedAcquisition>>,
+    respect_person_stop: bool,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     let authority = if expected_nonce.is_some() {
@@ -296,7 +305,7 @@ async fn ensure_account(
         #[cfg(not(any(test, feature = "test-support")))]
         let has_provision_hook = false;
         let invocation = if implicit && !has_provision_hook {
-            provisioning::require_idle(svc).map_err(RuntimeFailure::Refused)?;
+            provisioning::require_running().map_err(RuntimeFailure::Refused)?;
             let invocation = provision();
             if let Some(acquisition) = &acquisition {
                 let completed_refusal = invocation
@@ -311,7 +320,7 @@ async fn ensure_account(
         } else {
             let observation =
                 provisioning::start(svc, provision).map_err(RuntimeFailure::Refused)?;
-            let invocation = observation.wait(std::time::Duration::from_secs(60)).await;
+            let invocation = observation.wait(provisioning::RUN_LIMIT).await;
             if let Some(acquisition) = &acquisition {
                 acquisition.settled.store(
                     invocation.is_ok() || observation.observed_completed_refusal(),
@@ -339,7 +348,15 @@ async fn ensure_account(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition),
+                ensure_scoped(
+                    svc,
+                    tab,
+                    fork,
+                    expected_nonce,
+                    original,
+                    acquisition,
+                    respect_person_stop,
+                ),
             ),
         )
         .await
@@ -467,7 +484,7 @@ pub async fn ensure_with_invocation(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                ensure_scoped(svc, tab, None, None, None, None),
+                ensure_scoped(svc, tab, None, None, None, None, false),
             ),
         ),
     )

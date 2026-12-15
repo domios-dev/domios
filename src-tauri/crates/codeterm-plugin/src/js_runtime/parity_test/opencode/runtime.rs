@@ -95,6 +95,7 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
             after_sequence: Some(100),
             written: true,
             handed_off: false,
+            accepted_after_sequence: None,
         }],
     });
     let reduction = provider

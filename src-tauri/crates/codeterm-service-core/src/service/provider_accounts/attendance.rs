@@ -1,6 +1,7 @@
-//! Whether someone is at the launched tab to sign in, decided from host facts about the launch.
+//! Whether a person is at the launched tab, decided from host facts about the launch.
 
-use super::super::spawn::{SpawnTabSpec, TabVisibility};
+use super::super::spawn::{SpawnTabSpec, TabCommand, TabVisibility};
+use super::super::unattended_launch::LaunchPurpose;
 use super::super::{ServiceContext, SpawnAgentParams};
 use crate::multiplexer::types::TabAudience;
 
@@ -37,6 +38,40 @@ pub(crate) fn for_spec(svc: &ServiceContext, spec: &SpawnTabSpec) -> WhenSignedO
         .map_or(WhenSignedOut::OpenTab, |launch| {
             for_params(svc, &launch.params)
         })
+}
+
+/// Whether a person opens this chat to talk to it, so it starts on the settings they know.
+pub(crate) fn opens_personal_chat(svc: &ServiceContext, params: &SpawnAgentParams) -> bool {
+    for_params(svc, params) == WhenSignedOut::OpenTab && !is_worker(params.role.as_deref())
+}
+
+/// [`opens_personal_chat`] for a tab spec, which may carry no launch parameters.
+pub(crate) fn spec_opens_personal_chat(svc: &ServiceContext, spec: &SpawnTabSpec) -> bool {
+    if for_spec(svc, spec) != WhenSignedOut::OpenTab {
+        return false;
+    }
+    if let Some(launch) = spec.chatbackend_launch.as_ref() {
+        return launch.agent.launch_purpose == LaunchPurpose::Agent
+            && !is_worker(launch.params.role.as_deref());
+    }
+    let TabCommand::Agent(agent) = &spec.command else {
+        return true;
+    };
+    agent.launch_purpose == LaunchPurpose::Agent
+        && agent.worker_id.is_none()
+        && opens_personal_chat(
+            svc,
+            &SpawnAgentParams {
+                role: agent.role.clone(),
+                spawned_by_tab_id: agent.spawned_by_tab_id.clone(),
+                creator_tab_id: spec.creator_tab_id.clone(),
+                ..Default::default()
+            },
+        )
+}
+
+fn is_worker(role: Option<&str>) -> bool {
+    role.is_some_and(|role| role.eq_ignore_ascii_case("worker"))
 }
 
 /// `agent_tab` answers whether a local tab runs an agent; `None` means no such local tab.

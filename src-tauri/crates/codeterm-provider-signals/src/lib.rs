@@ -18,6 +18,7 @@ pub enum ApiErrorKind {
     ServerOverloaded,
     AuthExpiry,
     Authentication,
+    Billing,
     Other,
 }
 
@@ -58,6 +59,10 @@ pub struct SessionObservations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub turn_id: Option<String>,
+    /// Page where the owner resolves `api_error`, when the provider names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action_url: Option<String>,
     #[serde(default)]
     pub retrying: bool,
 }
@@ -155,6 +160,7 @@ impl ApiErrorKind {
             Self::ServerOverloaded => "server_overloaded",
             Self::AuthExpiry => "auth_expiry",
             Self::Authentication => "authentication",
+            Self::Billing => "billing",
             Self::Other => "other",
         }
     }
@@ -285,7 +291,9 @@ impl ApiErrorKind {
                 .iter()
                 .any(|value| text(value).is_some_and(|code| code.starts_with(prefix)))
         };
-        if named(&[
+        if named(&["billing_error"]) {
+            ApiErrorKind::Billing
+        } else if named(&[
             "token_expired",
             "refresh_token_expired",
             "auth_expired",

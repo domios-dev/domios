@@ -6,10 +6,9 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
@@ -41,6 +40,7 @@ import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
 import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import { COMMAND_OUTPUT_TAG, CommandOutput, commandOutputText } from "./CommandOutput";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
@@ -88,6 +88,8 @@ interface MessageBubbleProps {
   userFooter?: React.ReactNode;
   /** A system notice's own send state, shown in its header while the body stays collapsed. */
   noticeStatus?: React.ReactNode;
+  /** Plain waiting notice shown on a parked inbound card even while collapsed. */
+  noticeFooter?: React.ReactNode;
   userProgress?: React.ReactNode;
   /** The message still waits in the tab's queue (under the Queued divider). */
   queued?: boolean;
@@ -147,7 +149,7 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
@@ -321,6 +323,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
           status={noticeStatus}
+          footer={noticeFooter}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -402,6 +405,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
           queued={queued}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
@@ -419,6 +424,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
@@ -438,15 +445,20 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
 
     // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
-    const originHeader = effectiveOrigin ? (() => {
+    const commandOutput = effectiveOrigin?.kind === "command" && !message.content.trim() ? commandOutputText(effectiveOrigin.commands) : null;
+    if (commandOutput !== null) return <CommandOutput text={commandOutput} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
+
+    // The bubble already names the command, so a header above it would draw it twice.
+    const originHeader = effectiveOrigin && effectiveOrigin.kind !== "command" ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
         Send;
@@ -455,11 +467,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
-        effectiveOrigin.kind === "command" ? (
-          effectiveOrigin.commands.length === 1
-            ? effectiveOrigin.commands[0].name
-            : `${effectiveOrigin.commands.length} commands`
-        ) :
         `${effectiveOrigin.service} · ${effectiveOrigin.userId.slice(0, 12)}`;
       return (
         <button
@@ -621,6 +628,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       />;
     }
     if (message.systemSubtype === "recovery_stopped") {
+      // Only the stop the person can act on now asks for a step; an older one is plain history.
+      const nextStep = onContinueTurn && typeof message.toolInput?.nextStep === "string" ? message.toolInput.nextStep : null;
       return (
         <div
           role="status"
@@ -632,9 +641,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <span
             aria-hidden="true"
             className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
+            style={{ background: onContinueTurn ? "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" : "var(--ct-muted-fg)" }}
           />
-          <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          <span className="min-w-0 flex-1 break-words">{message.content}{nextStep && ` ${nextStep}`}</span>
           {message.repeatCount && message.repeatCount > 1 && (
             <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
           )}
@@ -709,7 +718,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
-    const label = message.tagName || message.systemSubtype || "system";
+    if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
+      return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
+    }
+    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
@@ -923,9 +935,13 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
   const dsScope = useContext(DsRenderContext);
   const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
+  const message = useMemo(() => {
+    const answer = props.message.type === "user" ? sentAnswerText(props.message.content) : undefined;
+    return answer ? { ...props.message, content: answer, segments: undefined } : props.message;
+  }, [props.message]);
   const content = (
     <ChatRowUiScopeProvider rowKey={rowKey}>
-      <MessageBubbleContent {...props} />
+      <MessageBubbleContent {...props} message={message} />
     </ChatRowUiScopeProvider>
   );
   if (!isRenderableMessage(props.message)) return null;

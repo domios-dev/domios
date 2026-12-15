@@ -14,6 +14,7 @@ import { runtimePrompt, runtimeAnswer } from "./runtimePrompts";
 import { authentication, sessionSettings, modelOption, effortOption, label, sessionModel, selectedSessionModel, configOptions } from "./runtimeControls";
 import { launchSelection } from "./launchSelection";
 import { classifyPromptQuotaError } from "./runtimeQuota";
+import { promptSteering, readEvidence, type PromptSteering } from "./runtimeMidTurn";
 
 interface Negotiation {
   epoch:number;
@@ -21,6 +22,7 @@ interface Negotiation {
   capabilities:Record<string, JsonValue>;
   /** The agent advertised `_session/steering`: input can join its running turn. */
   steering:boolean;
+  promptSteering?:PromptSteering;
   authMethods:AuthMethod[];
   authenticated?:boolean;
   required?:boolean;
@@ -441,7 +443,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "submitTurn": {
       const sessionId = ownSession(ctx, state);
-      if (op.activeTurnId && (!state.steering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
+      if (op.activeTurnId && (!state.steering && !state.promptSteering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
         return refusePlan("ACP steering requires this runtime's advertised running prompt");
       state.nativeCompaction=false;
       const slash=op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
@@ -495,6 +497,14 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
         plan.state={method:methods.steering,turnId:op.activeTurnId};
         return plan;
       }
+      if (state.promptSteering && op.activeTurnId) {
+        if (slash) return refusePlan("A command waits for the running ACP prompt to end");
+        // The host keeps the running prompt as the turn's owner and reads this prompt's reply for it.
+        const plan=request(methods.prompt,{sessionId,prompt:[{type:"text",text:op.input.text},...blocks]});
+        if (plan.action.kind === "request") plan.action.call.target={threadId:sessionId,turnId:op.activeTurnId};
+        return plan;
+      }
+      state.promptSteering?.reads.clear();
       const prompt:JsonValue[] = [];
       if (state.instructions) prompt.push({type:"text", text:state.instructions});
       prompt.push({type:"text", text:op.input.text});
@@ -634,7 +644,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
       if (object(raw).mcpTransport === "http") {
         return {kind:"continue",plan:sessionRequest(ctx,state.capabilities,method as string,sessionId,true)};
       }
-      state.mcpUnavailable=`Domios tools are unavailable for this agent: ${Array.from(reply.error.message).slice(0,1000).join("")}`;
+      state.mcpUnavailable="The Domios tools did not start for this agent. It can still answer you. Restart the agent to try them again.";
       const plan=request(method as string,{...(sessionId ? {sessionId} : {}),cwd:ctx.cwd,mcpServers:[]});
       plan.state={method,mcpOffered:false};
       return {kind:"continue",plan};
@@ -673,13 +683,15 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const prior = negotiated(ctx);
     const authenticated = object(raw).authenticated === true || prior?.authenticated === true;
     const steering=object(object(value._meta).steering).supported === true;
+    const prompted=steering ? undefined
+      : op.kind === "initialize" ? promptSteering(ctx,object(value.agentInfo).version) : prior?.promptSteering;
     remember(ctx, {epoch:ctx.epoch, nonce:ctx.bindingNonce,
-      capabilities:object(value.agentCapabilities), steering, authMethods, authenticated, required:authenticated ? false : prior?.required,
+      capabilities:object(value.agentCapabilities), steering, promptSteering:prompted, authMethods, authenticated, required:authenticated ? false : prior?.required,
       sessionId:prior?.sessionId, sessionActive:prior?.sessionActive, instructions:prior?.instructions, sessionInstructions:prior?.sessionInstructions,
       cursor:prior?.cursor ?? {replay:0,prompt:0,loading:false},inFlight:prior?.inFlight ?? false,
       promptOrdinal:prior?.promptOrdinal, projection:prior?.projection, promptSend:prior?.promptSend, queued:prior?.queued, settings:prior?.settings, modelStateId:prior?.modelStateId});
     const sessionCapabilities=sessionCapabilitiesSummary(value.agentCapabilities);
-    return {kind:"complete",result:op.kind === "initialize" ? {kind:"initialized",...agentIdentity(value.agentInfo),...(steering ? {midTurnInput:true} : {}),...(sessionCapabilities ? {sessionCapabilities} : {})} : {kind:"done"},
+    return {kind:"complete",result:op.kind === "initialize" ? {kind:"initialized",...agentIdentity(value.agentInfo),...(steering ? {midTurnInput:true} : prompted ? {midTurnInput:true,midTurnReply:"turn" as const} : {}),...(sessionCapabilities ? {sessionCapabilities} : {})} : {kind:"done"},
       events:[{kind:"authentication",authentication:authentication(authMethods,authenticated,authenticated ? false : prior?.required)}]};
   }
   const state = negotiated(ctx);
@@ -830,12 +842,17 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (liveCompaction) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};
+    // The host draws this agent's prompts itself; once its own prompt is proven, an echo adds no row.
+    if (state.promptSteering && state.inFlight && attributable && updateKind === "user_message_chunk" && state.promptSend
+      && (object(projection).evidenced as string[]|undefined)?.includes(state.promptSend.sendId)) continue;
     const frameContext=!window ? ctx : {...ctx,claimedSends:ctx.claimedSends.filter(claim=>
       window.turnRequests?.some(request=>request.sendId === claim.sendId && request.written === true
         && request.afterSequence !== undefined && sequence !== undefined && sequence > request.afterSequence))};
     const claim=frameContext.claimedSends.find(claim=>claim.threadId === ctx.threadId && claim.sendId === state.promptSend?.sendId);
     const reduced=reduceStream(frameContext,projection,[frame],cursor,state.inFlight && attributable && claim ? {sendId:claim.sendId,input:claim.input} : undefined,false,admitImage);
     projection=reduced.state;events.push(...reduced.events);
+    if (state.promptSteering && state.inFlight && attributable)
+      events.push(...readEvidence(ctx,state.promptSteering,update,sequence,`${ctx.threadId}:turn:${state.cursor.prompt}`));
   }
   const reduction={state:projection,events};
   if (state.nativeCompaction && events.some(event=>event.kind === "contextCompacted" || event.kind === "turnState" && (event.detail === "failed" || event.detail === "interrupted"))) state.nativeCompaction=false;

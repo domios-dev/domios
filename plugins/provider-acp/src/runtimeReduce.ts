@@ -21,7 +21,7 @@ interface StreamState {
   epoch:number; nonce:string; sessionId:string; replay:number; prompt:number;
   finalAssistant?:string;
   turn:number; ordinal:number; seq:number; chunk?:TextCursor & {kind:string; id:string}; turnUsage?:TokenUsage;
-  items:Record<string,ChatMsg>; offsetById:Record<string,TextCursor>; warnings:Record<string,number>; controls:Record<string,JsonValue>;
+  items:Record<string,ChatMsg>; offsetById:Record<string,TextCursor>; controls:Record<string,JsonValue>;
   evidenced:string[]; compacted:string[]; seenItems:string[]; evictedMessages?:string; lastTitle?:string; loading:boolean; settled:boolean; started:boolean;
   compacting?:string;
   compactionStatuses?:Record<string,string>;
@@ -177,7 +177,6 @@ function cloneStreamState(source:Record<string,JsonValue>):StreamState {
     ...state,
     items:Object.assign(Object.create(null),object(source.items)),
     offsetById:Object.assign(Object.create(null),object(source.offsetById)),
-    warnings:Object.assign(Object.create(null),object(source.warnings)),
     controls:{...object(source.controls)},
     evidenced:Array.isArray(state.evidenced) ? [...state.evidenced] : [],
     compacted:Array.isArray(state.compacted) ? [...state.compacted] : [],
@@ -198,11 +197,16 @@ function interruptRunningTools(state:StreamState, events:AgentEvent[]):void {
       ...(agent ? agentFields(row.id,agent) : {})},true);
   }
 }
+/** A partial update needs the finished call it continues, but only until the next turn; an interrupted call may still end later. */
+function forgetFinished(state:StreamState):void {
+  for (const [id,row] of Object.entries(state.items))
+    if (row.toolStatus !== "running" && row.toolStatus !== "interrupted" && !state.agents?.[id]) removeEntry(state,"items",id);
+}
 function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamState {
   const previous=object(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
     const fresh:StreamState={epoch:ctx.epoch,nonce:ctx.bindingNonce,sessionId:ctx.threadId!,replay:cursor.replay,prompt:cursor.prompt,
-      turn:cursor.prompt || 1,ordinal:0,seq:0,items:Object.create(null),offsetById:Object.create(null),warnings:Object.create(null),controls:Object.create(null),evidenced:[],compacted:[],seenItems:[],loading:cursor.loading,settled:false,started:false};
+      turn:cursor.prompt || 1,ordinal:0,seq:0,items:Object.create(null),offsetById:Object.create(null),controls:Object.create(null),evidenced:[],compacted:[],seenItems:[],loading:cursor.loading,settled:false,started:false};
     if (previous.sessionId === ctx.threadId) {
       const priorItems=object(previous.items);
       const priorAgents=object(previous.agents);
@@ -221,10 +225,10 @@ function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamS
   }
   const copy=cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
-    copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
+    forgetFinished(copy);copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
     if (hasRunningTool(copy.items)) copy.unsettledPrior=true;
   } else if (copy.prompt !== cursor.prompt) {
-    copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
+    forgetFinished(copy);copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
     if (!cursor.loading && hasRunningTool(copy.items)) copy.unsettledPrior=true;
   } else if (copy.loading && !cursor.loading && hasRunningTool(copy.items)) {
     copy.unsettledPrior=true;
@@ -248,9 +252,9 @@ function emit(state:StreamState, events:AgentEvent[], row:ChatMsg, patch=false):
   if (row.toolStatus === "running" && !previous && !admitToolIdentity(state,{id:row.id,seq:row.seq,type:row.type,content:"",
     ...(row.toolId ? {toolId:row.toolId} : {}),...(row.toolTitle ? {toolTitle:row.toolTitle} : {}),
     ...(row.toolName ? {toolName:row.toolName} : {}),...(row.toolKind ? {toolKind:row.toolKind} : {}),toolStatus:row.toolStatus})) {
-    let exhausted:ChatMsg={...row,toolStatus:"interrupted",toolInterrupted:true,toolDetail:"[ACP tool tracking capacity exhausted]"};
-    exhausted=boundedToolRow(exhausted);
-    events.push({kind:"chatItem",threadId:state.sessionId,item:exhausted});
+    // No room to follow this call here; its updates reach the host as patches of the row shown now.
+    noteEvictedCalls(state,[row.id]);
+    events.push({kind:"chatItem",threadId:state.sessionId,item:row});
     return;
   }
   putEntry(state,"items",row.id,retained);
@@ -272,14 +276,22 @@ function emitImage(state:StreamState, events:AgentEvent[], image:{mimeType:strin
     ? {id,seq:0,type:"assistant",content:imageTooLarge(image.data)}
     : {id,seq:0,type:"image",content:"",imageData:image.data,imageMimeType:image.mimeType});
 }
+const toolKey=(id:string):string => `tool:${id}`;
+function noteEvictedCalls(state:StreamState, ids:readonly string[]):void {
+  const filter=recordEvicted(state.evictedMessages,ids.map(toolKey));
+  if (filter !== undefined) state.evictedMessages=filter;
+}
 function admitToolIdentity(state:StreamState, retained:ChatMsg):boolean {
   let bytes=mapBytes(state,"items")+utf8Length(JSON.stringify({[retained.id]:retained}))-1;
   const submittedId=`${state.sessionId}:turn:${state.turn}:item:1`;
+  const evicted:string[]=[];
   for (const [id,row] of Object.entries(state.items)) {
     if (bytes <= 16384) break;
     if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
+    if (row.type === "tool_call") evicted.push(id);
     bytes+=removeEntry(state,"items",id);
   }
+  noteEvictedCalls(state,evicted);
   return bytes <= 16384;
 }
 /** Offsets belong to the active turn; older messages give way least recently used first, so a new message always keeps its identity. */
@@ -301,21 +313,6 @@ function rememberOffset(state:StreamState, base:string, cursor:TextCursor):void 
 function rememberControl(state:StreamState, kind:string, update:Record<string,JsonValue>):void {
   const encoded=JSON.stringify(update);
   if (encoded.length <= 16384) putEntry(state,"controls",kind,JSON.parse(encoded) as JsonValue);
-}
-function warnInvalidToolCallId(state:StreamState, events:AgentEvent[]):void {
-  const key="invalid_tool_call_id";
-  if (!Object.prototype.hasOwnProperty.call(state.warnings,key) && Object.keys(state.warnings).length >= 32) return;
-  const count=state.warnings[key] ?? 0;
-  putEntry(state,"warnings",key,Math.min(count+1,Number.MAX_SAFE_INTEGER));
-  if (!count) events.push({kind:"notice",threadId:state.sessionId,message:"Refused ACP tool update with invalid or oversized toolCallId"});
-}
-function warn(state:StreamState, events:AgentEvent[], rawKind:string):void {
-  const kind=headUnits(rawKind,128);
-  if (!Object.prototype.hasOwnProperty.call(state.warnings,kind) && Object.keys(state.warnings).length >= 32) return;
-  const count=state.warnings[kind] ?? 0;
-  putEntry(state,"warnings",kind,Math.min(count+1,Number.MAX_SAFE_INTEGER));
-  if (!count) events.push({kind:"notice",threadId:state.sessionId,message:`Ignored unknown ACP session update: ${kind}`});
-
 }
 function closeChunk(ctx:RuntimeContext, state:StreamState, events:AgentEvent[]):void {
   const chunk=state.chunk;
@@ -602,10 +599,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         closeChunk(ctx,state,events);
         const rawId=text(update.toolCallId);
         const id=validToolCallId(rawId);
-        if (!id) {
-          if (rawId) warnInvalidToolCallId(state,events);
-          continue;
-        }
+        if (!id) continue;
         const previous=state.items[id];
         const owner=previous ? undefined : owningAgent(state.agents,state.items,update,id);
         if (owner) {
@@ -615,7 +609,9 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         if (!state.seenItems.includes(id)) {state.ordinal++;state.seenItems.push(id);}
         const imageNotices:string[]=[];
         let row=reduceTool(update,previous,state.seq+1,imageNotices,admitImage);
-        if (row && (previous || kind === "tool_call")) {
+        if (row && !previous && kind === "tool_call_update") {
+          if (evictedMayInclude(state.evictedMessages,toolKey(id))) events.push({kind:"chatItemPatch",threadId:state.sessionId,item:boundedToolRow(row)});
+        } else if (row) {
           if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted=false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record=withLaunch(state.agents?.[id],row,update);
@@ -675,10 +671,13 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
       } else if (kind === "compaction_summary_chunk") {
         continue;
       } else if (kind === "agent_notice") {
-        if (typeof update.message === "string" && update.message.length)
-          events.push({kind:"notice",threadId:ctx.threadId,message:headUnits(update.message,4096)});
+        const message=typeof update.message === "string" ? headUnits(update.message.trim(),1000) : "";
+        // A replayed notice is about a moment that has passed.
+        if (message && !state.loading) {
+          const seq=++state.seq;
+          events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:`${ctx.threadId}:turn:${state.turn}:notice:${seq}`,seq,type:"system",systemSubtype:"runtime_warning",content:message}});
+        }
       }
-      else warn(state,events,kind);
     } finally {
       boundState(state);
       bounded=true;
@@ -690,16 +689,19 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
 
 function boundState(state:StreamState):void {
   for (const key of ["evidenced","compacted","seenItems"] as const) state[key]=state[key].slice(-32);
-  let bytes=utf8Length(JSON.stringify({...state,items:{},controls:{},warnings:{},offsetById:{}}));
+  let bytes=utf8Length(JSON.stringify({...state,items:{},controls:{},offsetById:{}}));
   for (const key of mapKeys) bytes+=mapBytes(state,key)-2;
-  for (const key of ["items","controls","warnings"] as const) {
+  const evicted:string[]=[];
+  for (const key of ["items","controls"] as const) {
     for (const id of Object.keys(state[key])) {
       if (bytes <= 47000) break;
       const value=state[key][id];
       if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
+      if (key === "items" && object(value).type === "tool_call") evicted.push(id);
       bytes+=removeEntry(state,key,id);
     }
   }
+  noteEvictedCalls(state,evicted);
   for (const key of ["evidenced","compacted","seenItems"] as const) {
     while (bytes > 47000 && state[key].length) {
       const count=state[key].length;

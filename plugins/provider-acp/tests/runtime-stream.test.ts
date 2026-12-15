@@ -105,15 +105,14 @@ assert.equal(tools.rows[0].toolResult,"Edited");
 assert.equal(tools.rows[0].toolStatus,"completed");
 assert.equal((tools.rows[0].fileDiffs as {path:string}[])[0].path,"a.txt");
 assert.equal(scenarios.get("plan-updates")!.rows.length,1);
-assert.equal(scenarios.get("commands-modes-config-usage")!.rows.length,0);
+assert.deepEqual(scenarios.get("commands-modes-config-usage")!.rows.map(row=>[row.systemSubtype,row.content]),[["runtime_warning","Transient notice"]],"the agent's own notice reaches the chat");
 const replayed=scenarios.get("load-replay-no-duplicates")!;
 assert.equal(replayed.rows.length,3,"same-epoch reattach must keep exactly three transcript rows");
 assert.deepEqual(replayed.rows,messages.rows,"reattach retains live row ids, order, content and sequence");
 assert.equal(replayed.state.replay,0);
 const unknown=scenarios.get("unknown-update-kind")!;
 assert.equal(unknown.rows.filter(row=>row.systemSubtype === "runtime_warning").length,0);
-assert.equal(unknown.events.filter(event=>event.kind === "notice").length,1);
-assert.equal((unknown.state.warnings as Record<string,number>).future_update,3);
+assert.equal(unknown.events.filter(event=>event.kind === "notice").length,0);
 assert.equal(unknown.rows.at(-1)!.content,"Continues");
 const cancelled=scenarios.get("cancel-mid-tool")!;
 assert.equal(cancelled.rows.length,1);
@@ -163,16 +162,49 @@ const liveOne=reduceStream(context,null,historyFrames,cursor);
 const liveSettled=settleStream(context,liveOne.state,"end_turn");
 const liveTwo=reduceStream(context,liveSettled.state,[frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{...cursor,prompt:2});
 const history=reduceStream(context,liveTwo.state,[...historyFrames,frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{prompt:0,replay:1,loading:true});
-assert.deepEqual((history.state as Record<string,JsonValue>).items,(liveTwo.state as Record<string,JsonValue>).items,"multi-turn replay preserves ordinals across tool and plan boundaries");
+const rowIds=(events:readonly AgentEvent[])=>[...new Set(events.flatMap(event=>event.kind === "chatItem" ? [event.item.id] : []))];
+assert.deepEqual(rowIds(history.events),rowIds([...liveOne.events,...liveTwo.events]),"multi-turn replay preserves ordinals across tool and plan boundaries");
+assert.equal("history-call" in ((liveTwo.state as Record<string,JsonValue>).items as object),false,"a finished call leaves the state with its turn");
+const wideFrame=(update:Record<string,JsonValue>):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:"session-fixture",update}});
+for (const calls of [64,300,1000]) {
+  let state:JsonValue=null;const shown=new Map<string,ChatMsg>();
+  const feed=(update:Record<string,JsonValue>)=>{
+    const step=reduceStream(context,state,[wideFrame(update)],cursor);state=step.state;
+    assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 48*1024);
+    for (const event of step.events) foldRow(shown,event);
+  };
+  for (let index=0;index<calls;index++) feed({sessionUpdate:"tool_call",toolCallId:`wide-${index}`,title:`Call ${index}`,kind:"read",status:"in_progress",rawInput:{text:"x".repeat(2000)}});
+  for (let index=0;index<calls;index++) assert.equal(shown.get(`wide-${index}`)?.toolStatus,"running");
+  for (let index=0;index<calls;index++) feed({sessionUpdate:"tool_call_update",toolCallId:`wide-${index}`,status:"completed",content:[{type:"content",content:{type:"text",text:`done ${index}`}}]});
+  for (let index=0;index<calls;index++) {
+    const row=shown.get(`wide-${index}`)!;
+    assert.deepEqual([row.toolStatus,row.toolResult,row.toolTitle],["completed",`done ${index}`,`Call ${index}`],"every parallel call reports its own end");
+  }
+}
+{
+  let state:JsonValue=null,peak=0,calls=0;
+  for (let turn=1;turn<=600;turn++) {
+    const at={...cursor,prompt:turn};
+    for (let index=0;index<(turn<=200 ? 9 : 8);index++,calls++) {
+      const id=`long-${calls}`;
+      state=reduceStream(context,state,[wideFrame({sessionUpdate:"tool_call",toolCallId:id,title:"Run",kind:"execute",status:"in_progress"})],at).state;
+      state=reduceStream(context,state,[wideFrame({sessionUpdate:"tool_call_update",toolCallId:id,status:"completed",rawOutput:"x".repeat(1024)})],at).state;
+      peak=Math.max(peak,Buffer.byteLength(JSON.stringify(state)));
+    }
+    state=settleStream(context,state,"end_turn").state;
+  }
+  assert.equal(calls,5000);assert.ok(peak < 16*1024,`state peaked at ${peak} bytes`);
+}
 assert.equal(Object.keys((history.state as Record<string,JsonValue>).items as object).length,7);
 const replayAgain=reduceStream(context,history.state,[...historyFrames,frame("user_message_chunk","Two"),frame("agent_message_chunk","Second answer")],{prompt:0,replay:2,loading:true});
-assert.deepEqual((replayAgain.state as Record<string,JsonValue>).items,(history.state as Record<string,JsonValue>).items,"repeated remote replay preserves all row identities and content");
+const replayedContent=(events:readonly AgentEvent[])=>events.flatMap(event=>event.kind === "chatItem" ? [{...event.item,seq:0}] : []);
+assert.deepEqual(replayedContent(replayAgain.events),replayedContent(history.events),"repeated remote replay preserves all row identities and content");
 const withoutTurn=reduceStream({...context,activeTurnId:undefined},null,[frame("user_message_chunk","Hello"),frame("agent_message_chunk","Answer")],cursor);
 assert.ok(withoutTurn.events.some(event=>event.kind === "sendEvidence" && event.turnId === "session-fixture:turn:1"));
 assert.ok(withoutTurn.events.some(event=>event.kind === "turnState" && event.turnId === "session-fixture:turn:1"));
 const bounded=reduceStream(context,null,Array.from({length:100},(_,index)=>({kind:"notification" as const,method:"session/update",params:{sessionId:"session-fixture",update:{sessionUpdate:`future-${index}-${"x".repeat(1000)}`}}})),cursor);
-assert.equal(bounded.events.length,32);
-assert.ok(bounded.events.every(event=>event.kind === "notice" && event.message.length < 200));
+assert.equal(bounded.events.length,0,"updates Domios does not know are skipped without a word to the person");
+assert.ok(JSON.stringify(bounded.state).length < 4096,"unknown update kinds leave nothing in the state");
 for (const name of names) console.log(`✓ ACP stream ${name}`);
 console.log(`ACP stream: ${names.length} scenarios; exact replay row counts, pure reduction and bounded warnings passed`);
 
@@ -293,7 +325,7 @@ const updateFrame=(update:JsonValue):RuntimeFrame=>({kind:"notification",method:
   assert.equal(chatItems.length,1,"refused oversized toolCallIds emit no chat rows while subsequent valid calls proceed");
   assert.equal(chatItems[0].item.id,"valid-after-bad");
   assert.ok(refused.events.every(item=>item.kind !== "chatItem" && item.kind !== "chatItemPatch" || Buffer.byteLength(JSON.stringify(item.item))<=32768));
-  assert.equal(refused.events.filter(item=>item.kind === "notice").length,1,"refused toolCallIds emit one bounded deduplicated notice");
+  assert.equal(refused.events.filter(item=>item.kind === "notice").length,0,"refused toolCallIds say nothing to the person");
   assert.ok(Buffer.byteLength(JSON.stringify(refused.state))<4096,"refused oversized toolCallIds do not bloat reducer state");
   const maxId="k".repeat(4096);
   const maxIdRow=reduceStream(context,null,[updateFrame({sessionUpdate:"tool_call",toolCallId:maxId,title:"Max ID",kind:"edit",status:"completed",rawOutput:"y".repeat(40000)})],cursor);
@@ -634,7 +666,7 @@ for (const [name,values] of [
   assert.ok(Buffer.byteLength(JSON.stringify(reduction.state))<65536);
   const rows=new Map<string,ChatMsg>();
   for (const event of reduction.events) foldRow(rows,event);
-  if (name === "event-count") assert.ok(reduction.events.some(event=>event.kind === "notice" && event.message.includes("runtime reduction event limit")));
+  if (name === "event-count") assert.ok([...rows.values()].some(row=>row.id.endsWith(":omitted") && row.systemSubtype === "runtime_warning"),"the person reads that text is missing");
   else assert.ok([...rows.values()][0].content.includes("[ACP row truncated: runtime reduction byte limit]"));
   assert.equal([...rows.values()][0].content.isWellFormed(),true);
   const next=runtimeReduce(own,reduction.state,[frame("agent_message_chunk","healthy","budget")]);

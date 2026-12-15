@@ -35,6 +35,16 @@ for (const [boot_stage, current] of [["pty_starting", 0], ["reader_ready", 0], [
   assert.equal(view.phase, "restoring");
   assert.equal(view.current, current);
 }
+const queuedTab: Partial<Tab> = { agent_type: "fixture", agent_session_id: "saved", backing: { kind: "pty" }, boot_stage: "pty_starting", agent_booting: true };
+const queuedChat: Partial<Tab> = { ...queuedTab, backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "saved" }, boot_stage: "agent_launching" };
+for (const waiting of [queuedTab, queuedChat, { ...queuedChat, agent_runtime_state: { state: "loaded" as const, epoch: 1 } }]) {
+  assert.equal(restoreStageView(waiting).waiting, true);
+  assert.equal(transcriptLoadingStageView(waiting).label, restoreStageView(waiting).label);
+}
+for (const started of [{ ...queuedTab, pty_id: "own-pty" }, { ...queuedTab, boot_stage: "agent_launching" as const },
+  { ...queuedChat, agent_runtime_state: { state: "loading" as const, epoch: 1 } }, { ...queuedTab, boot_stage: "spawn_failed" as const }]) {
+  assert.equal(restoreStageView(started).waiting, false);
+}
 assert.equal(restoreStageView(awake).phase, "ready");
 const signInTab: Partial<Tab> = { ...awake, agent_runtime_state: { state: "loginPending", epoch: 3, auth: "signedOut", loginMethods: ["browser"] } };
 const signInView = restoreStageView(signInTab, { requested: true });
@@ -113,4 +123,29 @@ const laterRuntimeFailure = restoreStageView({
 });
 assert.equal(laterRuntimeFailure.phase, "failed");
 assert.equal(laterRuntimeFailure.detail, "current-runtime-error");
+assert.equal(restoreStageView({ ...freshLaunch, agent_runtime_state: { state: "loading", epoch: 0, startupNote: "opaque-progress" } }).hint, "opaque-progress");
+assert.equal(restoreStageView({ ...awake, boot_stage: "agent_ready", agent_runtime_state: { state: "degraded", epoch: 0, startupNote: "opaque-progress" } }).hint, null);
+// A tab stopped quietly during wake is neither restoring nor failed.
+const stoppedQuietly: Partial<Tab> = {
+  backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "saved" },
+  agent_type: "fixture",
+  agent_session_id: "saved",
+  frozen: false,
+  agent_booting: false,
+  boot_stage: undefined,
+  agent_runtime_state: { state: "unloaded", epoch: 2 },
+};
+const stoppedView = restoreStageView(stoppedQuietly);
+assert.equal(stoppedView.phase, "ready");
+assert.equal(headerRestoreStageView(stoppedQuietly, {}, stoppedView), null);
+assert.equal(restorePanelOwnsBody(stoppedQuietly, {}, stoppedView), false);
+assert.equal(dockedTabFailure(stoppedQuietly), null);
+// A degraded wake whose booting flag already cleared never stays stuck in Restoring.
+const failedDuringLaunch: Partial<Tab> = {
+  ...stoppedQuietly,
+  boot_stage: "agent_launching",
+  agent_runtime_state: { state: "degraded", reason: "opaque-wake-failure", epoch: 2 },
+};
+assert.equal(restoreStageView(failedDuringLaunch).phase, "failed");
+assert.equal(headerRestoreStageView(failedDuringLaunch, {}, restoreStageView(failedDuringLaunch)), null);
 console.log("restore stages: sleeping, requested, backend, session, connection, readiness, prompt and failure passed");

@@ -284,6 +284,7 @@ async fn recorded_stream_reconciles_and_targeted_abort_reaches_idle() {
             thread_id: thread.clone(),
             turn_id: "second".into(),
             parent_thread_id: None,
+            control_turn_id: None,
         }]
     );
 

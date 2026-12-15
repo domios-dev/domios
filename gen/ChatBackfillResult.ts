@@ -7,4 +7,8 @@ export type ChatBackfillResult = { text: string, offset_kind: ChatOffsetKind, st
  * Window parsed with the tab's own provider parser — same normalized
  * shape as `ChatStartResult::messages`, ready to merge client-side.
  */
-messages: Array<ChatMsg>, source_session_id: string | null, session_binding_nonce: string | null, };
+messages: Array<ChatMsg>, source_session_id: string | null, session_binding_nonce: string | null,
+/**
+ * This page reaches the oldest row still kept, and earlier ones are gone.
+ */
+older_lost: boolean, };

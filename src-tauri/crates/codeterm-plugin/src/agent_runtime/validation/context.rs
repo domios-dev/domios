@@ -38,6 +38,20 @@ pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> 
             usage.compaction_threshold_tokens,
             usage.cost_micros,
         ),
+        AgentRuntimeEvent::PromptCache {
+            context_tokens,
+            age_ms,
+            ttl_ms,
+            ..
+        } => {
+            if *context_tokens > MAX_SAFE_INT
+                || *age_ms > MAX_SAFE_INT
+                || ttl_ms.is_some_and(|ttl| ttl == 0 || ttl > MAX_SAFE_INT)
+            {
+                return Err(invalid("invalid prompt cache counters"));
+            }
+            Ok(())
+        }
         AgentRuntimeEvent::PromptSuggestion {
             turn_id,
             suggestion,
@@ -48,6 +62,17 @@ pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> 
                 || suggestion.chars().count() > 512
             {
                 return Err(invalid("invalid prompt suggestion"));
+            }
+            Ok(())
+        }
+        AgentRuntimeEvent::ControlTurn {
+            turn_id,
+            control_turn_id,
+            ..
+        } => {
+            if !identifier(turn_id) || control_turn_id.as_deref().is_some_and(|id| !identifier(id))
+            {
+                return Err(invalid("invalid control turn identifiers"));
             }
             Ok(())
         }

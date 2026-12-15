@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.91",
-  "minCodeterm": "1.24.0",
+  "version": "1.14.92",
+  "minCodeterm": "1.24.7",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -159,7 +159,13 @@
           "thread/revert",
           "model/list",
           "configRequirements/read",
-          "thread/sample"
+          "thread/sample",
+          "thread/approveGuardianDeniedAction",
+          "skills/list",
+          "mcpServerStatus/list",
+          "config/mcpServer/reload",
+          "mcpServer/oauth/login",
+          "review/start"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",
@@ -196,7 +202,18 @@
         "item/fileChange/patchUpdated",
         "item/mcpToolCall/progress",
         "serverRequest/resolved",
-        "error"
+        "error",
+        "item/autoApprovalReview/completed",
+        "guardianWarning",
+        "configWarning",
+        "hook/completed",
+        "modelProvider/authRecoveryStarted",
+        "modelProvider/authRecoveryCompleted",
+        "skills/changed",
+        "mcpServer/oauthLogin/completed",
+        "windows/worldWritableWarning",
+        "deprecationNotice",
+        "mcpServer/startupStatus/updated"
       ],
       "login": {
         "methods": [
@@ -276,7 +293,8 @@
             ],
             "in": [
               "session_meta",
-              "event_msg"
+              "event_msg",
+              "response_item"
             ]
           }
         },
@@ -286,12 +304,34 @@
               "type"
             ],
             [
+              "ordinal"
+            ],
+            [
+              "timestamp"
+            ],
+            [
               "payload",
               "type"
             ],
             [
               "payload",
               "id"
+            ],
+            [
+              "payload",
+              "role"
+            ],
+            [
+              "payload",
+              "name"
+            ],
+            [
+              "payload",
+              "call_id"
+            ],
+            [
+              "payload",
+              "client_id"
             ],
             [
               "payload",
@@ -631,6 +671,7 @@
   "modelCatalogue": {
     "authority": "authoritative",
     "liveDiscoveryRequired": true,
+    "harnessDefault": true,
     "configFileEnvironments": [
       {
         "variable": "CODEX_HOME",
@@ -725,8 +766,7 @@
   "icon": "icon.svg",
   "cliCompatibility": {
     "supported": [
-      "=0.159.0",
-      "=0.160.0"
+      ">=0.159.0, <=0.177.4"
     ],
     "breaking": []
   },

@@ -5,6 +5,9 @@ use serde_json::Value;
 
 pub const FULL_ACCESS_UNAVAILABLE: &str = "full_access_unavailable";
 
+/// What the person reads; the code and the mode names stay in the report and the log.
+const LIMITED_ACCESS: &str = "The agent started without full access, so it may ask for approval or be unable to run some commands. You can choose another mode under the message box.";
+
 fn string_setting<'a>(provider_settings: &'a Value, key: &str) -> Option<&'a str> {
     provider_settings.get(key).and_then(Value::as_str)
 }
@@ -48,14 +51,20 @@ pub(super) fn missing_full_access(
 pub(super) fn finish_load(svc: &ServiceContext, session: &Session, load_notice: Option<String>) {
     let context = session.context.lock().clone();
     let failure = missing_full_access(&context.provider_settings, &context.settings);
-    {
+    let limited = failure.as_ref().map(|_| LIMITED_ACCESS.to_owned());
+    let told = {
         let mut state = session.state.lock();
         state.access_failure = failure.clone();
-        let notice = [load_notice, failure.clone()]
+        let provider = state.pending_load_notice.clone();
+        let notice = [load_notice.clone(), limited.clone()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
         state.finish_load_notice((!notice.is_empty()).then(|| notice.join("\n")));
+        [provider, load_notice, limited]
+    };
+    for message in told.iter().flatten() {
+        super::subscriber::tell(svc, session, "load", message);
     }
     let Some(reason) = failure else {
         return;
@@ -79,16 +88,16 @@ pub(super) fn observe_confirmed(session: &Session, settled: &RuntimeSettings) {
         return;
     }
     let mut state = session.state.lock();
-    let Some(failure) = state.access_failure.take() else {
+    if state.access_failure.take().is_none() {
         return;
-    };
+    }
     state.notice = state
         .notice
         .take()
         .map(|notice| {
             notice
                 .lines()
-                .filter(|line| *line != failure)
+                .filter(|line| *line != LIMITED_ACCESS)
                 .collect::<Vec<_>>()
                 .join("\n")
         })

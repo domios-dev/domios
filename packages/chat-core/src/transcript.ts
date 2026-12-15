@@ -1,10 +1,13 @@
+import { withoutRepeatedCommands } from "./commandEcho";
+import { foldCompactionRows } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
-import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
+import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
+import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
+import { refillShedPage, releaseReadHistory } from "./transcriptReading";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -30,6 +33,16 @@ export interface TranscriptSegment {
   placement?: "oldest";
   /** Holds history the user paged in behind a gap; the retention bound never trims it. */
   pinned?: boolean;
+  /** Where the server put live rows that another segment's rows follow, by row id. */
+  places?: ReadonlyMap<string, ServerPlace>;
+  /** Count of leading live rows after which one unseen stored user turn landed (still current turn). */
+  turnStartedBefore?: number;
+  /** Count of leading live rows proven from a finished prior turn (a later stored user turn landed after their turn). */
+  settledBefore?: number;
+  /** The rows went back to disk while older history is read; `range` says which page brings them back. */
+  shed?: boolean;
+  /** First and last row of a shed page, which must be in the page that comes back for it. */
+  shedEnds?: { first?: string; last?: string };
   rows: NormalizedChatMessage[];
 }
 
@@ -38,12 +51,20 @@ export interface TranscriptState {
   segments: TranscriptSegment[];
   /** Rows dropped off the top by the retention bound. */
   evictedOlder: number;
+  /** Offsets of stored pages the bound dropped. With no page left, older history is read from the source's end. */
+  detachedUnit?: "bytes" | "items";
   /** History-gap rows already replaced by their older page; a re-sent copy stays hidden. */
   expandedGaps?: readonly string[];
 }
 
 export function transcriptOffsetKind(state: TranscriptState): "bytes" | "items" {
-  return state.segments.some(segment => segment.range?.unit === "items") ? "items" : "bytes";
+  return transcriptCursorUnit(state) ?? "bytes";
+}
+
+function transcriptCursorUnit(state: TranscriptState): "bytes" | "items" | undefined {
+  const ranged = state.segments.filter(segment => segment.range != null);
+  if (ranged.length === 0) return state.detachedUnit;
+  return ranged.some(segment => segment.range!.unit === "items") ? "items" : "bytes";
 }
 
 export interface TranscriptBatch {
@@ -110,6 +131,9 @@ export function transcriptCommittedEnd(state: TranscriptState): number | null {
   return end;
 }
 
+/** A backfill position past every source; the host answers with the page that ends at the source's end. */
+export const SOURCE_END = Number.MAX_SAFE_INTEGER;
+
 /** Earliest loaded source position for `chat_backfill`. */
 export function transcriptBackfillCursor(state: TranscriptState): number | null {
   let start: number | null = null;
@@ -118,7 +142,7 @@ export function transcriptBackfillCursor(state: TranscriptState): number | null 
     const candidate = segment.range;
     if (start == null || candidate.start < start) start = candidate.start;
   }
-  return start;
+  return start ?? (state.detachedUnit ? SOURCE_END : null);
 }
 
 function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
@@ -128,6 +152,246 @@ function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
     const rightStart = right.range?.start ?? Number.MAX_SAFE_INTEGER;
     return leftStart - rightStart;
   });
+}
+
+/** A live user row keeps its send id and names the stored copy of the same message. */
+function storedTwinId(row: NormalizedChatMessage): string | undefined {
+  return row.type === "user" && row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id
+    ? row.runtimeSourceItemId : undefined;
+}
+
+/** A row's place in one batch of the server: everything from `next` on in `order` comes after it. */
+interface ServerPlace {
+  order: readonly string[];
+  next: number;
+  /** Index in `order` of the nearest earlier row another segment held, or `-1` when none preceded it. */
+  prev: number;
+  /** Index in `order` of the nearest later row another segment held; while it is unloaded, so is this place. */
+  held: number;
+}
+
+/** What is known from the last batch stays, unless the new one names a held row closer to this one. */
+function closerPlace(previous: ServerPlace | undefined, place: ServerPlace | undefined): ServerPlace | undefined {
+  if (!previous || !place) return place ?? previous;
+  const at = previous.order.indexOf(place.order[place.held], previous.next);
+  if (at >= 0 && at < previous.held) return place;
+  if (at === previous.held && (place.prev >= 0 || previous.prev < 0)) return place;
+  return previous;
+}
+
+/** Notes for each of `kept` what the server put around it, when that includes a row another segment holds. */
+function serverPlaces(
+  ordered: readonly NormalizedChatMessage[],
+  kept: readonly NormalizedChatMessage[],
+  isHeld: (id: string) => boolean,
+  previous?: ReadonlyMap<string, ServerPlace>,
+): ReadonlyMap<string, ServerPlace> | undefined {
+  const order: string[] = [];
+  const startOf = new Map<string, number>();
+  const next = new Map<string, number>();
+  for (const row of ordered) {
+    startOf.set(row.id, order.length);
+    const twin = storedTwinId(row);
+    if (twin) order.push(twin);
+    order.push(row.id);
+    next.set(row.id, order.length);
+  }
+  const prevHeld = new Array<number>(order.length + 1).fill(-1);
+  for (let index = 0; index < order.length; index += 1) {
+    prevHeld[index + 1] = isHeld(order[index]) ? index : prevHeld[index];
+  }
+  const nextHeld = new Array<number>(order.length + 1).fill(-1);
+  for (let index = order.length - 1; index >= 0; index -= 1) {
+    nextHeld[index] = isHeld(order[index]) ? index : nextHeld[index + 1];
+  }
+  const places = new Map<string, ServerPlace>();
+  for (const row of kept) {
+    const at = next.get(row.id);
+    const before = startOf.get(row.id);
+    const held = at === undefined ? -1 : nextHeld[at];
+    const prev = before === undefined ? -1 : prevHeld[before];
+    const place = closerPlace(previous?.get(row.id), held < 0 ? undefined : { order, next: at!, prev, held });
+    if (place) places.set(row.id, place);
+  }
+  return places.size > 0 ? places : undefined;
+}
+
+function isLiveSegment(segment: TranscriptSegment): boolean {
+  return segment.range == null && segment.placement !== "oldest";
+}
+
+/** Finished historical dividers (compaction, interrupted); never messages, replies, thinking, tools, questions or approvals. */
+function isHistoricalDivider(row: NormalizedChatMessage): boolean {
+  return row.type === "system" && (
+    row.timelineMarker?.kind === "context_compaction"
+    || row.systemSubtype === "compact_boundary"
+    || row.systemSubtype === "turn_interrupted"
+    || row.systemSubtype === "turn_aborted"
+  );
+}
+
+/** Finished runtime_warning notices only (a later stored user turn followed their turn); never current-turn or interactive rows. */
+function isFinishedRuntimeNotice(
+  row: NormalizedChatMessage,
+  segment: TranscriptSegment,
+  index: number,
+  placePrecedesFinishedTurn: boolean,
+): boolean {
+  if (row.type !== "system" || row.systemSubtype !== "runtime_warning") return false;
+  return placePrecedesFinishedTurn || index < (segment.settledBefore ?? 0);
+}
+
+/** Puts each live row before the nearest loaded row the server ordered after it. */
+function placeLiveRows(
+  rows: NormalizedChatMessage[],
+  segments: readonly TranscriptSegment[],
+): NormalizedChatMessage[] {
+  const live = segments.filter(isLiveSegment);
+  if (live.length === 0 || live.length === segments.length) return rows;
+  const held = segmentRowIds(segments.filter(segment => !isLiveSegment(segment)));
+  const slots = new Map<string, number>();
+  const results = new Map<string, number>();
+  const heldTimed: Array<{ slot: number; at: number }> = [];
+  let lastStoredUserSlot = -1;
+  rows.forEach((row, slot) => {
+    if (!held.has(row.id)) return;
+    slots.set(row.id, slot);
+    if (row.type === "user") lastStoredUserSlot = slot;
+    if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
+    const at = timestampMs(row.timestamp);
+    if (at !== null) heldTimed.push({ slot, at });
+  });
+  const slotByTime = (row: NormalizedChatMessage, floor: number): number => {
+    const at = timestampMs(row.timestamp);
+    if (at === null) return Number.POSITIVE_INFINITY;
+    for (const entry of heldTimed) {
+      if (entry.slot >= floor && entry.at > at) return entry.slot;
+    }
+    return Number.POSITIVE_INFINITY;
+  };
+  const nearest = new Map<readonly string[], number[]>();
+  const prevNearest = new Map<readonly string[], number[]>();
+  const slotAfter = (place: ServerPlace | undefined): number => {
+    if (!place) return Number.POSITIVE_INFINITY;
+    let found = nearest.get(place.order);
+    if (!found) {
+      found = new Array<number>(place.order.length + 1).fill(Number.POSITIVE_INFINITY);
+      for (let index = place.order.length - 1; index >= 0; index -= 1) {
+        found[index] = slots.get(place.order[index]) ?? found[index + 1];
+      }
+      nearest.set(place.order, found);
+    }
+    return found[place.next];
+  };
+  const slotBefore = (place: ServerPlace | undefined): number => {
+    if (!place || place.prev < 0) return 0;
+    let found = prevNearest.get(place.order);
+    if (!found) {
+      found = new Array<number>(place.order.length + 1).fill(0);
+      for (let index = 0; index < place.order.length; index += 1) {
+        const slot = slots.get(place.order[index]);
+        found[index + 1] = slot !== undefined ? slot + 1 : found[index];
+      }
+      prevNearest.set(place.order, found);
+    }
+    return found[place.prev + 1];
+  };
+  const target = new Map<string, number>();
+  for (const segment of live) {
+    const minSlot = new Array<number>(segment.rows.length).fill(0);
+    let floor = 0;
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      minSlot[index] = floor;
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      const anchor = slots.get(row.id)
+        ?? (twin ? slots.get(twin) : undefined)
+        ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
+      if (anchor !== undefined && anchor + 1 > floor) floor = anchor + 1;
+    }
+    let following = Number.POSITIVE_INFINITY;
+    for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      const loaded = slots.get(row.id);
+      const copy = (twin ? slots.get(twin) : undefined)
+        ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
+      const place = segment.places?.get(row.id);
+      const byPlace = slotAfter(place);
+      following = loaded ?? copy ?? Math.min(following, byPlace);
+      if (loaded !== undefined) continue;
+      const hostBefore = slotBefore(place);
+      const lowerBound = Math.max(minSlot[index], hostBefore);
+      const placeFinished = Number.isFinite(byPlace) && byPlace < lastStoredUserSlot;
+      // Never disable time placement for dividers; for finished notices, host bracketing beats time.
+      const canPlaceByTime = isHistoricalDivider(row)
+        || (isFinishedRuntimeNotice(row, segment, index, placeFinished) && !(Number.isFinite(byPlace) && hostBefore > 0));
+      const timeSlot = canPlaceByTime ? slotByTime(row, lowerBound) : Number.POSITIVE_INFINITY;
+      const placedAt = Math.min(following, timeSlot);
+      if (Number.isFinite(placedAt)) target.set(row.id, placedAt);
+    }
+  }
+  if (target.size === 0) return rows;
+  const placed = new Map<number, NormalizedChatMessage[]>();
+  const rest: Array<{ row: NormalizedChatMessage; slot: number }> = [];
+  rows.forEach((row, slot) => {
+    const at = target.get(row.id);
+    if (at === undefined) {
+      rest.push({ row, slot });
+      return;
+    }
+    const group = placed.get(at);
+    if (group) group.push(row);
+    else placed.set(at, [row]);
+  });
+  return rest.flatMap(({ row, slot }) => [...(placed.get(slot) ?? []), row]);
+}
+
+/** Live rows that stand among pages the window does not hold now: kept, but not shown until a page places them. */
+function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
+  const unplaced = new Set<string>();
+  const cursor = transcriptBackfillCursor(state);
+  const unloaded = cursor != null ? cursor > 0 || state.segments.some((segment) => segment.shed) : state.evictedOlder > 0;
+  const live = state.segments.filter(isLiveSegment);
+  if (!unloaded || live.length === 0) return unplaced;
+  const loaded = segmentRowIds(state.segments);
+  const storedSegments = orderedSegments(state.segments.filter((segment) => !isLiveSegment(segment)));
+  const stored = segmentRowIds(storedSegments);
+  const storedOrdinal = new Map<string, number>();
+  let lastStoredUserOrd = -1;
+  let ord = 0;
+  let firstStoredTime: number | null = null;
+  for (const segment of storedSegments) {
+    if (segment.placement === "oldest") continue;
+    for (const row of segment.rows) {
+      storedOrdinal.set(row.id, ord);
+      if (row.type === "user") lastStoredUserOrd = ord;
+      ord += 1;
+      const at = timestampMs(row.timestamp);
+      if (at !== null && (firstStoredTime === null || at < firstStoredTime)) firstStoredTime = at;
+    }
+  }
+  for (const segment of live) {
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
+      const place = segment.places?.get(row.id);
+      if (place && !loaded.has(place.order[place.held])) {
+        unplaced.add(row.id);
+        continue;
+      }
+      // Host order placed a loaded stored row before this row, so it belongs inside the loaded page.
+      if (place && place.prev >= 0 && stored.has(place.order[place.prev])) continue;
+      const heldOrd = place ? storedOrdinal.get(place.order[place.held]) : undefined;
+      const placeFinished = heldOrd !== undefined && heldOrd < lastStoredUserOrd;
+      if (firstStoredTime !== null && (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index, placeFinished))) {
+        const at = timestampMs(row.timestamp);
+        if (at !== null && at < firstStoredTime) unplaced.add(row.id);
+      }
+    }
+  }
+  return unplaced;
 }
 
 const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
@@ -142,10 +406,10 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = mergeBatchesById(
+  const rows = foldCompactionRows(withoutRepeatedCommands(placeLiveRows(mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  );
+  ), segments)));
   sourceRowsCache.set(state, rows);
   return rows;
 }
@@ -170,16 +434,24 @@ function holdsHistoryGap(segment: TranscriptSegment): boolean {
 
 /** Ranged segments stay whole so the paging cursor cannot skip evicted rows;
  *  gap-paged segments stay whole so their gap row stays reachable. */
-function withRetentionBound(state: TranscriptState, limit: number): TranscriptState {
+function withRetentionBound(state: TranscriptState, limit: number, reading = false): TranscriptState {
   let evicted = 0;
   let kept = orderedSegments(state.segments).map((segment) => {
     if (segment.range != null || segment.rows.length <= limit || holdsHistoryGap(segment)) return segment;
     const overflow = segment.rows.length - limit;
     evicted += overflow;
-    return { ...segment, rows: segment.rows.slice(overflow) };
+    const turnStartedBefore = segment.turnStartedBefore != null ? Math.max(0, segment.turnStartedBefore - overflow) : 0;
+    const settledBefore = segment.settledBefore != null ? Math.max(0, segment.settledBefore - overflow) : 0;
+    const nextSegment: TranscriptSegment = { ...segment, rows: segment.rows.slice(overflow) };
+    if (turnStartedBefore > 0) nextSegment.turnStartedBefore = turnStartedBefore;
+    else delete nextSegment.turnStartedBefore;
+    if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
+    else delete nextSegment.settledBefore;
+    return nextSegment;
   });
   let total = kept.reduce((count, segment) => count + segment.rows.length, 0);
-  while (kept.length > 1 && total > limit) {
+  // A detached reader looks at those oldest windows; `trimReadingHistory` bounds them around the view instead.
+  while (!reading && kept.length > 1 && total > limit) {
     const oldest = kept[0];
     if (holdsHistoryGap(oldest) || total - oldest.rows.length < limit) break;
     total -= oldest.rows.length;
@@ -187,7 +459,10 @@ function withRetentionBound(state: TranscriptState, limit: number): TranscriptSt
     kept = kept.slice(1);
   }
   if (evicted === 0) return state;
-  return { ...state, segments: kept, evictedOlder: state.evictedOlder + evicted };
+  return {
+    ...state, segments: kept, evictedOlder: state.evictedOlder + evicted,
+    detachedUnit: transcriptCursorUnit(state),
+  };
 }
 
 function committed(
@@ -195,9 +470,10 @@ function committed(
   segments: TranscriptSegment[],
   outcome: TranscriptOutcome,
   limit: number,
+  reading = false,
 ): TranscriptResult {
   return {
-    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit),
+    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit, reading),
     outcome,
   };
 }
@@ -254,9 +530,26 @@ function applyUnrangedRows(
   if (targetIncoming.length === 0) return updatedSegments;
   const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
+  const previousTurnStarted = Math.min(
+    merged.length,
+    state.segments.filter(isTarget).reduce((max, segment) => Math.max(max, segment.turnStartedBefore ?? 0), 0),
+  );
+  const previousSettled = Math.min(
+    merged.length,
+    state.segments.filter(isTarget).reduce((max, segment) => Math.max(max, segment.settledBefore ?? 0), 0),
+  );
+  const previous = new Map(state.segments.filter(isTarget).flatMap((segment) => [...(segment.places ?? [])]));
+  const places = placement === "oldest" ? undefined
+    : serverPlaces(inServerOrder(incoming), merged, (id) => externalIds.has(id), previous);
   return [
     ...updatedSegments.filter((segment) => !isTarget(segment)),
-    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}) },
+    {
+      kind, range: null, placement, rows: merged,
+      ...(pinned ? { pinned } : {}),
+      ...(places ? { places } : {}),
+      ...(previousTurnStarted > 0 ? { turnStartedBefore: previousTurnStarted } : {}),
+      ...(previousSettled > 0 ? { settledBefore: previousSettled } : {}),
+    },
   ];
 }
 
@@ -287,6 +580,7 @@ function trailingAfterCovered(
 function stripUnrangedCovered(
   segments: TranscriptSegment[],
   coveredIds: ReadonlySet<string>,
+  incomingUserIds: ReadonlySet<string>,
 ): TranscriptSegment[] {
   const out: TranscriptSegment[] = [];
   for (const segment of segments) {
@@ -294,8 +588,35 @@ function stripUnrangedCovered(
       out.push(segment);
       continue;
     }
-    const rows = segment.rows.filter((row) => !coveredIds.has(row.id));
-    if (rows.length > 0) out.push({ ...segment, rows });
+    const priorSettled = segment.settledBefore ?? 0;
+    const priorStarted = Math.max(priorSettled, segment.turnStartedBefore ?? 0);
+    const segmentIds = new Set(segment.rows.map((row) => row.id));
+    let unseenUserCount = 0;
+    for (const id of incomingUserIds) {
+      if (!segmentIds.has(id)) unseenUserCount += 1;
+    }
+    let keptSettled = 0;
+    let keptStarted = 0;
+    const rows: NormalizedChatMessage[] = [];
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      const row = segment.rows[index];
+      if (coveredIds.has(row.id)) continue;
+      rows.push(row);
+      if (index < priorSettled) keptSettled += 1;
+      if (index < priorStarted) keptStarted += 1;
+    }
+    // The first unseen user row starts this turn; a later user turn settles prior turns' notices.
+    const settledBefore = unseenUserCount >= 2 ? rows.length : unseenUserCount === 1 ? keptStarted : keptSettled;
+    const turnStartedBefore = unseenUserCount >= 1 ? rows.length : keptStarted;
+    const places = serverPlaces(segment.rows, rows, (id) => coveredIds.has(id), segment.places);
+    if (rows.length > 0) {
+      const nextSegment: TranscriptSegment = { ...segment, rows, ...(places ? { places } : {}) };
+      if (turnStartedBefore > 0) nextSegment.turnStartedBefore = turnStartedBefore;
+      else delete nextSegment.turnStartedBefore;
+      if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
+      else delete nextSegment.settledBefore;
+      out.push(nextSegment);
+    }
   }
   return out;
 }
@@ -323,6 +644,18 @@ function collectUnsupersededLiveTail(
   const liveRows = unrangedLive.length > 0
     ? mergeBatchesById(unrangedLive.map((segment) => segment.rows))
     : [];
+  const settledIds = new Set<string>();
+  const startedIds = new Set<string>();
+  for (const segment of unrangedLive) {
+    const settled = segment.settledBefore ?? 0;
+    const started = Math.max(settled, segment.turnStartedBefore ?? 0);
+    for (let index = 0; index < settled && index < segment.rows.length; index += 1) {
+      settledIds.add(segment.rows[index].id);
+    }
+    for (let index = 0; index < started && index < segment.rows.length; index += 1) {
+      startedIds.add(segment.rows[index].id);
+    }
+  }
   const hasPinned = unrangedLive.some((segment) => segment.pinned === true);
   const keepsGap = unrangedLive.some(holdsHistoryGap);
   const snapshotOnlyRebase = unrangedLive.length > 0
@@ -342,8 +675,22 @@ function collectUnsupersededLiveTail(
     evicted = rows.length - limit;
     rows = rows.slice(evicted);
   }
+  let settledBefore = 0;
+  while (settledBefore < rows.length && settledIds.has(rows[settledBefore].id)) settledBefore += 1;
+  let turnStartedBefore = settledBefore;
+  while (turnStartedBefore < rows.length && startedIds.has(rows[turnStartedBefore].id)) turnStartedBefore += 1;
+  const places = serverPlaces(
+    mergeBatchesById([mismatchedRows, liveRows]), rows, (id) => coveredIds.has(id),
+    new Map(unrangedLive.flatMap((segment) => [...(segment.places ?? [])])),
+  );
   return {
-    segment: { kind: "delta", range: null, rows, ...(hasPinned ? { pinned: true } : {}) },
+    segment: {
+      kind: "delta", range: null, rows,
+      ...(hasPinned ? { pinned: true } : {}),
+      ...(places ? { places } : {}),
+      ...(turnStartedBefore > 0 ? { turnStartedBefore } : {}),
+      ...(settledBefore > 0 ? { settledBefore } : {}),
+    },
     evicted,
   };
 }
@@ -359,36 +706,15 @@ function reduceItems(
   const sameUnitSegments = state.segments.filter(
     (segment) => segment.range != null && rangeUnit(segment.range) === "items",
   );
-  const existingRanges = sameUnitSegments.map((segment) => segment.range as TranscriptRange);
-  const sameUnitEnd = existingRanges.length > 0
-    ? Math.max(...existingRanges.map((entry) => entry.end))
+  const sameUnitEnd = sameUnitSegments.length > 0
+    ? Math.max(...sameUnitSegments.map((segment) => segment.range!.end))
     : null;
   const disjointJump = batch.kind === "snapshot" && sameUnitEnd != null && sameUnitEnd < rangeInput.start;
   const mode: ReconcileMode = batch.kind === "snapshot" ? "snapshot" : "delta";
-
-  if (batch.kind === "backfill") {
-    if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "items")) {
-      return { state, outcome: "rejected_range" };
-    }
-    const ranges = [...existingRanges, rangeInput];
-    const range: TranscriptRange = {
-      unit: "items",
-      start: Math.min(...ranges.map((entry) => entry.start)),
-      end: Math.max(...ranges.map((entry) => entry.end)),
-    };
-    const previousSameUnit = sameUnitSegments.length > 0
-      ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
-      : [];
-    const rows = mergeById(ownedRows(batch.authority, batch.rows), previousSameUnit);
-    const unrangedLive = state.segments.filter(
-      (segment) => segment.range == null && segment.placement !== "oldest",
-    );
-    return {
-      state: { ...state, segments: [...oldest, { kind: "backfill", range, rows }, ...unrangedLive] },
-      outcome: "adopted",
-    };
+  // Rows over a page that went back to disk mean new numbering, so that page can no longer be asked for.
+  if (!disjointJump && sameUnitSegments.some((segment) => segment.shed && segment.range!.end > rangeInput.start)) {
+    return reduceItems(releaseReadHistory(state), batch, limit);
   }
-
   const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), mode);
   if (disjointJump) {
     // Disjoint forward jump: drop stale pre-gap items so backfill pages the missed middle.
@@ -412,23 +738,26 @@ function reduceItems(
     };
   }
 
-  const ranges = [...existingRanges, rangeInput];
+  // Older pages stay apart, so a long read can put each of them back on disk.
+  const isOlderPage = (segment: TranscriptSegment) =>
+    segment.kind === "backfill" && segment.range!.end <= rangeInput.start;
+  const pages = sameUnitSegments.filter(isOlderPage);
+  const joined = sameUnitSegments.filter((segment) => !isOlderPage(segment));
+  const ranges = [...joined.map((segment) => segment.range!), rangeInput];
   const range: TranscriptRange = {
     unit: "items",
     start: Math.min(...ranges.map((entry) => entry.start)),
     end: Math.max(...ranges.map((entry) => entry.end)),
   };
-  const previousSameUnit = sameUnitSegments.length > 0
-    ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
-    : [];
-  const rows = mergeById(previousSameUnit, incoming, mode);
-  const coveredIds = new Set([...segmentRowIds(oldest), ...rows.map((row) => row.id)]);
+  const rows = mergeById(mergeBatchesById(joined.map((segment) => segment.rows)), incoming, mode);
+  const coveredIds = new Set([...segmentRowIds([...oldest, ...pages]), ...rows.map((row) => row.id)]);
   const liveTail = collectUnsupersededLiveTail(state, "items", range, coveredIds, false, limit);
   return {
     state: {
       ...state,
       segments: [
         ...oldest,
+        ...pages,
         { kind: batch.kind, range, rows },
         ...(liveTail.segment ? [liveTail.segment] : []),
       ],
@@ -532,6 +861,10 @@ function supersedeRows(
   let anchorStart = Number.POSITIVE_INFINITY;
   let anchorEnd = 0;
   for (const segment of segments) {
+    if (segment.shed) {
+      preserved.push(segment);
+      continue;
+    }
     const rows = segment.rows.every(row => incomingIds.has(row.id)) ? [] : segment.rows;
     if (rows.length > 0) {
       preserved.push({ ...segment, rows });
@@ -552,6 +885,7 @@ function reduceDelta(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number,
+  reading: boolean,
 ): TranscriptResult {
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
@@ -560,6 +894,7 @@ function reduceDelta(
       applyUnrangedRows(state, "delta", incoming, undefined, "delta"),
       "adopted",
       limit,
+      reading,
     );
   }
   const range = batch.range;
@@ -574,13 +909,15 @@ function reduceDelta(
   const overlaps = end != null && range.start < end;
   const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
   const incomingIds = new Set(incoming.map((row) => row.id));
-  const baseSegments = stripUnrangedCovered(state.segments, incomingIds);
+  const incomingUserIds = new Set(incoming.filter((row) => row.type === "user").map((row) => row.id));
+  const baseSegments = stripUnrangedCovered(state.segments, incomingIds, incomingUserIds);
   const preserved = overlaps ? supersedeRows(baseSegments, incoming) : baseSegments;
   return committed(
     state,
     [...preserved, { kind: "delta", range, rows: incoming }],
     "adopted",
     limit,
+    reading,
   );
 }
 
@@ -591,16 +928,26 @@ function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): Transcr
   if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== unit)) {
     return { state, outcome: "rejected_range" };
   }
+  const refilled = refillShedPage(state.segments,
+    { kind: "backfill", range, rows: ownedRows(batch.authority, batch.rows) });
+  if (refilled) return { state: { ...state, segments: refilled }, outcome: "adopted" };
   const oldest = transcriptBackfillCursor(state);
-  if (oldest != null && range.end > oldest) return { state, outcome: "rejected_range" };
+  // A page must join the loaded rows: the tail may have moved on while it was being read.
+  if (oldest != null && oldest !== SOURCE_END && range.end !== oldest) return { state, outcome: "rejected_range" };
+  let rows = ownedRows(batch.authority, batch.rows);
+  if (unit === "items") {
+    // After a restart numbers can name newer rows: placed ones are skipped, ones back on disk refuse the page.
+    // A live row has no number yet, so the page still gives it its place.
+    const gone = new Set(state.segments.flatMap((segment) => [segment.shedEnds?.first, segment.shedEnds?.last]));
+    if (rows.some((row) => gone.has(row.id))) return { state, outcome: "rejected_range" };
+    const placed = segmentRowIds(state.segments.filter((segment) => segment.range != null));
+    rows = rows.filter((row) => !placed.has(row.id));
+  }
   // Paging older never evicts: the bound applies to tail growth only.
   return {
     state: {
       ...state,
-      segments: orderedSegments([
-        ...state.segments,
-        { kind: "backfill", range, rows: ownedRows(batch.authority, batch.rows) },
-      ]),
+      segments: orderedSegments([...state.segments, { kind: "backfill", range, rows }]),
       evictedOlder: Math.max(0, state.evictedOlder - batch.rows.length),
     },
     outcome: "adopted",
@@ -627,11 +974,13 @@ export function expandTranscriptGap(
   };
 }
 
-/** Byte ranges decide window adoption; source IDs decide row identity. */
+/** Byte ranges decide window adoption; source IDs decide row identity. While `reading` older
+ *  history, tail growth never evicts the loaded pages the reader is looking at. */
 export function reduceTranscript(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number = TRANSCRIPT_RETENTION_LIMIT,
+  reading = false,
 ): TranscriptResult {
   if (batch.range != null && !isRange(batch.range)) {
     return { state, outcome: "rejected_range" };
@@ -669,11 +1018,11 @@ export function reduceTranscript(
   if (batch.placement === "oldest" && batch.range == null) {
     return reduceSnapshot(based, batch, limit);
   }
-  if (batch.range?.unit === "items") {
+  if (batch.range?.unit === "items" && batch.kind !== "backfill") {
     return reduceItems(based, batch, limit);
   }
   if (batch.kind === "snapshot") return reduceSnapshot(based, batch, limit);
-  if (batch.kind === "delta") return reduceDelta(based, batch, limit);
+  if (batch.kind === "delta") return reduceDelta(based, batch, limit, reading);
   return reduceBackfill(based, batch);
 }
 
@@ -715,7 +1064,7 @@ function unloadedHistoryWindow(
     if (at != null && (oldest == null || at < oldest)) oldest = at;
   }
   const byteStart = transcriptOffsetKind(state) === "bytes" && backfillCursor != null && backfillCursor > 0
-    ? backfillCursor : null;
+    && backfillCursor !== SOURCE_END ? backfillCursor : null;
   if (oldest == null && byteStart == null && !hasOwnRow) return null;
   return { startMs: oldest, byteStart, untimed: hasOwnRow && oldest == null };
 }
@@ -740,8 +1089,10 @@ export function projectTranscript(
       needsRewrite = true;
     }
   }
-  const committedRows = needsRewrite
+  const retiredIds = new Set(sends.flatMap(send => send.retiredSendIds ?? []));
+  const committedRows = needsRewrite || retiredIds.size > 0
     ? loadedRows.flatMap(row => {
+      if (retiredIds.has(row.id)) return [];
       if (!ownInput(row)) return [row];
       if (providerIds.has(row.id)) return [];
       const timestamp = row.runtimeSourceItemId && inputTimes.get(row.runtimeSourceItemId);
@@ -758,9 +1109,16 @@ export function projectTranscript(
   const { echoes, pending, outside } = sends.length > 0
     ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows))
     : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
+  // Sends are matched against every row first, so leaving a row out never changes a delivery.
+  const unplaced = unplacedLiveRows(state);
+  const unsettled = sends.filter(send => send.delivered !== true || send.unconfirmed === true);
+  const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !unplaced.has(row.id)
+    || unsettled.some(send => row.id === send.id || row.id === send.hostSendId
+      || (send.correlationId != null && row.correlationId === send.correlationId)
+      || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow))));
   const orderedCommittedRows = order === "source"
-    ? committedRows
-    : (committedRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(committedRows));
+    ? shownRows
+    : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
     return { rows: placePendingSends(projectedCommittedRows, pending), pending, echoes, outside };

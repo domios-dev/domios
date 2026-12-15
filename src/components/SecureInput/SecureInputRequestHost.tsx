@@ -11,8 +11,9 @@ export function SecureInputRequestHost() {
     refuse,
     refreshBrowserAction,
     authorizeProviderLoginStart,
+    retry,
     dismiss,
-  } = useSecureInputContext();
+  } =useSecureInputContext();
   const dockedTabIds = useSecureInputDockedTabIds();
 
   const visible = useMemo(
@@ -30,7 +31,8 @@ export function SecureInputRequestHost() {
   return (
     <aside
       aria-label="Pending secure input requests"
-      className="fixed bottom-4 right-4 z-50 flex w-full max-w-md flex-col gap-2.5 px-2"
+      data-testid="secure-input-floating-host"
+      className="fixed top-12 right-4 z-50 flex w-[min(28rem,calc(100vw-16px))] flex-col gap-2.5 max-sm:top-[calc(44px+var(--ct-safe-top,0px)+8px)] max-sm:left-2 max-sm:right-2 max-sm:w-auto"
     >
       {visible.map((req) => (
         <SecureInputRequestCard
@@ -40,6 +42,7 @@ export function SecureInputRequestHost() {
           onRefuse={refuse}
           onRefreshBrowserAction={refreshBrowserAction}
           onAuthorizeProviderLoginStart={authorizeProviderLoginStart}
+          onRetry={retry}
           onDismiss={dismiss}
         />
       ))}

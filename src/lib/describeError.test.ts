@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authoredCause, describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
@@ -44,10 +44,11 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: { status: 413, message: "opaque" }, title: "The attachment is too large", actions: ["choose-smaller-file"] },
   { input: { code: "provider_auth_lost", raw: "opaque" }, title: "Sign in to continue", actions: ["sign-in"] },
   { input: { code: "provider_access_lost", raw: "opaque" }, title: "Access was denied", actions: ["check-access", "retry"] },
-  { input: { kind: "runtime_deadline", raw: "opaque" }, title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "Deadline: opaque", title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "Runtime did not respond in time: opaque", title: "The agent runtime is taking longer than usual", actions: [] },
-  { input: "opaque: Interrupt completion deadline exceeded; runtime recovery required", title: "The agent runtime needs recovery", actions: ["retry"] },
+  { input: { kind: "runtime_deadline", raw: "opaque" }, title: "The agent is taking longer than usual", actions: [] },
+  { input: "Deadline: opaque", title: "The agent is taking longer than usual", actions: [] },
+  { input: "Runtime did not respond in time: opaque", title: "The agent is taking longer than usual", actions: [] },
+  { input: "opaque: Interrupt completion deadline exceeded; runtime recovery required", title: "The agent stopped responding", actions: ["retry"] },
+  { input: "Stale or mismatched first-run consent binding rejected; restart setup to confirm", title: "The setup changed while it was open", actions: ["retry"] },
   { input: "spawn shell: os error 5", title: "Access was denied", actions: ["check-access", "retry"] },
   { input: "spawn shell: EACCES", title: "Access was denied", actions: ["check-access", "retry"] },
   { input: "spawn shell: os error 2", title: "The program could not be found", actions: ["check-executable", "retry"] },
@@ -244,4 +245,121 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
     assert.notEqual(view.title, "Sign-in needed in the terminal");
     assert.equal(view.actions.includes("open-terminal"), false);
   }
+});
+
+test("a system Domios has no Node.js for is told to install it, not to check the connection", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js 18.14.0 or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent needs/);
+    assert.match(shown, /18\.14\.0/);
+    assert.doesNotMatch(shown, /connection|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
+test("tab sleep refusals map typed codes without tab ids or raw transport text", () => {
+  const tabId = "QaMt-98765432";
+  const cases: Array<[string, string | undefined, string, string]> = [
+    ["tab_busy", "tab_busy_working", "This tab can't sleep yet", "The agent is working."],
+    ["tab_busy", "tab_busy_background_work", "This tab can't sleep yet", "Background work is running. Stop it or wait for it to finish before sleeping this tab."],
+    ["tab_busy", "tab_busy_sending_message", "This tab can't sleep yet", "A message is being sent."],
+    ["tab_busy", "tab_busy_awaiting_answer", "This tab can't sleep yet", "It is waiting for your answer."],
+    ["protected_tab", undefined, "Pinned tabs stay awake", ""],
+    ["already_asleep", undefined, "This tab is already asleep", ""],
+    ["not_agent_tab", undefined, "This tab can't sleep", "Only agent tabs can sleep."],
+  ];
+  for (const [code, reason, expectedTitle, expectedCause] of cases) {
+    const body = JSON.stringify({
+      ok: false,
+      code,
+      ...(reason ? { reason } : {}),
+      error: `Tab ${tabId} opaque backend error detail`,
+    });
+    const transport = `/api/tabs/${tabId}/sleep → HTTP 409: ${body}`;
+    const view = describeError(transport, { operation: "updating this tab" });
+    assert.equal(view.title, expectedTitle, `${code}/${reason}`);
+    assert.equal(view.cause, expectedCause, `${code}/${reason}`);
+    assert.equal(view.raw, "", `${code}/${reason} must not expose raw error or tab id`);
+    assert.doesNotMatch(`${view.title} ${view.cause}`, new RegExp(`${tabId}|/api/|HTTP|opaque`, "i"));
+  }
+  const namedBg = describeError(`/api/tabs/${tabId}/sleep → HTTP 409: ${JSON.stringify({
+    ok: false,
+    code: "tab_busy",
+    reason: "tab_busy_background_work",
+    error: "Background work is running (npm run dev). Stop it or wait for it to finish before sleeping this tab.",
+  })}`, { operation: "putting this tab to sleep" });
+  assert.equal(namedBg.title, "This tab can't sleep yet");
+  assert.equal(namedBg.cause, "Background work is running (npm run dev). Stop it or wait for it to finish before sleeping this tab.");
+  assert.equal(namedBg.raw, "");
+});
+
+test("a Node.js copy that did not start is tried again, not blamed on the connection or the system", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again. (opaque EBUSY)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /connection|EBUSY|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
+test("a start without Node.js names the agent and the next step, never the download's raw error", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again. (opaque spawn ENOENT)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /^(?:Node\.js|Opaque Agent)/);
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /ENOENT|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+    assert.equal(view.raw, raw);
+  }
+});
+
+test("refused /clear and /compact map typed codes to one plain line without generic fallback or raw details", () => {
+  const cases: Array<[string, string, string]> = [
+    ["clear_extra_input", "Fixture", "/clear takes no text after it"],
+    ["clear_agent_working", "Fixture", "The agent is working. Stop it or wait, then clear."],
+    ["clear_background_work", "Fixture", "Background work is running. Stop it or wait, then clear."],
+    ["clear_waiting_for_answer", "Fixture", "Answer the question first, then clear."],
+    ["clear_message_in_flight", "Fixture", "A message is still being sent. Wait for it, then clear."],
+    ["clear_conversation_moved", "Fixture", "This chat already shows another conversation. Look at it, then try again."],
+    ["clear_task_bound", "Fixture", "This chat works on a task and needs its history. Open a new chat."],
+    ["clear_unsupported", "Fixture", "Fixture can't clear its context here. Open a new chat instead."],
+    ["compact_extra_input", "Fixture", "/compact takes no text after it"],
+    ["compact_agent_working", "Fixture", "The agent is working. Stop it or wait, then compact."],
+    ["compact_waiting_for_answer", "Fixture", "Answer the question first, then compact."],
+    ["compact_unsupported", "Fixture", "Fixture can't compact its context here. Open a new chat instead."],
+    ["compact_not_ready", "Fixture", "The agent is still starting. Try /compact again in a moment."],
+    ["compact_already_running", "Fixture", "Context compaction is already in progress."],
+    ["compact_conversation_moved", "Fixture", "This chat already shows another conversation. Look at it, then try again."],
+  ];
+  for (const [code, providerName, expected] of cases) {
+    const transport = `/api/tabs/tab-1/agent/runtime/controls -> HTTP 409: ${JSON.stringify({ ok: false, error: { code, message: "opaque" } })}`;
+    const view = describeError(transport, { providerName });
+    assert.equal(view.title, expected, code);
+    assert.equal(view.cause, "", code);
+    assert.equal(view.raw, "", `${code} must not expose raw transport`);
+    assert.doesNotMatch(`${view.title} ${view.cause}`, /The operation could not finish|\/api\/|HTTP/i);
+  }
+  const providerRefusal = describeError(
+    JSON.stringify({ ok: false, error: { code: "compact_refused", message: "Not enough messages to compact. Nothing was lost." } }),
+  );
+  assert.equal(providerRefusal.title, "Not enough messages to compact. Nothing was lost.");
+  assert.equal(providerRefusal.cause, "");
+  assert.equal(providerRefusal.raw, "");
+
+  const sendRouteCompactRefusal = describeError(
+    `/api/tabs/tab-1/send -> HTTP 409: ${JSON.stringify({
+      ok: false,
+      error: {
+        code: "tab_busy_refused",
+        reason: "compact_agent_working",
+        message: "The agent is working. Stop it or wait, then compact.",
+      },
+    })}`,
+  );
+  assert.equal(sendRouteCompactRefusal.title, "The agent is working. Stop it or wait, then compact.");
+  assert.equal(sendRouteCompactRefusal.cause, "");
+  assert.equal(sendRouteCompactRefusal.raw, "");
 });

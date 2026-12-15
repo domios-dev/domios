@@ -95,6 +95,6 @@ try {
         @{ target_version = $TargetVersion; message = $message } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath (Join-Path $InstallRoot '.domios-installer-refusal.json') -Encoding UTF8
     } catch { Write-Warning 'Could not retain installer refusal details.' }
-    Write-Output $message
+    [Console]::Out.Write($message)
     exit 1
 }

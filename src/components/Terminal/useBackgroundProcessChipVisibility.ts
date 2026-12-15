@@ -40,7 +40,8 @@ export function reconcileEligibleBackgroundWork(
   let nextRevealKeys: string[] = [];
 
   for (const item of items) {
-    if (!isRunningWork(item)) {
+    // The agent itself put a "shell" command in the background; only observed work can be short-lived noise.
+    if (!isRunningWork(item) || item.kind === "shell") {
       visibleItems.push(item);
       continue;
     }

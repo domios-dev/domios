@@ -7,6 +7,8 @@ export interface ComposerToolbarSlots {
   identity?: ReactNode;
   /** Present only while a running turn can be interrupted. */
   onStop?: () => void;
+  /** An open question must leave a way out, so a typed draft does not take Stop's place. */
+  stopPinned?: boolean;
   /** Messages waiting behind the running turn: Stop ends the turn and sends them on. */
   queued?: number;
   /** The live agent status (dots and what it is doing), shown in the toolbar instead of a strip over the bubble. */
@@ -22,10 +24,11 @@ const ComposerToolbarStatusContext = createContext<ReactNode | typeof UNSET_STAT
 /** The current Stop, behind a ref that never changes, so Esc in the composer can press it without re-rendering it. */
 export const ComposerStopRefContext = createContext<MutableRefObject<(() => void) | undefined>>({ current: undefined });
 
-export const ComposerToolbarProvider = memo(function ComposerToolbarProvider({ tab, label, onStop, queued = 0, status, children }: {
+export const ComposerToolbarProvider = memo(function ComposerToolbarProvider({ tab, label, onStop, stopPinned = false, queued = 0, status, children }: {
   tab?: Tab | null;
   label: string;
   onStop?: () => void;
+  stopPinned?: boolean;
   queued?: number;
   status?: ReactNode;
   children: ReactNode;
@@ -37,8 +40,9 @@ export const ComposerToolbarProvider = memo(function ComposerToolbarProvider({ t
   const value = useMemo<ComposerToolbarSlots>(() => ({
     identity,
     onStop,
+    stopPinned,
     queued,
-  }), [identity, onStop, queued]);
+  }), [identity, onStop, stopPinned, queued]);
   const stopRef = useRef(onStop);
   stopRef.current = onStop;
   return <ComposerStopRefContext.Provider value={stopRef}>
@@ -64,7 +68,7 @@ export const ComposerToolbarStatus = memo(function ComposerToolbarStatus({ hidde
 });
 
 export const ComposerToolbarStop = memo(function ComposerToolbarStop({ hidden = false }: { hidden?: boolean }) {
-  const { onStop, queued } = useContext(ComposerToolbarContext);
-  if (hidden || !onStop) return null;
+  const { onStop, stopPinned, queued } = useContext(ComposerToolbarContext);
+  if ((hidden && !stopPinned) || !onStop) return null;
   return <ComposerStopButton onStop={onStop} queued={queued} />;
 });

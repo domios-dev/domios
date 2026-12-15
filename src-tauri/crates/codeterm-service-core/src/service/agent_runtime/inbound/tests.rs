@@ -10,6 +10,8 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+mod joined_input;
+
 const SOURCE: &str = r#"
 module.exports = {
   runtimePlan(ctx, op) {
@@ -841,4 +843,187 @@ fn digest_and_abandoned_claim_traces_distinguish_zero_write_release_from_postwri
             ("send.uncertain", "abandoned_tool_claim"),
         ]
     );
+}
+
+#[test]
+fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adjacent_envelopes() {
+    // Part 1: [env1, m_requeued, env2] must NOT skip m_requeued to fold env2 ahead of it.
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let (thread, nonce) = {
+        let context = session.context.lock();
+        (
+            context.thread_id.clone().unwrap(),
+            context.binding_nonce.clone(),
+        )
+    };
+    let env1_text = "<domios from=\"tab\" label=\"Worker\">first envelope</domios>";
+    let env2_text = "<domios from=\"tab\" label=\"Worker\">second envelope</domios>";
+    let env1 = admit_with_token(svc, &tab, env1_text, Some("runtime-envelope:fifo-1"));
+    let m_requeued = admit_with_token(svc, &tab, "requeued person", Some("corr-requeued"));
+    let env2 = admit_with_token(svc, &tab, env2_text, Some("runtime-envelope:fifo-2"));
+
+    let store = &svc.pending_delivery_payloads.user_sends;
+    assert!(store.claim(&m_requeued, Some(thread.as_str())).unwrap());
+    store.finish_handoff(&m_requeued, false).unwrap();
+    assert!(matches!(
+        store
+            .commit_withdrawn_requeue(&tab, &m_requeued.send_id, &nonce)
+            .unwrap(),
+        crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue::PersonNextTurn(_)
+    ));
+    let queued = store.queued(&tab).unwrap();
+    assert_eq!(
+        queued
+            .iter()
+            .map(|r| r.send_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            env1.send_id.as_str(),
+            m_requeued.send_id.as_str(),
+            env2.send_id.as_str()
+        ]
+    );
+    assert!(queued[1].requeued_after_stop);
+
+    let (env1_id, mr_id, env2_id) = (
+        env1.send_id.clone(),
+        m_requeued.send_id.clone(),
+        env2.send_id.clone(),
+    );
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut seen = Vec::new();
+        for idx in 1..=3 {
+            let mut line = String::new();
+            let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for FIFO submit #{idx}"))
+                .unwrap();
+            assert!(bytes > 0, "unexpected peer EOF before FIFO submit #{idx}");
+            let req: Value = serde_json::from_str(&line).unwrap();
+            seen.push((
+                req["params"]["sendId"].as_str().unwrap().to_owned(),
+                req["params"]["text"].as_str().unwrap().to_owned(),
+            ));
+            let reply = json!({"id": req["id"], "result": {}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        (peer, seen)
+    });
+
+    svc.wake_user_owner_on_state_change(&tab);
+    let (mut peer, seen) = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for FIFO drain server")
+            .unwrap()
+    });
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(
+        seen,
+        vec![
+            (env1_id, env1_text.to_owned()),
+            (mr_id, "requeued person".to_owned()),
+            (env2_id, env2_text.to_owned()),
+        ]
+    );
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+
+    // Part 2: [env1, env2] with no intervening requeued_after_stop still folds into one digest.
+    let (fixture2, tab2, _peer2, _cleanup2) = runtime_fixture_turn_scoped(SOURCE);
+    let svc2 = &fixture2.service;
+    svc2.bind_user_send_owner();
+    let session2 = engine::for_tab(&tab2).unwrap();
+    let context2 = session2.context.lock().clone();
+    let a = admit_with_token(svc2, &tab2, env1_text, Some("runtime-envelope:fold-1"));
+    let b = admit_with_token(svc2, &tab2, env2_text, Some("runtime-envelope:fold-2"));
+    let digest = begin_digest(svc2, &tab2, &session2, &a, env1_text, &context2)
+        .expect("adjacent envelopes without requeued_after_stop still fold into one digest");
+    assert_eq!(digest.members.len(), 1);
+    assert_eq!(digest.members[0].0.send_id, b.send_id);
+}
+
+#[test]
+fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let head = admit_with_token(
+        svc,
+        &tab,
+        "<domios from=\"cli\">first cli message</domios>",
+        Some("runtime-envelope:cli-1"),
+    );
+    let member = admit_with_token(
+        svc,
+        &tab,
+        "<domios from=\"cli\">second cli message</domios>",
+        Some("runtime-envelope:cli-2"),
+    );
+
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for digest submit")
+            .unwrap();
+        assert!(bytes > 0);
+        let req: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"id": req["id"], "result": {}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        (peer, req)
+    });
+
+    svc.wake_user_owner_on_state_change(&tab);
+    let (mut peer, req) = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for digest server")
+            .unwrap()
+    });
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(req["params"]["sendId"], head.send_id);
+    assert!(req["params"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("inbound-digest"));
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+
+    let rows = session.cache.lock().snapshot();
+    let head_row = rows
+        .iter()
+        .find(|row| row.id == head.send_id)
+        .expect("head row published");
+    assert_eq!(head_row.content, "first cli message");
+    assert_ne!(head_row.from_context.as_deref(), Some("inbound-digest"));
+    assert!(!head_row.content.contains("second cli message"));
+
+    let member_row = rows
+        .iter()
+        .find(|row| row.id == member.send_id)
+        .expect("member row published");
+    assert_eq!(member_row.content, "second cli message");
+
+    let member_mentions = rows
+        .iter()
+        .filter(|row| row.content.contains("second cli message"))
+        .count();
+    assert_eq!(member_mentions, 1);
 }

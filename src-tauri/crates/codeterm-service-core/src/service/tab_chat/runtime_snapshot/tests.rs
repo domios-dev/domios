@@ -627,9 +627,12 @@ fn disk_transcript_survives_restart_without_replay_and_with_resume_refusal() {
         ));
         if refuse_resume {
             let failure = result.unwrap_err();
-            assert!(failure.to_string().contains(
-                "Opaque agent could not resume the session: ProviderRefused: opaque resume cause"
-            ));
+            let message = failure.to_string();
+            assert!(
+                message.contains("Opaque agent could not resume the session: opaque resume cause"),
+                "{message}"
+            );
+            assert!(!message.contains("ProviderRefused"), "{message}");
             let epoch = session.context.lock().epoch;
             session.state.lock().degrade(epoch, &failure);
         } else {
@@ -741,7 +744,7 @@ fn attach_serves_the_kept_transcript_while_the_runtime_refuses_to_load() {
         .agent_runtime_state = Some(serde_json::json!({"state":"degraded",
         "failureCode":"provider_refused","reason":"Provider refused: opaque; recovery required"}));
     assert!(transport::snapshot(&fixture.service, &tab_id).is_err());
-    let attached = transport::attach_transcript(&fixture.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&fixture.service, &tab_id, None).unwrap();
     assert_eq!(attached.messages.len(), 1);
     assert_eq!(attached.messages[0].content, "opaque kept");
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
@@ -762,7 +765,7 @@ fn attach_prefers_the_degraded_sessions_own_rows() {
         .degrade(epoch, &RuntimeFailure::Refused("opaque refusal".into()));
     engine::publish(&fixture.service, &tab_id, &session);
     assert!(transport::snapshot(&fixture.service, &tab_id).is_err());
-    let attached = transport::attach_transcript(&fixture.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&fixture.service, &tab_id, None).unwrap();
     assert_eq!(attached.messages.len(), 1);
     assert_eq!(attached.messages[0].content, "opaque own reply");
 }
@@ -771,11 +774,11 @@ fn attach_prefers_the_degraded_sessions_own_rows() {
 fn attach_with_no_kept_rows_is_empty_but_provider_held_history_still_refuses() {
     use crate::service::agent_runtime::transport;
     let (host_kept, _cwd, _provider, tab_id) = fixture(false);
-    let attached = transport::attach_transcript(&host_kept.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&host_kept.service, &tab_id, None).unwrap();
     assert!(attached.messages.is_empty());
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
     let (provider_held, _cwd, _provider, tab_id) = fixture(true);
-    assert!(transport::attach_transcript(&provider_held.service, &tab_id).is_err());
+    assert!(transport::transcript_page(&provider_held.service, &tab_id, None).is_err());
 }
 
 #[test]
@@ -792,6 +795,7 @@ fn archived_session_that_never_settled_a_turn_reads_from_its_session_log() {
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
+        empty: false,
     };
     ChatBackendHistory::open_at(archive_path(&provider, "broken-session"))
         .try_upsert(&[kept_row("logged")])
@@ -867,8 +871,56 @@ fn degraded_provider_held_runtime_serves_domios_fallback_mirror_rows() {
     assert_eq!(rows[1].content, "opaque turn-2");
 
     let attached =
-        crate::service::agent_runtime::transport::attach_transcript(&fixture.service, &tab_id)
-            .expect("attach_transcript must return fallback mirror when runtime cannot resume");
+        crate::service::agent_runtime::transport::transcript_page(&fixture.service, &tab_id, None)
+            .expect("the fallback mirror must show when the runtime cannot resume");
     assert_eq!(attached.messages.len(), 2);
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
+}
+
+#[test]
+fn stopped_unloaded_stored_history_tab_reads_bounded_output_without_starting_runtime() {
+    let (fixture, cwd, _provider, tab_id) = fixture(true);
+    let stored = serde_json::json!({
+        "session": "own-thread",
+        "messages": [
+            { "id": "m1", "type": "user", "content": "first kept line" },
+            { "id": "m2", "type": "assistant", "content": "latest kept reply" }
+        ]
+    });
+    std::fs::write(cwd.path().join("own-thread.runtime"), format!("{stored}\n")).unwrap();
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    let _stopped = test_support::stopped_unloaded_runtime(&tab);
+    assert!(engine::person_stopped(&tab_id));
+
+    let full = fixture
+        .service
+        .tab_transport(&tab_id)
+        .unwrap()
+        .read_output(None, None, false, false)
+        .expect("stopped tab with stored history must serve kept output");
+    let text = full["output"].as_str().unwrap();
+    assert!(text.contains("first kept line"));
+    assert!(text.contains("latest kept reply"));
+    assert_eq!(full["offset"].as_u64(), Some(text.len() as u64));
+
+    let bounded = fixture
+        .service
+        .tab_transport(&tab_id)
+        .unwrap()
+        .read_output(None, Some(17), false, false)
+        .expect("bounded read_output must succeed");
+    assert_eq!(bounded["output"].as_str(), Some("latest kept reply"));
+    assert_eq!(bounded["offset"].as_u64(), Some(text.len() as u64));
+
+    assert!(
+        engine::person_stopped(&tab_id),
+        "reading output must not clear person stop or start the runtime"
+    );
+    assert!(
+        !engine::for_tab(&tab_id)
+            .unwrap()
+            .thread_loaded
+            .load(Ordering::Acquire),
+        "reading output must not load the runtime"
+    );
 }

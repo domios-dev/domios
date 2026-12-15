@@ -10518,6 +10518,22 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
       "reason": "Test-only tab prompt-response tests exercising native provider prompt fixtures."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-local-preview/src/policy/own_files/names.rs",
+      "reason": "Fixed list of private home folders and checkout homes closed by local preview independently of loaded plugins."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-local-preview/src/policy/own_files/names/tests.rs",
+      "reason": "Test-only path sensitivity cases verifying project-local dotfolders stay open while home-level private folders stay closed."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-local-preview/src/policy/own_files/tests.rs",
+      "reason": "Test-only grantability cases verifying fixed private home folders stay closed while their worktree checkouts stay open."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-local-preview/src/tests/own_files.rs",
+      "reason": "Test-only local preview policy tests verifying fixed private home folders stay closed while project checkouts stay open."
     }
   ]
 }

@@ -83,6 +83,7 @@ codeterm-sentinel-host = { path = "../codeterm-sentinel-host", features = ["test
 mockito = "1"
 codeterm-entitlements = { path = "../codeterm-entitlements" }
 codeterm-mesh = { path = "../codeterm-mesh", features = ["test-support"] }
+codeterm-paths = { path = "../codeterm-paths", features = ["isolated-data-root"] }
 
 [features]
 test-support = ["codeterm-service-core/test-support", "codeterm-neighbors-service/test-support"]

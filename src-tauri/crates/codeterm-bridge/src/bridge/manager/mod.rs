@@ -833,6 +833,7 @@ pub async fn inject_message(
             (tab.resolve_general_tab()?, thread_id, origin)
         }
     };
+    let delivery_token = msg.delivery_token();
     let agent_type = tab.tab_agent_type(&tab_id);
 
     let body = build_message_body(msg, &tab.transcribe_registry(), &voice_cfg.active).await;
@@ -863,8 +864,15 @@ pub async fn inject_message(
     };
 
     let tab = tab.clone();
-    deliver_off_runtime(move || tab.deliver_inbound(&tab_id, &prefixed, agent_type.as_deref()))
-        .await
+    deliver_off_runtime(move || {
+        tab.deliver_inbound(
+            &tab_id,
+            &prefixed,
+            agent_type.as_deref(),
+            delivery_token.as_deref(),
+        )
+    })
+    .await
 }
 
 async fn deliver_off_runtime(

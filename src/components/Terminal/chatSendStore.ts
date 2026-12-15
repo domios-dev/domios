@@ -2,10 +2,10 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
 import { applyDeliveryStatus, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
-import { isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { authoredCause } from "../../lib/describeError";
+import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
 import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
-import { uid } from "../../lib/uid";
 import {
   createChatSendRepository,
   type ChatSendRepositoryPort,
@@ -179,7 +179,7 @@ function ensureTabHydrated(tabId: string): Promise<void> {
       const persisted = decodeChatSend(record);
       if (!persisted) continue;
       persistedOrder.push(sendId);
-      const merged = after ? mergeChatSendRecord(persisted, before, after) : persisted;
+      const merged = after ? mergeChatSendRecord(persisted, before, after) : { ...persisted, restored: true };
       byId.set(sendId, merged);
     }
     const orderedIds = new Set(persistedOrder);
@@ -489,15 +489,24 @@ function notifyPrewriteAuthRefusal(tabId: string, status: ChatSendStatus): void 
   for (const listener of prewriteAuthRefusalListeners.get(tabId) ?? []) listener(status);
 }
 
+/** A refused message stays retryable with all its parts until the composer has taken it back. */
+function keepRefused(sends: readonly DeliverySend[], refusals: readonly ChatSendStatus[]): DeliverySend[] {
+  return sends.map(send => {
+    const refusal = refusals.find(status => send.status?.send_id === status.send_id
+      || (status.correlationId ?? status.send_id) === (send.correlationId ?? send.id));
+    if (!refusal || deliveryState(send) === "delivered") return send;
+    const requestError = authoredCause(formatPrewriteAuthRefusal(refusal.error));
+    return send.requestFailed && !send.status && send.requestError === requestError ? send
+      : { ...send, status: undefined, requestFailed: true, requestUncertain: false, requestError };
+  });
+}
+
 export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> {
   if (status.state === "failed" && isProvenPrewriteAuthRefusal(status.error)) {
     updateHostStatus(status);
     const current = readChatSends(status.tab_id);
-    const next = current.filter((send) =>
-      send.id !== status.send_id
-      && send.status?.send_id !== status.send_id
-      && (!status.correlationId || (send.id !== status.correlationId && send.correlationId !== status.correlationId)));
-    if (next.length !== current.length) publish(status.tab_id, next);
+    const next = keepRefused(current, [status]);
+    if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
     else notifyIfLoadedSnapshotChanged(status.tab_id);
     notifyPrewriteAuthRefusal(status.tab_id, status);
     return;
@@ -539,7 +548,7 @@ async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
 export function failChatSendRequest(tabId: string, id: string, reason?: unknown): void {
   const current = readChatSends(tabId);
   const next = current.map((send) => (send.id === id || send.correlationId === id) && deliveryState(send) !== "delivered"
-    ? { ...send, requestFailed: true, requestError: chatSendFailureReason(reason ?? send.requestError) } : send);
+    ? { ...send, requestFailed: true, requestUncertain: false, admissionSettled: true, requestError: chatSendFailureReason(reason ?? send.requestError) } : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
@@ -582,16 +591,10 @@ export function reconcileDeliveryStatuses(
   const prewriteRefusals = statuses.filter(
     (status) => status.state === "failed" && isProvenPrewriteAuthRefusal(status.error),
   );
-  const refusalKeys = new Set(prewriteRefusals.flatMap((status) =>
-    status.correlationId ? [status.send_id, status.correlationId] : [status.send_id]));
   const current = readChatSends(tabId);
-  const reconciledSends = reconcileDeliveryStatusesModel(current, statuses, requested);
-  const next = refusalKeys.size > 0
-    ? reconciledSends.filter((send) =>
-        !refusalKeys.has(send.id)
-        && !(send.correlationId && refusalKeys.has(send.correlationId))
-        && !(send.status?.send_id && refusalKeys.has(send.status.send_id)))
-    : reconciledSends;
+  const kept = prewriteRefusals.length ? keepRefused(current, prewriteRefusals) : current;
+  const next = reconcileDeliveryStatusesModel(kept,
+    prewriteRefusals.length ? statuses.filter(status => !prewriteRefusals.includes(status)) : statuses, requested);
   // A pruned stale hold shortens the list, which an element-wise check alone would miss.
   if (next.length !== current.length || next.some((send, index) => send !== current[index])) publish(tabId, next);
   for (const status of prewriteRefusals) {
@@ -611,12 +614,39 @@ export function reconcileDeliveryStatuses(
   notifyIfLoadedSnapshotChanged(tabId);
 }
 
-export function beginChatSendRetry(tabId: string, id: string): DeliverySend | undefined {
+export function beginChatSendRetry(
+  tabId: string,
+  id: string,
+  options?: { retriedAtMs?: number; echoBoundary?: DeliverySend["echoBoundary"] },
+): DeliverySend | undefined {
   const current = readChatSends(tabId);
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
-  const next = { ...send, requestFailed: false, requestError: undefined, requestUncertain: false, requestHadResponse: undefined, admissionSettled: undefined, status: undefined,
-    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, correlationId: uid() };
+  // Named after the failed attempt: every window that retries it asks with one token, and the host accepts a token once.
+  const correlationId = `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
+  const retriedAtMs = Math.max(send.sentAtMs, send.retriedAtMs ?? 0, options?.retriedAtMs ?? Date.now());
+  const retiredSendIds = send.status
+    ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
+    : send.retiredSendIds;
+  const next: DeliverySend = {
+    ...send,
+    retriedAtMs,
+    echo: undefined,
+    echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
+    wasHeld: undefined,
+    requestFailed: false,
+    requestError: undefined,
+    requestUncertain: false,
+    requestHadResponse: undefined,
+    admissionSettled: undefined,
+    status: undefined,
+    matchedRow: undefined,
+    remoteFailure: undefined,
+    queueEdit: undefined,
+    restored: undefined,
+    correlationId,
+    ...(retiredSendIds?.length ? { retiredSendIds } : {}),
+  };
   publish(tabId, current.map((item) => item.id === id ? next : item));
   return next;
 }

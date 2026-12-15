@@ -32,7 +32,7 @@ impl ServiceContext {
         if context.settings.modes.is_some() {
             settings.mode = None;
         }
-        apply_runtime_controls(tab, thread, &settings);
+        let persisted_choice = apply_runtime_controls(tab, thread, &settings);
         let profile = tab
             .agent_runtime_config
             .as_ref()
@@ -40,6 +40,17 @@ impl ServiceContext {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
         drop(mux);
+        if persisted_choice {
+            if let Err(error) = super::session_persist::persist_session_after_mutation(
+                self,
+                super::session_persist::SessionPersistUrgency::Prompt,
+            ) {
+                log::warn!(
+                    "[session-model] failed to persist chosen runtime controls tab={}: {error}",
+                    context.tab_id
+                );
+            }
+        }
         if let Some(profile) = profile {
             super::agent_runtime::profile_options::record(self, provider, &profile, &settings);
         }
@@ -951,13 +962,34 @@ fn apply_runtime_controls(
     tab: &mut crate::multiplexer::types::Tab,
     thread: &str,
     settings: &codeterm_plugin::agent_runtime::RuntimeSettings,
-) {
+) -> bool {
+    let mut persisted_choice = false;
     if let Some(model) = settings.model.as_ref() {
         tab.agent_session_model = Some(model.clone());
         tab.agent_provider_resolved_model = Some(model.clone());
         tab.agent_session_model_identity = session_model_identity(tab, thread, None, true);
+        if settings.chosen_model == Some(true) {
+            super::agent_runtime::selections::apply_chosen_controls(
+                tab,
+                Some(model),
+                Some(model),
+                None,
+                None,
+            );
+            persisted_choice = true;
+        }
     }
     if let Some(effort) = settings.effort.as_ref() {
+        if settings.chosen_effort == Some(true) {
+            super::agent_runtime::selections::apply_chosen_controls(
+                tab,
+                None,
+                None,
+                Some(effort),
+                Some(effort),
+            );
+            persisted_choice = true;
+        }
         tab.reasoning_effort_identity.actual = Some(effort.clone());
         tab.reasoning_effort_identity.resolved = Some(effort.clone());
         tab.reasoning_effort_identity.actual_source = Some("session-owned".into());
@@ -984,7 +1016,51 @@ fn apply_runtime_controls(
     if settings.modes.is_none() {
         if let Some(mode) = settings.mode.as_ref() {
             tab.structured_runtime_mode = Some(mode.clone());
+            leave_restorable_plan_mode(tab, mode);
+            record_plan_return_mode(tab, mode, settings.plan_return_mode.as_deref());
         }
+    }
+    persisted_choice
+}
+
+/// The mode before planning lives with the tab's runtime settings only while the tab plans.
+fn record_plan_return_mode(
+    tab: &mut crate::multiplexer::types::Tab,
+    live: &str,
+    before: Option<&str>,
+) {
+    const KEY: &str = "planReturnMode";
+    if live != "plan" {
+        if let Some(config) = tab
+            .agent_runtime_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            config.remove(KEY);
+        }
+    } else if let Some(before) = before {
+        tab.agent_runtime_config
+            .get_or_insert_with(|| serde_json::json!({}))[KEY] = before.into();
+    }
+}
+
+/// An approved plan ends planning inside the live session; a restart must not bring the tab back to planning.
+fn leave_restorable_plan_mode(tab: &mut crate::multiplexer::types::Tab, live: &str) {
+    const PLAN: &str = "plan";
+    let launch = &mut tab.restorable_launch;
+    if live == PLAN || launch.structured_runtime_mode.as_deref() != Some(PLAN) {
+        return;
+    }
+    launch.structured_runtime_mode = Some(live.to_owned());
+    if let Some(options) = launch.runtime_launch_options.as_mut() {
+        options.mode = live.to_owned();
+    }
+    if let Some(config) = tab
+        .agent_runtime_config
+        .as_mut()
+        .filter(|config| config["mode"] == PLAN)
+    {
+        config["mode"] = live.into();
     }
 }
 

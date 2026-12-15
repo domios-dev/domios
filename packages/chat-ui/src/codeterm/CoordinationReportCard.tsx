@@ -1,7 +1,7 @@
 import { BoundedMessageContent } from "../BoundedMessageContent";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { Clipboard, RadioTower } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { LinkedText } from "./LinkedText";
@@ -17,9 +17,11 @@ interface Props {
   onFocusTab?: () => void;
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, focusId?: string, focusKind?: "plan" | "task" | "section") => ResolvedChatPlanRef | null;
+  statusSlot?: ReactNode;
+  waitingNotice?: ReactNode;
 }
 
-export function CoordinationReportCard({ descriptor, message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef }: Props) {
+export function CoordinationReportCard({ descriptor, message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, statusSlot, waitingNotice }: Props) {
   const [copied, setCopied] = useState(false);
   const failed = /failed|overdue|incident/i.test(descriptor.event);
   const task = descriptor.task ?? "Unassigned task";
@@ -35,6 +37,8 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
       testId="chat-coordination-report"
       message={message}
       status={failed ? "error" : "success"}
+      statusSlot={statusSlot}
+      primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}
       title={`Report from ${formatCommunicationEndpoint(worker)}`}

@@ -11,6 +11,10 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
+import { chatScrollKeyDirection } from "./chatScrollGesture";
+
+/** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
+const WHEEL_GESTURE_GAP_MS = 150;
 
 export type ChatHistoryLoadSource = "sentinel" | "manual";
 
@@ -20,11 +24,21 @@ export interface ChatHistoryTopSentinelProps {
   railsVisible: boolean;
   hasMore: boolean;
   loading: boolean;
-  paused: boolean;
   stalled: boolean;
+  /** The last step ended at its limit or failed; the reader decides whether to look further. */
+  resting?: boolean;
+  /** The reader paged all the way back to the first message. */
+  beginning?: boolean;
+  /** The reader paged back to the oldest message still kept; earlier ones are gone. */
+  olderLost?: boolean;
   olderMessageLabel: string;
+  progressLabel?: string;
   sessionKey: string;
-  onLoadOlder: (source?: ChatHistoryLoadSource) => void;
+  userScrollingRef?: RefObject<boolean>;
+  /** The reader scrolled up by hand, which also asks a resting history to go on. */
+  onReadUp?: () => void;
+  /** Answers false when there was nothing to start. */
+  onLoadOlder: (source: ChatHistoryLoadSource) => boolean | void;
   createObserver?: HistorySentinelObserverFactory;
 }
 
@@ -34,21 +48,24 @@ function useChatHistorySentinel({
   mounted,
   sessionKey,
   config,
+  userScrollingRef,
+  onReadUp,
   onLoad,
   createObserver,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>;
+}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "onReadUp" | "createObserver"> & {
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
-  sessionKey: string;
   config: ChatHistorySentinelConfig;
-  onLoad: () => void;
-  createObserver?: HistorySentinelObserverFactory;
+  onLoad: () => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
+  /** A gesture began since the history came to rest; the momentum of an earlier one asks for nothing. */
+  const newGestureRef = useRef(false);
+  const wheelAtRef = useRef(-Infinity);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const latestOnLoad = useLatestCallback(onLoad, []);
+  const latestOnReadUp = useLatestCallback(() => onReadUp?.(), []);
 
   useEffect(() => {
     if (!mounted) return;
@@ -62,13 +79,46 @@ function useChatHistorySentinel({
       createObserver,
     });
     controllerRef.current = controller;
-    return () => {
-      controller.dispose();
-      if (controllerRef.current === controller) controllerRef.current = null;
+    const scroller = scrollRef.current;
+    let top = scroller?.scrollTop ?? 0;
+    const onScroll = () => {
+      const up = scroller!.scrollTop < top;
+      top = scroller!.scrollTop;
+      if (up && userScrollingRef?.current) readUp();
+      controller.ask();
     };
-  }, [createObserver, latestOnLoad, mounted, scrollRef, sentinelRef, sessionKey]);
+    const readUp = () => { if (newGestureRef.current) latestOnReadUp(); };
+    const onPointer = () => { newGestureRef.current = true; };
+    // At the very top nothing scrolls any more, so the wheel and the keys speak for the reader.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      if (event.timeStamp - wheelAtRef.current > WHEEL_GESTURE_GAP_MS) newGestureRef.current = true;
+      wheelAtRef.current = event.timeStamp;
+      if (event.deltaY < 0 && scroller!.scrollTop <= 0) readUp();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target !== scroller || chatScrollKeyDirection(event.code, event.shiftKey) >= 0) return;
+      if (!event.repeat) newGestureRef.current = true;
+      readUp();
+    };
+    scroller?.addEventListener("pointerdown", onPointer, { passive: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    scroller?.addEventListener("wheel", onWheel, { passive: true });
+    scroller?.addEventListener("keydown", onKey);
+    return () => {
+      scroller?.removeEventListener("pointerdown", onPointer);
+      scroller?.removeEventListener("scroll", onScroll);
+      scroller?.removeEventListener("wheel", onWheel);
+      scroller?.removeEventListener("keydown", onKey);
+      controller.dispose();
+      controllerRef.current = null;
+    };
+  }, [createObserver, latestOnLoad, latestOnReadUp, mounted, scrollRef, sentinelRef, sessionKey, userScrollingRef]);
 
   const { active, hasMore, loading, paused, focusSuspended, stalled } = config;
+  useLayoutEffect(() => {
+    if (paused) newGestureRef.current = false;
+  }, [paused]);
   useEffect(() => {
     controllerRef.current?.update({ active, hasMore, loading, paused, focusSuspended, stalled });
   }, [active, hasMore, loading, paused, focusSuspended, stalled]);
@@ -82,10 +132,15 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   railsVisible,
   hasMore,
   loading,
-  paused,
   stalled,
+  resting = false,
+  beginning = false,
+  olderLost = false,
   olderMessageLabel,
+  progressLabel = "Loading earlier messages",
   sessionKey,
+  userScrollingRef,
+  onReadUp,
   onLoadOlder,
   createObserver,
 }: ChatHistoryTopSentinelProps) {
@@ -98,20 +153,21 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     active: active && railsVisible,
     hasMore,
     loading,
-    paused,
+    paused: resting,
     focusSuspended: buttonFocused,
     stalled,
   };
   const sentinelConfigRef = useRef(sentinelConfig);
   sentinelConfigRef.current = sentinelConfig;
-  const handleAutoLoad = useLatestCallback(() => onLoadOlder("sentinel"), [onLoadOlder]);
   const controllerRef = useChatHistorySentinel({
+    userScrollingRef,
+    onReadUp,
     scrollRef,
     sentinelRef,
     mounted: showHistoryRail,
     sessionKey,
     config: sentinelConfig,
-    onLoad: handleAutoLoad,
+    onLoad: () => onLoadOlder("sentinel"),
     createObserver,
   });
 
@@ -129,6 +185,13 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     target.focus({ preventScroll: true });
   }, [scrollRef, showHistoryRail]);
 
+  if (railsVisible && !hasMore && (beginning || olderLost)) {
+    return (
+      <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
+        {olderLost ? "Older messages are no longer available" : "Beginning of the conversation"}
+      </p>
+    );
+  }
   if (!showHistoryRail && !stalled) return null;
 
   const focusedLoading = loading && buttonFocused;
@@ -143,7 +206,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             data-testid="chat-history-sentinel"
             className="pointer-events-none absolute inset-0"
           />
-          <div className="sr-only focus-within:not-sr-only">
+          <div className={resting ? "relative" : "sr-only focus-within:not-sr-only"}>
             <Button
               variant="ghost"
               size="sm"
@@ -162,9 +225,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
                 controllerRef.current?.update({ ...sentinelConfigRef.current, focusSuspended: false });
               }}
               onClick={() => {
-                if (loading) return;
-                controllerRef.current?.notifyManualLoad();
-                onLoadOlder("manual");
+                if (!loading) onLoadOlder("manual");
               }}
             >
               {focusedLoading && (
@@ -185,8 +246,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             >
               <BusyState
                 inline
-                hideLabel
-                label="Loading earlier messages"
+                label={progressLabel}
                 phase="work"
                 dotSize="small"
                 data-testid="chat-history-loading"

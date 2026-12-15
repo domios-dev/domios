@@ -173,3 +173,32 @@ fn ended_states_remain_distinct_and_reuse_requires_fresh_tool_identity() {
         Some("call-4")
     );
 }
+
+#[test]
+fn mark_unknown_clears_running_task_without_reviving_stale_replay() {
+    let mut roster = BackgroundRoster::default();
+    let launch = |tool: &str| BackgroundWorkObservation {
+        id: "t-lost".into(),
+        state: BackgroundWorkState::Running,
+        kind: Some(BackgroundWorkKind::Shell),
+        label: Some("sleep 30".into()),
+        tool_use_id: Some(tool.into()),
+        output_path: None,
+    };
+    roster.observe(&launch("run-1"), "");
+    assert!(roster.running.contains_key("t-lost"));
+
+    roster.mark_unknown("t-lost", "");
+    assert!(roster.running.is_empty());
+    assert!(roster.is_empty());
+    assert_eq!(
+        roster.unknown.get("t-lost").map(String::as_str),
+        Some("sleep 30")
+    );
+
+    roster.observe(&launch("run-1"), "");
+    assert!(roster.running.is_empty());
+
+    roster.observe(&launch("run-2"), "");
+    assert!(roster.running.contains_key("t-lost"));
+}

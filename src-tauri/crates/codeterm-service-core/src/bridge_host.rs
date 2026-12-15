@@ -107,6 +107,7 @@ impl BridgeTabPort for ServiceBridgeTabPort {
         tab_id: &str,
         prefixed: &str,
         agent_type: Option<&str>,
+        delivery_token: Option<&str>,
     ) -> Result<(), String> {
         if self.0.mux.read().get_tab(tab_id).is_none() {
             return Err(serde_json::json!({
@@ -128,6 +129,22 @@ impl BridgeTabPort for ServiceBridgeTabPort {
 
         let frame = crate::service::messenger::Messenger::restore_framed_delivery(prefixed)?;
         if self.0.tab_chat_backing(tab_id).is_some() {
+            if crate::service::agent_runtime::requested_for_tab(&self.0, tab_id) {
+                return match self
+                    .0
+                    .deliver_runtime_framed_input(tab_id, &frame, delivery_token)?
+                {
+                    (crate::service::messenger::Delivery::Unconfirmed { .. }, false) => Err(
+                        crate::service::delivery_error::DeliveryError::SubmitUnconfirmed {
+                            tab: tab_id.into(),
+                            detail: "Runtime send was written; provider did not confirm receipt"
+                                .into(),
+                        }
+                        .ledger_message(),
+                    ),
+                    _ => Ok(()),
+                };
+            }
             return self.0.chatbackend_tab_send(
                 tab_id,
                 &crate::service::messenger::AgentInput::Framed(frame),

@@ -93,6 +93,54 @@ fn notice_lists_every_foreign_holder_and_offers_retry() {
 }
 
 #[test]
+fn foreign_holder_released_within_the_deadline_does_not_fail_the_update() {
+    let mut scans = [
+        HolderScan::Foreign(vec![holder(22, None, None)]),
+        HolderScan::Foreign(vec![holder(83, None, None)]),
+        HolderScan::Clear("ready"),
+    ]
+    .into_iter();
+    let mut waited = Vec::new();
+    let outcome = await_foreign_release(
+        || Ok(scans.next().unwrap()),
+        |foreign| {
+            waited.extend(foreign.iter().map(|holder| holder.pid));
+            true
+        },
+        |foreign| foreign_notice(foreign.iter()),
+    );
+    assert_eq!(outcome, Ok("ready"));
+    assert_eq!(waited, [22, 83]);
+}
+
+#[test]
+fn lasting_foreign_holder_is_rechecked_after_the_wait_then_named() {
+    let mut scans = 0;
+    let mut waits = [true, false].into_iter();
+    let outcome: Result<(), String> = await_foreign_release(
+        || {
+            scans += 1;
+            Ok(HolderScan::Foreign(vec![holder(22, None, None)]))
+        },
+        |_| waits.next().unwrap(),
+        |foreign| foreign_notice(foreign.iter()),
+    );
+    let notice = outcome.unwrap_err();
+    assert!(notice.contains("install-file holders") && notice.contains("PID 22"));
+    assert_eq!(scans, 2);
+}
+
+#[test]
+fn failed_holder_scan_is_never_treated_as_released() {
+    let outcome: Result<(), String> = await_foreign_release(
+        || Err("scan failed".into()),
+        |_: &Vec<Holder>| true,
+        |foreign| foreign_notice(foreign.iter()),
+    );
+    assert_eq!(outcome, Err("scan failed".into()));
+}
+
+#[test]
 fn pinned_job_membership_proves_ownership_even_with_unknown_image() {
     let mut member = holder(2, Some(90), None);
     member.owned_tab = Some("Tab Euler (tab-1)".into());

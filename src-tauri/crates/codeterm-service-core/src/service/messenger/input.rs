@@ -8,19 +8,31 @@ pub enum InputProvenance {
     #[default]
     Local,
     Neighbor,
+    /// A paired machine without full access; its messages are not the owner's own work.
+    LimitedPeer,
 }
 
 impl InputProvenance {
     pub fn is_local(&self) -> bool {
         *self == Self::Local
     }
+
+    pub(crate) fn work_origin(self) -> WorkOrigin {
+        match self {
+            Self::Local => WorkOrigin::Owner,
+            Self::LimitedPeer => WorkOrigin::LimitedPeer,
+            Self::Neighbor => WorkOrigin::Foreign,
+        }
+    }
 }
 
-/// Whose work a runtime request carries; only owner work may use the owner's subscription.
+/// Whose work a runtime request carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkOrigin {
     DirectOwner,
     Owner,
+    /// May use the owner's subscription, but not their connectors, suggestions or running process.
+    LimitedPeer,
     #[default]
     Foreign,
 }
@@ -38,7 +50,20 @@ impl WorkOrigin {
         self == Self::DirectOwner
     }
 
+    /// How a chat message of this origin is kept, so that it stays the same after a restart.
+    pub(crate) fn chat_provenance(self) -> InputProvenance {
+        match self {
+            Self::DirectOwner | Self::Owner => InputProvenance::Local,
+            Self::LimitedPeer => InputProvenance::LimitedPeer,
+            Self::Foreign => InputProvenance::Neighbor,
+        }
+    }
+
     pub fn is_owner(self) -> bool {
+        matches!(self, Self::DirectOwner | Self::Owner)
+    }
+
+    pub(crate) fn may_use_subscription(self) -> bool {
         self != Self::Foreign
     }
 
@@ -46,6 +71,7 @@ impl WorkOrigin {
         match self {
             Self::DirectOwner => Some("direct_local_owner"),
             Self::Owner => Some("owner"),
+            Self::LimitedPeer => Some("limited_peer"),
             Self::Foreign => None,
         }
     }
@@ -205,11 +231,7 @@ impl Messenger {
             opening_tag: frame.opening_tag,
             body: frame.body,
             suffix: frame.suffix,
-            provenance: if self.envelope.from_neighbor.is_some() {
-                InputProvenance::Neighbor
-            } else {
-                InputProvenance::Local
-            },
+            provenance: self.envelope.provenance(),
         }
     }
 
@@ -235,10 +257,21 @@ impl Messenger {
 #[derive(Debug, Clone)]
 pub struct HumanInput {
     text: String,
-    direct_local_owner: bool,
+    origin: WorkOrigin,
 }
 
 impl HumanInput {
+    pub fn with_origin(text: impl Into<String>, origin: WorkOrigin) -> Self {
+        Self {
+            text: text.into(),
+            origin,
+        }
+    }
+
+    pub(crate) fn origin(&self) -> WorkOrigin {
+        self.origin
+    }
+
     pub(crate) fn into_string(self) -> String {
         self.text
     }
@@ -247,29 +280,16 @@ impl HumanInput {
         &self.text
     }
 
-    pub fn is_direct_local_owner(&self) -> bool {
-        self.direct_local_owner
-    }
-
     pub fn composer(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: false,
-        }
+        Self::with_origin(text, WorkOrigin::Owner)
     }
 
     pub fn local_owner_composer(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: true,
-        }
+        Self::with_origin(text, WorkOrigin::DirectOwner)
     }
 
     pub fn keystrokes(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            direct_local_owner: false,
-        }
+        Self::with_origin(text, WorkOrigin::Owner)
     }
 }
 
@@ -310,8 +330,8 @@ impl AgentInput {
 
     pub fn work_origin(&self) -> WorkOrigin {
         match self {
-            Self::Framed(frame) if !frame.provenance.is_local() => WorkOrigin::Foreign,
-            Self::Human(input) => WorkOrigin::owner(input.direct_local_owner),
+            Self::Framed(frame) => frame.provenance.work_origin(),
+            Self::Human(input) => input.origin,
             _ => WorkOrigin::Owner,
         }
     }
@@ -338,12 +358,47 @@ impl HumanKeys {
 pub struct ShellInput(String);
 
 impl crate::service::ServiceContext {
+    pub(crate) fn deliver_runtime_framed_input(
+        &self,
+        tab_id: &str,
+        frame: &FramedDelivery,
+        delivery_token: Option<&str>,
+    ) -> Result<(super::Delivery, bool), String> {
+        self.require_admitted_input_allowed(tab_id, None)?;
+        self.require_managed_delivery_allowed(tab_id, None)?;
+        let (token, dedup_hit) = match delivery_token.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(token) => {
+                let key = format!("runtime-envelope:{token}");
+                let hit = self
+                    .pending_delivery_payloads
+                    .user_sends
+                    .runtime_envelope_id(tab_id, &key)?
+                    .is_some();
+                (token.to_string(), hit)
+            }
+            None => (format!("bridge-{}", uuid::Uuid::new_v4().simple()), false),
+        };
+        let delivery = crate::service::agent_runtime::transport::send_envelope(
+            self, tab_id, frame, &token, None,
+        )?;
+        Ok((delivery, dedup_hit))
+    }
+
     pub(crate) fn deliver_framed_input(
         &self,
         tab_id: &str,
         frame: FramedDelivery,
     ) -> Result<(), String> {
         if self.tab_chat_backing(tab_id).is_some() {
+            if crate::service::agent_runtime::requested_for_tab(self, tab_id) {
+                return match self.deliver_runtime_framed_input(tab_id, &frame, None)? {
+                    (super::Delivery::Unconfirmed { .. }, false) => {
+                        log::warn!("[framed-input] tab={tab_id} state=submit_unconfirmed");
+                        Ok(())
+                    }
+                    _ => Ok(()),
+                };
+            }
             return self
                 .chatbackend_tab_send(tab_id, &AgentInput::Framed(frame))
                 .or_else(|error| {

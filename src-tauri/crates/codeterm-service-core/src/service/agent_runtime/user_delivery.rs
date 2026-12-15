@@ -1,7 +1,11 @@
+mod limited_peer;
+
 use super::{engine, model::RuntimePhase, transport};
 use crate::service::{
     parked_user_delivery::UserDrain,
-    pending_delivery_payloads::user_sends::{UserSendAuthority, UserTab, MAX_UNSETTLED},
+    pending_delivery_payloads::user_sends::{
+        UserSendAuthority, UserSendRecord, UserTab, MAX_UNSETTLED,
+    },
     ServiceContext,
 };
 use std::sync::{atomic::Ordering, Arc};
@@ -27,12 +31,16 @@ fn resumes_interrupted_turn(
 }
 
 /// While recovery owns the runtime only its continuation may go: held sends follow the turn it resumes.
+/// A limited peer's message that has to wait never holds up the owner's next one.
 fn next_queued(
     records: Vec<crate::service::pending_delivery_payloads::user_sends::UserSendRecord>,
     recovering: bool,
+    limited_peers_wait: bool,
 ) -> Option<crate::service::pending_delivery_payloads::user_sends::UserSendRecord> {
     records
         .into_iter()
+        .filter(|record| !record.held_after_stop)
+        .filter(|record| !limited_peers_wait || !limited_peer::waits(record))
         .find(|record| !recovering || resumes_interrupted_turn(record))
 }
 
@@ -83,6 +91,9 @@ fn restore_input_with_epoch(
         Ok(AgentInput::Framed(
             Messenger::restore_framed_delivery(text)?.with_provenance(record.input_provenance),
         ))
+    } else if !record.input_provenance.is_local() {
+        let origin = record.input_provenance.work_origin();
+        Ok(AgentInput::Human(HumanInput::with_origin(text, origin)))
     } else if record.direct_local_owner && current_epoch {
         Ok(AgentInput::Human(HumanInput::local_owner_composer(text)))
     } else {
@@ -207,7 +218,9 @@ fn degrade_ends_held_sends(
     published_state == Some("degraded")
         && !matches!(
             failure,
-            RuntimeFailure::SignInRequired | RuntimeFailure::Superseded
+            RuntimeFailure::SignInRequired
+                | RuntimeFailure::Superseded
+                | RuntimeFailure::StoppedByPerson
         )
 }
 
@@ -221,8 +234,20 @@ fn published_state(svc: &ServiceContext, tab: &str) -> Option<String> {
 }
 
 fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
+    settle_held_sends_filtered(svc, tab, false)
+}
+
+fn settle_held_sends_filtered(
+    svc: &ServiceContext,
+    tab: &str,
+    held_after_stop_only: bool,
+) -> Result<(), String> {
+    let _ = svc.restore_durable_user_statuses(tab);
     let store = &svc.pending_delivery_payloads.user_sends;
     for record in store.queued(tab)? {
+        if held_after_stop_only && !record.held_after_stop {
+            continue;
+        }
         svc.chat_send_ledger.restore_user_record(&record);
         if svc
             .chat_send_ledger
@@ -235,12 +260,138 @@ fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
             .chat_send_ledger
             .expire_owned_before_write(&record.send_id, "launch_degraded_before_write")
         {
+            let _ = super::envelope_delivery::record_write(svc, &status);
             trace_stage(
                 &record.send_id,
                 "send.failed",
                 tab,
                 &record.authority.provider_id,
                 "launch_degraded_before_write",
+            );
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+        super::capture::retire(&record.send_id);
+    }
+    Ok(())
+}
+
+pub(crate) fn release_held_after_stop(svc: &ServiceContext, tab: &str) {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let released = match store.release_held_after_stop(tab) {
+        Ok(ids) => ids,
+        Err(error) => {
+            log::warn!("[chat-send] release held envelopes failed tab={tab}: {error}");
+            return;
+        }
+    };
+    if released.is_empty() {
+        return;
+    }
+    for released_id in &released {
+        if let Some(status) = svc
+            .chat_send_ledger
+            .set_user_pending_reason(released_id, None)
+        {
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+    }
+    svc.wake_user_owner_on_state_change(tab);
+}
+
+pub(super) fn withdraw_held_after_stop_for_clear(svc: &ServiceContext, tab: &str) {
+    let _ = svc.restore_durable_user_statuses(tab);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let withdrawn = match store.withdraw_held_after_stop(tab) {
+        Ok(records) => records,
+        Err(error) => {
+            log::warn!("[agent-runtime] clear held envelopes failed tab={tab}: {error}");
+            return;
+        }
+    };
+    for record in withdrawn {
+        svc.chat_send_ledger.restore_user_record(&record);
+        drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+        if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+            &record.send_id,
+            crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+        ) {
+            let _ = super::envelope_delivery::record_write(svc, &status);
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+        super::capture::retire(&record.send_id);
+    }
+}
+
+fn reconcile_held_after_stop(
+    svc: &ServiceContext,
+    tab: &str,
+    queued: &[UserSendRecord],
+) -> Result<(), String> {
+    if !svc.runtime_recovery_owns_sends(tab)
+        && published_state(svc, tab).as_deref() == Some("degraded")
+    {
+        return settle_held_sends_filtered(svc, tab, true);
+    }
+    let current = if let Some(session) = ready_session(svc, tab) {
+        Some((
+            session.provider.clone(),
+            session.context.lock().thread_id.clone(),
+        ))
+    } else {
+        svc.mux.read().get_tab(tab).map(|target| {
+            (
+                target.agent_type.clone().unwrap_or_default(),
+                target.agent_session_id.clone(),
+            )
+        })
+    };
+    let stale: Vec<&UserSendRecord> = queued
+        .iter()
+        .filter(|record| match &current {
+            None => true,
+            Some((provider, thread)) => {
+                (!provider.is_empty() && provider != &record.authority.provider_id)
+                    || crate::service::pending_delivery_payloads::user_sends::continuity::known_session_changed(
+                        record.authority.observed_session_id.as_deref(),
+                        thread.as_deref(),
+                    )
+            }
+        })
+        .collect();
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let _ = svc.restore_durable_user_statuses(tab);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    for record in stale {
+        svc.chat_send_ledger.restore_user_record(record);
+        if svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(&record.send_id)
+            || !store.discard_queued_from_ended_launch(record)?
+        {
+            continue;
+        }
+        if let Some(status) = svc
+            .chat_send_ledger
+            .expire_owned_before_write(&record.send_id, "launch_ended_before_write")
+        {
+            let _ = super::envelope_delivery::record_write(svc, &status);
+            trace_stage(
+                &record.send_id,
+                "send.failed",
+                tab,
+                &record.authority.provider_id,
+                "launch_ended_before_write",
             );
             svc.ui.emit(
                 "chat-send-status",
@@ -305,7 +456,14 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     if queued.is_empty() {
         return Ok(UserDrain::Idle);
     }
-    if next_queued(queued, svc.runtime_recovery_owns_sends(tab)).is_none() {
+    if svc.hold_queued_for_switch(tab)? {
+        return Ok(UserDrain::Idle);
+    }
+    if queued.iter().all(|record| record.held_after_stop) {
+        reconcile_held_after_stop(svc, tab, &queued)?;
+        return Ok(UserDrain::Idle);
+    }
+    if next_queued(queued, svc.runtime_recovery_owns_sends(tab), false).is_none() {
         hold_for_recovery(svc, tab)?;
         return Ok(UserDrain::Idle);
     }
@@ -314,11 +472,28 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     // Only launch or restore enters provisioning. A warm submit uses the retained session.
     let (session, _ensure_mode) = match ready_session(svc, tab) {
         Some(session) => (session, "fast_ready"),
+        None if engine::person_stopped(tab) => {
+            for record in store.queued(tab)? {
+                if let Some(status) = svc
+                    .chat_send_ledger
+                    .set_user_pending_reason(&record.send_id, Some("stopped_by_person"))
+                {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
+            return Ok(UserDrain::Idle);
+        }
         None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]
                 let ensure_us = ensure_started.elapsed().as_micros();
+                if svc.hold_queued_for_switch(tab)? {
+                    return Ok(UserDrain::Idle);
+                }
                 // Recovery may have claimed the runtime while this attempt ran; its completion wakes the owner.
                 if svc.runtime_recovery_owns_sends(tab) {
                     hold_for_recovery(svc, tab)?;
@@ -328,6 +503,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
+                let pending_reason = if engine::is_person_stop(&reason) {
+                    "stopped_by_person".to_owned()
+                } else {
+                    reason.to_string()
+                };
                 for record in store.queued(tab)? {
                     trace_stage(
                         &record.send_id,
@@ -343,7 +523,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     );
                     if let Some(status) = svc
                         .chat_send_ledger
-                        .set_user_pending_reason(&record.send_id, Some(&reason.to_string()))
+                        .set_user_pending_reason(&record.send_id, Some(&pending_reason))
                     {
                         svc.ui.emit(
                             "chat-send-status",
@@ -359,10 +539,22 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     let ensure_us = ensure_started.elapsed().as_micros();
     for _ in 0..MAX_UNSETTLED {
         let recovering = svc.runtime_recovery_owns_sends(tab);
-        let Some(mut record) = next_queued(store.queued(tab)?, recovering) else {
+        let queued = store.queued(tab)?;
+        let peer_hold = limited_peer::hold(svc, tab, &session);
+        if let Some(reason) = peer_hold {
+            limited_peer::mark(svc, tab, &session, &queued, reason);
+        }
+        let Some(mut record) = next_queued(queued, recovering, peer_hold.is_some()) else {
             break;
         };
         svc.chat_send_ledger.restore_user_record(&record);
+        // Checked after the read: a send made during a switch is never seen without its hold.
+        if svc.hold_queued_for_switch(tab)? {
+            return Ok(UserDrain::Idle);
+        }
+        if let Some(carried) = svc.carry_switched_user_send(&record)? {
+            record = carried;
+        }
         let authority = svc.user_send_authority(tab)?;
         if let Some(carried) = store.carry_held_send(&record, authority)? {
             if !svc.chat_send_ledger.rebind_queued_user_authority(
@@ -535,10 +727,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 restore_input_with_epoch(&record, &text, current_epoch)?
             }
         };
+        let open_mid_turn_wait = super::turn_requests::joined::takes_input(&session, &text);
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =
-            transport::send_selected(svc, tab, &input, &record.send_id, &session, &context, gate);
+            transport::send_selected(svc, tab, &input, &record.send_id, &session, &context, &gate);
         #[cfg(debug_assertions)]
         let submit_us = submit_started.elapsed().as_micros();
         let submit_ok = result.is_ok();
@@ -555,6 +748,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             .filter(|error| zero_write && transport::rejected_before_write(error))
             .map(|error| error.ledger_message());
         store.finish_handoff(&record, zero_write)?;
+        drop(gate);
         if zero_write {
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
@@ -655,11 +849,38 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 "postwrite_direct",
             );
         }
-        store.complete(&record)?;
+        let current_status = svc.chat_send_ledger.status(&record.send_id);
+        let already_settled = current_status.as_ref().is_some_and(|status| {
+            use crate::service::chat_send_transaction::ChatSendState;
+            matches!(
+                status.state,
+                ChatSendState::Sent | ChatSendState::Failed | ChatSendState::Unknown
+            )
+        });
+        let keep_for_stop = submit_ok
+            && open_mid_turn_wait
+            && !already_settled
+            && (!record.requeued_after_stop || !record.is_person_message());
+        if !keep_for_stop {
+            store.complete(&record)?;
+        }
         super::capture::retire(&record.send_id);
-        if let Some(status) = svc.chat_send_ledger.status(&record.send_id) {
+        if let Some(status) = current_status {
             store.persist_runtime_status(&status)?;
             super::envelope_delivery::record_write(svc, &status)?;
+        }
+        if submit_ok && record.is_person_message() {
+            for released_id in store.release_held_after_stop(tab)? {
+                if let Some(status) = svc
+                    .chat_send_ledger
+                    .set_user_pending_reason(&released_id, None)
+                {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
         }
     }
     Ok(UserDrain::Idle)

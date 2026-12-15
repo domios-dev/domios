@@ -472,17 +472,25 @@ impl AgentRestartExt for ServiceContext {
             outcome.session_id = None;
         }
         let session_present = !provider_changed && !session_was_stale && snap.session_id.is_some();
-        let build = || match model_switch {
+        let no_command = || format!("provider {target_provider} returned no launch command");
+        let build = || {
+            match model_switch {
             Some(launch)
                 if session_present || (snap.session_id.is_none() && launch.is_sessionless()) =>
             {
                 launch
                     .command(self, &snap)
                     .map(|(command, task)| (command.with_stub(&snap.provider), task))
+                    .ok_or_else(no_command)
             }
-            Some(_) => None,
+            Some(_) if !session_present => Err(
+                "the Tab's session is no longer resumable, so its model cannot be switched in place"
+                    .to_string(),
+            ),
+            Some(_) => Err(no_command()),
             None => relaunch::build_relaunch(self, &snap, session_present)
                 .map(|relaunch| (relaunch.command, relaunch.task)),
+        }
         };
         let restart_binding = if session_present || provider_changed {
             let (nonce, task_bound) = {
@@ -538,19 +546,16 @@ impl AgentRestartExt for ServiceContext {
             restart_claim.release_cooldown();
             return result;
         }
-        let Some((launch_cmd, launch_task)) = build() else {
-            crate::service::task_files::release_tab(self, &snap.tab_id);
-            let reason = if model_switch.is_some() && !session_present {
-                "the Tab's session is no longer resumable, so its model cannot be switched in place"
-                    .to_string()
-            } else {
-                format!("provider {target_provider} returned no launch command")
-            };
-            return Err(RestartAttemptError::Failed {
-                outcome,
-                reason,
-                timed_out: false,
-            });
+        let (launch_cmd, launch_task) = match build() {
+            Ok(launch) => launch,
+            Err(reason) => {
+                crate::service::task_files::release_tab(self, &snap.tab_id);
+                return Err(RestartAttemptError::Failed {
+                    outcome,
+                    reason,
+                    timed_out: false,
+                });
+            }
         };
         if mode != RestartMode::SkipExit && mode != RestartMode::Fresh {
             self.require_background_work_safe(&snap.tab_id, force)?;
@@ -654,11 +659,13 @@ impl AgentRestartExt for ServiceContext {
             crate::session::lifecycle::AgentTypeWriteOrigin::Spawn,
             None,
         );
-        if mode == RestartMode::SkipExit && session_present && !provider_changed {
+        if mode == RestartMode::SkipExit && !provider_changed {
             let mut mux = self.mux.write();
             if let Some(tab) = mux.get_tab_mut(&snap.tab_id) {
-                if tab.agent_session_id.is_none() {
+                if session_present && tab.agent_session_id.is_none() {
                     tab.agent_session_id = snap.session_id.clone();
+                } else if snap.session_id.is_none() && model_switch.is_none() {
+                    tab.agent_session_id = None;
                 }
             }
         }

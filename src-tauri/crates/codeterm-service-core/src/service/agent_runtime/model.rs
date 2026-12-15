@@ -21,6 +21,7 @@ pub enum RuntimeMode {
     #[default]
     AutoAcceptEdits,
     Auto,
+    Plan,
     FullAccess,
 }
 
@@ -135,6 +136,7 @@ pub enum RuntimeFailure {
     },
     PrewriteRefused(String),
     WrittenAwaitingEvidence,
+    StoppedByPerson,
     Superseded,
 }
 
@@ -144,6 +146,17 @@ impl RuntimeFailure {
     /// A retained refusal stores its displayed text, so restoring it must not prefix it again.
     pub(crate) fn retained_refusal(reason: &str) -> Self {
         Self::Refused(reason.trim_start_matches(REFUSED_PREFIX).to_owned())
+    }
+
+    /// An exit Domios asked for (sleep, stop, shutdown, respawn) is never a failure.
+    pub(crate) fn is_requested_stop(&self) -> bool {
+        matches!(
+            self,
+            Self::ProcessExited {
+                requested: true,
+                ..
+            } | Self::StoppedByPerson
+        )
     }
 }
 
@@ -233,6 +246,7 @@ impl std::fmt::Display for RuntimeFailure {
             }
             Self::PrewriteRefused(reason) => write!(formatter, "Input was not sent: {reason}"),
             Self::WrittenAwaitingEvidence => formatter.write_str("Input was written; awaiting own-session delivery evidence"),
+            Self::StoppedByPerson => formatter.write_str("Runtime stopped by Domios"),
             Self::Superseded => {
                 formatter.write_str("Runtime session changed; this operation was cancelled")
             }
@@ -297,6 +311,9 @@ pub struct RuntimeState {
     /// Declared by this process at initialize: input may join its running turn.
     #[serde(skip)]
     pub mid_turn_input: bool,
+    /// What the reply to such joined input proves.
+    #[serde(skip)]
+    pub mid_turn_reply: codeterm_plugin::agent_runtime::RuntimeMidTurnReply,
     #[serde(
         default,
         rename = "sessionCapabilities",
@@ -333,6 +350,13 @@ pub struct RuntimeSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub restore_state: Option<RuntimeRestoreState>,
+    /// The agent is loading a chat big enough to take minutes.
+    #[serde(
+        default,
+        rename = "openingLarge",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub opening_large: bool,
     pub state: String,
     pub epoch: u64,
     #[serde(
@@ -386,7 +410,9 @@ impl RuntimeFailure {
             Self::Deadline => Code::Deadline,
             Self::SpawnFailed { .. }
             | Self::OwnedCleanupPending(_)
-            | Self::ProcessExited { .. }
+            | Self::ProcessExited {
+                requested: false, ..
+            }
             | Self::PipeEof
             | Self::PipeFailure { .. }
             | Self::SseEventTooLarge { .. }
@@ -401,6 +427,10 @@ impl RuntimeFailure {
             Self::ModelUnavailable { .. } => Code::ModelUnavailable,
             Self::SessionLoadRefused(_) => Code::SessionLoadRefused,
             Self::SessionStoreUnavailable { .. } => Code::SessionStoreUnavailable,
+            Self::ProcessExited {
+                requested: true, ..
+            }
+            | Self::StoppedByPerson => return None,
             Self::Superseded => Code::BindingMismatch,
         })
     }
@@ -502,6 +532,7 @@ impl RuntimeState {
             } else {
                 self.restore_state.clone()
             },
+            opening_large: false,
             binary_version: self.binary_version.clone(),
             agent_name: self.agent_name.clone(),
             icon_svg: self.icon_svg.clone(),
@@ -533,6 +564,7 @@ impl RuntimeState {
             access_failure: None,
             pending_load_notice: None,
             mid_turn_input: false,
+            mid_turn_reply: Default::default(),
             session_capabilities: None,
             pending_prompt_detail: None,
             thread_id,
@@ -549,6 +581,7 @@ impl RuntimeState {
             binary_version,
             agent_name,
             mid_turn_input,
+            mid_turn_reply,
             session_capabilities,
         } = result
         else {
@@ -559,6 +592,7 @@ impl RuntimeState {
         self.binary_version = binary_version;
         self.agent_name = agent_name;
         self.mid_turn_input = mid_turn_input;
+        self.mid_turn_reply = mid_turn_reply;
         self.session_capabilities = session_capabilities.filter(|caps| !caps.is_empty());
         Ok(())
     }
@@ -655,6 +689,13 @@ impl RuntimeState {
     pub fn unload(&mut self, epoch: u64, reason: &RuntimeFailure) -> bool {
         if self.epoch != epoch || matches!(self.phase, RuntimePhase::Unloaded { .. }) {
             return false;
+        }
+        if reason.is_requested_stop() {
+            self.failure_code = None;
+            self.store_mismatch = None;
+            self.restore_state = None;
+            self.phase = RuntimePhase::Unloaded { reason: None };
+            return true;
         }
         self.failure_code = reason.code();
         self.store_mismatch = store_mismatch_from(reason);
@@ -793,12 +834,17 @@ pub fn settings_from_config(
     codeterm_plugin::agent_runtime::RuntimeSettings {
         service_tier: serde_json::from_value(config["serviceTier"].clone()).ok(),
         service_tier_availability: None,
+        model_info: None,
         commands: None,
         config_options: None,
         modes: None,
+        models: None,
         model: config["model"].as_str().map(str::to_string),
         effort: config["effort"].as_str().map(str::to_string),
+        chosen_model: None,
+        chosen_effort: None,
         mode: config["mode"].as_str().map(str::to_string),
+        plan_return_mode: config["planReturnMode"].as_str().map(str::to_string),
         additional_directories: config["additionalDirectories"]
             .as_array()
             .map(|paths| {
@@ -944,7 +990,7 @@ pub fn reply_may_report_turn(
 ) -> bool {
     use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeOperation, RuntimeTurnState};
     !matches!(operation, RuntimeOperation::Control { action, .. }
-        if !matches!(action.as_str(), "restoreContext" | "compact"))
+        if !matches!(action.as_str(), "restoreContext" | "compact" | "review"))
         || !matches!(
             event,
             AgentRuntimeEvent::TurnState {

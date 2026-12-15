@@ -4,6 +4,7 @@ import type {
   InstalledPlugin,
   MarketplaceRow,
   PluginCapabilities,
+  PluginFallback,
   PluginSnapshot,
 } from "./types";
 import type { SettingField } from "../../lib/types";
@@ -31,6 +32,7 @@ export interface CatalogEntry {
   /** Installed after daemon start, capability waiting on a reload to activate (§1.8). */
   pendingReload?: boolean | null;
   loadError?: { message: string; path: string; atMs: number; keptPrevious: boolean } | null;
+  fallback?: PluginFallback | null;
   capabilities?: PluginCapabilities | null;
   sensitivePermissions?: SensitivePermission[] | null;
   grantedPermissions?: string[] | null;
@@ -107,6 +109,7 @@ function entryFromInstalled(p: InstalledPlugin): CatalogEntry {
     loadError: p.load_error
       ? { message: p.load_error.message, path: p.load_error.path, atMs: p.load_error.at_ms, keptPrevious: p.load_error.kept_previous === true }
       : null,
+    fallback: p.fallback ?? null,
     capabilities: p.capabilities ?? null,
     sensitivePermissions: p.sensitive_permissions ?? null,
     grantedPermissions: p.granted_permissions ?? null,
@@ -150,6 +153,7 @@ function mergeMarketplace(base: CatalogEntry | undefined, m: MarketplaceRow): Ca
     updateAvailable,
     pendingReload: base?.pendingReload ?? false,
     loadError: base?.loadError ?? null,
+    fallback: base?.fallback ?? null,
     // back to the channel manifest for not-yet-installed plugins.
     capabilities: base?.capabilities ?? m.capabilities ?? null,
     sensitivePermissions: base?.sensitivePermissions ?? m.sensitive_permissions ?? null,

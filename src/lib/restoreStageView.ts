@@ -17,6 +17,8 @@ export interface RestoreStageView {
   hint: string | null;
   steps: Array<{ id: string; label: string; state: "pending" | "current" | "complete" | "failed" }>;
   current: number;
+  /** Queued behind other starting tabs: nothing has been started for this one yet. */
+  waiting?: boolean;
 }
 
 const sessionStages = new Set<BootStage>(["shell_ready", "agent_launching", "launch_written"]);
@@ -50,7 +52,7 @@ export function restoreActivityVisible(tab: Partial<Tab>, wake: Partial<WakeRequ
 
 export function transcriptLoadingStageView(tab: Partial<Tab>): RestoreStageView {
   const view = restoreStageView(tab);
-  if (view.phase !== "ready") return view.phase === "restoring" ? { ...view, label: tab.frozen ? "Restoring…" : "Starting…" } : view;
+  if (view.phase !== "ready") return view.phase === "restoring" ? { ...view, label: view.waiting ? view.label : tab.frozen ? "Restoring…" : "Starting…" } : view;
   const current = Math.max(0, view.steps.length - 2);
   return { ...view, phase: "restoring", label: "Connecting…", current,
     steps: view.steps.map((step, index) => ({ ...step, state: index < current ? "complete" : index === current ? "current" : "pending" })) };
@@ -86,7 +88,12 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   const activeStage = Boolean(stage && (backendStages.has(stage) || sessionStages.has(stage) || connectingStages.has(stage)));
   const ready = !tab.frozen && !wakeRequiresRetry && runtime?.state !== "degraded" && runtime?.state !== "loginPending" && !deadlinePending
     && (stage === "agent_ready" || lazyFirstTurnComposerIsLive(tab) || (!agent && (stage === "shell_ready" || stage === "pty_reattached"))
-      || (!activeStage && !tab.agent_booting && runtime?.state === "loaded"));
+      || (!activeStage && !tab.agent_booting
+        && (runtime?.state === "loaded" || (runtime?.state === "unloaded" && !runtime.reason?.trim()))));
+  // A restored chat keeps its saved runtime state until its own start publishes "loading".
+  const notStarted = chat ? !runtime || runtime.state === "loaded" || runtime.state === "unloaded" : !tab.pty_id;
+  const queued = agent && !tab.frozen && !recoveringSilently && notStarted
+    && stage === (chat ? "agent_launching" : "pty_starting");
   let phase: RestoreStageView["phase"] = "restoring";
   let detail: string | null = null;
   let current = 0;
@@ -103,7 +110,7 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
     phase = wake?.requested ? "restoring" : "sleeping";
     current = -1;
     detail = wake?.requested ? "Wake requested" : null;
-  } else if (!recoveringSilently && !deadlinePending && !activeStage && runtime?.state === "degraded") {
+  } else if (!recoveringSilently && !deadlinePending && runtime?.state === "degraded" && (!activeStage || !tab.agent_booting)) {
     phase = "failed";
     detail = activeBootReason || runtime?.reason || "The session could not be restored.";
   } else if (runtime?.state === "loginPending" || stage === "awaiting_owner_prompt") {
@@ -119,12 +126,15 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   } else if (!activeStage && tab.session_bound) {
     current = agent ? 2 : 0;
   }
+  const waiting = queued && phase === "restoring";
   return {
     phase,
-    label: phase === "sleeping" ? "Sleeping" : phase === "failed" ? "Could not restore" : phase === "ready" ? "Ready"
+    waiting,
+    label: waiting ? "Waiting to start…" : phase === "sleeping" ? "Sleeping" : phase === "failed" ? "Could not restore" : phase === "ready" ? "Ready"
       : phase === "attention" ? "Needs your input" : "Restoring…",
     detail,
-    hint: deadlinePending ? "Taking longer than usual; the current runtime response is still pending." : null,
+    hint: deadlinePending ? "Taking longer than usual; the current runtime response is still pending."
+      : phase === "restoring" ? runtime?.startupNote ?? null : null,
     current,
     steps: definitions.map((step, index) => ({ ...step,
       state: phase === "ready" || index < current ? "complete"

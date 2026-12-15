@@ -435,6 +435,9 @@ fn archived_session_messages_scoped(
     svc: &ServiceContext,
     archive: &ContextEpochArchive,
 ) -> Vec<ChatMsg> {
+    if archive.empty && archive.visit.is_none() {
+        return Vec::new();
+    }
     if let Err(error) = validate_visit_records(svc, archive) {
         return vec![ChatMsg {
             id: format!("archived-visit-unverified-{}", archive.session_id),
@@ -957,7 +960,7 @@ fn boundary_message(
 ) -> ChatMsg {
     let (content, subtype) = match boundary {
         ContextEpochBoundary::ContextReset => (
-            "Context reset. Earlier turns are archived here and are not sent to the provider.",
+            "Context cleared. The messages above stay here, but the agent no longer sees them.",
             "context_epoch_boundary",
         ),
         ContextEpochBoundary::ProviderHandoff => (

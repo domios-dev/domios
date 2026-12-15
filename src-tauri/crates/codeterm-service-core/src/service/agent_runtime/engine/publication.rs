@@ -35,11 +35,16 @@ pub(in crate::service::agent_runtime) fn publish_controls(
 
 fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+    let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
     let account = session.account.lock().clone();
     let mut value = serde_json::to_value(snapshot(session)).unwrap_or(Value::Null);
     if let Some(snapshot) = value.as_object_mut() {
         super::super::declared_controls::project(session, snapshot);
+        if let Some(note) = super::super::host_runtime::note(tab) {
+            snapshot.insert("state".into(), "loading".into());
+            snapshot.insert("startupNote".into(), note.into());
+        }
         if let Some(marker) = svc.auto_restart_attempt(tab) {
             snapshot.insert("autoRestart".into(), marker);
         }
@@ -61,6 +66,10 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         if let Some(auth_authority) = session.login.lock().auth_authority.clone() {
             snapshot.insert("authAuthority".into(), auth_authority);
         }
+        snapshot.insert(
+            "accountInUse".into(),
+            super::super::login::account::project(&session.login.lock()),
+        );
         snapshot.insert(
             "auth".into(),
             serde_json::to_value(session.auth.lock().clone()).unwrap_or(Value::Null),
@@ -213,11 +222,39 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             {
                 target.frozen = true;
             }
+        } else if lifecycle && value["state"] == "unloaded" && value["reason"].is_null() {
+            if target.boot_stage.is_some_and(|stage| {
+                !matches!(
+                    stage,
+                    codeterm_types::pty::BootStage::AgentReady
+                        | codeterm_types::pty::BootStage::PtyReattached
+                )
+            }) {
+                target.set_boot_stage(None, None);
+            }
+        } else if lifecycle && value["state"] == "degraded" {
+            if target.boot_stage.is_none_or(|stage| {
+                !matches!(
+                    stage,
+                    codeterm_types::pty::BootStage::AgentReady
+                        | codeterm_types::pty::BootStage::PtyReattached
+                        | codeterm_types::pty::BootStage::SpawnFailed
+                )
+            }) {
+                crate::service::boot_stage::apply_boot_stage(
+                    target,
+                    codeterm_types::pty::BootStage::SpawnFailed,
+                    value["reason"].as_str(),
+                );
+            }
         }
         if let Some(previous) = &target.agent_runtime_state {
             super::super::background::preserve_projection(previous, &mut value, &context);
         }
         target.agent_runtime_state = Some(value.clone());
+        if conversation_account.is_some() {
+            target.restorable_launch.conversation_account = conversation_account;
+        }
         if lifecycle {
             target.agent_booting = value["state"] == "loading";
         }

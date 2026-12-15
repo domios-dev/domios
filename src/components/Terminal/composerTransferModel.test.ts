@@ -89,3 +89,23 @@ test("a paste offering an unreadable file is refused; a text paste is not", () =
   assert(unreadablePaste({ items: [heic(null)], types: ["Files"] }));
   assert.equal(unreadablePaste({ items: [{ kind: "string", type: "text/plain", getAsFile: () => null }] }), null);
 });
+
+test("empty stub in files falls back to readable items, TIFF/HEIF brands identify, and unreadable drop names +", async () => {
+  const emptyStub = new File([], "IMG_1.HEIC", { type: "image/heic" });
+  const realPhoto = new File(["real-bytes"], "IMG_1.HEIC", { type: "image/heic" });
+  const recovered = planFileDrop({
+    files: [emptyStub],
+    items: [{ kind: "file", type: "image/heic", getAsFile: () => realPhoto }],
+    types: ["Files"],
+  });
+  assert.equal(recovered.error, null);
+  assert.deepEqual(recovered.files.map((f) => [f.name, f.size]), [["IMG_1.HEIC", realPhoto.size]]);
+
+  const tiff = new File([new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00])], "photo");
+  assert.equal((await identifyOpaqueImage(tiff))?.name, "photo.tiff");
+  const heif = new File([new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x69, 0x61, 0x66])], "shot");
+  assert.equal((await identifyOpaqueImage(heif))?.name, "shot.heif");
+
+  const emptyDrop = planFileDrop({ files: [], items: [heic(null)], types: ["public.heic"] });
+  assert.match(emptyDrop.error ?? "", /\+/);
+});

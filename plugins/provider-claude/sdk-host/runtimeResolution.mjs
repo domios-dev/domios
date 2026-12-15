@@ -224,3 +224,17 @@ export function createPackagedSdkLoader({
     };
   };
 }
+
+export function defaultSdkLoader(
+  packageName = PINNED_SDK_PACKAGE,
+  options = {},
+) {
+  return createPackagedSdkLoader({
+    packageName,
+    expectedVersion: options.expectedVersion || PINNED_SDK_VERSION,
+    minNodeVersion: options.minNodeVersion || MIN_NODE_VERSION,
+    ...(options.sdkHostDir ? { sdkHostDir: options.sdkHostDir } : {}),
+    ...(options.fsPort ? { fsPort: options.fsPort } : {}),
+    ...(options.importModule ? { importModule: options.importModule } : {}),
+  });
+}

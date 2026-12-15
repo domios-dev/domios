@@ -164,7 +164,7 @@ check("resolves the exact recorded permission request even without a turn id",()
   assert.deepEqual(settled.events,[{kind:"promptResolved",threadId:ctx.threadId,requestId:asked.requestId}]);
   assert.deepEqual(runtimeReduce(ctx,settled.state,[replied]).events,[]);
 });
-check("settles an owned quota error once with a balance notice and API error row",()=>{
+check("settles an owned quota error once with one API error row",()=>{
   const {ctx,frames}=prepared("v2-provider-quota");
   ctx.activeTurnId="quota-turn";
   const started=copy(frames.find(frame=>(frame.params as Record<string,JsonValue>).type === "session.execution.started")!);
@@ -180,7 +180,6 @@ check("settles an owned quota error once with a balance notice and API error row
   params.data={sessionID:ctx.threadId!,error};
   const failed=runtimeReduce(ctx,foreign.state,[quota]);
   assert.deepEqual(failed.events,[
-    {kind:"notice",threadId:ctx.threadId,message:"Provider balance or quota is exhausted — top up or switch model"},
     {kind:"chatItem",threadId:ctx.threadId,item:{id:"quota-turn:error",seq:(ctx.restoredRowOrdinal ?? 0)+1,type:"system",systemSubtype:"api_error",toolFlowId:"quota-turn",content:"Provider balance or quota is exhausted — top up or switch model"}},
     {kind:"turnState",threadId:ctx.threadId,turnId:"quota-turn",state:"idle",detail:"failed"},
   ]);
@@ -208,9 +207,9 @@ check("classifies expired OpenCode Console key on free Zen models in live events
   params.data={sessionID:ctx.threadId!,error};
   const working=runtimeReduce(ctx,null,[started]);
   const failed=runtimeReduce(ctx,working.state,[failure]);
-  const notice=failed.events.find(event=>event.kind === "notice");
   const item=failed.events.find(event=>event.kind === "chatItem")?.item;
-  assert.ok(notice && notice.kind === "notice" && notice.message.includes("opencode auth login") && notice.message.includes("opencode auth logout"));
+  assert.ok(item?.content.includes("opencode auth login") && item.content.includes("opencode auth logout"));
+  assert.ok(failed.events.every(event=>event.kind !== "notice"),"the error is said once");
   assert.equal(item?.systemSubtype,"api_error");
   assert.deepEqual((item?.toolInput as {remediation?:unknown})?.remediation,{
     code:"api_key_expired",
@@ -323,6 +322,14 @@ check("bookkeeping can reestablish a lost mapper and page history in ascending o
   const second=runtimePlan(ctx,following);
   assert.deepEqual(call(second).params,{path:{sessionID:threadId},query:{limit:"40",cursor:"opaque-next"}});
   assert.equal(historyResponse(ctx,following,second,{data:[],cursor:{}}).result.kind,"historyPage");
+});
+check("the newest history page reports a lost turn end only when the session is not active",()=>{
+  const ctx=loaded("v2-lost-end"), threadId=ctx.threadId!, read:Operation={kind:"readHistory",threadId,order:"desc"};
+  const events=(active:unknown)=>historyResponse(ctx,read,runtimePlan(ctx,read),{data:fixture.history.data,cursor:{next:"older"}},active).events ?? [];
+  const ended=(active:unknown)=>events(active).filter(event=>event.kind === "turnState");
+  assert.deepEqual(ended({data:{}}),[{kind:"turnState",threadId,state:"idle"}]);
+  assert.deepEqual(ended({data:{[threadId]:{type:"running"}}}),[]);
+  assert.deepEqual(ended({data:null}),[],"an unreadable status proves nothing");
 });
 check("bookkeeping serializes untracked text and bounds retained tool payloads",()=>{
   const ctx=loaded("v2-bookkeeping-state");
@@ -1080,7 +1087,7 @@ check("retry settles once on failure or interruption and preserves prompt and co
   failedRun.ctx.activeTurnId=failedRun.id;
   let state=runtimeReduce(failedRun.ctx,null,[nativeFrame(failedRun.ctx,"session.execution.started",2),retryFrame(failedRun.ctx,"evt-fail-retry",6,{attempt:2})]).state;
   const failed=runtimeReduce(failedRun.ctx,state,[nativeFrame(failedRun.ctx,"session.execution.failed",8,{error:{type:"provider.quota",status:402,body:{error:{type:"insufficient_balance_error",message:"Insufficient Balance"}}}})]);
-  assert.equal(failed.events.filter(event=>event.kind === "notice").length,1);
+  assert.equal(failed.events.filter(event=>event.kind === "notice").length,0);
   assert.equal(failed.events.filter(event=>event.kind === "chatItem" && event.item.systemSubtype === "api_error").length,1);
   assert.deepEqual(failed.events.filter(event=>event.kind === "turnState"),[
     {kind:"turnState",threadId:failedRun.ctx.threadId,turnId:failedRun.id,state:"idle",detail:"failed"},

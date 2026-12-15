@@ -100,6 +100,13 @@ export function AgentsOverview({
         />
       )}
 
+      {providers.some((p) => p.agent_runtime?.sdkRuntime?.promptCacheLifetime === true) && (
+        <IdleCompactionCard
+          checked={config.agent?.compact_idle_chats === true}
+          onChange={(v) => onUpdate("agent", { compact_idle_chats: v })}
+        />
+      )}
+
       <SettingsCardAnchor id="supporter-agent" focused={focusCard === "supporter-agent"}>
         {remoteTarget ? (
           <SettingsCard
@@ -260,6 +267,15 @@ export function AgentProviderScreen({
           })}
         />
       )}
+      {provider.agent_runtime?.sdkRuntime?.promptCacheLifetime === true && (
+        <IdleCompactionCard
+          checked={fullConfig.agent?.compact_idle_chats === true}
+          onChange={(v) => onUpdateFullConfig({
+            ...fullConfig,
+            agent: { ...fullConfig.agent, compact_idle_chats: v },
+          })}
+        />
+      )}
       {supportsPresets && (
         remoteTarget ? (
           <SettingsCard
@@ -371,6 +387,30 @@ function NativePromptSuggestionsCard({
             Turn on
           </button>
         ) : undefined}
+      />
+    </div>
+  );
+}
+
+function IdleCompactionCard({ checked, onChange }: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div data-testid="settings-idle-compaction">
+      <SettingsCard
+        icon={<Timer size={16} />}
+        title="Compact long idle chats"
+        description="When a chat with a large context sits idle for almost an hour, Domios compacts it just before its prompt cache expires. Your next message then uses less of your plan limit, but the agent continues from a summary."
+        headerRight={(
+          <LiquidToggle
+            aria-label="Compact long idle chats"
+            data-testid="settings-toggle"
+            data-settings-toggle="compact-long-idle-chats"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        )}
       />
     </div>
   );

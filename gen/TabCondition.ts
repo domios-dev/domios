@@ -4,4 +4,4 @@
  * A standing condition of one tab that needs its owner. A notice keyed to one
  * stays open while the condition holds and resolves when it ends.
  */
-export type TabCondition = "agent_exited" | "pending_prompt" | "provider_access_lost" | "provider_turn_error";
+export type TabCondition = "agent_exited" | "pending_prompt" | "agent_question" | "provider_access_lost" | "provider_turn_error";

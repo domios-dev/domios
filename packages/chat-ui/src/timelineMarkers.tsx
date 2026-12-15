@@ -39,7 +39,8 @@ export function normalizedTimelineMarker(message: ChatMessage): ChatTimelineMark
   return null;
 }
 
-type HistoryGapLoader = (message: ChatMessage) => Promise<void>;
+/** `automatic` marks a load nobody asked for: it must not move a reader who follows the newest message. */
+type HistoryGapLoader = (message: ChatMessage, automatic: boolean) => Promise<void>;
 
 interface HistoryGapOptions {
   load?: HistoryGapLoader;
@@ -67,11 +68,11 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
   const inflightRef = useRef(false);
   const autoAttemptedRef = useRef(false);
   const continuationLabel = label?.(message);
-  const loadEarlier = useCallback(() => {
+  const loadEarlier = useCallback((automatic: boolean) => {
     if (!load || inflightRef.current) return;
     inflightRef.current = true;
     setState("loading");
-    load(message).then(
+    load(message, automatic).then(
       () => {
         inflightRef.current = false;
         setState("idle");
@@ -89,7 +90,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
     if (!node) return;
     if (typeof IntersectionObserver !== "function") {
       autoAttemptedRef.current = true;
-      loadEarlier();
+      loadEarlier(true);
       return;
     }
     const observer = new IntersectionObserver(
@@ -97,7 +98,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
         if (!autoAttemptedRef.current && entries.some((entry) => entry.isIntersecting)) {
           observer.disconnect();
           autoAttemptedRef.current = true;
-          loadEarlier();
+          loadEarlier(true);
         }
       },
       { rootMargin: "320px 0px" },
@@ -123,15 +124,15 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
             ? "Loading earlier history…"
             : message.content}
       </span>
-      {load && (state === "failed" || continuationLabel) ? (
+      {load ? (
         <button
           type="button"
           aria-disabled={state === "loading" || undefined}
-          onClick={loadEarlier}
+          onClick={() => loadEarlier(false)}
           className="rounded px-2 py-0.5 text-[11px]"
           style={{ border: "1px solid var(--ct-border)", color: "var(--ct-fg)" }}
         >
-          {state === "failed" ? "Retry" : continuationLabel}
+          {state === "failed" ? "Retry" : continuationLabel ?? "Load earlier messages"}
         </button>
       ) : null}
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
@@ -170,16 +171,26 @@ export function isSessionIntentOnlyMessage(message: ChatMessage): boolean {
     && normalizedTimelineMarker(message) === null;
 }
 
-export function TimelineMarkerRow({ message }: { message: ChatMessage }): ReactNode {
-  const marker = normalizedTimelineMarker(message);
-  if (!marker || marker.kind === "queued") return null;
-  if (marker.kind === "history_gap") return <HistoryGapMarker message={message} marker={marker} />;
-  if (marker.kind === "context_compaction") {
-    const compaction = message.contextCompaction;
-    const running = compaction?.state === "running";
-    const failed = compaction?.state === "failed";
-    const label = running ? "Compacting context…" : failed ? "Context compaction failed" : "Context compacted";
-    const duration = compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
+function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const compaction = message.contextCompaction;
+  const running = compaction?.state === "running";
+  const failed = compaction?.state === "failed";
+  const label = running ? "Compacting context…" : failed ? "Context compaction failed" : "Context compacted";
+  const duration = compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
+  const summary = !running && !failed && message.isCompactSummary && message.content.trim()
+    ? message.content.trim()
+    : null;
+
+  const centerContent = (
+    <>
+      {running && <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" className="motion-safe:animate-spin"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.2" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>}
+      {label}
+      {duration != null && <span className="tabular-nums opacity-70">{(duration / 1000).toFixed(1)}s</span>}
+    </>
+  );
+
+  if (!summary) {
     return (
       <div
         role={running || failed ? "status" : "separator"}
@@ -191,13 +202,67 @@ export function TimelineMarkerRow({ message }: { message: ChatMessage }): ReactN
       >
         <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         <span className="inline-flex max-w-[70%] items-center gap-2 text-center text-[11px]">
-          {running && <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" className="motion-safe:animate-spin"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.2" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>}
-          {label}
-          {duration != null && <span className="tabular-nums opacity-70">{(duration / 1000).toFixed(1)}s</span>}
+          {centerContent}
         </span>
         <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
       </div>
     );
+  }
+
+  return (
+    <div className="mb-3 w-full max-w-4xl min-w-0 mx-auto">
+      <div
+        role="separator"
+        aria-label={label}
+        data-testid="chat-context-compacted-divider"
+        className="flex w-full min-w-0 items-center gap-3"
+        style={{ color: "var(--ct-muted-fg)" }}
+      >
+        <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+          className="inline-flex max-w-[70%] cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-center text-[11px] transition-opacity hover:opacity-100"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          {centerContent}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 12 12"
+            width="10"
+            height="10"
+            className="shrink-0 transition-transform"
+            style={{ transform: open ? "rotate(90deg)" : undefined }}
+          >
+            <path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+      </div>
+      {open && (
+        <div
+          data-testid="chat-compaction-summary"
+          className="mt-2 rounded-md border px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words select-text"
+          style={{
+            borderColor: "var(--ct-border)",
+            background: "var(--ct-surface)",
+            color: "var(--ct-muted-fg)",
+          }}
+        >
+          {summary}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TimelineMarkerRow({ message }: { message: ChatMessage }): ReactNode {
+  const marker = normalizedTimelineMarker(message);
+  if (!marker || marker.kind === "queued") return null;
+  if (marker.kind === "history_gap") return <HistoryGapMarker message={message} marker={marker} />;
+  if (marker.kind === "context_compaction") {
+    return <ContextCompactionMarkerRow message={message} />;
   }
   const label = `changed outside: ${marker.path}`;
   return (

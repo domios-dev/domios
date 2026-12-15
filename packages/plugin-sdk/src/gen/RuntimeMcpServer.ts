@@ -3,4 +3,8 @@ import type { RuntimeMcpServerInfo } from "./RuntimeMcpServerInfo";
 import type { RuntimeMcpServerStatus } from "./RuntimeMcpServerStatus";
 import type { RuntimeMcpTransport } from "./RuntimeMcpTransport";
 
-export type RuntimeMcpServer = { name: string, status: RuntimeMcpServerStatus, transport?: RuntimeMcpTransport, scope?: string, serverInfo?: RuntimeMcpServerInfo, toolCount?: number, error?: string, canReconnect: boolean, canToggle: boolean, };
+export type RuntimeMcpServer = { name: string, status: RuntimeMcpServerStatus, transport?: RuntimeMcpTransport, scope?: string, serverInfo?: RuntimeMcpServerInfo, toolCount?: number, error?: string, canReconnect: boolean, canToggle: boolean, canSignIn?: boolean,
+/**
+ * The page a requested sign-in opens; present only in the reply to that request.
+ */
+signInUrl?: string, };

@@ -125,7 +125,7 @@ fn persisted(
             StoredHistoryFailure::Unavailable.error(format!("Stored runtime transcript: {error}"))
         })? {
             Some(rows) => rows,
-            None if degraded => {
+            None if degraded || engine::person_stopped(tab_id) => {
                 match crate::service::agent_runtime::transcript::fallback_rows(provider, thread)
                     .map_err(|error| {
                         StoredHistoryFailure::Unavailable
@@ -207,6 +207,27 @@ fn cached(
                     == Some(thread)
             })
         });
+    let retired_unloaded = session.adapter.lock().is_none()
+        && !session.thread_loaded.load(Ordering::Acquire)
+        && !fresh_unused
+        && session.cache.lock().retained().0 == 0;
+    if retired_unloaded {
+        let current = tab.as_ref().is_some_and(|tab| {
+            if context.thread_id.is_some() {
+                owns(tab, &session.provider, &context)
+            } else {
+                tab.id == context.tab_id
+                    && tab.agent_type.as_deref() == Some(session.provider.as_str())
+                    && tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
+                    && tab.agent_session_id.is_none()
+            }
+        });
+        if !current || engine::validate_restart_binding(svc, &session).is_err() {
+            return Err(StoredHistoryFailure::BindingChanged
+                .error("Runtime transcript binding is not current"));
+        }
+        return Ok(None);
+    }
     let current = tab
         .as_ref()
         .is_some_and(|tab| owns(tab, &session.provider, &context));

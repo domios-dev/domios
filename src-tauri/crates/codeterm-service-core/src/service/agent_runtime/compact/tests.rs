@@ -22,6 +22,7 @@ fn request(tab: &str) -> Request {
         binding_nonce: context.binding_nonce.clone(),
         epoch: Some(context.epoch),
         operation_id: uuid::Uuid::new_v4().to_string(),
+        typed: false,
     }
 }
 
@@ -335,6 +336,7 @@ async fn classic_chat_backend_compact_routes_through_provider_compact_session() 
             binding_nonce: nonce.clone(),
             epoch: None,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            typed: false,
         },
     )
     .await
@@ -360,6 +362,7 @@ async fn classic_chat_backend_compact_routes_through_provider_compact_session() 
             binding_nonce: "stale-nonce".into(),
             epoch: None,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            typed: false,
         },
     )
     .await
@@ -421,7 +424,7 @@ async fn classic_chat_backend_compact_routes_through_provider_compact_session() 
         .bind_in_process_chatbackend_session(&tab2, "no-compact-chatbackend", &session2)
         .unwrap();
     assert_eq!(declared_command(&fixture.service, &tab2), None);
-    let err = operate(
+    let err = operate_typed(
         &fixture.service,
         &tab2,
         Request {
@@ -430,9 +433,59 @@ async fn classic_chat_backend_compact_routes_through_provider_compact_session() 
             binding_nonce: nonce2,
             epoch: None,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            typed: false,
         },
     )
     .await
     .unwrap_err();
-    assert!(err.contains("unsupported"), "{err}");
+    assert_eq!(err.code, Some("compact_unsupported"));
+    assert!(err.message.contains("unsupported"), "{}", err.message);
+    assert!(!err.message.trim_start().starts_with('{'));
+}
+
+#[tokio::test]
+async fn compact_refuses_working_and_question_states_with_typed_codes() {
+    let (fixture, tab, _peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact": true})).unwrap());
+
+    session.context.lock().active_turn_id = Some("turn-1".into());
+    let working = operate_typed(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    assert_eq!(working.code, Some("compact_agent_working"));
+    assert!(!working.message.trim_start().starts_with('{'));
+    let working_plain = operate(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    assert_eq!(working_plain, working.message);
+    let parsed: Value = serde_json::from_str(&working.to_http_json()).expect("http JSON");
+    assert_eq!(parsed["error"]["code"], "compact_agent_working");
+    assert_eq!(parsed["error"]["message"], working.message);
+    session.context.lock().active_turn_id = None;
+
+    let req_id = codeterm_plugin::agent_runtime::RpcId::String("q-1".into());
+    session.prompts.lock().insert(
+        req_id.clone(),
+        engine::OutstandingRequest {
+            request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                request_id: req_id,
+                method: "session/request_permission".into(),
+                params: json!({"sessionId": "own-thread"}),
+            },
+            prompt: None,
+            permission: None,
+            outlives_turn: false,
+        },
+    );
+    let question = operate_typed(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    assert_eq!(question.code, Some("compact_waiting_for_answer"));
+    assert!(!question.message.trim_start().starts_with('{'));
+    let question_plain = operate(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    assert_eq!(question_plain, question.message);
 }

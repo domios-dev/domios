@@ -1,6 +1,6 @@
 use super::{
-    evaluate_exhaustion_debounce, failure_kind_for, row_reset_due, snapshot_is_exhausted,
-    ExhaustionSignal, EXHAUSTION_CONFIRM_THRESHOLD,
+    evaluate_exhaustion_debounce, failure_kind_for, name_probe_failure, row_reset_due,
+    snapshot_is_exhausted, ExhaustionSignal, EXHAUSTION_CONFIRM_THRESHOLD,
 };
 use crate::agent::usage_parser::UsageSnapshot;
 use crate::plugin::provider::CAPABILITY_DENIED_ERROR;
@@ -311,4 +311,27 @@ fn a_capability_denial_is_classified_apart_from_an_upstream_fetch_failure() {
     let upstream = ProbeError::FetchFailed("request timed out".to_string());
     assert_eq!(failure_kind_for(&upstream), UsageFailureKind::FetchError);
     assert_ne!(failure_kind_for(&upstream), failure_kind_for(&denied));
+}
+
+#[test]
+fn a_missing_source_names_the_plugin_that_failed_to_load() {
+    let missing = ProbeError::NoQuotaFreeSource("fixture".into());
+    let load_failure = || Some("opaque load failure".to_string());
+
+    assert_eq!(
+        name_probe_failure(&missing, load_failure()),
+        (
+            UsageFailureKind::PluginUnavailable,
+            "opaque load failure".to_string()
+        )
+    );
+    assert_eq!(
+        name_probe_failure(&missing, None).0,
+        UsageFailureKind::SourceUnavailable
+    );
+    let upstream = ProbeError::FetchFailed("request timed out".into());
+    assert_eq!(
+        name_probe_failure(&upstream, load_failure()).0,
+        UsageFailureKind::FetchError
+    );
 }

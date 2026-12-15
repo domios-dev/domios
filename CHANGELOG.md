@@ -7,6 +7,53 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.7]
+
+This release includes the changes from 1.24.5 and 1.24.6, which were withdrawn before public release.
+
+### Highlights
+
+- Domios now follows the sign-in and default model your installed Claude or Codex CLI already uses, without extra theme or folder prompts. Already signed-in providers are recognized without opening Settings or restarting Domios, and if a computer has no Node.js installed, Domios downloads its own copy over HTTPS so agents can start right away.
+- Answer an agent's question or permission request with one click or by typing your own reply in the message field; once answered, the card disappears. Unanswered questions stay open without timing out and reach the notification bell, your phone or Telegram as soon as you leave the tab.
+- Claude chats now use the Claude Agent SDK with **Fork from here** on a reply while keeping later messages in the original chat, live switching of model, effort and permission mode without restarting, and **Plan mode** to review a proposed plan in the chat. Your `claude.ai` connectors stay available in your own chats, MCP forms and sign-in links work in the chat, and you can press **Tab** to accept a suggested next message or **Escape** to dismiss it.
+- Codex chats add `/review` for uncommitted changes, branches, commits or custom instructions, a skill picker via `/` and `$`, and direct chat approvals, MCP forms and **Auto** mode explanations. Open **MCP servers** from the chat's **⋮** menu to inspect connections, reload, reconnect, sign in or toggle servers where supported.
+- Messages sent while Claude or Antigravity is working join the running turn instead of waiting for it to finish. Clicking **Stop** ends the current reply while leaving Claude's background agents running, delivers any waiting messages right away as the next turn, and offers one-click resend if the stopped message itself went unread or could not be sent again; background commands and subagents appear separately above the message field so you can inspect output, jump to their source or stop a task when supported.
+- Scrolling back through long chats loads older pages step by step without jumping your place or holding the whole conversation in memory. Very large chats now get up to five minutes to open, and clicking **Stop** while a chat is starting cancels it cleanly without blocking the tab.
+- Attached images in the message field offer **Draw** to mark up a copy without changing the original file. Pasting text strips hidden invisible characters while keeping normal emoji and scripts, and shows how many were removed.
+- When you save a key through a masked key card, the card shows where it will be saved and lets you choose whether agents on that computer can use it or keep it protected (reserved system keys stay protected with no switch). You can review and change agent access anytime in **Settings > Secrets**.
+
+### Fixed
+
+- Telegram messages sent to chat tabs were sometimes reported as not delivered even though they arrived, and could be sent a second time after a restart.
+- When you choose a mode that asks for permission, Domios now really asks. Before, a second setting could approve requests for you even when your chosen mode said to ask.
+- A digit typed in the message field no longer answers an open permission request. Number keys now work only on the request card itself, and secret answers stay in a hidden field out of notifications, logs and history.
+- Leaving **Full access** in Claude always takes effect, and if Claude or Codex refuses **Full access**, the chat says so and shows the mode actually running. Model and effort choices typed via `/model` and `/effort` are kept across sleep and restart.
+- Putting a tab to sleep refuses while background work is still running and never kills it. Waking a sleeping tab no longer shows a false "connection could not be completed" error, and a message sent right after waking is delivered at once.
+- A message refused before sending returns whole to the message field with its attachments and quote, and the notice tells you when the agent is available again instead of sending on its own. Clicking **Retry** on an undelivered message from two open windows sends it once.
+- `/clear` starts a fresh conversation cleanly without dropping a message or changing your model, mode or account. You can switch a tab to or from Claude before its first message, and messages sent while switching a tab to another agent now wait until the handoff is accepted so the new agent keeps the earlier conversation.
+- Claude usage refreshes after a reply instead of continuing to show a limit that has already reset, and weekly limits for individual models appear separately. Long Claude turns no longer fail after 256 KB of tool output, sub-agents' live streams stay out of the main chat while their final results, errors and questions still appear, retries appear as one calm line, and npm-installed Claude Code works on Windows without failing on an old Node.js version.
+- Long idle Claude chats can optionally compact before their prompt cache expires.
+- Stopping a running Codex `/review` cancels it cleanly. Codex offers the models your installed CLI reports, shows effort levels and tool actions in plain words, lists secondary usage limits under their own names, and opens older Codex session files; context restores once after compaction, and MCP error text hides keys and personal folder paths.
+- Parallel tool calls in Antigravity and OpenCode no longer drop results or fail the batch. Important agent notices appear once as a plain warning row instead of leaving the chat looking stuck, while noisy internal notices stay hidden.
+- Background work counts only tasks the agent reports instead of its tool servers or hooks, and shows only work that is still running. Running commands stay shown as running after a reload, commands cut off by **Stop** or a restart are marked interrupted, failed commands show their last lines of output, and streamed reply order is preserved when restoring a session.
+- Chat file previews open an agent's own files without waiting on a busy index, show up to 256 media or comparison items in one message, and recover once if a media preview fails to load. Named SVG and glTF previews and source code in folders with words like `password` open cleanly while secret stores and `.env` files stay protected.
+- A single unreadable event, failed history read or dropped stream no longer ends a live turn or closes the agent, and a lost turn-end signal recovers automatically. Errors shown in the app no longer display raw technical debug text.
+- First-start setup explains what Domios hooks do before adding them, preserves settings saved at the same time, and gives clear next steps if setup fails.
+- Updating while another program holds an install file waits briefly for it to release and relaunches the previous version cleanly if the file stays locked. If an installed provider plugin fails to load, Domios falls back to the bundled copy.
+- Domios warns beside the selected machine when it is overloaded, and `domios machine-load` checks CPU, memory and disk locally or over mesh.
+- The CLI explains when a command may already have run so you can check its result before retrying, and dispatching a task that needs no repository with `--placement shared` no longer requires a Git checkout.
+- A key saved through a masked key card could not be used by the agent that asked for it. The card now shows where the key will be saved and turns agent access on by default for ordinary secrets, and you can change it anytime in **Settings > Secrets**.
+- Clicking **Stop** right after sending a message—before the first reply appears, in both Claude and Codex—stops the turn reliably instead of failing. Stopped Codex turns now show the interrupted divider both live and when reloading or scrolling back through history. Messages waiting after **Stop** stay visible in order across restarts and clear cleanly on `/clear`, and waiting agent cards show their waiting status until they resume.
+- Older delivered messages no longer jump to the bottom of the chat when reopening a tab or scrolling back through history. Messages that are still sending or queued stay at the bottom even when earlier history is trimmed, and sends that settle after an uncertain state move into place immediately.
+- Warning notices that arrive while a chat is opening wait until the conversation loads and appear at the right point in the timeline, and repeated warnings for the same ongoing issue appear once instead of stacking up.
+- Sending a message from your phone or from another agent no longer restarts Claude and stops its background work. Typing `/compact` while background work is running is refused with an explanation instead of ending that work.
+- Uploading an image retries once by itself if the connection dropped while the app was in the background, and waking the app reconnects on the first try. Dropping several files at once keeps readable files without a file extension alongside images instead of skipping them.
+
+### Known issues
+
+- In Codex's sandboxed modes on Windows, commands can fail to start when PowerShell was installed from the Microsoft Store. Domios now shows one notice per session advising you to install PowerShell 7 using Microsoft's MSI installer and restart the tab.
+- Claude may skip suggestions on the first turn or when your account is close to its usage limit. Tab accepts a visible suggestion only.
+
 ## [1.24.6]
 
 ### Fixed

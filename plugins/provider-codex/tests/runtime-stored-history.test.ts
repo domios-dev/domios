@@ -188,4 +188,18 @@ const continued = reduceTranscript(snapshot.state, {
 });
 assert.deepEqual(transcriptRows(continued.state).map(row => row.id), fixture.expectedIds);
 assert.equal(transcriptRows(continued.state).find(row => row.id === "msg_two")?.content, "continued answer");
+{
+  const interruptedRecords = [
+    {type:"session_meta",payload:{id:"sess-stop"}},
+    {type:"event_msg",timestamp:"2026-12-15T12:51:12.955Z",payload:{type:"item_completed",thread_id:"sess-stop",turn_id:"turn-stopped",started_at_ms:1797339072955,item:{id:"u-1",type:"UserMessage",content:[{type:"text",text:"write a list"}]}}},
+    {type:"event_msg",timestamp:"2026-12-15T12:51:13.699Z",payload:{type:"turn_aborted",root_turn_id:"turn-stopped",turn_id:"turn-stopped",reason:"interrupted"}},
+    {type:"event_msg",timestamp:"2026-12-15T12:51:56.259Z",payload:{type:"item_completed",thread_id:"sess-stop",turn_id:"turn-follow",started_at_ms:1797339116259,item:{id:"u-2",type:"UserMessage",content:[{type:"text",text:"follow up"}]}}},
+  ];
+  const rows = runtimeStoredHistory("sess-stop", interruptedRecords.map(record => JSON.stringify(record)).join("\n"));
+  assert.deepEqual(rows.map(row => [row.id, row.type, row.systemSubtype, row.toolFlowId]), [
+    ["u-1", "user", undefined, "turn-stopped"],
+    ["turn-interrupted:turn-stopped", "system", "turn_interrupted", "turn-stopped"],
+    ["u-2", "user", undefined, "turn-follow"],
+  ]);
+}
 console.log("PASS stored history: native/runtime projection parity, repeat-id dedupe, exact session, distinct equal-content items, live continuation");

@@ -90,8 +90,13 @@ impl JsProvider {
             .get("storedHistory")
             .filter(|_| self.has_js("runtimeStoredRecords"))
         {
+            // This text is complete, unlike a file still being written: its last record counts without a newline.
+            let mut complete = std::borrow::Cow::Borrowed(records);
+            if !records.is_empty() && !records.ends_with('\n') {
+                complete.to_mut().push('\n');
+            }
             let window = crate::jsonl_window::records::parse_records_with_limit(
-                records.as_bytes(),
+                complete.as_bytes(),
                 0,
                 source,
                 Some(session_id),

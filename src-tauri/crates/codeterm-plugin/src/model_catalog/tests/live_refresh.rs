@@ -147,3 +147,37 @@ async fn a_failed_probe_records_its_reason_until_one_publishes() {
     assert_eq!(last_refresh_failure(id), None);
     cleanup(id);
 }
+
+#[tokio::test]
+async fn a_running_agents_own_list_outranks_files_until_they_change() {
+    let id = "test-reported-models";
+    cleanup(id);
+    let provider = Arc::new(DiscoverStub {
+        id: id.into(),
+        default: None,
+        discovery: Some(vec![model("from-file", "From file")]),
+    });
+    assert!(!publish_reported(provider.clone(), None, Vec::new()).await);
+    let replaced = BinaryFingerprint {
+        path: "replaced-cli".into(),
+        len: 1,
+        modified_unix: 1,
+    };
+    let running = || vec![model("running", "Running")];
+    assert!(!publish_reported(provider.clone(), Some(replaced), running()).await);
+    assert!(publish_reported(provider.clone(), None, running()).await);
+    assert!(refresh_models(provider.clone(), true).await.is_some());
+    let listed = || {
+        resolve_live_models(id)
+            .unwrap()
+            .into_iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), ["running"]);
+
+    invalidate_inputs(id);
+    assert!(refresh_models(provider, true).await.is_some());
+    assert_eq!(listed(), ["from-file"]);
+    cleanup(id);
+}

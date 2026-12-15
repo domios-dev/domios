@@ -34,6 +34,7 @@ export interface SecureInputContextValue {
     requestId: string,
     value: string,
     expectedInstallationId: string,
+    allowAgentAccess?: boolean,
   ) => Promise<SecureInputRequestView>;
   refuse: (requestId: string) => Promise<void>;
   refreshBrowserAction: (requestId: string) => Promise<SecureInputRequestView | null>;
@@ -42,6 +43,8 @@ export interface SecureInputContextValue {
     expectedInstallationId: string,
     methodId: string,
   ) => Promise<SecureInputRequestView | null>;
+  /** Opens a new empty field for a request whose delivery failed. */
+  retry: (requestId: string) => Promise<void>;
   dismiss: (requestId: string) => void;
   setTabDocked: (tabId: string, docked: boolean) => void;
 }
@@ -57,6 +60,7 @@ const DEFAULT_CONTEXT: SecureInputContextValue = {
   refuse: async () => {},
   refreshBrowserAction: async () => null,
   authorizeProviderLoginStart: async () => null,
+  retry: async () => {},
   dismiss: () => {},
   setTabDocked: () => {},
 };
@@ -125,12 +129,19 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const submit = useCallback(
-    async (requestId: string, value: string, expectedInstallationId: string) => {
+    async (
+      requestId: string,
+      value: string,
+      expectedInstallationId: string,
+      allowAgentAccess?: boolean,
+    ) => {
       const updated =
         await selectedDaemonTransport.localJson<SecureInputRequestView>(
           "POST",
           `/api/secure-input/requests/${encodeURIComponent(requestId)}/submit`,
-          { value, expectedInstallationId },
+          allowAgentAccess === undefined
+            ? { value, expectedInstallationId }
+            : { value, expectedInstallationId, allowAgentAccess },
         );
       setRequests((prev) =>
         prev.map((item) => (item.requestId === requestId ? updated : item)),
@@ -181,6 +192,22 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const retry = useCallback(async (requestId: string) => {
+    const created =
+      await selectedDaemonTransport.localJson<SecureInputRequestView>(
+        "POST",
+        `/api/secure-input/requests/${encodeURIComponent(requestId)}/retry`,
+        {},
+      );
+    setRequests((prev) => {
+      const next = prev.map((item) =>
+        item.requestId === requestId ? { ...item, retriedAs: created.requestId } : item,
+      );
+      // The change event may have refreshed the list before this response arrived.
+      return next.some((item) => item.requestId === created.requestId) ? next : [created, ...next];
+    });
+  }, []);
+
   const dismiss = useCallback((requestId: string) => {
     setDismissedIds((prev) => {
       const next = new Set(prev);
@@ -208,6 +235,7 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
       refuse,
       refreshBrowserAction,
       authorizeProviderLoginStart,
+      retry,
       dismiss,
       setTabDocked,
     }),
@@ -218,6 +246,7 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
       refuse,
       refreshBrowserAction,
       authorizeProviderLoginStart,
+      retry,
       dismiss,
       setTabDocked,
     ],
@@ -303,6 +332,7 @@ export function useTabSecureInput(
             onRefuse={ctx.refuse}
             onRefreshBrowserAction={ctx.refreshBrowserAction}
             onAuthorizeProviderLoginStart={ctx.authorizeProviderLoginStart}
+            onRetry={ctx.retry}
             onDismiss={ctx.dismiss}
             onReturnFocus={returnFocusToComposer}
           />

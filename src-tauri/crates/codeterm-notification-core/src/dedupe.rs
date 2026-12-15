@@ -148,9 +148,10 @@ impl ConditionLedger {
         }
     }
 
-    pub fn observe_absent(&mut self, scope: &str, condition: &str) {
+    /// Whether the condition was announced until now.
+    pub fn observe_absent(&mut self, scope: &str, condition: &str) -> bool {
         self.announced
-            .remove(&(scope.to_string(), condition.to_string()));
+            .remove(&(scope.to_string(), condition.to_string()))
     }
 
     /// A closing tab takes its latches with it. Tab ids are not reused, so this
@@ -169,14 +170,17 @@ pub enum TabCondition {
     AgentExited,
     /// The tab's agent is blocked on an interactive prompt.
     PendingPrompt,
+    /// One question of a running agent. Several may be open, and none outlives its process.
+    AgentQuestion,
     ProviderAccessLost,
     ProviderTurnError,
 }
 
 impl TabCondition {
-    pub const ALL: [TabCondition; 4] = [
+    pub const ALL: [TabCondition; 5] = [
         TabCondition::AgentExited,
         TabCondition::PendingPrompt,
+        TabCondition::AgentQuestion,
         TabCondition::ProviderAccessLost,
         TabCondition::ProviderTurnError,
     ];
@@ -185,6 +189,7 @@ impl TabCondition {
         match self {
             Self::AgentExited => "agent-exited",
             Self::PendingPrompt => "pending-prompt",
+            Self::AgentQuestion => "agent-question",
             Self::ProviderAccessLost => "provider-access-lost",
             Self::ProviderTurnError => "provider-turn-error",
         }

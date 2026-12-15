@@ -41,6 +41,19 @@ pub(crate) fn next_char_boundary(s: &str, idx: usize) -> usize {
     i
 }
 
+/// Slice `text` from `offset` and bound it to the tail `max_bytes`, on UTF-8 char boundaries.
+pub(crate) fn slice_output(text: &str, offset: Option<usize>, max_bytes: Option<usize>) -> &str {
+    let start = next_char_boundary(text, offset.unwrap_or(0));
+    let raw = &text[start..];
+    match max_bytes {
+        Some(max) if raw.len() > max => {
+            let tail_start = next_char_boundary(raw, raw.len() - max);
+            &raw[tail_start..]
+        }
+        _ => raw,
+    }
+}
+
 /// PTY-backed transport. Delegates to the existing `ServiceContext` PTY methods
 /// so behaviour is byte-identical to the pre-seam path.
 pub struct PtyTransport<'a> {
@@ -85,18 +98,7 @@ impl TabTransport for PtyTransport<'_> {
                 buf.get_text(&pty_id).unwrap_or_default()
             }
         };
-        let start = next_char_boundary(&text, offset.unwrap_or(0));
-        let raw = &text[start..];
-        let truncated = if let Some(max) = max_bytes {
-            if raw.len() > max {
-                let tail_start = next_char_boundary(raw, raw.len() - max);
-                &raw[tail_start..]
-            } else {
-                raw
-            }
-        } else {
-            raw
-        };
+        let truncated = slice_output(&text, offset, max_bytes);
         let output = if strip_ansi {
             // ConPTY cursor addresses and shell redraws refer to the real viewport.
             let (cols, rows) = self.svc.pty.lock().size(&pty_id).unwrap_or((200, 50));

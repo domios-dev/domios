@@ -65,4 +65,13 @@ assert.equal(
   "a newer explicit turn clears the stopped-recovery Retry",
 );
 
+assert.equal(
+  latestTurnStopNoticeId([
+    entry({ id: "r1", type: "system", systemSubtype: "recovery_stopped", content: "stopped" }),
+    entry({ id: "t1", type: "tool_call", content: "", toolName: "opaque" }),
+  ]),
+  null,
+  "an agent that works again leaves the stop as history",
+);
+
 console.log("✓ chatTurnTail actionable api_error Retry gating passed");

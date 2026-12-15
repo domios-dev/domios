@@ -1,6 +1,7 @@
 import { browserUploadBody } from "./browserUploadBody";
 import { baseDaemonTransport, daemonTransportForPeer, DAEMON_TOKEN_PREFIX } from "./daemonBootstrap";
 import { decodeTransportResponse, type TransportClient } from "./transportClient";
+import { OutcomeUnknown, RetryableMuxError } from "./streamMux";
 import { withRestRequestSignal } from "./restTimeoutPolicy";
 import { linkAbortSignals } from "./abortLink";
 export { TransportError as WebApiError } from "./transportClient";
@@ -180,19 +181,32 @@ export async function webFetch(
   }
 }
 
+function isRetryableUploadTransportError(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof OutcomeUnknown || error instanceof RetryableMuxError;
+}
+
 /** Upload a browser blob to a daemon path the agent CLI can read. */
 export async function webUpload(
   file: Blob,
   filename: string,
 ): Promise<{ path: string; size: number }> {
-  const form = await browserUploadBody(file, filename);
   const controller = new AbortController();
   const interrupt = () => controller.abort(new DOMException("Interrupted", "AbortError"));
   const visibilityChanged = () => { if (document.visibilityState === "hidden") interrupt(); };
   window.addEventListener("pagehide", interrupt);
   document.addEventListener("visibilitychange", visibilityChanged);
   try {
-    return await baseDaemonTransport().upload("/api/attachments/upload", form, { signal: controller.signal });
+    // Uploads create a temp file only (not a chat send), so one retry on a dropped mobile/wake socket is safe.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const form = await browserUploadBody(file, filename);
+        return await baseDaemonTransport().upload("/api/attachments/upload", form, { signal: controller.signal });
+      } catch (error) {
+        if (attempt > 0 || controller.signal.aborted || document.visibilityState === "hidden" || !isRetryableUploadTransportError(error)) {
+          throw error;
+        }
+      }
+    }
   } finally {
     window.removeEventListener("pagehide", interrupt);
     document.removeEventListener("visibilitychange", visibilityChanged);

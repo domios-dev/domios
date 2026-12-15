@@ -2,10 +2,13 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Check, ExternalLink, Loader2, Lock, X } from "lucide-react";
 import { BlockButton } from "@codeterm/chat-ui";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { isVerifiedOfficialHttpsUrl } from "./secureInputUiModel";
+import {
+  canRetrySecureInput,
+  isFailedSecureInputDelivery,
+  isVerifiedOfficialHttpsUrl,
+} from "./secureInputUiModel";
 import {
   SECURE_INPUT_EXPIRED,
-  SECURE_INPUT_REFUSED,
   SECURE_INPUT_UNCERTAIN,
   secureInputActionLabel,
   secureInputAssurance,
@@ -13,6 +16,7 @@ import {
   secureInputMeta,
   secureInputPlaceholder,
   secureInputProgressLabel,
+  secureInputRefusedLabel,
   secureInputTitle,
 } from "./secureInputCopy";
 
@@ -96,6 +100,7 @@ export interface SecureInputRequestView {
   status: SecureInputStatus;
   reasonDetail?: string | null;
   refusalCode?: string | null;
+  retriedAs?: string | null;
   pluginInput?: SecureInputPluginMeta | null;
   browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
@@ -103,6 +108,10 @@ export interface SecureInputRequestView {
   targetProfile?: string | null;
   awaitingOwnerStart?: boolean;
   ownerStartMethods?: readonly SecureInputLoginMethodOption[] | null;
+  allowAgentAccessToggle?: boolean;
+  defaultAgentAccess?: boolean;
+  vaultDestination?: string | null;
+  agentUsable?: boolean | null;
   createdAtMs: number;
   expiresAtMs: number;
 }
@@ -113,6 +122,7 @@ interface Props {
     requestId: string,
     value: string,
     expectedInstallationId: string,
+    allowAgentAccess?: boolean,
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
   onRefreshBrowserAction?: (requestId: string) => Promise<SecureInputRequestView | null>;
@@ -121,6 +131,7 @@ interface Props {
     expectedInstallationId: string,
     methodId: string,
   ) => Promise<SecureInputRequestView | null>;
+  onRetry?: (requestId: string) => Promise<void>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -158,10 +169,18 @@ function settledLine(request: SecureInputRequestView): { text: ReactNode; color:
     case "uncertain":
       return { text: <span>{SECURE_INPUT_UNCERTAIN}</span>, color: "var(--ct-warn)" };
     case "refused":
-      return { text: <span>{SECURE_INPUT_REFUSED}</span>, color: "var(--ct-muted-fg)" };
+      return {
+        text: <span>{secureInputRefusedLabel(request)}</span>,
+        color: isFailedSecureInputDelivery(request) ? "var(--ct-err)" : "var(--ct-muted-fg)",
+      };
     default:
       return { text: <span>{SECURE_INPUT_EXPIRED}</span>, color: "var(--ct-muted-fg)" };
   }
+}
+
+function initialAgentAccess(request: SecureInputRequestView): boolean {
+  if (request.allowAgentAccessToggle !== true) return false;
+  return request.defaultAgentAccess ?? true;
 }
 
 export function SecureInputRequestCard({
@@ -170,13 +189,18 @@ export function SecureInputRequestCard({
   onRefuse,
   onRefreshBrowserAction,
   onAuthorizeProviderLoginStart,
+  onRetry,
   onDismiss,
   onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
+  const [allowAgentAccess, setAllowAgentAccess] = useState<boolean>(
+    () => initialAgentAccess(request),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
   const [startingLogin, setStartingLogin] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [selectedStartMethodId, setSelectedStartMethodId] = useState<string>(() => {
     const methods = request.ownerStartMethods ?? [];
     const nonPaid = methods.find((m) => !m.paidBilling);
@@ -187,6 +211,10 @@ export function SecureInputRequestCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const focusWithinRef = useRef(false);
+
+  useEffect(() => {
+    setAllowAgentAccess(initialAgentAccess(request));
+  }, [request.requestId, request.allowAgentAccessToggle, request.defaultAgentAccess]);
 
   useEffect(() => {
     // Never downgrade a locally observed terminal/uncertain status back to pending or submitting (P1-5).
@@ -235,6 +263,7 @@ export function SecureInputRequestCard({
         settled.requestId,
         raw,
         settled.targetInstallationId,
+        settled.allowAgentAccessToggle ? allowAgentAccess : false,
       );
       setSettled(updated);
     } catch (err) {
@@ -257,6 +286,19 @@ export function SecureInputRequestCard({
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRetry = async () => {
+    if (!onRetry || retrying) return;
+    setRetrying(true);
+    setLocalError(null);
+    try {
+      await onRetry(settled.requestId);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -340,6 +382,18 @@ export function SecureInputRequestCard({
           <p role="status" className="flex min-w-0 flex-1 items-center gap-2" style={{ color: line.color }}>
             {line.text}
           </p>
+          {onRetry && canRetrySecureInput(settled) && (
+            <BlockButton
+              type="button"
+              disabled={retrying}
+              onClick={() => {
+                void handleRetry();
+              }}
+              className="shrink-0"
+            >
+              Try again
+            </BlockButton>
+          )}
           {onDismiss && (
             <button
               type="button"
@@ -391,6 +445,11 @@ export function SecureInputRequestCard({
         <p className="text-xs" style={{ color: "var(--ct-fg)" }}>
           {settled.reason}
         </p>
+        {settled.consumer.type === "vault_slot" && settled.vaultDestination?.trim() && (
+          <p className="mt-1 text-[11px]" style={MUTED}>
+            Will be saved in {settled.vaultDestination.trim()}.
+          </p>
+        )}
         {browserAction && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
@@ -515,31 +574,53 @@ export function SecureInputRequestCard({
           )}
         {status === "pending" ? (
           awaitingOwnerStart ? null : acceptsCodeInput ? (
-            <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
-              <input
-                ref={inputRef}
-                type="password"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                onKeyDown={handleFieldKeyDown}
-                placeholder={secureInputPlaceholder(settled)}
-                aria-label={title}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={locked}
-                className="ct-field min-w-0 flex-1"
-              />
-              <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
-                Refuse
-              </BlockButton>
-              <BlockButton
-                primary
-                type="submit"
-                disabled={locked || !value.trim()}
-                className="shrink-0"
-              >
-                {secureInputActionLabel(settled)}
-              </BlockButton>
+            <form onSubmit={handleSubmit} className="mt-2 flex flex-col gap-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={inputRef}
+                  type="password"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  onKeyDown={handleFieldKeyDown}
+                  placeholder={secureInputPlaceholder(settled)}
+                  aria-label={title}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={locked}
+                  className="ct-field min-w-0 flex-1"
+                />
+                <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
+                  Refuse
+                </BlockButton>
+                <BlockButton
+                  primary
+                  type="submit"
+                  disabled={locked || !value.trim()}
+                  className="shrink-0"
+                >
+                  {secureInputActionLabel(settled)}
+                </BlockButton>
+              </div>
+              {settled.consumer.type === "vault_slot" && settled.allowAgentAccessToggle === true && (
+                <label
+                  className="flex cursor-pointer items-center gap-2 text-xs select-none"
+                  style={{ color: "var(--ct-fg)" }}
+                >
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    data-testid="secure-input-allow-agent-access"
+                    checked={allowAgentAccess}
+                    disabled={locked}
+                    onChange={(e) => setAllowAgentAccess(e.target.checked)}
+                  />
+                  <span>
+                    {settled.isRemote
+                      ? `Agents on ${settled.targetMachineName} can use this key`
+                      : "Agents on this computer can use this key"}
+                  </span>
+                </label>
+              )}
             </form>
           ) : (
             <div className="mt-2 flex items-center justify-end gap-1.5">
@@ -556,7 +637,7 @@ export function SecureInputRequestCard({
         )}
         {errorLine}
         <p className="mt-1.5 text-[11px]" style={MUTED}>
-          {secureInputAssurance(settled)}
+          {secureInputAssurance(settled, allowAgentAccess)}
         </p>
       </div>
     </section>

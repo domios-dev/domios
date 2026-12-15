@@ -1,6 +1,6 @@
 import type { Tab, TabAgentState, TabStatus } from "./types";
 import type { BackgroundProcessEntry } from "./backgroundProcesses";
-import { groupBackgroundProcesses } from "./backgroundProcessGroups";
+import { groupBackgroundProcesses, isObservedProcess } from "./backgroundProcessGroups";
 import { effectiveRestoreState, runtimeResponseDeadlinePending } from "./agentRuntimeState";
 import { providerErrorReason } from "./providerSignals";
 import { shellStateLabel } from "./shellCommandState";
@@ -26,8 +26,8 @@ export function runtimeBackgroundProcesses(
   return roster.processes;
 }
 
-export function backgroundProcessLabel(count: number): string {
-  return `${count} background ${count === 1 ? "process" : "processes"}`;
+export function backgroundCommandLabel(count: number): string {
+  return `${count} background ${count === 1 ? "command" : "commands"}`;
 }
 
 export function idleBackgroundLabel(activity: TabActivity): string | null {
@@ -35,7 +35,7 @@ export function idleBackgroundLabel(activity: TabActivity): string | null {
   const { backgroundProcesses, backgroundSubagents, backgroundTasks } = activity;
   const other = backgroundTasks - backgroundProcesses - backgroundSubagents;
   return [
-    backgroundProcesses && `${backgroundProcessLabel(backgroundProcesses)} running`,
+    backgroundProcesses && `${backgroundCommandLabel(backgroundProcesses)} running`,
     backgroundSubagents && `${backgroundSubagents} sub-${backgroundSubagents === 1 ? "agent" : "agents"} running`,
     other && `${other} background ${other === 1 ? "task" : "tasks"} running`,
   ].filter(Boolean).join(" · ");
@@ -50,7 +50,10 @@ function liveBackgroundCounts(
 ): BackgroundCounts {
   if (!sessionBound) return noBackgroundWork;
   const roster = tab?.provider_signals?.background;
-  const runtimeProcesses = runtimeBackgroundProcesses(tab);
+  // Processes the host observes belong to the commands the provider reports and are not counted beside them.
+  const providerCounts = Object.keys(roster?.running ?? {}).some(id => roster?.kinds?.[id] === "shell");
+  const runtimeProcesses = runtimeBackgroundProcesses(tab)
+    .filter(entry => !providerCounts || !isObservedProcess(entry.processId));
   const groups = groupBackgroundProcesses(runtimeProcesses);
   const known = new Set(runtimeProcesses.map(entry => entry.processId));
   const counts = { ...noBackgroundWork, backgroundTasks: groups.length, backgroundProcesses: groups.length };
@@ -185,10 +188,12 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   const curatorWorking = tab?.role_profile === "curator" && status === "Working"
     && sessionBound && Boolean(tab.session_binding_nonce)
     && tab.reported_session_binding_nonce === tab.session_binding_nonce;
+  const stoppedQuietly = chatBacked && tab?.agent_runtime_state?.state === "unloaded"
+    && !tab.agent_runtime_state.reason?.trim() && tab.agent_booting === false && !startingStages.has(tab.boot_stage);
   const launching = ((tab?.boot_stage !== "agent_ready" && tab?.agent_booting === true)
     || (startingStages.has(tab?.boot_stage) && !readyShell)
     || tab?.boot_stage === "awaiting_owner_prompt"
-    || (declaresAgent && !sessionBound && tab?.boot_stage !== "agent_ready"))
+    || (declaresAgent && !sessionBound && tab?.boot_stage !== "agent_ready" && !stoppedQuietly))
     && !lazyComposerReady && !boundSessionRetiresShellStartup(tab) && !curatorWorking;
   const runtimeFailed = tab?.backing?.kind === "chat_backend"
     && (tab.agent_runtime_state?.state === "degraded"

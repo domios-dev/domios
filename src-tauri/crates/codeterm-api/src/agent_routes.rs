@@ -6,6 +6,7 @@ use axum::{
 };
 use codeterm_neighbors_service::NeighborsNeighborsCapabilitiesSpawn1Ext;
 use codeterm_orchestration::traits::HierarchyExt;
+use codeterm_service_core::service::prompt_authority::AskedFor;
 use codeterm_service_core::service::spawn_failure::AgentSpawnLedger;
 use serde::Deserialize;
 
@@ -829,7 +830,7 @@ pub async fn get_reports(
 
 pub async fn respond_prompt(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Response, (StatusCode, String)> {
@@ -850,6 +851,15 @@ pub async fn respond_prompt(
                 "A text answer requires 'identity'".to_string(),
             )
         })?;
+        // Typed words approve nothing, but they can still be the secret itself.
+        let asked = match state
+            .svc
+            .prompt_asks_for(&tab_id, identity.request_id.as_deref())
+        {
+            AskedFor::Secret => AskedFor::Secret,
+            AskedFor::Permission | AskedFor::Answer => AskedFor::Answer,
+        };
+        crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, asked).await?;
         let outcome = state
             .svc
             .respond_prompt_text_async(&tab_id, text, &identity)
@@ -862,10 +872,24 @@ pub async fn respond_prompt(
         .and_then(|v| v.as_str())
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
         .to_string();
-    let svc = state.svc.clone();
-    let pid = tab_id.clone();
-    let outcome = svc
-        .respond_prompt_async(&pid, &value, identity.as_ref())
+    let key = body.get("request").and_then(|v| v.as_str());
+    let answered = state.svc.answered_request(&tab_id, key, identity);
+    // A closed request tells a stranger nothing either, so the caller is checked first.
+    let asked = answered
+        .as_ref()
+        .map_or(AskedFor::Answer, |request| request.asked);
+    crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, asked).await?;
+    let Some(answered) = answered else {
+        return Ok(respond_prompt_response(
+            codeterm_service_core::service::tab::RespondPromptOutcome::StalePrompt,
+        ));
+    };
+    if let Some(refusal) = answered.refusal {
+        return Err((StatusCode::CONFLICT, refusal));
+    }
+    let outcome = state
+        .svc
+        .respond_prompt_async(&tab_id, &value, answered.identity.as_ref())
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(respond_prompt_response(outcome))

@@ -2,7 +2,7 @@ import { isSessionResetMessage } from "./sessionReset";
 import type { NormalizedChatMessage } from "./types";
 
 export const CONTEXT_EPOCH_BOUNDARY_TEXT =
-  "Context reset. Earlier turns are archived here and are not sent to the provider.";
+  "Context cleared. The messages above stay here, but the agent no longer sees them.";
 
 const epochMessageCache = new WeakMap<
   NormalizedChatMessage,

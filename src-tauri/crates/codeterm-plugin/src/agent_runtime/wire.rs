@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod mcp;
+mod reset_credits;
 pub use mcp::*;
+pub use reset_credits::*;
 
 pub use codeterm_provider_signals::{
     RuntimeAccountLimit, RuntimeErrorSignal, RuntimeRetryableErrorKind,
@@ -88,6 +90,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<Vec<RuntimeMode>>,
+    /// The models the CLI offers this account; they go to the catalogue, not to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<codeterm_types::agent::capability_probe::ProbeModel>>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -96,15 +102,31 @@ pub struct RuntimeSettings {
     #[ts(optional)]
     pub service_tier_availability:
         Option<std::collections::BTreeMap<String, Vec<RuntimeServiceTier>>>,
+    /// Name and efforts of a chosen model the provider no longer offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_info: Option<crate::js_runtime::SerdeModelInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub effort: Option<String>,
+    /// The person chose this model inside the live conversation, not an automatic fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chosen_model: Option<bool>,
+    /// The person chose this effort level inside the live conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chosen_effort: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<String>,
+    /// While planning: the mode an approved plan returns to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_return_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_directories: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +205,9 @@ pub struct RuntimeCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub argument_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -314,7 +339,7 @@ impl RuntimeFailure {
 
 impl std::fmt::Display for RuntimeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for RuntimeFailure {}
@@ -612,6 +637,12 @@ pub enum RuntimeResult {
         /// This agent takes input into a running turn, as it declared for this process.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         mid_turn_input: bool,
+        /// What this agent's reply to input joined into a running turn proves.
+        #[serde(
+            default,
+            skip_serializing_if = "super::RuntimeMidTurnReply::is_delivered"
+        )]
+        mid_turn_reply: super::RuntimeMidTurnReply,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         session_capabilities: Option<RuntimeSessionCapabilities>,
@@ -655,6 +686,10 @@ pub enum RuntimeResult {
     },
     ResetCreditConsumed {
         outcome: ResetCreditOutcome,
+    },
+    /// The models the running agent offers this account.
+    Models {
+        models: Vec<crate::js_runtime::SerdeModelInfo>,
     },
     Done,
 }
@@ -835,10 +870,25 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         status_line: Option<String>,
     },
+    /// Sets or clears the inner protocol turn address (e.g. an inline review sub-turn)
+    /// used only when addressing interrupt/steer on an already-active outer turn.
+    ControlTurn {
+        thread_id: String,
+        turn_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        control_turn_id: Option<String>,
+    },
     SendEvidence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         item_id: Option<String>,
+        thread_id: String,
+        send_id: String,
+        turn_id: String,
+    },
+    /// The agent gave written input back, with proof that the model never read it.
+    SendWithdrawn {
         thread_id: String,
         send_id: String,
         turn_id: String,
@@ -883,6 +933,10 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         #[ts(type = "unknown")]
         elicitation: Option<Value>,
+        /// Asked by background work, so it stays open when the turn ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        outlives_turn: Option<bool>,
     },
     PromptResolved {
         thread_id: String,
@@ -899,6 +953,9 @@ pub enum AgentRuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
+    CommandsChanged {
+        thread_id: String,
+    },
     SessionTitle {
         thread_id: String,
         title: String,
@@ -907,6 +964,15 @@ pub enum AgentRuntimeEvent {
         thread_id: String,
         turn_id: String,
         suggestion: String,
+    },
+    /// The root thread's prompt cache as its latest request left it. No `ttl_ms` means unknown.
+    PromptCache {
+        thread_id: String,
+        context_tokens: u64,
+        age_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        ttl_ms: Option<u64>,
     },
 }
 
@@ -1032,6 +1098,9 @@ pub struct RuntimeActiveTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent_thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub control_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -1056,32 +1125,6 @@ pub struct RuntimeCallTarget {
 pub struct RuntimeThreadParent {
     pub thread_id: String,
     pub parent_thread_id: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resume_instructions_round_trip_as_required_thread_context() {
-        let operation = RuntimeOperation::ResumeThread {
-            thread_id: "own".into(),
-            instructions: "opaque instructions".into(),
-            settings: RuntimeSettings::default(),
-        };
-        let value = serde_json::to_value(&operation).unwrap();
-        assert_eq!(value["instructions"], "opaque instructions");
-        assert_eq!(
-            serde_json::from_value::<RuntimeOperation>(value).unwrap(),
-            operation
-        );
-        assert!(
-            serde_json::from_value::<RuntimeOperation>(serde_json::json!({
-                "kind":"resumeThread","threadId":"own","settings":{}
-            }))
-            .is_err()
-        );
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -1122,39 +1165,5 @@ pub enum RuntimeLoginStatus {
     Canceled,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResetCredits {
-    pub available_count: u64,
-    pub next_expiry: Option<u64>,
-    pub credits: Option<Vec<ResetCredit>>,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResetCredit {
-    pub id: String,
-    pub status: ResetCreditStatus,
-    pub expires_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub description: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ResetCreditStatus {
-    Available,
-    Redeeming,
-    Redeemed,
-    Unknown,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ResetCreditOutcome {
-    Reset,
-    NothingToReset,
-    NoCredit,
-    AlreadyRedeemed,
-}
+#[cfg(test)]
+mod tests;

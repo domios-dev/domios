@@ -568,7 +568,7 @@ test("a lost ledger failure cannot leave a stale Retry after reconnect", () => {
   assert.equal(readChatSends(tabId).length, 1);
 });
 
-test("Retry mints a fresh correlation id on an insecure origin without crypto.randomUUID", () => {
+test("Retry gives the new attempt its own correlation id on an insecure origin without crypto.randomUUID", () => {
   const tabId = "retry-insecure";
   const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
   Object.defineProperty(globalThis, "crypto", { configurable: true, value: { getRandomValues: (b: Uint8Array) => b.fill(7) } });
@@ -578,7 +578,8 @@ test("Retry mints a fresh correlation id on an insecure origin without crypto.ra
       sequence: 1, retained_from: 1, error: null, correlationId: "original-token" });
     const retry = beginChatSendRetry(tabId, "bubble");
     assert(retry);
-    assert.match(retry.correlationId ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert(retry.correlationId);
+    assert.notEqual(retry.correlationId, "original-token");
   } finally {
     if (original) Object.defineProperty(globalThis, "crypto", original);
   }

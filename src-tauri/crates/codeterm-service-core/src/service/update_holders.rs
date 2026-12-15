@@ -72,7 +72,7 @@ impl super::ServiceContext {
         Ok(tabs)
     }
 
-    fn require_update_ready(
+    pub(crate) fn require_update_ready(
         &self,
         initiating_tab: Option<&str>,
         require_idle: bool,
@@ -133,6 +133,9 @@ impl super::ServiceContext {
     fn update_block_reason(&self, tab: &Tab, require_idle: bool) -> Option<&'static str> {
         if require_idle && (tab.utility_command_pending || tab.pending_delivery.is_some()) {
             return Some("Input delivery has not settled");
+        }
+        if require_idle && super::background_work::has_active_for_tab(tab) {
+            return Some("Background work is running");
         }
         if !tab.is_utility_shell() || tab.agent_booting {
             return (require_idle

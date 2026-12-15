@@ -77,6 +77,12 @@ An epoch change drops the maps. Downstream readers use the maps and the events, 
 
 History reconcile updates the maps. It does not confirm a send and it does not replay a failed batch.
 
+### Finished rows
+
+The host owns every finished row: its content, its place, and whether a later event repeats it. It drops an unchanged repeat, updates a changed row in place, and refuses to show a finished tool as running again. This also holds for a row that left the live cache, within the identity budget.
+
+Plugin state holds only what is unfinished: the active turn, open text, running tools and background work, and unresolved requests. Beside these it may keep bounded identities that later events depend on: ended turn ids, delivery evidence, child chats, and text offsets within the current turn. When running work does not fit, the plugin drops the payload and keeps the identity; an update then leaves out the dropped fields and the host keeps the ones it has. Work is never reported as failed or interrupted because the state was full.
+
 ## Batch mapping
 
 ```
@@ -115,6 +121,7 @@ Bounds are per tab and per runtime epoch. Overflow is amortized: the host trunca
 | Plugin state blob, until `mapFrames` | 256 KiB per batch | Bookkeeping failure. A per-row text cap is not a total budget |
 | Scratch, once `mapFrames` owns mapping | 64 KiB | Bookkeeping failure. The host keeps the previous scratch |
 | Item maps | 1000 live items or 8 MiB of item text, first reached | Heavy text keeps its tail. The oldest closed items retire. The process stays up |
+| Remembered identities of rows that left the cache | 8192 | The oldest is forgotten. A later repeat of it is shown as a new row |
 | Outstanding server requests | 64 | The excess request gets an immediate protocol error. The process stays up |
 
 This contract introduces the broadcast floor and the total serialized budget: the plugin keeps the state blob at 192 KiB so a batch stays under the 256 KiB host ceiling, until `mapFrames` removes the blob. A runtime epoch emits at most one visible bookkeeping warning, even when successful batches separate failures.
@@ -123,14 +130,23 @@ This contract introduces the broadcast floor and the total serialized budget: th
 
 A bookkeeping failure is a frame fault, a failed hook call, a state, value, or scratch overflow, or a lagged broadcast. The first failure in an epoch produces a visible warning on the runtime tab. Each failure triggers a resync. The provider process stays up. The turn continues.
 
-Resync runs the reload the host already uses for a bound thread: `ResumeThread` for that thread, then `ReadHistory` until the history page ends. Maps reconcile from those pages. Scratch is unchanged when the whole call fails, and rolled back to the pre-frame value when one frame faults. The failed batch is not applied and not replayed.
+Resync reads history newest first and stops at the last row the chat already held. It does not reload the thread. Maps reconcile from those pages. Scratch is unchanged when the whole call fails, and rolled back to the pre-frame value when one frame faults. A rejected batch is split, so one bad frame costs only itself.
+
+A failure can also swallow the report that a turn ended. The end is then recovered from the provider's own proof, and one turn never ends twice:
+
+| Provider | Proof of a lost turn end |
+|---|---|
+| Claude, ACP | The reply to the prompt, which arrives only after the turn |
+| Codex | The newest turn record is terminal and the thread reports idle |
+| OpenCode v2 | The session is absent from the active sessions |
+| OpenCode v1 | None. The turn stays shown as running until Stop, a new turn, or the process exit |
 
 One failed hook call is one batch failure, including when the batch held many frames. A frame fault inside a successful `mapFrames` call leaves the other frames applicable. Repeated bookkeeping failures never close the provider process.
 
 The process closes only when:
 
 - the provider process exits
-- the transport fails as a protocol: a frame cannot be decoded, or stdin, stdout, or the event stream breaks
+- the transport fails as a protocol: stdin or stdout breaks, or an unreadable line may have been a reply the host still waits for and cannot name
 
 Close unloads that epoch, keeps a visible reason, and offers Retry. The first bookkeeping failure does not close the process. A lag of the frames the queue could not deliver is a warning and a resync.
 

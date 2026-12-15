@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::pending_delivery_payloads::user_sends::UserSendState;
 
 pub(super) fn load_operation(
     context: &RuntimeContext,
@@ -180,21 +181,30 @@ pub(crate) async fn load(
         || !session.turn_requests.lock().is_empty()
         || !session.prompts.lock().is_empty()
         || !session.cache.lock().tail(1).is_empty()
-        || svc
-            .chat_send_ledger
-            .may_have_written_for_tab(&context.tab_id)
+        || svc.chat_send_ledger.may_have_written_to_conversation(
+            &context.tab_id,
+            provider,
+            &thread_id,
+        )
     {
         return result;
     }
     let input_revision = svc.chat_send_ledger.input_revision_for_tab(&context.tab_id);
     let owner = svc.clone();
     let tab_id = context.tab_id.clone();
+    let current_provider = provider.to_string();
     let user_queue_empty = tokio::task::spawn_blocking(move || {
         owner
             .pending_delivery_payloads
             .user_sends
             .records(&tab_id)
-            .is_ok_and(|records| records.is_empty())
+            .is_ok_and(|records| {
+                // A body kept for a message the previous provider received is no input here.
+                records.iter().all(|record| {
+                    record.state == UserSendState::BodyLease
+                        && record.authority.provider_id != current_provider
+                })
+            })
     })
     .await
     .unwrap_or(false);
@@ -225,9 +235,11 @@ pub(crate) async fn load(
                 .iter()
                 .any(|archive| archive.provider == provider && archive.session_id == thread_id)
             || svc.chat_send_ledger.input_revision_for_tab(&context.tab_id) != input_revision
-            || svc
-                .chat_send_ledger
-                .may_have_written_for_tab(&context.tab_id)
+            || svc.chat_send_ledger.may_have_written_to_conversation(
+                &context.tab_id,
+                provider,
+                &thread_id,
+            )
             || !tab.agent_runtime_config.as_ref().is_some_and(|config| {
                 unused(config, &thread_id) && config.get("usedThreadId").is_none()
             })

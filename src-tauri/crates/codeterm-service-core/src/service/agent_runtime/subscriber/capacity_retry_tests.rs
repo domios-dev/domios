@@ -183,7 +183,8 @@ async fn capacity_retry_tenth_failure_stops_with_one_system_line() {
             .snapshot()
             .iter()
             .filter(|item| {
-                item.content.starts_with("Automatic recovery stopped:")
+                item.id == "capacity-retry:turn-10"
+                    && item.timestamp.is_some()
                     && item.system_subtype.as_deref()
                         == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE)
                     && !item.content.contains("domios send")
@@ -640,6 +641,7 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
                 store_environment: Vec::new(),
                 login: None,
                 turn_scoped_requests: Vec::new(),
+                unwritten_refusal_codes: Vec::new(),
                 request_methods: std::collections::BTreeMap::from([(
                     "control".into(),
                     vec!["account/read".into()],
@@ -800,7 +802,10 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
             .await;
         }
     );
-    assert!(stale_res.unwrap_err().contains("fresh account authority"));
+    assert_eq!(
+        stale_res.unwrap_err(),
+        "Couldn't check the account. Check again."
+    );
 
     // 4. Fresh auth event succeeds and preserves host-authoritative billing confirmation gating.
     emit_fresh.store(true, Ordering::SeqCst);
@@ -825,7 +830,9 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
     let (fresh_epoch, fresh_auth) = fresh_res.expect("fresh auth evidence succeeds");
     assert_eq!(fresh_epoch, epoch);
     assert_eq!(fresh_auth["billingMode"], "api");
-    assert_eq!(fresh_auth["billingConfirmationRequired"], true);
+    assert_eq!(fresh_auth["billingConfirmationRequired"], false);
+    assert_eq!(fresh_auth["entitlement"], "blocked_unverified");
+    assert!(fresh_auth["confirmedBillingMethod"].is_null());
     assert_eq!(fresh_auth["allowedForInference"], false);
 
     // 5. Closed peer causes live account/read control to fail rather than returning cached authority.
@@ -839,5 +846,143 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
     )
     .await
     .unwrap_err();
-    assert!(failed_err.contains("Could not verify SDK access"));
+    assert!(failed_err.contains("Couldn't check the account"));
+}
+
+#[tokio::test]
+async fn runtime_output_in_a_later_turn_clears_the_access_state_and_the_refusal_does_not() {
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    let epoch = scene.session.context.lock().epoch;
+    let tab = scene.session.context.lock().tab_id.clone();
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .provider_signals
+        .api_error = Some(codeterm_provider_signals::ApiErrorKind::Authentication);
+    let row = |turn: &str, kind: &str| AgentRuntimeEvent::ChatItem {
+        thread_id: "thread".into(),
+        item: ChatMsg {
+            id: format!("{turn}:{kind}"),
+            kind: kind.into(),
+            content: "opaque".into(),
+            tool_flow_id: Some(turn.into()),
+            ..Default::default()
+        },
+    };
+    let lost = || {
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provider_signals
+            .access_lost()
+    };
+    for event in [
+        capacity_error("refused", json!({})),
+        row("refused", "tool_call"),
+        row("next", "assistant"),
+    ] {
+        publish_events(svc, &scene.session, epoch, vec![event], 1)
+            .await
+            .unwrap();
+        assert!(lost());
+    }
+    publish_events(svc, &scene.session, epoch, vec![row("next", "thinking")], 2)
+        .await
+        .unwrap();
+    assert!(!lost());
+}
+
+#[tokio::test]
+async fn runtime_billing_row_sets_the_billing_reason_and_offers_one_retry() {
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    fail(
+        &scene,
+        "refused",
+        json!({"apiError":"billing","actionUrl":"https://provider.test/settings/billing"}),
+        1,
+    )
+    .await;
+    let tab = scene.session.context.lock().tab_id.clone();
+    assert_eq!(
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provider_signals
+            .api_error,
+        Some(codeterm_provider_signals::ApiErrorKind::Billing)
+    );
+    assert!(svc.ext::<DelayedSendQueue>().list(None).is_empty());
+    assert_eq!(
+        scene
+            .session
+            .cache
+            .lock()
+            .snapshot()
+            .iter()
+            .filter(|item| item.system_subtype.as_deref()
+                == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn runtime_stop_names_its_class_and_its_row_and_notice_settle_with_the_next_good_turn() {
+    use super::super::capacity_retry::StopCause;
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    let tab = scene.session.context.lock().tab_id.clone();
+    let open = || {
+        svc.notif
+            .lock()
+            .list(false)
+            .iter()
+            .filter(|notice| !notice.resolved && notice.tab_id.as_deref() == Some(&tab))
+            .count()
+    };
+    fail(
+        &scene,
+        "refused",
+        json!({"class":"authentication","retryable":false}),
+        123,
+    )
+    .await;
+    assert_eq!(open(), 1);
+    // A restarted host keeps the notice but not the retry state.
+    *scene.session.capacity_retry.lock() = Default::default();
+    let epoch = scene.session.context.lock().epoch;
+    publish_events(
+        svc,
+        &scene.session,
+        epoch,
+        vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: "reply".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    tool_flow_id: Some("good".into()),
+                    ..Default::default()
+                },
+            },
+            finished("good", None),
+        ],
+        456,
+    )
+    .await
+    .unwrap();
+    assert_eq!(open(), 0);
+    let rows = scene.session.cache.lock().snapshot();
+    let stop = rows
+        .iter()
+        .position(|row| row.id == "capacity-retry:refused")
+        .unwrap();
+    assert!(rows[stop].content.contains(StopCause::SignIn.reason()));
+    assert!(stop < rows.iter().position(|row| row.id == "reply").unwrap());
 }

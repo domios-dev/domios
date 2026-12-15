@@ -89,26 +89,19 @@ pub(crate) fn verify_plugin_trust(adapter: &dyn AgentProvider) -> Result<(), Str
     Ok(())
 }
 
-pub(crate) fn missing_host_runtime_diagnostic(
-    adapter: &dyn AgentProvider,
-    binary: &str,
-    min_version: &str,
-    searched: &[PathBuf],
-) -> String {
-    let searched_list = if searched.is_empty() {
-        "(none)".to_string()
-    } else {
-        searched
-            .iter()
-            .take(8)
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "{} requires host runtime '{binary}' >= {min_version}, which was not found (searched: {searched_list}). Install Node.js >= {min_version} (LTS 22+ recommended) from https://nodejs.org or your OS package manager, then relaunch. Domios does not download runtimes at launch or fall back to raw CLI/PTY.",
-        adapter.display_name(),
-    )
+/// The interface recognises this sentence, see `describeError.ts`.
+pub(crate) fn missing_host_runtime_diagnostic(agent: &str) -> String {
+    format!("{agent} needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again.")
+}
+
+/// For a verified copy that did not start. The interface recognises this sentence too.
+pub(crate) fn blocked_host_runtime_diagnostic(agent: &str) -> String {
+    format!("{agent} needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again.")
+}
+
+/// For a system no official Node.js build runs on. The interface recognises this sentence too.
+pub(crate) fn unsupported_host_runtime_diagnostic(agent: &str, min_version: &str) -> String {
+    format!("{agent} needs Node.js {min_version} or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.")
 }
 
 pub(crate) fn verify_min_runtime_version(
@@ -131,7 +124,23 @@ pub(crate) fn verify_min_runtime_version(
             "Host runtime version {token} is below required minimum {min_version}. Upgrade Node.js to >= {min_version} (LTS 22+ recommended)."
         ));
     }
+    if cfg!(windows) && starts_batch_files(&token) {
+        return Err(format!(
+            "Node.js {token} passes arguments to cmd.exe unchecked (CVE-2024-27980)"
+        ));
+    }
     Ok(token.to_string())
+}
+
+/// Until these releases Node.js started .cmd files on Windows and let cmd.exe read their arguments.
+pub(super) fn starts_batch_files(node: &semver::Version) -> bool {
+    let fixed = match node.major {
+        18 => semver::Version::new(18, 20, 2),
+        20 => semver::Version::new(20, 12, 2),
+        21 => semver::Version::new(21, 7, 3),
+        major => return major < 22,
+    };
+    *node < fixed
 }
 
 pub(crate) fn probe_host_runtime_version(

@@ -39,6 +39,8 @@ pub struct ModelSelection {
 pub enum RestartSelection<'a> {
     Account(&'a crate::service::agent_lifecycle::AccountRestartTarget),
     Model(&'a ModelSelection),
+    /// Names the conversation to leave, so a second window cannot clear the one that follows it.
+    Clear(Option<&'a str>),
 }
 
 pub struct AccountRestartResult {
@@ -57,7 +59,11 @@ pub async fn restart_with_selection(
     retry_refused_start: bool,
     requested: Option<RestartSelection<'_>>,
 ) -> AccountRestartResult {
-    if let Some(session) = engine::for_tab(tab) {
+    let clear = match requested {
+        Some(RestartSelection::Clear(thread)) => Some(thread),
+        _ => None,
+    };
+    if let Some(session) = engine::for_tab(tab).filter(|_| clear.is_none()) {
         session.recovery.cancel();
     }
     if svc
@@ -78,10 +84,12 @@ pub async fn restart_with_selection(
     let (account, selection) = match requested {
         Some(RestartSelection::Account(account)) => (Some(account), None),
         Some(RestartSelection::Model(model)) => (None, Some(model)),
-        None => (None, None),
+        Some(RestartSelection::Clear(_)) | None => (None, None),
     };
     let trigger = if let Some(selection) = selection {
         Trigger::Model(selection)
+    } else if let Some(thread) = clear {
+        Trigger::Clear(thread)
     } else if retry_refused_start {
         Trigger::RetryRefused
     } else {
@@ -169,7 +177,7 @@ pub async fn restart_with_selection(
         .get_tab(tab)
         .is_none_or(|target| target.session_binding_nonce.as_deref() != Some(old_nonce));
     if let Err(reason) = &result {
-        if (account.is_some() || selection.is_some()) && !changed {
+        if (account.is_some() || selection.is_some() || clear.is_some()) && !changed {
             svc.clear_runtime_restart_binding(tab);
             return AccountRestartResult {
                 session: result,
@@ -337,6 +345,7 @@ pub(crate) async fn restart_attached_transcript_epoch(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trigger<'a> {
     Model(&'a ModelSelection),
+    Clear(Option<&'a str>),
     IdleUpdate,
     Request,
     /// Only this trigger retires a retained provider refusal, so it relaunches.
@@ -376,10 +385,25 @@ async fn restart_inner(
     let idle_only = trigger == Trigger::IdleUpdate;
     let session = engine::for_tab(tab);
     let _permit = match &session {
+        // Whoever holds the gate is sending, starting or reconnecting.
+        Some(session) if matches!(trigger, Trigger::Clear(_)) => Some(
+            session
+                .gate
+                .try_acquire()
+                .map_err(|_| RuntimeFailure::Refused(super::clear::WORKING.into()))?,
+        ),
         Some(session) => Some(
             tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
                 .await
-                .map_err(|_| RuntimeFailure::Deadline)?
+                .map_err(|_| {
+                    if session.recovery.opening_large() {
+                        RuntimeFailure::Refused(
+                            "This large chat is still opening. Wait until it is open, or stop it first.".into(),
+                        )
+                    } else {
+                        RuntimeFailure::Deadline
+                    }
+                })?
                 .map_err(|_| RuntimeFailure::Superseded)?,
         ),
         None => None,
@@ -418,13 +442,20 @@ async fn restart_inner(
             "RestartResume requires an idle runtime".into(),
         ));
     }
+    if let Trigger::Clear(thread) = trigger {
+        if let Some(reason) = super::clear::refusal(svc, tab, session.as_deref(), thread) {
+            return Err(RuntimeFailure::Refused(reason.into()));
+        }
+    }
     let fresh = fresh_restart.is_some();
     if account.is_some() && (fresh || trigger != Trigger::Request) {
         return Err(RuntimeFailure::Refused(
             "Account restart cannot start a fresh conversation".into(),
         ));
     }
-    if let Some((snapshot, force)) = fresh_restart {
+    // `/clear` leaves a live chat, and a reopened one, on purpose; its own check is above.
+    if let Some((snapshot, force)) = fresh_restart.filter(|_| !matches!(trigger, Trigger::Clear(_)))
+    {
         svc.lifecycle_port()
             .require_fresh_restart_allowed(snapshot, force)
             .map_err(|_| {
@@ -479,11 +510,18 @@ async fn restart_inner(
         )
         .await;
     }
-    let old_thread = svc
-        .mux
-        .read()
-        .get_tab(tab)
-        .and_then(|target| target.agent_session_id.clone());
+    let (old_thread, tab_cwd, tab_restored_from_snapshot) = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab)
+            .map(|target| {
+                (
+                    target.agent_session_id.clone(),
+                    target.cwd.clone().unwrap_or_default(),
+                    target.restored_from_snapshot,
+                )
+            })
+            .unwrap_or((None, String::new(), false))
+    };
     let rebound = session
         .as_ref()
         .is_some_and(|session| session.context.lock().thread_id != old_thread);
@@ -531,6 +569,7 @@ async fn restart_inner(
         .map_err(RuntimeFailure::Refused)?;
     svc.stage_runtime_restart_binding(tab, binding);
     let mut bridge_retired = Ok(());
+    let mut old_thread_empty = false;
     if let Some(session) = &session {
         session.recovery.reset();
         // The client bridge is found by the old epoch and nonce, so it retires (its pending
@@ -544,6 +583,19 @@ async fn restart_inner(
             super::subscriber::settle_replaced_session(svc, session);
             if !session.cache.lock().tail(1).is_empty() {
                 super::transcript::persist(session).await;
+            }
+            if let Some(thread) = old_thread.as_deref() {
+                let live_empty = !rebound
+                    && !tab_restored_from_snapshot
+                    && session.thread_loaded.load(Ordering::Acquire)
+                    && session.history_retry.lock().is_none()
+                    && session.cache.lock().tail(1).is_empty()
+                    && !session.completions.lock().has_thread(thread)
+                    && session.context.lock().active_turn_id.is_none();
+                old_thread_empty = live_empty
+                    && crate::service::tab_chat::runtime_stored::session_is_absent_or_empty(
+                        svc, provider, &tab_cwd, thread,
+                    );
             }
         }
         let context = session.context.lock().clone();
@@ -600,7 +652,11 @@ async fn restart_inner(
         }
         if fresh {
             if let Some(thread) = &old_thread {
-                target.archive_context_epoch(provider, thread);
+                if old_thread_empty {
+                    target.archive_empty_context_epoch(provider, thread);
+                } else {
+                    target.archive_context_epoch(provider, thread);
+                }
             }
             target.agent_session_id = None;
             target.agent_session_name = None;
@@ -654,6 +710,9 @@ async fn restart_inner(
         if let Some(options) = target.restorable_launch.runtime_launch_options.as_mut() {
             options.binding_nonce = nonce.clone();
         }
+    }
+    if matches!(trigger, Trigger::Clear(_)) {
+        super::user_delivery::withdraw_held_after_stop_for_clear(svc, tab);
     }
     if let Some(session) = &session {
         engine::publish(svc, tab, session);
@@ -721,6 +780,9 @@ async fn restart_inner(
     }
     if !fresh && old_thread.is_some() && loaded.context.lock().thread_id != old_thread {
         return Err(RuntimeFailure::Superseded);
+    }
+    if !fresh && account.is_none() && matches!(trigger, Trigger::Request | Trigger::RetryRefused) {
+        super::user_delivery::release_held_after_stop(svc, tab);
     }
     Ok(Some(loaded))
 }

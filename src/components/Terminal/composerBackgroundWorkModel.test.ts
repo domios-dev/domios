@@ -25,6 +25,27 @@ test("provider background commands keep their task kind and own-session identity
   assert.equal(noOwnCommand.command, undefined);
   assert.equal(withProviderBackgroundWork([], roster({ shell: "" }), "own-session", messages)[0].kind, "unknown");
 });
+test("observed processes join the provider's commands instead of adding to the count", () => {
+  const observed = (pid: number, command: string) => ({ threadId: "own", processId: `os:${pid}:1`, itemId: `os-bg:${pid}:1`, command, cwd: "/w", osPid: pid });
+  const work = (processes: ReturnType<typeof observed>[], running: Record<string, string>, unknown: Record<string, string> = {}) =>
+    withProviderBackgroundWork(composerBackgroundWorkItems([], processes, now), roster(running, { a: "shell", b: "shell", lost: "shell" }, unknown), "own");
+
+  const one = work([observed(1, "sleep 600"), observed(2, "node child.js")], { a: "sleep 600" });
+  assert.deepEqual(one.map(item => [item.rawId, item.processes?.map(member => member.osPid)]), [["a", [1, 2]]]);
+  assert.equal(one[0].helperCount, 1);
+
+  // With several commands only a match decides; an unplaced process is listed for stopping, not counted or misattributed.
+  const two = work([observed(1, "npm run dev"), observed(2, "node child.js")], { a: "sleep 600", b: "npm run dev" });
+  assert.deepEqual(two.map(item => [item.rawId ?? item.processId, item.processes?.map(member => member.osPid), item.unmatched ?? false]),
+    [["a", undefined, false], ["b", [1], false], ["os:2:1", [2], true]]);
+  const twoBubble = composerBackgroundWorkBubble(two);
+  assert.deepEqual([twoBubble?.count, twoBubble?.commandCount, twoBubble?.items.length], [2, 2, 3]);
+
+  const withUnknown = composerBackgroundWorkBubble(work([], { a: "sleep 600" }, { lost: "make" }));
+  assert.deepEqual([withUnknown?.commandCount, withUnknown?.items.map(item => item.rawId)], [1, ["a"]]);
+  assert.equal(work([observed(1, "node detached.js")], {}).length, 1, "without a known command the process stays visible");
+});
+
 test("PTY background roster remains visible without runtime agent_activity rows and drains on completion", () => {
   const items = withProviderBackgroundWork([], roster({ child: "Inspect source" }, { child: "subagent" }), "own-session");
   assert.equal(composerBackgroundWorkBubble(items)?.count, 1);
@@ -77,31 +98,24 @@ test("maps running terminals and capable-provider subagents into one counted bub
     count: 2,
     commandCount: 1,
     subagentCount: 1,
-    unknownCount: 0,
-    unknownOnly: false,
     items,
   });
 });
 
-test("historical children without live evidence never count as running and stay unknown-only", () => {
+test("historical children without live evidence never count as running and show no button", () => {
   const items = composerBackgroundWorkItems([
     agent("a", 1, {agent_id:"a",agent_call_id:"call-a",agent_state:"running"}),
     agent("b", 2, {agent_id:"b",agent_call_id:"call-b",agent_state:"started"}),
     agent("c", 3, {agent_id:"c",agent_call_id:"call-c",agent_state:"running"}),
     agent("foreign", 4, {agent_id:"foreign",agent_call_id:"call-foreign",agent_parent_thread_id:"other-root",agent_state:"running"}),
   ], [], now, { subagentsVisible: true, rootThreadId: "root" });
-  const bubble = composerBackgroundWorkBubble(items);
 
   assert.deepEqual(items.map(({threadId, status, canStop}) => [threadId, status, canStop]), [
     ["c", "unknown", false],
     ["b", "unknown", false],
     ["a", "unknown", false],
   ]);
-  assert.equal(bubble?.count, 0);
-  assert.equal(bubble?.commandCount, 0);
-  assert.equal(bubble?.subagentCount, 0);
-  assert.equal(bubble?.unknownCount, 3);
-  assert.equal(bubble?.unknownOnly, true);
+  assert.equal(composerBackgroundWorkBubble(items), null);
 });
 
 test("shows yielded commands immediately, including before their transcript arrives, and clears them on exit", () => {
@@ -154,6 +168,17 @@ test("projects readable command names without long arguments",()=>{
   assert.equal(backgroundCommandName("pnpm dev"),"pnpm dev");
   assert.equal(backgroundCommandName("cargo fmt"),"cargo fmt");
   assert.equal(backgroundCommandName("npx vitest run"),"vitest run");
+});
+
+test("a command that is only shell text gets a plain name, never its source",()=>{
+  for (const script of [
+    'bash -c \'if [ -n "$FIXTURE" ]; then curl -s "$FIXTURE"; fi\'',
+    '[ -f "$HOME/fixture" ] && cat "$HOME/fixture"',
+    "$(command -v node) fixture.mjs",
+    "for f in *; do echo $f; done",
+  ]) assert.equal(backgroundCommandName(script),BACKGROUND_PROCESS_NAME,script);
+  assert.equal(backgroundCommandName('echo "$FIXTURE"'),"echo");
+  assert.equal(backgroundCommandName('"$FIXTURE_ROOT/hook" run'),"hook run");
 });
 
 test("deduplicates process identity while preserving distinct jobs and exact tool ownership",()=>{
@@ -255,15 +280,12 @@ test("never groups unrelated commands by name guesses alone and keeps standalone
   assert.equal(survivingItems[0].helperCount, 0);
 });
 
-test("only live work counts toward running totals; unknown work surfaces as unknown-only and ended work is never shown", () => {
+test("the button and its list hold only running work; an unknown outcome stays in the data", () => {
   const items = withProviderBackgroundWork([], roster({ live: "Live task" }, {}, { dropped: "Dropped task" }), "root");
   assert.deepEqual(items.map(item => item.status), ["running", "unknown"]);
   assert.equal(composerBackgroundWorkBubble(items)?.count, 1);
-  assert.deepEqual(composerBackgroundWorkBubble(items)?.items.map(item => item.name), ["Live task", "Dropped task"]);
-  const unknownOnly = composerBackgroundWorkBubble(items.slice(1));
-  assert.equal(unknownOnly?.count, 0);
-  assert.equal(unknownOnly?.unknownCount, 1);
-  assert.equal(unknownOnly?.unknownOnly, true);
+  assert.deepEqual(composerBackgroundWorkBubble(items)?.items.map(item => item.name), ["Live task"]);
+  assert.equal(composerBackgroundWorkBubble(items.slice(1)), null);
 });
 
 test("unlabelled provider tasks read as numbered sub-agents and keep their raw id aside", () => {
@@ -284,8 +306,7 @@ test("own-session compaction invalidates runtime child liveness until fresh acti
   assert.equal(invalidated[0].status,"unknown");
   assert.equal(invalidated[0].elapsed,"");
   assert.equal(invalidated[0].canStop,false);
-  assert.equal(composerBackgroundWorkBubble(invalidated)?.count,0);
-  assert.equal(composerBackgroundWorkBubble(invalidated)?.unknownOnly,true);
+  assert.equal(composerBackgroundWorkBubble(invalidated),null);
   const fresh = composerBackgroundWorkItems([child,boundary,{...child,id:"fresh"}],[],now,options);
   assert.equal(fresh[0].status,"running");
   assert.equal(composerBackgroundWorkBubble(fresh)?.count,1);
@@ -304,7 +325,7 @@ test("provider background shell transitions from running to hidden on completion
   assert.equal(runningBubble?.count, 2);
   assert.deepEqual(
     runningBubble?.items.map(item => [item.rawId, item.status]),
-    [["activeA", "running"], ["activeB", "running"], ["staleA", "unknown"], ["staleB", "unknown"]],
+    [["activeA", "running"], ["activeB", "running"]],
   );
 
   const oneDone = withProviderBackgroundWork(
@@ -321,10 +342,7 @@ test("provider background shell transitions from running to hidden on completion
     { ...roster({}, kinds, { staleA: "", staleB: "" }), ended: { activeA: "", activeB: "" } },
     "own-session",
   );
-  const unknownBubble = composerBackgroundWorkBubble(allDone);
-  assert.equal(unknownBubble?.count, 0);
-  assert.equal(unknownBubble?.unknownCount, 2);
-  assert.equal(unknownBubble?.unknownOnly, true);
+  assert.equal(composerBackgroundWorkBubble(allDone), null);
   const fullyCleared = withProviderBackgroundWork(
     [],
     { ...roster({}, kinds, {}), ended: { activeA: "", activeB: "" } },
@@ -542,7 +560,6 @@ test("reconciles live Claude background_task rows, synthetic os entries 1-to-1, 
   assert.equal(bubble?.count, 3);
   assert.equal(bubble?.commandCount, 2);
   assert.equal(bubble?.subagentCount, 1);
-  assert.equal(bubble?.unknownCount, 0);
 
   const shells = merged.filter((item) => item.kind === "shell");
   assert.deepEqual(shells.map((item) => [item.rawId, item.osPid, item.sourceItemId, item.nativeStopTaskId]), [
@@ -565,7 +582,7 @@ test("reconcileEligibleBackgroundWork enforces 5s per-run delay, resists churn/r
   const mkRun = (id: string, startedAtMs?: number, status = "running", progress?: string) => ({
     id,
     runKey: `root:${id}`,
-    kind: "shell" as const,
+    kind: "terminal" as "terminal" | "shell",
     name: id,
     threadId: "root",
     elapsed: "",
@@ -576,6 +593,8 @@ test("reconcileEligibleBackgroundWork enforces 5s per-run delay, resists churn/r
 
   // 4.9s hidden, 5.0s visible (using trusted start timestamp).
   const t0 = 100_000;
+  const reported = reconcileEligibleBackgroundWork([{ ...mkRun("reported", t0), kind: "shell" }], new Map(), t0);
+  assert.equal(reported.visibleItems.length, 1, "a command the agent put in the background shows at once");
   const at4900 = reconcileEligibleBackgroundWork([mkRun("long", t0)], firstObserved, t0 + 4_900, BACKGROUND_WORK_SHOW_DELAY_MS, revealed);
   assert.equal(at4900.visibleItems.length, 0);
   assert.equal(at4900.nextRevealInMs, 100);

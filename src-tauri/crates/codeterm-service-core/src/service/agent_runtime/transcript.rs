@@ -3,7 +3,11 @@ use super::{
     events,
     model::{ItemCache, RuntimeFailure, REREADABLE_CACHE_ROWS},
 };
-use crate::service::tab_chat::chatbackend_history::{self, ChatBackendHistory};
+use crate::service::tab_chat::chatbackend_history::{
+    self,
+    retained::{self, LoadedRows, RetainedPage},
+    ChatBackendHistory,
+};
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeContext};
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -52,17 +56,33 @@ impl TranscriptIo {
             return;
         }
         let bounded: Vec<ChatMsg> = rows.iter().cloned().map(|row| bounded_row(row).0).collect();
-        let result = rotate_archive(&mut writer, path, rotated, rotate_at).and_then(|()| {
-            let current = writer.get_or_insert_with(|| ArchiveWriter {
-                path: path.to_path_buf(),
-                log: ChatBackendHistory::open_at(path.to_path_buf()),
-            });
-            current.log.try_upsert(&bounded).map(|_| ())
-        });
+        let result = archive_log(&mut writer, path, rotated, rotate_at)
+            .and_then(|log| log.try_upsert(&bounded).map(|_| ()));
         if let Err(error) = result {
             cache.lock().mark_archive_rows(&rows);
             warn_once(&self.archive_failed, tab, "archive", error);
         }
+    }
+
+    /// Records `row` as taken back, with its order number, so its gap never reads as lost history.
+    fn withdraw(
+        &self,
+        [rotated, _, path]: &[PathBuf; 3],
+        row: Option<ChatMsg>,
+        id: &str,
+    ) -> std::io::Result<()> {
+        let mut writer = self.archive.lock();
+        let log = archive_log(
+            &mut writer,
+            path,
+            rotated,
+            chatbackend_history::ARCHIVE_ROTATE_BYTES,
+        )?;
+        if let Some(row) = row {
+            log.try_upsert(&[bounded_row(row).0])?;
+        }
+        log.remove(id);
+        Ok(())
     }
 
     fn read_rows(&self, path: &Path, tab: &str) -> Vec<ChatMsg> {
@@ -83,12 +103,13 @@ impl TranscriptIo {
     }
 }
 
-fn rotate_archive(
-    writer: &mut Option<ArchiveWriter>,
+/// The session log at `path`, opened anew when the writer still belongs to another thread.
+fn archive_log<'a>(
+    writer: &'a mut Option<ArchiveWriter>,
     path: &Path,
     rotated: &Path,
     rotate_at: u64,
-) -> std::io::Result<()> {
+) -> std::io::Result<&'a mut ChatBackendHistory> {
     if writer.as_ref().is_some_and(|current| current.path != path) {
         *writer = None;
     }
@@ -99,9 +120,16 @@ fn rotate_archive(
     };
     if full {
         *writer = None;
-        std::fs::rename(path, rotated)?;
+        // Windows refuses while a reader has the file open: the log grows on and the next append tries again.
+        if let Err(error) = std::fs::rename(path, rotated) {
+            log::debug!("[runtime-transcript] rotation put off: {error}");
+        }
     }
-    Ok(())
+    let current = writer.get_or_insert_with(|| ArchiveWriter {
+        path: path.to_path_buf(),
+        log: ChatBackendHistory::open_at(path.to_path_buf()),
+    });
+    Ok(&mut current.log)
 }
 
 fn warn_once(flag: &AtomicBool, tab: &str, operation: &str, error: impl std::fmt::Display) {
@@ -142,8 +170,15 @@ fn now_ms() -> u64 {
 }
 
 pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) {
+    // Whether it was already used may not have been saved, so an approval ends with its host run.
+    let expired = row.system_subtype.as_deref() == Some("action_denied")
+        && row
+            .tool_input
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .is_some_and(|input| input.remove("approval").is_some());
     if row.tool_status.as_deref() != Some("running") {
-        return (row, false);
+        return (row, expired);
     }
     row.tool_status = Some("interrupted".into());
     row.tool_interrupted = Some(true);
@@ -226,6 +261,8 @@ fn persist_fallback_now(worker: &Session) {
     let Some(thread) = context.thread_id.as_deref() else {
         return;
     };
+    let shared = ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread);
+    let mut history = shared.lock();
     let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
     if rows.is_empty() {
         return;
@@ -237,11 +274,9 @@ fn persist_fallback_now(worker: &Session) {
     if !current {
         return;
     }
-    worker.transcript_io.write_rows(
-        &mut ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread).lock(),
-        rows,
-        &context.tab_id,
-    );
+    worker
+        .transcript_io
+        .write_rows(&mut history, rows, &context.tab_id);
 }
 
 pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
@@ -284,42 +319,83 @@ pub(super) fn durable_rows(
     }
 }
 
-/// Every retained row of one host-kept session: the rotated log, the restart
-/// snapshot and the current log, newest record winning. `None` when none exists.
-pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    merged_logs(&[
+/// Where one host-kept session's rows are, oldest file first: the rotated log, the
+/// restart snapshot and the current log.
+fn retained_paths(provider: &str, thread: &str) -> [PathBuf; 3] {
+    [
         chatbackend_history::archive_rotated_path(provider, thread),
         chatbackend_history::runtime_path(provider, thread),
         chatbackend_history::archive_path(provider, thread),
-    ])
-    .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
+    ]
 }
 
-fn merged_logs(paths: &[PathBuf]) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    let mut found = false;
-    let mut rows = std::collections::HashMap::new();
-    for path in paths {
-        match chatbackend_history::read_log(path) {
-            Ok(messages) => {
-                found = true;
-                for row in messages {
-                    rows.insert(row.id.clone(), row);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    if !found {
-        return Ok(None);
-    }
-    let mut rows: Vec<ChatMsg> = rows.into_values().collect();
-    rows.sort_by(|left, right| {
-        left.seq
-            .cmp(&right.seq)
-            .then_with(|| left.id.cmp(&right.id))
+/// Every retained row of one host-kept session, newest record winning. `None` when none exists.
+pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
+    retained::all(&retained_paths(provider, thread))
+        .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
+}
+
+const OLDER_PAGE_ROWS: usize = 200;
+
+/// The page ending `skip` rows above the first `loaded` row.
+pub(super) fn older_rows(
+    paths: &[PathBuf; 3],
+    loaded: &LoadedRows,
+    skip: usize,
+) -> std::io::Result<RetainedPage> {
+    let page = retained::page_before(
+        paths,
+        loaded,
+        skip,
+        OLDER_PAGE_ROWS,
+        chatbackend_history::PAGE_BYTES,
+    )?;
+    // Memory holds later rows only, so with no log at all the earlier ones are gone.
+    let mut page = page.unwrap_or(RetainedPage {
+        messages: Vec::new(),
+        more: false,
+        lost: true,
     });
-    Ok(Some(rows))
+    page.messages = settle_restored_rows(page.messages, now_ms());
+    Ok(page)
+}
+
+pub(super) fn older_thread_rows(
+    provider: &str,
+    thread: &str,
+    loaded: &LoadedRows,
+    skip: usize,
+) -> std::io::Result<RetainedPage> {
+    older_rows(&retained_paths(provider, thread), loaded, skip)
+}
+
+/// Takes back a row shown for a message that never reached the agent, from the session log too.
+pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
+    let row = {
+        let mut cache = session.cache.lock();
+        let row = cache.get(id).cloned();
+        cache.withdraw(id);
+        row
+    };
+    let (thread, tab) = {
+        let context = session.context.lock();
+        (context.thread_id.clone(), context.tab_id.clone())
+    };
+    let Some(thread) = thread.filter(|_| selected(session)) else {
+        return;
+    };
+    let worker = session.clone();
+    let id = id.to_owned();
+    drop(tokio::task::spawn_blocking(move || {
+        let io = &worker.transcript_io;
+        if let Err(error) = io.withdraw(&retained_paths(&worker.provider, &thread), row, &id) {
+            warn_once(&io.archive_failed, &tab, "withdrawal", error);
+        }
+        // A restart before the next settled turn reads the snapshot first.
+        ChatBackendHistory::runtime_shared(&worker.provider, &thread)
+            .lock()
+            .remove(&id);
+    }));
 }
 
 fn archive_now(worker: &Session) {
@@ -388,6 +464,18 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
         };
         let path = chatbackend_history::runtime_path(&worker.provider, thread);
         let mut rows = worker.transcript_io.read_rows(&path, &context.tab_id);
+        if rows.is_empty() {
+            // A first turn that never settled left no snapshot; its rows are only in the session log.
+            match older_thread_rows(&worker.provider, thread, &LoadedRows::default(), 0) {
+                Ok(page) => rows = page.messages,
+                Err(error) => warn_once(
+                    &worker.transcript_io.read_failed,
+                    &context.tab_id,
+                    "restore",
+                    error,
+                ),
+            }
+        }
         bootstrap_origin::hydrate(&context, &worker.provider, &mut rows);
         let current = {
             let current = worker.context.lock();
@@ -487,6 +575,8 @@ pub(crate) async fn persist(session: &Arc<Session>) {
         let Some(thread) = context.thread_id.as_deref() else {
             return;
         };
+        let shared = ChatBackendHistory::runtime_shared(&worker.provider, thread);
+        let mut history = shared.lock();
         let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
         let current = {
             let current = worker.context.lock();
@@ -495,11 +585,10 @@ pub(crate) async fn persist(session: &Arc<Session>) {
         if !current {
             return;
         }
-        worker.transcript_io.write_rows(
-            &mut ChatBackendHistory::runtime_shared(&worker.provider, thread).lock(),
-            rows,
-            &context.tab_id,
-        );
+        worker
+            .transcript_io
+            .write_rows(&mut history, rows, &context.tab_id);
+        drop(history);
         archive_now(&worker);
     })
     .await;

@@ -403,3 +403,44 @@ fn binding_model_refuses_nonworker_remote_or_retired_authority() {
         });
     }
 }
+
+#[test]
+fn binding_model_restores_only_the_undelivered_bounce_of_the_current_round() {
+    let undelivered = |plan: &mut Plan| {
+        mutate_task(plan, |task| {
+            task.status = TaskStatus::InReview;
+            task.status_label = Some("bounce_continuation_failed".into());
+            task.review_round = 1;
+            let attempt = &mut task.execution_attempts[0];
+            attempt.reported_at = Some(5);
+            attempt.continuation.epoch = 1;
+            attempt.continuation.review_round = Some(1);
+            attempt.continuation.state = Some("bounce_continuation_failed".into());
+            attempt.continuation.milestone_id = Some("milestone".into());
+        });
+    };
+    let mut plan = fixture();
+    undelivered(&mut plan);
+    let restore = request(&plan, 10);
+    assert!(matches!(
+        restore_binding(&mut plan, &restore, 10).unwrap(),
+        Some(RestoreCurrentAttemptBindingResult::Restored(_))
+    ));
+    for refusal in ["round", "delivering", "delivered", "session"] {
+        assert_refused_unchanged(refusal, 10, |plan, _| {
+            undelivered(plan);
+            mutate_task(plan, |task| {
+                let attempt = &mut task.execution_attempts[0];
+                match refusal {
+                    "round" => attempt.continuation.review_round = Some(2),
+                    "delivering" => {
+                        attempt.continuation.state = Some("continuation_delivering".into())
+                    }
+                    "delivered" => attempt.continuation.delivered_at = Some(6),
+                    "session" => attempt.session_id = Some("other-session".into()),
+                    _ => unreachable!(),
+                }
+            });
+        });
+    }
+}

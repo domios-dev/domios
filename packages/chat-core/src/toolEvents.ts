@@ -1,9 +1,12 @@
 import { agentActivityOf, buildAgentTree, isAgentActivityMessage, type AgentActivityTree, type AgentNode } from "./agentActivity";
 import { groupCommandBatches } from "./commandBatches";
+import { isStoredOpenCall } from "./merge";
 import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
 import { parseUnifiedDiff } from "./unifiedDiff";
+import { planLabel } from "./planSteps";
+import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
@@ -39,7 +42,7 @@ export interface ToolEvent {
   result?: string;
   error?: boolean;
   callSourceId?: string;
-  pairing?: "exact" | "unavailable";
+  pairing?: "exact" | "unavailable" | "paired";
   exitCode?: number;
   durationMs?: number;
   interrupted?: boolean;
@@ -102,6 +105,7 @@ function eventStatus(message: NormalizedChatMessage, phase: ToolEvent["phase"]):
   if (message.toolStatus === "running") return "pending";
   if (message.toolStatus === "abandoned" || message.toolStatus === "interrupted") return "interrupted";
   if (message.toolStatus === "failed" || hasNonzeroExit(message)) return "error";
+  if (isStoredOpenCall(message)) return "unresolved";
   if (message.toolStatus === "completed") return "success";
   if (message.toolError === true) return "error";
   if (message.toolInterrupted === true) return "interrupted";
@@ -194,7 +198,8 @@ function settledToolStatus(
 }
 
 function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
-  const resultText = firstNonEmpty(result.result, result.summary);
+  const repeatsOutcome = result.pairing === "paired" && Boolean(call.result);
+  const resultText = repeatsOutcome ? undefined : firstNonEmpty(result.result, result.summary);
   const fileDiffs = result.fileDiffs ?? call.fileDiffs;
   const locations = result.locations ?? call.locations;
   const richResult = result.richResult ?? call.richResult;
@@ -245,6 +250,8 @@ function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
 /** The label a stream may roll to: the source's description, else the command an assignment runs, else the call-derived title. */
 export function toolStreamLabel(event: ToolEvent): string | undefined {
   if (event.description) return event.description;
+  const asked = askedQuestionLabel(event) ?? planLabel(event);
+  if (asked) return asked;
   if (event.kind === "command") {
     const { command, argv } = toolCommand(event);
     const assigned = assignedCommand(command, argv);
