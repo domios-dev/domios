@@ -166,3 +166,13 @@ fn late_withdrawal_after_stop_settles_requeues_while_unstopped_turn_withdrawal_f
         .is_empty());
     assert_no_more_writes(&mut peer);
 }
+
+fn assert_no_more_writes(peer: &mut BufReader<tokio::io::DuplexStream>) {
+    assert!(
+        matches!(
+            Pin::new(peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ),
+        "unstopped withdrawn message must not be written again"
+    );
+}
