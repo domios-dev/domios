@@ -112,9 +112,9 @@ import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows } from "./useOutboundReportRows";
 import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
-import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
+import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
-import { firstTurnLocalSends, isLocalSendRow, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
+import { firstTurnLocalSends, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
 import { chatEntryTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
 import { useChatMessageReveal } from "./useChatMessageReveal";
@@ -420,9 +420,10 @@ function TabSessionChatBody({
   // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
   const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
   const renderedEnrichedMessages = useMemo(
-    () => transientChatRows(enrichedMessages.filter(({ msg }) => ownerStopEchoes.has(msg.id) ? false : setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
-      : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends))), transientChat),
-    [enrichedMessages, ownerStopEchoes, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState, transientChat],
+    () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
+      && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
+      && chatRowVisible(msg, { setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered })), transientChat),
+    [enrichedMessages, ownerStopEchoes, setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;

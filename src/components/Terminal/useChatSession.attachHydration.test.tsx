@@ -83,6 +83,7 @@ class FakeChatServer {
   listens = 0;
   unlistens = 0;
   statusListeners = 0;
+  onListen: ((handler: ChatHandler) => void) | null = null;
 
   queueStart(factory: StartFactory): void {
     this.startFactories.push(factory);
@@ -100,6 +101,7 @@ class FakeChatServer {
       assert(event === "tab-chat-msg-tab", `unexpected event ${event}`);
       this.listens += 1;
       this.handler = handler;
+      this.onListen?.(handler);
       return () => {
         this.unlistens += 1;
         this.retiredHandlers.push(handler);
@@ -171,6 +173,8 @@ interface Mounted {
   host: HTMLElement;
   render: (sessionId: string | null, nonce: string | null, active: boolean) => Promise<void>;
   attachmentState: () => string;
+  snapshotReady: () => boolean;
+  retry: () => void;
   messageIds: () => string[];
 }
 
@@ -179,6 +183,7 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
   const { useChatSession } = await import("./useChatSession");
   server.install(bridge as never);
 
+  let retryFn: () => void = () => {};
   function Harness({
     sessionId,
     nonce,
@@ -194,10 +199,12 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
       sessionBindingNonce: nonce,
       active,
     });
+    retryFn = chat.retry;
     return createElement(
       "section",
       null,
       createElement("output", { "data-testid": "attachment-state" }, chat.attachmentState),
+      createElement("output", { "data-testid": "snapshot-ready" }, String(chat.snapshotReady)),
       ...chat.allMessages.map((row) =>
         createElement(
           "div",
@@ -224,6 +231,9 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
     render,
     attachmentState: () =>
       host.querySelector('[data-testid="attachment-state"]')?.textContent ?? "",
+    snapshotReady: () =>
+      host.querySelector('[data-testid="snapshot-ready"]')?.textContent === "true",
+    retry: () => retryFn(),
     // Row ids are byte-range derived, so the rendered row content (which the
     // fixture sets equal to its logical name) is the stable assertion surface.
     messageIds: () =>
@@ -235,6 +245,7 @@ async function mount(server: FakeChatServer): Promise<Mounted> {
 
 async function main(): Promise<void> {
   setupHookDom();
+  await preAttachLiveNoticesDoNotPaintBeforeSnapshot();
   await cachedWindowAttach();
   await mountThenBind();
   clearTranscriptWindows();
@@ -488,6 +499,304 @@ async function mountThenBind(): Promise<void> {
   const remaining: number = server.subscribers.size;
   assert(remaining === 0 && server.handler === null, "fresh Chat leaked its subscription");
   assert(server.statusListeners === 0, "fresh Chat leaked its delivery-status listener");
+}
+
+async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
+  clearTranscriptWindows();
+  const server = new FakeChatServer();
+  const snapshot = deferred<StartResult>();
+  const notices: NormalizedChatMessage[] = [1, 2, 3, 4, 5].map((index) => ({
+    id: `notice:1:${index}`,
+    type: "system",
+    systemSubtype: "runtime_warning",
+    content: `notice-${index}`,
+  }));
+  // Reproduces a live runtime notice burst arriving on tab-chat-msg-* as soon as
+  // the listener registers, before chat_start has returned the stored page.
+  server.onListen = (handler) => {
+    handler({
+      payload: {
+        tab_id: "tab",
+        messages: notices,
+        source_session_id: "sid-live",
+        session_binding_nonce: "nonce-live",
+      },
+    });
+  };
+  server.queueStart(async (subscriptionId) => ({
+    ...await snapshot.promise,
+    subscription_id: subscriptionId,
+  }));
+  const app = await mount(server);
+  try {
+    await app.render("sid-live", "nonce-live", true);
+    assert(
+      !app.snapshotReady(),
+      `pre-attach live notices must not mark snapshotReady before chat_start resolves (rows=${app.messageIds().join(",")})`,
+    );
+    assert(
+      app.messageIds().length === 0,
+      `Frame 1 must not paint notices ahead of stored texts (got ${app.messageIds().join(",")})`,
+    );
+    await act(async () => {
+      snapshot.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("user-1"), message("assistant-1")],
+        source_session_id: "sid-live",
+        session_binding_nonce: "nonce-live",
+      });
+    });
+    await flush();
+    assert(app.snapshotReady(), "chat_start snapshot must mark snapshotReady");
+    assert(
+      app.messageIds().join(",") === "user-1,assistant-1,notice-1,notice-2,notice-3,notice-4,notice-5",
+      `Frame 2 must paint stored texts followed once and in order by buffered notices (got ${app.messageIds().join(",")})`,
+    );
+  } finally {
+    await act(async () => app.root.unmount());
+    await flush();
+    app.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Failed attach + retry preserves same-session buffered notices and replays them once after texts.
+  const retryServer = new FakeChatServer();
+  const retrySnapshot = deferred<StartResult>();
+  retryServer.onListen = (handler) => {
+    handler({
+      payload: {
+        tab_id: "tab",
+        messages: notices.slice(0, 2),
+        source_session_id: "sid-retry",
+        session_binding_nonce: "nonce-retry",
+      },
+    });
+  };
+  retryServer.queueStart(async () => { throw new Error("transient attach failure"); });
+  retryServer.queueStart(async (subscriptionId) => ({
+    ...await retrySnapshot.promise,
+    subscription_id: subscriptionId,
+  }));
+  const retryApp = await mount(retryServer);
+  try {
+    await retryApp.render("sid-retry", "nonce-retry", true);
+    assert(retryApp.attachmentState() === "failed", `expected failed state, got ${retryApp.attachmentState()}`);
+    assert(retryApp.messageIds().length === 0, "failed attach must not prematurely paint buffered notices");
+    await act(async () => { retryApp.retry(); });
+    await flush();
+    await act(async () => {
+      retrySnapshot.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("user-1"), message("assistant-1")],
+        source_session_id: "sid-retry",
+        session_binding_nonce: "nonce-retry",
+      });
+    });
+    await flush();
+    assert(
+      retryApp.messageIds().join(",") === "user-1,assistant-1,notice-1,notice-2",
+      `retry must replay buffered notices once in order after texts (got ${retryApp.messageIds().join(",")})`,
+    );
+  } finally {
+    await act(async () => retryApp.root.unmount());
+    await flush();
+    retryApp.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Authority change drops buffered pre-attach events from the prior session, and the idle buffer is bounded.
+  const switchServer = new FakeChatServer();
+  const oldSnap = deferred<StartResult>();
+  const newSnap = deferred<StartResult>();
+  switchServer.onListen = (handler) => {
+    for (let index = 1; index <= 70; index += 1) {
+      handler({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: `old-notice-${index}`, type: "system", systemSubtype: "runtime_warning", content: `old-${index}` }],
+          source_session_id: "sid-old",
+          session_binding_nonce: "nonce-old",
+        },
+      });
+    }
+  };
+  switchServer.queueStart(async (subscriptionId) => ({ ...await oldSnap.promise, subscription_id: subscriptionId }));
+  switchServer.queueStart(async (subscriptionId) => ({ ...await newSnap.promise, subscription_id: subscriptionId }));
+  const switchApp = await mount(switchServer);
+  try {
+    await switchApp.render("sid-old", "nonce-old", true);
+    await switchApp.render("sid-new", "nonce-new", true);
+    await act(async () => {
+      oldSnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 1,
+        pending: false,
+        messages: [message("old-stale")],
+        source_session_id: "sid-old",
+        session_binding_nonce: "nonce-old",
+      });
+    });
+    await flush();
+    await act(async () => {
+      newSnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("new-user"), message("new-reply")],
+        source_session_id: "sid-new",
+        session_binding_nonce: "nonce-new",
+      });
+    });
+    await flush();
+    assert(
+      switchApp.messageIds().join(",") === "new-user,new-reply",
+      `session switch must drop prior buffered notices (got ${switchApp.messageIds().join(",")})`,
+    );
+  } finally {
+    await act(async () => switchApp.root.unmount());
+    await flush();
+    switchApp.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Idle buffer caps at 512 events, never evicting open interactive/approval rows, and triggers cold recovery on overflow.
+  const capServer = new FakeChatServer();
+  const capSnap = deferred<StartResult>();
+  const recoverySnap = deferred<StartResult>();
+  capServer.onListen = (handler) => {
+    handler({
+      payload: {
+        tab_id: "tab",
+        messages: [{ id: "approval-1", type: "system", systemSubtype: "approval", content: "Allow command?" }],
+        source_session_id: "sid-cap",
+        session_binding_nonce: "nonce-cap",
+      },
+    });
+    for (let index = 2; index <= 10; index += 1) {
+      handler({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: `cap-${index}`, type: "system", systemSubtype: "runtime_warning", content: `cap-${index}` }],
+          source_session_id: "sid-cap",
+          session_binding_nonce: "nonce-cap",
+        },
+      });
+    }
+    for (let chunk = 1; chunk <= 510; chunk += 1) {
+      handler({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: "idle-stream", type: "assistant", content: `chunk-${chunk}` }],
+          source_session_id: "sid-cap",
+          session_binding_nonce: "nonce-cap",
+        },
+      });
+    }
+  };
+  capServer.queueStart(async (subscriptionId) => ({ ...await capSnap.promise, subscription_id: subscriptionId }));
+  capServer.queueStart(async (subscriptionId) => ({ ...await recoverySnap.promise, subscription_id: subscriptionId }));
+  const capApp = await mount(capServer);
+  try {
+    await capApp.render("sid-cap", "nonce-cap", true);
+    await act(async () => {
+      capSnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 1,
+        pending: false,
+        messages: [message("base-text")],
+        source_session_id: "sid-cap",
+        session_binding_nonce: "nonce-cap",
+      });
+    });
+    await flush();
+    const ids = capApp.messageIds();
+    assert(
+      ids.join(",") === "base-text,Allow command?,cap-10,chunk-510",
+      `idle 512 cap must preserve approval-1, evict cap-2..cap-9, and keep newest events (got ${ids.join(",")})`,
+    );
+    assert(capServer.starts.length === 2, `idle buffer overflow must trigger recovery chat_start (got ${capServer.starts.length} starts)`);
+    await act(async () => {
+      recoverySnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("base-text"), message("recovered-text")],
+        source_session_id: "sid-cap",
+        session_binding_nonce: "nonce-cap",
+      });
+    });
+    await flush();
+    assert(capApp.messageIds().includes("recovered-text"), "overflow recovery chat_start must hydrate missed rows");
+  } finally {
+    await act(async () => capApp.root.unmount());
+    await flush();
+    capApp.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Buffering while actively attaching is uncapped so streaming bursts never drop events or trigger spurious eviction.
+  const streamServer = new FakeChatServer();
+  const streamSnap = deferred<StartResult>();
+  streamServer.queueStart(async (subscriptionId) => ({ ...await streamSnap.promise, subscription_id: subscriptionId }));
+  const streamApp = await mount(streamServer);
+  try {
+    await streamApp.render("sid-stream", "nonce-stream", true);
+    assert(streamApp.attachmentState() === "attaching", `expected attaching state, got ${streamApp.attachmentState()}`);
+    assert(streamServer.handler != null, "listener must be attached");
+    await act(async () => {
+      streamServer.handler!({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: "attach-first", type: "system", systemSubtype: "runtime_warning", content: "early notice" }],
+          source_session_id: "sid-stream",
+          session_binding_nonce: "nonce-stream",
+        },
+      });
+      for (let chunk = 1; chunk <= 550; chunk += 1) {
+        streamServer.handler!({
+          payload: {
+            tab_id: "tab",
+            messages: [{ id: "attach-stream", type: "assistant", content: `part-${chunk}` }],
+            source_session_id: "sid-stream",
+            session_binding_nonce: "nonce-stream",
+          },
+        });
+      }
+    });
+    await act(async () => {
+      streamSnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 1,
+        pending: false,
+        messages: [message("stream-base")],
+        source_session_id: "sid-stream",
+        session_binding_nonce: "nonce-stream",
+      });
+    });
+    await flush();
+    const ids = streamApp.messageIds();
+    assert(
+      ids.join(",") === "stream-base,early notice,part-550",
+      `attaching buffer must retain all 551 live events without evicting early non-ranged rows (got ${ids.join(",")})`,
+    );
+    assert(streamServer.starts.length === 1, `attaching burst without gaps must not trigger extra recovery (got ${streamServer.starts.length} starts)`);
+  } finally {
+    await act(async () => streamApp.root.unmount());
+    await flush();
+    streamApp.host.remove();
+    clearTranscriptWindows();
+  }
 }
 
 main().catch((error) => {
