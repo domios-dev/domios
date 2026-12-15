@@ -354,7 +354,7 @@ fn check_live_busy_state(
         .user_sends
         .queued(tab_id)
         .ok()
-        .is_some_and(|queued| !queued.is_empty())
+        .is_some_and(|queued| queued.iter().any(|record| !record.held_after_stop))
     {
         return Err(TabSleepError::busy(
             TabSleepBusyReason::SendingMessage,

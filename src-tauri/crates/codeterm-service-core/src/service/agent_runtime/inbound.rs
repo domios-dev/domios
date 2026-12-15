@@ -608,9 +608,15 @@ pub(super) fn begin_digest(
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
-    for next in store.queued(tab).ok()?.into_iter().filter(|next| {
-        next.send_id != head.send_id && !next.held_after_stop && !next.requeued_after_stop
-    }) {
+    for next in store
+        .queued(tab)
+        .ok()?
+        .into_iter()
+        .filter(|next| next.send_id != head.send_id && !next.held_after_stop)
+    {
+        if next.requeued_after_stop {
+            break;
+        }
         svc.chat_send_ledger.restore_user_record(&next);
         if next.authority != head.authority
             || !store.eligible(&next)

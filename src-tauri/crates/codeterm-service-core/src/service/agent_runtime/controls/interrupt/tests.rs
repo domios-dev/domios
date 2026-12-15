@@ -849,3 +849,168 @@ fn control_turn_id_is_tracked_for_interrupt_addressing_while_completion_waits_fo
     let after_clear = InterruptTarget::capture(&ctx).unwrap();
     assert_eq!(after_clear.turns[0].control_turn_id, None);
 }
+
+#[test]
+fn stop_releases_session_gate_before_transcript_persist() {
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::tab_chat::chatbackend_history::ChatBackendHistory;
+    use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnDetail, RuntimeTurnState};
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    const INTERRUPT_SOURCE: &str = r#"
+    module.exports = {
+      runtimePlan(ctx, op) {
+        if (op.kind === 'interrupt') {
+          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
+        }
+        return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
+      },
+      runtimeResponse(ctx, op) {
+        if (op.kind === 'interrupt') return {kind:'complete',result:{kind:'done'}};
+        return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId}};
+      },
+      runtimeReduce(ctx, state) { return {state,events:[]}; }
+    };
+    "#;
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(INTERRUPT_SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let thread = format!("persist-gate-{}", uuid::Uuid::new_v4());
+    let provider = session.provider.clone();
+    session.context.lock().thread_id = Some(thread.clone());
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_session_id = Some(thread.clone());
+        target.backing = TabBacking::ChatBackend {
+            plugin_id: provider.clone(),
+            session_id: thread.clone(),
+        };
+    }
+    let epoch = session.context.lock().epoch;
+    crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::TurnState {
+            thread_id: thread.clone(),
+            turn_id: Some("running-turn".into()),
+            parent_thread_id: None,
+            state: RuntimeTurnState::Working,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+        }],
+        1,
+    ))
+    .unwrap();
+
+    // Hold the shared transcript history mutex in a background OS thread so transcript::persist
+    // blocks without holding any parking_lot guard across an await point.
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let lock_provider = provider.clone();
+    let lock_thread_id = thread.clone();
+    let locker = std::thread::spawn(move || {
+        let shared = ChatBackendHistory::runtime_fallback_shared(&lock_provider, &lock_thread_id);
+        let _guard = shared.lock();
+        locked_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("transcript history lock acquired");
+
+    let (idle_tx, idle_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_svc = fixture.service.clone();
+    let server_session = session.clone();
+    let server_thread = thread.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for fixture/interrupt")
+            .unwrap();
+        assert!(bytes > 0, "peer EOF waiting for fixture/interrupt");
+        let req: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(req["method"], "fixture/interrupt");
+        let reply = json!({"id": req["id"], "result": {}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        super::super::super::subscriber::publish_events(
+            &server_svc,
+            &server_session,
+            epoch,
+            vec![AgentRuntimeEvent::TurnState {
+                thread_id: server_thread,
+                turn_id: Some("running-turn".into()),
+                parent_thread_id: None,
+                state: RuntimeTurnState::Idle,
+                detail: Some(RuntimeTurnDetail::Interrupted),
+                status_line: None,
+                started_at: None,
+                completed_at: None,
+            }],
+            2,
+        )
+        .await
+        .unwrap();
+        idle_tx.send(()).unwrap();
+        peer
+    });
+
+    let stop_task = crate::async_runtime::spawn(crate::service::stop_execution::stop_agent_turn(
+        fixture.service.clone(),
+        tab.clone(),
+    ));
+
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), idle_rx)
+            .await
+            .expect("timed out waiting for interrupted idle event")
+            .unwrap();
+        // While transcript::persist is blocked on the shared history mutex, session.gate must
+        // already be free AND Marker::Interrupted must already be visible in session.cache.
+        let gate = tokio::time::timeout(Duration::from_secs(5), session.gate.acquire())
+            .await
+            .expect("session.gate must not stay held across transcript::persist")
+            .unwrap();
+        assert!(
+            session
+                .cache
+                .lock()
+                .snapshot()
+                .iter()
+                .any(|row| row.system_subtype.as_deref() == Some("turn_interrupted")),
+            "Marker::Interrupted must be appended before releasing session.gate"
+        );
+        drop(gate);
+    });
+
+    let _ = release_tx.send(());
+    locker.join().unwrap();
+    let stop = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), stop_task)
+            .await
+            .expect("timed out waiting for stop_agent_turn completion")
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(stop["stopped"], json!(true));
+    let _peer = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for interrupt server completion")
+            .unwrap()
+    });
+    ChatBackendHistory::release(&format!("runtime-fallback:{provider}"), &thread);
+    let _ = std::fs::remove_file(
+        crate::service::tab_chat::chatbackend_history::runtime_fallback_path(&provider, &thread),
+    );
+}

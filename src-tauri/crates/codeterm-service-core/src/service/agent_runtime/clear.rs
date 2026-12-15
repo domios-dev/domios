@@ -73,7 +73,9 @@ pub(super) fn refusal(
         .pending_delivery_payloads
         .user_sends
         .queued(tab_id)
-        .map_or(true, |queued| !queued.is_empty());
+        .map_or(true, |queued| {
+            queued.iter().any(|record| !record.held_after_stop)
+        });
     (held || svc.chat_send_ledger.has_unsettled_update_input(tab_id)).then_some(MESSAGE)
 }
 
