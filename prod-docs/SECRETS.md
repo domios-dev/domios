@@ -31,7 +31,7 @@ domios secret cancel REQUEST_ID
 
 Closed consumers:
 
-- `vault:<NAME>` — saves into the named secret-store slot on the target machine (reserved host prefixes including `domios:plugin:` are refused; pass `--overwrite` to replace an existing slot). Reference the stored secret by name; secrets saved through secure input cannot be revealed back to agents.
+- `vault:<NAME>` — saves into the named secret-store slot on the target machine using the same configured default organization and collection as `domios mem secret save`, then confirms a non-empty readback before reporting saved (reserved host prefixes including `domios:*` and `domios:plugin:` are refused or stay host-only; pass `--overwrite` to replace an existing slot). The masked card shows a local-owner switch ("Agents on this computer can use this key"), on by default for non-reserved slots: when on, local agents on the target machine can read the key with `domios mem secret get --name <NAME>`; when off, it stays protected until the local owner turns the switch on in Settings → Secrets. Reserved slots (`domios:*`, `telegram_bot_token`) never show the switch and cannot be opened to agents.
 - `provider-login:<tab>` — delivers a single-use sign-in code to a waiting provider login flow bound to that tab.
 - `provider-key:<provider>` — stores or applies a provider API key on the target machine.
 - `plugin-input:<plugin-id>:<slot>` — delivers owner input directly to a declared input slot on an enabled, trusted (core or official) plugin without ever passing the secret through an agent shell or `domios plugin` arguments:
@@ -41,7 +41,7 @@ Closed consumers:
 
 Never pipe an owner secret through an agent shell or `domios plugin` command when the target plugin declares a `plugin-input` slot; always use `domios secret request --target plugin-input:<plugin-id>:<slot>`.
 
-`domios secret request` and `domios secret status` return only `request_id`, host-verified metadata, and typed status (`pending`, `delivered`, `refused`, `expired`, `uncertain`) — never the secret value. For remote Full-access machines, the local owner's daemon sends the value once over the authenticated encrypted mesh channel (direct Noise for cloud peers, signed Ed25519 otherwise; never the cloud outbox), zeroizes host buffers after delivery, and locks against replay after delivery or uncertainty. OAuth sessions are never copied across machines.
+`domios secret request` and `domios secret status` return only `request_id`, host-verified metadata, `agentUsable` (for delivered `vault:<NAME>` slots, stating whether agents on the target machine may read it), and typed status (`pending`, `delivered`, `refused`, `expired`, `uncertain`) — never the secret value. For remote Full-access machines, the local owner's daemon sends the value and the owner's agent-access choice once over the authenticated encrypted mesh channel (direct Noise for cloud peers, signed Ed25519 otherwise; never the cloud outbox), zeroizes host buffers after delivery, and locks against replay after delivery or uncertainty. An older target peer that does not recognize the agent-access field keeps the key protected. OAuth sessions are never copied across machines.
 
 ## Quick start
 
@@ -184,4 +184,4 @@ Bitwarden owns vault encryption. Domios passes the master password and session t
 
 A process running as the same OS user can read that file. The mock backend has no security guarantees.
 
-<!-- revision: 24 -->
+<!-- revision: 25 -->

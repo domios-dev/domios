@@ -1,6 +1,6 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { invoke } from "../../lib/bridge";
+import { invoke, listen } from "../../lib/bridge";
 import { KeyRound, LogIn, FlaskConical, Settings2, Clock, RefreshCw } from "lucide-react";
 import { BusySpinner } from "../shared/BusyState";
 import type { AppConfig, SecretsConfig } from "../../lib/types";
@@ -36,6 +36,9 @@ interface SecretListItem {
   organization?: string | null;
   collection?: string | null;
   last_modified?: number | null;
+  owner?: "user" | "system";
+  agent_usable?: boolean;
+  always_owner_only?: boolean;
 }
 
 export function SecretsTab(props: {
@@ -127,6 +130,7 @@ function LocalSecretsTab({
   const [orgs, setOrgs] = useState<{ id: string; name: string }[]>([]);
   const [colls, setColls] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [togglingItems, setTogglingItems] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<"password" | "apikey">("password");
   const [serverUrlInput, setServerUrlInput] = useState(bitwardenServerUrl);
 
@@ -153,7 +157,7 @@ function LocalSecretsTab({
   const refreshItems = useCallback(async () => {
     if (!apiBase) return;
     try {
-      const r = await localFetch(`/api/secrets/items?limit=10`, { headers: apiHeaders });
+      const r = await localFetch(`/api/secrets/items?sort=recent&limit=25`, { headers: apiHeaders });
       if (r.ok) {
         const d = await r.json();
         setItems(d.items ?? []);
@@ -164,6 +168,46 @@ function LocalSecretsTab({
       setItems([]);
     }
   }, [apiBase]);
+
+  const toggleItemAgentAccess = useCallback(
+    async (item: SecretListItem, nextUsable: boolean) => {
+      if (!apiBase) return;
+      setError(null);
+      setTogglingItems((prev) => ({ ...prev, [item.item_id]: true }));
+      try {
+        const r = await localFetch(
+          `/api/secrets/items/${encodeURIComponent(item.name)}/agent-access`,
+          {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ agent_usable: nextUsable }),
+          },
+        );
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          setError(d?.error?.message || `Could not update agent access (HTTP ${r.status})`);
+          return;
+        }
+        const d = await r.json();
+        setItems((prev) =>
+          prev.map((entry) =>
+            entry.item_id === item.item_id
+              ? { ...entry, agent_usable: Boolean(d.agent_usable) }
+              : entry,
+          ),
+        );
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setTogglingItems((prev) => {
+          const next = { ...prev };
+          delete next[item.item_id];
+          return next;
+        });
+      }
+    },
+    [apiBase, jsonHeaders],
+  );
 
   const refreshOrgs = useCallback(async () => {
     if (!apiBase) return;
@@ -214,6 +258,24 @@ function LocalSecretsTab({
       setColls([]);
     }
   }, [status?.status?.status, refreshItems, refreshOrgs, refreshColls, cfg.default_organization]);
+
+  useEffect(() => {
+    if (status?.status?.status !== "unlocked") return;
+    let active = true;
+    let unlistenSecrets: (() => void) | null = null;
+    void listen<Record<string, never>>("secrets-changed", () => {
+      if (active) void refreshItems();
+    })
+      .then((fn) => {
+        if (active) unlistenSecrets = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlistenSecrets?.();
+    };
+  }, [status?.status?.status, refreshItems]);
 
   // so we cannot accidentally drop a field (we hit that bug twice).
   const patchSecrets = useCallback(
@@ -827,16 +889,52 @@ function LocalSecretsTab({
                 from any tab.
               </div>
             ) : (
-              <div className="space-y-1">
-                {items.map((it) => (
-                  <div key={it.item_id} className="flex items-center justify-between text-[11px] font-mono" data-testid="settings-secrets-item" data-secret-item-id={it.item_id}>
-                    <span className="text-[var(--ct-fg)] truncate">{it.name}</span>
-                    <span className="text-[var(--ct-muted)] truncate ml-3">
-                      {it.folder ? `folder:${it.folder.slice(0, 8)} ` : ""}
-                      {it.organization ? `org:${it.organization.slice(0, 8)}` : ""}
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-2">
+                {items.map((it) => {
+                  const lockedToHost = it.always_owner_only === true || it.owner === "system";
+                  const agentUsable = !lockedToHost && it.agent_usable !== false;
+                  const busy = Boolean(togglingItems[it.item_id]);
+                  return (
+                    <div
+                      key={it.item_id}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      data-testid="settings-secrets-item"
+                      data-secret-item-id={it.item_id}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="font-mono text-[var(--ct-fg)] truncate">{it.name}</span>
+                        {lockedToHost ? (
+                          <SettingsPill tone="muted">Domios only</SettingsPill>
+                        ) : !agentUsable ? (
+                          <SettingsPill tone="amber">Agents cannot use</SettingsPill>
+                        ) : null}
+                        {(it.folder || it.organization) && (
+                          <span className="font-mono text-[10px] text-[var(--ct-muted)] truncate">
+                            {it.folder ? `folder:${it.folder.slice(0, 8)} ` : ""}
+                            {it.organization ? `org:${it.organization.slice(0, 8)}` : ""}
+                          </span>
+                        )}
+                      </div>
+                      {!lockedToHost && (
+                        <label
+                          className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ct-muted-fg)] select-none"
+                          title="Agents on this computer can use this key"
+                        >
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label={`Agents on this computer can use ${it.name}`}
+                            data-testid={`settings-secrets-agent-access-${it.name}`}
+                            checked={agentUsable}
+                            disabled={busy}
+                            onChange={(e) => void toggleItemAgentAccess(it, e.target.checked)}
+                          />
+                          <span>Agents on this computer can use this key</span>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </SettingsCard>
