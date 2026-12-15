@@ -65,7 +65,7 @@ pub(super) fn send_selected(
     send_id: &str,
     session: &Arc<Session>,
     context: &RuntimeContext,
-    _permit: tokio::sync::SemaphorePermit<'_>,
+    _permit: &tokio::sync::SemaphorePermit<'_>,
 ) -> Result<(), DeliveryError> {
     send_inner(svc, tab, input, Some(send_id), Some((session, context)))
 }
