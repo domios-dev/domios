@@ -1,8 +1,10 @@
 use super::{
     rpc_refusal_note, ChatSendLedger, ChatSendState, ChatSendStatus, SendLiveBinding,
     REJECTED_BEFORE_WRITE, RPC_AWAITS_READ, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ,
-    RPC_PROCESS_ENDED, RPC_REFUSED_WHILE_BUSY, RPC_TURN_UNANSWERED, RPC_WITHDRAWN_UNREAD,
+    RPC_PROCESS_ENDED, RPC_QUEUED_IN_TURN, RPC_REFUSED_WHILE_BUSY, RPC_TURN_UNANSWERED,
+    RPC_WITHDRAWN_UNREAD,
 };
+use crate::service::pending_delivery_payloads::user_sends::UserSendAuthority;
 
 impl ChatSendLedger {
     pub(crate) fn trace_rpc_turn(
@@ -83,9 +85,15 @@ impl ChatSendLedger {
     /// Input written into a running turn: the turn's end settles it, not a deadline, because one
     /// long tool call may pass before the agent reads it.
     pub(crate) fn mark_rpc_queued_by_agent(&self, send_id: &str) -> Option<ChatSendStatus> {
-        let status = self.mark_rpc_written(send_id, false)?;
-        self.state.lock().written_deadlines.remove(send_id);
-        Some(status)
+        self.mark_rpc_written(send_id, false)?;
+        let mut state = self.state.lock();
+        state.written_deadlines.remove(send_id);
+        let status = state.by_id.get_mut(send_id)?;
+        if status.state == ChatSendState::Written {
+            status.pending_reason = Some(RPC_QUEUED_IN_TURN.into());
+        }
+        let status = status.clone();
+        Some(Self::with_retention_window(&state, status))
     }
 
     /// The same for a prompt whose row the host draws at the write, so the window must not take
@@ -149,6 +157,68 @@ impl ChatSendLedger {
             None => None,
         };
         self.confirm_send_with_row(client_id, source.as_ref())
+    }
+
+    /// Whether a send with verified unread withdrawal is still open in the ledger and bound here.
+    pub(crate) fn can_requeue_rpc_send(
+        &self,
+        tab: &str,
+        thread: &str,
+        nonce: &str,
+        send_id: &str,
+    ) -> bool {
+        let state = self.state.lock();
+        let Some(binding) = state.rpc_by_id.get(send_id) else {
+            return false;
+        };
+        if binding.session_id.as_deref() != Some(thread)
+            || binding.binding_nonce.as_deref() != Some(nonce)
+        {
+            return false;
+        }
+        state.by_id.get(send_id).is_some_and(|status| {
+            status.tab_id == tab
+                && !matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
+        })
+    }
+
+    /// Returns a proven-unread mid-turn send to held/queued with the same send identity so the
+    /// owner can deliver it once after Stop without passing through a false failure.
+    pub(crate) fn requeue_withdrawn_rpc_send(
+        &self,
+        tab: &str,
+        thread: &str,
+        nonce: &str,
+        send_id: &str,
+        authority: UserSendAuthority,
+        pending_reason: &str,
+    ) -> Option<ChatSendStatus> {
+        let mut state = self.state.lock();
+        let binding = state.rpc_by_id.get(send_id)?;
+        if binding.session_id.as_deref() != Some(thread)
+            || binding.binding_nonce.as_deref() != Some(nonce)
+        {
+            return None;
+        }
+        let status = state.by_id.get_mut(send_id)?;
+        if status.tab_id != tab
+            || matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
+        {
+            return None;
+        }
+        status.state = ChatSendState::Pending;
+        status.error = None;
+        status.pending_reason = Some(pending_reason.to_owned());
+        let status = status.clone();
+        state.rpc_by_id.remove(send_id);
+        state.live_binding_by_id.remove(send_id);
+        state.written_deadlines.remove(send_id);
+        state.process_ended_by_id.remove(send_id);
+        state.owned.insert(send_id.into(), (authority, false));
+        let status = Self::with_retention_window(&state, status);
+        drop(state);
+        self.wake_owner(&status.tab_id);
+        Some(status)
     }
 
     /// Settles a send the agent proved unread. It may still be pending here: the proof can be
@@ -254,6 +324,22 @@ impl ChatSendLedger {
             }
         }
         self.note_rpc_uncertain(send_id, format!("{RPC_MAY_HAVE_READ}: {RPC_PROCESS_ENDED}"))
+            .or(marked)
+    }
+
+    /// A turn stopped or ended without confirming this written message; never resend automatically.
+    pub(crate) fn note_rpc_turn_ended_unproven(
+        &self,
+        send_id: &str,
+        interrupted: bool,
+    ) -> Option<ChatSendStatus> {
+        let marked = self.mark_rpc_uncertain(send_id);
+        let detail = if interrupted {
+            "The agent stopped before it showed it had read this message. Send it again if it is still needed."
+        } else {
+            "The turn ended before the agent showed it had read this message. Send it again if it is still needed."
+        };
+        self.note_rpc_uncertain(send_id, format!("{RPC_MAY_HAVE_READ}: {detail}"))
             .or(marked)
     }
 

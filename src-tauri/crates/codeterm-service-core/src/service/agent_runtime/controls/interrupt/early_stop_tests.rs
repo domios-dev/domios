@@ -283,12 +283,14 @@ fn stop_before_drain_claims_queued_send_withdraws_it_without_writing() {
         observed_session_id: context.thread_id.clone(),
         prelaunch: false,
     };
-    let reservation = store
-        .reserve(authority, Some("early-stop-queued".into()), || {
-            (uuid::Uuid::new_v4().to_string(), 1)
-        })
-        .unwrap();
-    let record = store.admit(&reservation, "opaque", "opaque", None).unwrap();
+    let record = {
+        let reservation = store
+            .reserve(authority, Some("early-stop-queued".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 1)
+            })
+            .unwrap();
+        store.admit(&reservation, "opaque", "opaque", None).unwrap()
+    };
     fixture.service.chat_send_ledger.admit_user(&record);
     assert!(runtime_stop_pending(&fixture.service, &tab));
 
@@ -359,19 +361,23 @@ fn stop_on_idle_queue_withdraws_only_head_and_wakes_following_send() {
     set_idle(&fixture.service, &tab);
     let store = &fixture.service.pending_delivery_payloads.user_sends;
     let authority = fixture.service.user_send_authority(&tab).unwrap();
-    let r1 = store
-        .reserve(authority.clone(), Some("queued-head".into()), || {
-            (uuid::Uuid::new_v4().to_string(), 1)
-        })
-        .unwrap();
-    let m1 = store.admit(&r1, "first", "first", None).unwrap();
+    let m1 = {
+        let r1 = store
+            .reserve(authority.clone(), Some("queued-head".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 1)
+            })
+            .unwrap();
+        store.admit(&r1, "first", "first", None).unwrap()
+    };
     fixture.service.chat_send_ledger.admit_user(&m1);
-    let r2 = store
-        .reserve(authority, Some("queued-follow".into()), || {
-            (uuid::Uuid::new_v4().to_string(), 2)
-        })
-        .unwrap();
-    let m2 = store.admit(&r2, "second", "second", None).unwrap();
+    let m2 = {
+        let r2 = store
+            .reserve(authority, Some("queued-follow".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 2)
+            })
+            .unwrap();
+        store.admit(&r2, "second", "second", None).unwrap()
+    };
     fixture.service.chat_send_ledger.admit_user(&m2);
 
     let expected_m2_id = m2.send_id.clone();
@@ -451,19 +457,23 @@ fn stop_pressed_with_two_queued_sends_drops_as_turn_changed_once_second_opens_tu
         observed_session_id: context.thread_id.clone(),
         prelaunch: false,
     };
-    let r1 = store
-        .reserve(authority(), Some("two-queued-1".into()), || {
-            (uuid::Uuid::new_v4().to_string(), 1)
-        })
-        .unwrap();
-    let m1 = store.admit(&r1, "first", "first", None).unwrap();
+    let m1 = {
+        let r1 = store
+            .reserve(authority(), Some("two-queued-1".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 1)
+            })
+            .unwrap();
+        store.admit(&r1, "first", "first", None).unwrap()
+    };
     fixture.service.chat_send_ledger.admit_user(&m1);
-    let r2 = store
-        .reserve(authority(), Some("two-queued-2".into()), || {
-            (uuid::Uuid::new_v4().to_string(), 2)
-        })
-        .unwrap();
-    let m2 = store.admit(&r2, "second", "second", None).unwrap();
+    let m2 = {
+        let r2 = store
+            .reserve(authority(), Some("two-queued-2".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 2)
+            })
+            .unwrap();
+        store.admit(&r2, "second", "second", None).unwrap()
+    };
     fixture.service.chat_send_ledger.admit_user(&m2);
 
     let press = StopPress::at_press(&fixture.service, &tab).unwrap();
@@ -497,4 +507,161 @@ fn stop_pressed_with_two_queued_sends_drops_as_turn_changed_once_second_opens_tu
         ),
         "dropped Stop must not interrupt turn-2"
     );
+}
+
+/// Defect B (non-turn-scoped runtime): a steered mid-turn send that received no
+/// SendEvidence before TurnUpdated::Idle (Interrupted) settles immediately to Unknown with
+/// agent_may_have_read, persists to UserSendStore receipt, and clears claimed_sends.
+#[test]
+fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idle() {
+    use crate::service::{
+        chat_send_transaction::{ChatSendState, RPC_MAY_HAVE_READ},
+        pending_delivery_payloads::user_sends::continuity::ReceiptState,
+    };
+    use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnDetail, RuntimeTurnState};
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    let store = &fixture.service.pending_delivery_payloads.user_sends;
+    let authority = fixture.service.user_send_authority(&tab).unwrap();
+    let m0 = {
+        let r0 = store
+            .reserve(authority.clone(), Some("sync-0".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 1)
+            })
+            .unwrap();
+        store.admit(&r0, "base", "base", None).unwrap()
+    };
+    fixture.service.chat_send_ledger.admit_user(&m0);
+    let m3 = {
+        let r3 = store
+            .reserve(authority, Some("sync-3".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 2)
+            })
+            .unwrap();
+        store
+            .admit(&r3, "steered before stop", "steered before stop", None)
+            .unwrap()
+    };
+    fixture.service.chat_send_ledger.admit_user(&m3);
+
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let req0: Value = serde_json::from_str(&line).unwrap();
+        let reply0 = json!({"id": req0["id"], "result": {"turnId": "sync-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply0}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        peer.read_line(&mut line).await.unwrap();
+        let req3: Value = serde_json::from_str(&line).unwrap();
+        let reply3 = json!({"id": req3["id"], "result": {"turnId": "sync-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply3}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    crate::async_runtime::block_on(async {
+        for (record, text) in [(&m0, "base"), (&m3, "steered before stop")] {
+            assert!(store.claim(record, Some(&thread)).unwrap());
+            assert!(fixture.service.chat_send_ledger.begin_user_handoff(
+                record,
+                text,
+                fixture.service.chat_send_anchor(&tab)
+            ));
+            let _gate = session.gate.acquire().await.unwrap();
+            super::super::super::transport::submit_loaded(
+                &fixture.service,
+                &session,
+                &process,
+                &record.send_id,
+                crate::service::messenger::AgentInput::Human(
+                    crate::service::messenger::HumanInput::composer(text),
+                ),
+            )
+            .await
+            .unwrap();
+            store.finish_handoff(record, false).unwrap();
+            store.complete(record).unwrap();
+        }
+        super::super::super::subscriber::publish_events(
+            &fixture.service,
+            &session,
+            epoch,
+            vec![
+                AgentRuntimeEvent::SendEvidence {
+                    thread_id: thread.clone(),
+                    send_id: m0.send_id.clone(),
+                    turn_id: "sync-turn".into(),
+                    item_id: None,
+                },
+                AgentRuntimeEvent::TurnState {
+                    thread_id: thread.clone(),
+                    turn_id: Some("sync-turn".into()),
+                    parent_thread_id: None,
+                    state: RuntimeTurnState::Idle,
+                    detail: Some(RuntimeTurnDetail::Interrupted),
+                    status_line: None,
+                    started_at: None,
+                    completed_at: None,
+                },
+            ],
+            2,
+        )
+        .await
+        .unwrap();
+    });
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&m0.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Sent
+    );
+    let m3_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&m3.send_id)
+        .unwrap();
+    assert_eq!(m3_status.state, ChatSendState::Unknown);
+    assert!(m3_status
+        .error
+        .as_deref()
+        .is_some_and(|error| error.starts_with(RPC_MAY_HAVE_READ)));
+    assert!(
+        !session
+            .context
+            .lock()
+            .claimed_sends
+            .iter()
+            .any(|claim| claim.send_id == m3.send_id),
+        "settled unproven send must be cleared from claimed_sends"
+    );
+    super::super::super::inbound::persist_outcome(&fixture.service, &m3.send_id);
+    let receipt = store
+        .receipts(&tab)
+        .unwrap()
+        .into_iter()
+        .find(|receipt| receipt.send_id == m3.send_id)
+        .unwrap();
+    assert_eq!(receipt.state, ReceiptState::Uncertain);
+    assert!(receipt
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.starts_with(RPC_MAY_HAVE_READ)));
 }

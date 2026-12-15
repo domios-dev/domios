@@ -37,6 +37,7 @@ fn next_queued(
 ) -> Option<crate::service::pending_delivery_payloads::user_sends::UserSendRecord> {
     records
         .into_iter()
+        .filter(|record| !record.held_after_stop)
         .filter(|record| !limited_peers_wait || !limited_peer::waits(record))
         .find(|record| !recovering || resumes_interrupted_turn(record))
 }
@@ -312,7 +313,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     }
     super::inbound::settle_abandoned_tool_claims(svc, tab);
     let queued = store.queued(tab)?;
-    if queued.is_empty() {
+    if queued.is_empty() || queued.iter().all(|record| record.held_after_stop) {
         return Ok(UserDrain::Idle);
     }
     if svc.hold_queued_for_switch(tab)? {
@@ -582,10 +583,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 restore_input_with_epoch(&record, &text, current_epoch)?
             }
         };
+        let open_mid_turn_wait = super::turn_requests::joined::takes_input(&session, &text);
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =
-            transport::send_selected(svc, tab, &input, &record.send_id, &session, &context, gate);
+            transport::send_selected(svc, tab, &input, &record.send_id, &session, &context, &gate);
         #[cfg(debug_assertions)]
         let submit_us = submit_started.elapsed().as_micros();
         let submit_ok = result.is_ok();
@@ -602,6 +604,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             .filter(|error| zero_write && transport::rejected_before_write(error))
             .map(|error| error.ledger_message());
         store.finish_handoff(&record, zero_write)?;
+        drop(gate);
         if zero_write {
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
@@ -702,11 +705,38 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 "postwrite_direct",
             );
         }
-        store.complete(&record)?;
+        let current_status = svc.chat_send_ledger.status(&record.send_id);
+        let already_settled = current_status.as_ref().is_some_and(|status| {
+            use crate::service::chat_send_transaction::ChatSendState;
+            matches!(
+                status.state,
+                ChatSendState::Sent | ChatSendState::Failed | ChatSendState::Unknown
+            )
+        });
+        let keep_for_stop = submit_ok
+            && open_mid_turn_wait
+            && !already_settled
+            && (!record.requeued_after_stop || !record.is_person_message());
+        if !keep_for_stop {
+            store.complete(&record)?;
+        }
         super::capture::retire(&record.send_id);
-        if let Some(status) = svc.chat_send_ledger.status(&record.send_id) {
+        if let Some(status) = current_status {
             store.persist_runtime_status(&status)?;
             super::envelope_delivery::record_write(svc, &status)?;
+        }
+        if submit_ok && record.is_person_message() {
+            for released_id in store.release_held_after_stop(tab)? {
+                if let Some(status) = svc
+                    .chat_send_ledger
+                    .set_user_pending_reason(&released_id, None)
+                {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
         }
     }
     Ok(UserDrain::Idle)

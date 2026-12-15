@@ -27,16 +27,92 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     publish_with_origin(svc, session, epoch, events, at, true).await
 }
 
-/// Input the agent gave back unread: it failed for good, so only the person sends it again.
+/// Input the agent gave back unread: waiting messages from the person run as the next turn
+/// (once), waiting envelopes return to a post-stop hold, and the turn-starter stays failed.
 async fn settle_withdrawn(
     svc: &ServiceContext,
-    session: &Session,
+    session: &Arc<Session>,
     context: &RuntimeContext,
     thread_id: &str,
     send_id: &str,
     turn_id: &str,
 ) {
+    use crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue;
+    let joined_input = super::super::turn_requests::is_joined_input(session, send_id);
     if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+        return;
+    }
+    let requeue = if joined_input
+        && svc.chat_send_ledger.can_requeue_rpc_send(
+            &context.tab_id,
+            thread_id,
+            &context.binding_nonce,
+            send_id,
+        ) {
+        let store = svc.pending_delivery_payloads.user_sends.clone();
+        let tab = context.tab_id.clone();
+        let send = send_id.to_owned();
+        match tokio::task::spawn_blocking(move || store.requeue_withdrawn(&tab, &send)).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(reason)) => {
+                log::warn!(
+                    "[runtime-send] tab={} send_id={send_id} requeue after stop failed: {reason}",
+                    context.tab_id
+                );
+                WithdrawnRequeue::NotRequeued
+            }
+            Err(reason) => {
+                log::error!("[runtime-send] requeue task failed: {reason}");
+                WithdrawnRequeue::NotRequeued
+            }
+        }
+    } else {
+        WithdrawnRequeue::NotRequeued
+    };
+    let requeued = match requeue {
+        WithdrawnRequeue::PersonNextTurn(record) => Some((
+            record.authority,
+            crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP,
+            "queued for next turn",
+        )),
+        WithdrawnRequeue::HeldEnvelope(record) => {
+            Some((record.authority, "stopped_by_person", "held after stop"))
+        }
+        WithdrawnRequeue::NotRequeued => None,
+    };
+    if let Some((authority, pending_reason, label)) = requeued {
+        let Some(status) = svc.chat_send_ledger.requeue_withdrawn_rpc_send(
+            &context.tab_id,
+            thread_id,
+            &context.binding_nonce,
+            send_id,
+            authority,
+            pending_reason,
+        ) else {
+            let (owner, send) = (svc.clone(), send_id.to_owned());
+            let _ = tokio::task::spawn_blocking(move || {
+                super::super::inbound::persist_outcome(&owner, &send);
+            })
+            .await;
+            return;
+        };
+        session
+            .context
+            .lock()
+            .claimed_sends
+            .retain(|claim| claim.send_id != send_id);
+        session.maps.lock().forget_input_claim(send_id);
+        let written_id = events::RuntimeMaps::written_input_id(thread_id, send_id);
+        super::super::transcript::withdraw(session, &written_id);
+        svc.ui.emit(
+            "chat-send-status",
+            serde_json::to_value(status).unwrap_or_default(),
+        );
+        log::info!(
+            "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread; {label}",
+            context.tab_id
+        );
+        session.control_changes.send_replace(());
         return;
     }
     let Some(status) = svc.chat_send_ledger.withdraw_rpc_send(
@@ -693,6 +769,10 @@ fn apply(
                     "[runtime-send] tab={} send_id={send_id} turn={turn_id} delivered: own-session evidence confirmed",
                     context.tab_id
                 );
+                let (owner, delivered_send) = (svc.clone(), send_id.clone());
+                drop(crate::async_runtime::spawn_blocking(move || {
+                    super::super::inbound::persist_outcome(&owner, &delivered_send);
+                }));
                 session.control_changes.send_replace(());
             }
         }
@@ -760,6 +840,50 @@ fn apply(
                         &context,
                         turn_id.as_deref(),
                     );
+                    if context.active_turn_id.is_some()
+                        && !super::super::turn_requests::submit_owns_turn(session)
+                    {
+                        let interrupted = matches!(detail, Some(RuntimeTurnDetail::Interrupted));
+                        let thread_claims: Vec<String> = session
+                            .context
+                            .lock()
+                            .claimed_sends
+                            .iter()
+                            .filter(|claim| claim.thread_id == thread_id)
+                            .map(|claim| claim.send_id.clone())
+                            .collect();
+                        let unproven: Vec<String> = thread_claims
+                            .into_iter()
+                            .filter(|send_id| {
+                                svc.chat_send_ledger.status(send_id).is_some_and(|status| {
+                                    status.state
+                                        == crate::service::chat_send_transaction::ChatSendState::Written
+                                })
+                            })
+                            .collect();
+                        if !unproven.is_empty() {
+                            session
+                                .context
+                                .lock()
+                                .claimed_sends
+                                .retain(|claim| !unproven.contains(&claim.send_id));
+                            for send_id in unproven {
+                                if let Some(status) = svc
+                                    .chat_send_ledger
+                                    .note_rpc_turn_ended_unproven(&send_id, interrupted)
+                                {
+                                    svc.ui.emit(
+                                        "chat-send-status",
+                                        serde_json::to_value(status).unwrap_or_default(),
+                                    );
+                                    let (owner, send) = (svc.clone(), send_id);
+                                    drop(crate::async_runtime::spawn_blocking(move || {
+                                        super::super::inbound::persist_outcome(&owner, &send);
+                                    }));
+                                }
+                            }
+                        }
+                    }
                     engine::record_completed_turn(session, &thread_id, turn_id.as_deref());
                     session.state.lock().completed(at, completed_at);
                 }

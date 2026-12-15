@@ -295,22 +295,46 @@ fn interrupt_pressed(
         let had_turn = !target.turns.is_empty() || before_first;
         if !had_turn && idle_queued_sends_active(svc, tab) {
             if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
-                match svc
-                    .pending_delivery_payloads
-                    .user_sends
-                    .withdraw_queued_on_idle_stop(tab, allowed)
-                {
-                    Ok((Some(record), remaining_queued)) => {
-                        drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
-                        if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                            &record.send_id,
-                            crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
-                        ) {
-                            svc.ui.emit(
-                                "chat-send-status",
-                                serde_json::to_value(status).unwrap_or_default(),
+                let store = &svc.pending_delivery_payloads.user_sends;
+                match store.withdraw_queued_on_idle_stop(tab, allowed) {
+                    Ok(Some(record)) => {
+                        let was_requeued = record.requeued_after_stop;
+                        let mut withdrawn = vec![record];
+                        if was_requeued {
+                            withdrawn.extend(
+                                store
+                                    .withdraw_requeued_on_second_stop(tab)
+                                    .unwrap_or_default(),
                             );
                         }
+                        if session.state.lock().mid_turn_input {
+                            for held_id in
+                                store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
+                            {
+                                if let Some(status) = svc
+                                    .chat_send_ledger
+                                    .set_user_pending_reason(&held_id, Some("stopped_by_person"))
+                                {
+                                    svc.ui.emit(
+                                        "chat-send-status",
+                                        serde_json::to_value(status).unwrap_or_default(),
+                                    );
+                                }
+                            }
+                        }
+                        for record in &withdrawn {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                            if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                                &record.send_id,
+                                crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                            ) {
+                                svc.ui.emit(
+                                    "chat-send-status",
+                                    serde_json::to_value(status).unwrap_or_default(),
+                                );
+                            }
+                        }
+                        let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
                         drop(permit);
                         if remaining_queued {
                             svc.wake_user_owner_on_state_change(tab);
@@ -322,9 +346,40 @@ fn interrupt_pressed(
                             turn_started_at_ms: None,
                         });
                     }
-                    Ok((None, _)) => {}
+                    Ok(None) => {}
                     Err(error) => {
                         log::warn!("[tab-stop] withdraw queued send failed tab={tab}: {error}");
+                    }
+                }
+            }
+        }
+        if had_turn {
+            let store = &svc.pending_delivery_payloads.user_sends;
+            for record in store
+                .withdraw_requeued_on_second_stop(tab)
+                .unwrap_or_default()
+            {
+                drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                    &record.send_id,
+                    crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                ) {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
+            if session.state.lock().mid_turn_input {
+                for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
+                    if let Some(status) = svc
+                        .chat_send_ledger
+                        .set_user_pending_reason(&held_id, Some("stopped_by_person"))
+                    {
+                        svc.ui.emit(
+                            "chat-send-status",
+                            serde_json::to_value(status).unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -453,7 +508,6 @@ fn interrupt_pressed(
                 log::info!("[tab-stop] reaped orphaned tool processes tab={tab} pids={reaped:?}");
             }
         }
-        drop(permit);
         let ended = interrupted.is_ok() || (background && process.terminated());
         if had_turn && ended && session.context.lock().epoch == target.epoch {
             let root = target
@@ -467,6 +521,10 @@ fn interrupt_pressed(
             if super::super::chat_markers::append(svc, &session, marker, at) {
                 super::super::transcript::persist(&session).await;
             }
+        }
+        drop(permit);
+        if had_turn && ended {
+            svc.wake_user_owner_on_state_change(tab);
         }
         let outcome = if had_turn {
             InterruptOutcome::Stopped {
@@ -570,6 +628,8 @@ fn tool_settlement<T>(
 
 #[cfg(test)]
 mod early_stop_tests;
+#[cfg(test)]
+mod stop_requeue_tests;
 #[cfg(test)]
 mod tests;
 

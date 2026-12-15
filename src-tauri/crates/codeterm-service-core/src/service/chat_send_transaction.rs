@@ -48,6 +48,10 @@ const RPC_PROCESS_ENDED: &str = "The agent stopped before it showed it had read 
 
 /// Pending reason of a message written into a running turn: the row the host drew for it is no proof.
 pub(crate) const RPC_AWAITS_READ: &str = "awaiting_agent_read";
+/// Pending reason of a message accepted into a running turn's queue while awaiting read evidence.
+pub(crate) const RPC_QUEUED_IN_TURN: &str = "queued_in_turn";
+/// Pending reason of a proven-unread waiting message re-queued to run right after Stop.
+pub(crate) const RPC_SENDING_AFTER_STOP: &str = "sending_after_stop";
 
 /// Fails a send the agent gave back with proof that the model never read it.
 pub(crate) const RPC_WITHDRAWN_UNREAD: &str = "withdrawn_unread";

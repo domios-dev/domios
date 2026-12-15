@@ -50,3 +50,71 @@ async fn input_cannot_join_once_the_turn_took_its_last_reply() {
     assert!(last.is_none());
     assert!(matches!(write(), Err(RuntimeFailure::PrewriteRefused(_))));
 }
+
+#[tokio::test]
+async fn joined_prompt_after_stop_settles_agent_may_have_read_not_kept_by_agent() {
+    use crate::service::chat_send_transaction::{
+        ChatSendState, SendLiveBinding, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ,
+    };
+
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    session.state.lock().mid_turn_input = true;
+    session.state.lock().mid_turn_reply = RuntimeMidTurnReply::Turn;
+
+    let started = fixture
+        .service
+        .chat_send_ledger
+        .try_start_scoped_with_normalization(
+            &tab,
+            "queued before stop",
+            None,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+    assert!(fixture.service.chat_send_ledger.bind_rpc_send(
+        &started.send_id,
+        SendLiveBinding {
+            session_id: Some(thread.clone()),
+            binding_nonce: Some(context.binding_nonce.clone()),
+        },
+    ));
+    fixture
+        .service
+        .chat_send_ledger
+        .mark_rpc_awaiting_read(&started.send_id)
+        .unwrap();
+
+    let link = Link::new(true);
+    link.accepted.store(2, Ordering::Release);
+    let pending = request(&session, &started.send_id, 2, link);
+    pending.witness.prove_written();
+
+    // Stop cancelled the turn before the agent echoed the joined prompt.
+    session.prompts_cancelled.store(true, Ordering::Release);
+    engine::record_completed_turn(&session, &thread, Some(&pending.turn));
+    session.control_changes.send_replace(());
+
+    settle_at_turn_end(&fixture.service, &session, &process, &pending, false).await;
+    release(&fixture.service, &session, &pending);
+
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .status(&started.send_id)
+        .unwrap();
+    assert_eq!(status.state, ChatSendState::Unknown);
+    let error = status.error.as_deref().unwrap_or("");
+    assert!(
+        error.starts_with(RPC_MAY_HAVE_READ),
+        "expected {RPC_MAY_HAVE_READ} after Stop, got: {error}"
+    );
+    assert!(
+        !error.starts_with(RPC_KEPT_BY_AGENT),
+        "stopped idle turn must never claim agent_kept_unread: {error}"
+    );
+}
