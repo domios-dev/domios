@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWindowPresence, IDLE_MS, REPEAT_MS, tabInView, tabsCovered, windowInFront } from "./windowPresence";
+import { createCoverTracker, createWindowPresence, IDLE_MS, REPEAT_MS, tabInView, tabsCovered, windowInFront } from "./windowPresence";
 
 const front = { visible: true, focused: true, focusInFrame: false, nativeFocused: null };
 
@@ -32,6 +32,7 @@ function harness() {
   const state = { now: 0, inFront: true, unreachable: "" };
   let timers: { at: number; run: () => void }[] = [];
   const sequences: number[] = [];
+  let inFrontCalls = 0;
   const presence = createWindowPresence({
     now: () => state.now,
     after: (ms, run) => {
@@ -39,7 +40,7 @@ function harness() {
       timers.push(timer);
       return () => { timers = timers.filter((item) => item !== timer); };
     },
-    inFront: () => state.inFront,
+    inFront: () => { inFrontCalls += 1; return state.inFront; },
     send: async (peerId, sequence, tabs) => {
       sequences.push(sequence);
       sent.push(`${peerId ?? "here"}:${tabs.join("+")}`);
@@ -57,7 +58,14 @@ function harness() {
     }
     state.now = end;
   };
-  return { presence, state, sequences, advance, sent: () => sent.splice(0) };
+  return {
+    presence,
+    state,
+    sequences,
+    advance,
+    sent: () => sent.splice(0),
+    inFrontCalls: () => { const n = inFrontCalls; inFrontCalls = 0; return n; },
+  };
 }
 const settled = () => Promise.resolve();
 
@@ -182,4 +190,153 @@ test("leaving the window is reported at once", async () => {
   presence.windowChanged();
   presence.reconnected();
   assert.deepEqual(sent(), ["here:a", "here:a"]);
+});
+
+test("inputs while no tab is shown or while covered do not re-query inFront", async () => {
+  const { presence, state, advance, sent, inFrontCalls } = harness();
+  // No tab shown (e.g. phone sidebar covering main view): inputs must not probe inFront.
+  inFrontCalls();
+  for (let i = 0; i < 50; i += 1) presence.input();
+  assert.equal(inFrontCalls(), 0, "no tab shown must not probe inFront on input");
+
+  // Show a tab, then cover it with a modal (inFront = false).
+  const hide = presence.show("a");
+  await settled();
+  sent();
+  state.inFront = false;
+  presence.windowChanged();
+  sent();
+  inFrontCalls();
+
+  // Pointer moves while covered must never probe inFront.
+  for (let i = 0; i < 50; i += 1) presence.input(false);
+  assert.equal(inFrontCalls(), 0, "pointermove while covered must not probe inFront");
+
+  // Uncovering publishes at once on windowChanged.
+  state.inFront = true;
+  presence.windowChanged();
+  assert.deepEqual(sent(), ["here:a"]);
+
+  // Going idle clears presence; the very first pointermove after idle publishes at once and resumes the 10 s beat.
+  advance(IDLE_MS);
+  assert.deepEqual(sent().slice(-1), ["here:"]);
+  inFrontCalls();
+  presence.input(false);
+  assert.deepEqual(sent(), ["here:a"]);
+  assert.equal(inFrontCalls(), 1);
+  for (let i = 0; i < 50; i += 1) presence.input(false);
+  assert.equal(inFrontCalls(), 0, "pointermove while active must not probe inFront");
+  advance(REPEAT_MS);
+  assert.deepEqual(sent(), ["here:a"]);
+
+  hide();
+  await settled();
+});
+
+test("coverTracker caches a covering dialog (0 DOM queries while covered) and uncovers at once", async () => {
+  let queryCalls = 0;
+  let rectCalls = 0;
+  type ObserverCallback = () => void;
+  const observers: { cb: ObserverCallback; targets: Set<unknown>; disconnected: boolean }[] = [];
+  class FakeMutationObserver {
+    private readonly entry: { cb: ObserverCallback; targets: Set<unknown>; disconnected: boolean };
+    constructor(cb: ObserverCallback) {
+      this.entry = { cb, targets: new Set(), disconnected: false };
+      observers.push(this.entry);
+    }
+    observe(target: unknown) { this.entry.targets.add(target); }
+    disconnect() { this.entry.disconnected = true; this.entry.targets.clear(); }
+  }
+  const fireMutation = (target: unknown) => {
+    for (const obs of [...observers]) {
+      if (!obs.disconnected && obs.targets.has(target)) obs.cb();
+    }
+  };
+
+  const makeModal = (parent: unknown) => {
+    const attrs = new Map<string, string>([["aria-modal", "true"]]);
+    return {
+      nodeType: 1,
+      isConnected: true,
+      parentNode: parent,
+      rects: 1,
+      getAttribute(name: string) { return attrs.get(name) ?? null; },
+      hasAttribute(name: string) { return attrs.has(name); },
+      setAttr(name: string, value: string | null) {
+        if (value === null) attrs.delete(name);
+        else attrs.set(name, value);
+      },
+      getClientRects() { rectCalls += 1; return { length: this.rects }; },
+    };
+  };
+
+  const modals: ReturnType<typeof makeModal>[] = [];
+  const body = { nodeType: 1, parentNode: null as unknown };
+  const root = {
+    nodeType: 9,
+    parentNode: null,
+    querySelectorAll: () => {
+      queryCalls += 1;
+      return modals.filter((m) => m.isConnected && m.getAttribute("aria-modal") === "true" && !m.hasAttribute("data-shows-tab"));
+    },
+  } as unknown as ParentNode;
+  body.parentNode = root;
+
+  const modal1 = makeModal(body);
+  modals.push(modal1);
+
+  const sent: string[] = [];
+  let uncovers = 0;
+  let presence: ReturnType<typeof createWindowPresence> | null = null;
+  const tracker = createCoverTracker(
+    root,
+    () => { uncovers += 1; presence?.windowChanged(); },
+    { MutationObserver: FakeMutationObserver as unknown as typeof MutationObserver },
+  );
+  presence = createWindowPresence({
+    now: () => 0,
+    after: () => () => {},
+    inFront: () => !tracker.isCovered(),
+    send: async (peerId, _seq, tabs) => { sent.push(`${peerId ?? "here"}:${tabs.join("+")}`); },
+  });
+
+  const hide = presence.show("a");
+  await settled();
+  assert.deepEqual(sent.splice(0), [], "covered tab is not reported as looked at");
+  assert.equal(queryCalls, 1);
+  assert.equal(rectCalls, 1);
+
+  // 50 discrete inputs + 50 pointermoves while modal1 stays open do 0 DOM queries and 0 layout reads.
+  for (let i = 0; i < 50; i += 1) {
+    presence.input(true);
+    presence.input(false);
+  }
+  assert.equal(queryCalls, 1, "must not re-run querySelectorAll while covered");
+  assert.equal(rectCalls, 1, "must not re-run getClientRects while covered");
+
+  // Sibling mutation on body while modal1 stays open does not uncover.
+  fireMutation(body);
+  assert.equal(uncovers, 0);
+  assert.deepEqual(sent.splice(0), []);
+
+  // Stacked modal2 opens; modal1 closes -> uncover fires, windowChanged finds modal2 and stays covered.
+  const modal2 = makeModal(body);
+  modals.push(modal2);
+  modal1.isConnected = false;
+  fireMutation(body);
+  assert.equal(uncovers, 1);
+  assert.deepEqual(sent.splice(0), [], "stacked modal2 still covers tab");
+  const queriesAfterStack = queryCalls;
+  for (let i = 0; i < 20; i += 1) presence.input(true);
+  assert.equal(queryCalls, queriesAfterStack, "stacked cover stays cached");
+
+  // Hiding modal2 via display:none (rects = 0) publishes at once without any focus change or input.
+  modal2.rects = 0;
+  fireMutation(modal2);
+  assert.equal(uncovers, 2);
+  assert.deepEqual(sent.splice(0), ["here:a"]);
+
+  hide();
+  await settled();
+  tracker.dispose();
 });
