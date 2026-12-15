@@ -270,6 +270,11 @@ impl ChatSendLedger {
         state.by_id.values().any(|send| {
             send.tab_id == tab_id
                 && match send.state {
+                    ChatSendState::Pending
+                        if send.pending_reason.as_deref() == Some("stopped_by_person") =>
+                    {
+                        false
+                    }
                     ChatSendState::Pending | ChatSendState::Written => true,
                     ChatSendState::Unknown => {
                         Self::unknown_may_still_act(&state, &send.send_id, &live_submit_claims)

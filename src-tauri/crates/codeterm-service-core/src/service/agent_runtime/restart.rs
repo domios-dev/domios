@@ -711,6 +711,9 @@ async fn restart_inner(
             options.binding_nonce = nonce.clone();
         }
     }
+    if matches!(trigger, Trigger::Clear(_)) {
+        super::user_delivery::withdraw_held_after_stop_for_clear(svc, tab);
+    }
     if let Some(session) = &session {
         engine::publish(svc, tab, session);
     }
@@ -777,6 +780,9 @@ async fn restart_inner(
     }
     if !fresh && old_thread.is_some() && loaded.context.lock().thread_id != old_thread {
         return Err(RuntimeFailure::Superseded);
+    }
+    if !fresh && account.is_none() && matches!(trigger, Trigger::Request | Trigger::RetryRefused) {
+        super::user_delivery::release_held_after_stop(svc, tab);
     }
     Ok(Some(loaded))
 }

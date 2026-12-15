@@ -3,7 +3,9 @@ mod limited_peer;
 use super::{engine, model::RuntimePhase, transport};
 use crate::service::{
     parked_user_delivery::UserDrain,
-    pending_delivery_payloads::user_sends::{UserSendAuthority, UserTab, MAX_UNSETTLED},
+    pending_delivery_payloads::user_sends::{
+        UserSendAuthority, UserSendRecord, UserTab, MAX_UNSETTLED,
+    },
     ServiceContext,
 };
 use std::sync::{atomic::Ordering, Arc};
@@ -232,6 +234,7 @@ fn published_state(svc: &ServiceContext, tab: &str) -> Option<String> {
 }
 
 fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
+    let _ = svc.restore_durable_user_statuses(tab);
     let store = &svc.pending_delivery_payloads.user_sends;
     for record in store.queued(tab)? {
         svc.chat_send_ledger.restore_user_record(&record);
@@ -246,12 +249,139 @@ fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
             .chat_send_ledger
             .expire_owned_before_write(&record.send_id, "launch_degraded_before_write")
         {
+            let _ = super::envelope_delivery::record_write(svc, &status);
             trace_stage(
                 &record.send_id,
                 "send.failed",
                 tab,
                 &record.authority.provider_id,
                 "launch_degraded_before_write",
+            );
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+        super::capture::retire(&record.send_id);
+    }
+    Ok(())
+}
+
+pub(crate) fn release_held_after_stop(svc: &ServiceContext, tab: &str) {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let released = match store.release_held_after_stop(tab) {
+        Ok(ids) => ids,
+        Err(error) => {
+            log::warn!("[chat-send] release held envelopes failed tab={tab}: {error}");
+            return;
+        }
+    };
+    if released.is_empty() {
+        return;
+    }
+    for released_id in &released {
+        if let Some(status) = svc
+            .chat_send_ledger
+            .set_user_pending_reason(released_id, None)
+        {
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+    }
+    svc.wake_user_owner_on_state_change(tab);
+}
+
+pub(super) fn withdraw_held_after_stop_for_clear(svc: &ServiceContext, tab: &str) {
+    let _ = svc.restore_durable_user_statuses(tab);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let withdrawn = match store.withdraw_held_after_stop(tab) {
+        Ok(records) => records,
+        Err(error) => {
+            log::warn!("[agent-runtime] clear held envelopes failed tab={tab}: {error}");
+            return;
+        }
+    };
+    for record in withdrawn {
+        svc.chat_send_ledger.restore_user_record(&record);
+        drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+        if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+            &record.send_id,
+            crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+        ) {
+            let _ = super::envelope_delivery::record_write(svc, &status);
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+        super::capture::retire(&record.send_id);
+    }
+}
+
+fn reconcile_held_after_stop(
+    svc: &ServiceContext,
+    tab: &str,
+    queued: &[UserSendRecord],
+) -> Result<(), String> {
+    if !svc.runtime_recovery_owns_sends(tab)
+        && published_state(svc, tab).as_deref() == Some("degraded")
+    {
+        return settle_held_sends(svc, tab);
+    }
+    let current = if let Some(session) = ready_session(svc, tab) {
+        Some((
+            session.provider.clone(),
+            session.context.lock().thread_id.clone(),
+        ))
+    } else {
+        svc.mux.read().get_tab(tab).map(|target| {
+            (
+                target.agent_type.clone().unwrap_or_default(),
+                target.agent_session_id.clone(),
+            )
+        })
+    };
+    let stale: Vec<&UserSendRecord> = queued
+        .iter()
+        .filter(|record| match &current {
+            None => true,
+            Some((provider, thread)) => {
+                provider != &record.authority.provider_id
+                    || record
+                        .authority
+                        .observed_session_id
+                        .as_deref()
+                        .is_some_and(|expected| thread.as_deref() != Some(expected))
+            }
+        })
+        .collect();
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let _ = svc.restore_durable_user_statuses(tab);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    for record in stale {
+        svc.chat_send_ledger.restore_user_record(record);
+        if svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(&record.send_id)
+            || !store.discard_queued_from_ended_launch(record)?
+        {
+            continue;
+        }
+        if let Some(status) = svc
+            .chat_send_ledger
+            .expire_owned_before_write(&record.send_id, "launch_ended_before_write")
+        {
+            let _ = super::envelope_delivery::record_write(svc, &status);
+            trace_stage(
+                &record.send_id,
+                "send.failed",
+                tab,
+                &record.authority.provider_id,
+                "launch_ended_before_write",
             );
             svc.ui.emit(
                 "chat-send-status",
@@ -313,10 +443,14 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     }
     super::inbound::settle_abandoned_tool_claims(svc, tab);
     let queued = store.queued(tab)?;
-    if queued.is_empty() || queued.iter().all(|record| record.held_after_stop) {
+    if queued.is_empty() {
         return Ok(UserDrain::Idle);
     }
     if svc.hold_queued_for_switch(tab)? {
+        return Ok(UserDrain::Idle);
+    }
+    if queued.iter().all(|record| record.held_after_stop) {
+        reconcile_held_after_stop(svc, tab, &queued)?;
         return Ok(UserDrain::Idle);
     }
     if next_queued(queued, svc.runtime_recovery_owns_sends(tab), false).is_none() {

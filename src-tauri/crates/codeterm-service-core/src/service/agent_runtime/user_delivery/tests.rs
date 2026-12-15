@@ -620,3 +620,298 @@ fn stage_timeline_separates_initial_readiness_hold_write_ack_evidence_and_provid
         .iter()
         .all(|event| !event.detail.contains(payload) && !event.outcome.contains(payload)));
 }
+
+fn admit_held_envelope(svc: &ServiceContext, tab: &str, token: &str, text: &str) -> UserSendRecord {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let authority = svc.user_send_authority(tab).unwrap();
+    let reservation = store
+        .reserve(authority, Some(format!("runtime-envelope:{token}")), || {
+            svc.chat_send_ledger.reserve_identity()
+        })
+        .unwrap();
+    let record = store
+        .admit_runtime_envelope(&reservation, text, None, InputProvenance::Local)
+        .unwrap();
+    drop(reservation);
+    assert!(!record.is_person_message());
+    svc.chat_send_ledger.admit_user(&record);
+    svc.chat_send_ledger
+        .attach_system_send(&record.send_id, text, 1);
+    assert_eq!(
+        store.hold_queued_envelopes_on_stop(tab).unwrap(),
+        vec![record.send_id.clone()]
+    );
+    svc.chat_send_ledger
+        .set_user_pending_reason(&record.send_id, Some("stopped_by_person"));
+    record
+}
+
+#[test]
+fn held_after_stop_envelope_does_not_block_clear_sleep_or_update() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = ready_session(svc, &tab).unwrap();
+    let thread = session.context.lock().thread_id.clone();
+
+    let _held = admit_held_envelope(
+        svc,
+        &tab,
+        "held-guards-1",
+        "<domios from=\"tab\" label=\"Worker\">opaque held</domios>",
+    );
+    assert!(!svc.chat_send_ledger.has_unsettled_update_input(&tab));
+    assert!(crate::service::tab_sleep::require_idle(svc, &tab).is_ok());
+    assert!(super::super::clear::refusal(svc, &tab, Some(&session), thread.as_deref()).is_none());
+
+    // An ordinary non-held send must still block all three guards.
+    let _ordinary = admit_plain(svc, &tab, "ordinary person send");
+    assert!(svc.chat_send_ledger.has_unsettled_update_input(&tab));
+    assert!(crate::service::tab_sleep::require_idle(svc, &tab).is_err());
+    assert!(super::super::clear::refusal(svc, &tab, Some(&session), thread.as_deref()).is_some());
+}
+
+#[test]
+fn held_after_stop_envelope_stays_visible_with_system_send_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mux1, tab) = crate::multiplexer::state::MultiplexerState::new();
+    let text = "<domios from=\"tab\" label=\"Worker\">opaque report after restart</domios>";
+    let send_id = {
+        let fixture1 = crate::service::test_fixture::ServiceFixture::new_at(mux1, dir.path());
+        let svc1 = &fixture1.service;
+        let store = &svc1.pending_delivery_payloads.user_sends;
+        let authority = UserSendAuthority {
+            tab_id: tab.clone(),
+            pty_id: None,
+            binding_nonce: "nonce-1".into(),
+            pty_session_generation: None,
+            provider_id: "sync-send-fixture".into(),
+            session_id: Some("own-thread".into()),
+            observed_session_id: Some("own-thread".into()),
+            prelaunch: false,
+        };
+        let reservation = store
+            .reserve(
+                authority,
+                Some("runtime-envelope:restart-held".into()),
+                || svc1.chat_send_ledger.reserve_identity(),
+            )
+            .unwrap();
+        let record = store
+            .admit_runtime_envelope(&reservation, text, None, InputProvenance::Local)
+            .unwrap();
+        drop(reservation);
+        assert_eq!(
+            store.hold_queued_envelopes_on_stop(&tab).unwrap(),
+            vec![record.send_id.clone()]
+        );
+        record.send_id
+    };
+
+    let (mux2, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture2 = crate::service::test_fixture::ServiceFixture::new_at(mux2, dir.path());
+    fixture2
+        .service
+        .restore_durable_user_statuses(&tab)
+        .unwrap();
+    let restored = fixture2
+        .service
+        .chat_send_ledger
+        .status(&send_id)
+        .expect("held envelope must restore into the ledger after restart");
+    assert_eq!(restored.state, ChatSendState::Pending);
+    assert_eq!(
+        restored.pending_reason.as_deref(),
+        Some("stopped_by_person")
+    );
+    assert_eq!(
+        restored
+            .system_send
+            .as_ref()
+            .map(|system| system.content.as_str()),
+        Some(text)
+    );
+    assert!(!fixture2
+        .service
+        .chat_send_ledger
+        .has_unsettled_update_input(&tab));
+}
+
+#[test]
+fn held_after_stop_envelope_settles_when_launch_ends_or_session_changes() {
+    // Subcase A: session thread changed while envelope was held.
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = ready_session(svc, &tab).unwrap();
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "stale-session-1",
+        "<domios from=\"tab\" label=\"Worker\">old session report</domios>",
+    );
+    session.context.lock().thread_id = Some("other-thread".into());
+    svc.mux.write().get_tab_mut(&tab).unwrap().agent_session_id = Some("other-thread".into());
+    assert!(matches!(drain(svc, &tab).unwrap(), UserDrain::Idle));
+    let status = svc.chat_send_ledger.status(&held.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert_eq!(status.error.as_deref(), Some("launch_ended_before_write"));
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+    let mut peer = BufReader::new(peer);
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+
+    // Subcase B: degraded launch settles held envelope without calling engine::ensure.
+    let (fixture2, tab2, peer2, _cleanup2) = engine::test_support::runtime_fixture();
+    let svc2 = &fixture2.service;
+    svc2.bind_user_send_owner();
+    let session2 = ready_session(svc2, &tab2).unwrap();
+    let epoch2 = session2.state.lock().epoch;
+    let held2 = admit_held_envelope(
+        svc2,
+        &tab2,
+        "degraded-1",
+        "<domios from=\"tab\" label=\"Worker\">degraded launch report</domios>",
+    );
+    session2.state.lock().degrade(
+        epoch2,
+        &super::super::model::RuntimeFailure::Refused("opaque".into()),
+    );
+    svc2.mux
+        .write()
+        .get_tab_mut(&tab2)
+        .unwrap()
+        .agent_runtime_state = Some(json!({"state": "degraded"}));
+    assert!(ready_session(svc2, &tab2).is_none());
+    assert!(matches!(drain(svc2, &tab2).unwrap(), UserDrain::Idle));
+    let status2 = svc2.chat_send_ledger.status(&held2.send_id).unwrap();
+    assert_eq!(status2.state, ChatSendState::Failed);
+    assert_eq!(
+        status2.error.as_deref(),
+        Some("launch_degraded_before_write")
+    );
+    assert!(svc2
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab2)
+        .unwrap()
+        .is_empty());
+    let mut peer2 = BufReader::new(peer2);
+    assert!(matches!(
+        Pin::new(&mut peer2).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}
+
+#[test]
+fn clear_withdraws_held_after_stop_envelope_without_delivering_to_new_conversation() {
+    use crate::service::{
+        chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+        pending_delivery_payloads::user_sends::continuity::ReceiptState,
+    };
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "clear-held-1",
+        "<domios from=\"tab\" label=\"Worker\">before clear</domios>",
+    );
+
+    withdraw_held_after_stop_for_clear(svc, &tab);
+
+    let store = &svc.pending_delivery_payloads.user_sends;
+    assert!(store.queued(&tab).unwrap().is_empty());
+    let status = svc.chat_send_ledger.status(&held.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert_eq!(status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+    assert!(status.system_send.is_some());
+    assert!(
+        store
+            .receipts(&tab)
+            .unwrap()
+            .iter()
+            .any(|receipt| receipt.send_id == held.send_id
+                && receipt.state == ReceiptState::Withdrawn)
+    );
+    let mut peer = BufReader::new(peer);
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}
+
+#[test]
+fn explicit_restart_release_delivers_held_after_stop_envelope() {
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let held = admit_held_envelope(
+        svc,
+        &tab,
+        "restart-release-1",
+        "<domios from=\"tab\" label=\"Worker\">after restart</domios>",
+    );
+
+    // While held, drain does not write it.
+    assert!(matches!(drain(svc, &tab).unwrap(), UserDrain::Idle));
+    let mut peer = BufReader::new(peer);
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+
+    let held_id = held.send_id.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut line = String::new();
+        let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for released envelope submit after Restart")
+            .unwrap();
+        assert!(bytes > 0, "peer EOF waiting for released envelope submit");
+        let request: Value = serde_json::from_str(&line).unwrap();
+        let operation: RuntimeOperation =
+            serde_json::from_value(request["params"].clone()).unwrap();
+        let RuntimeOperation::SubmitTurn { send_id, .. } = operation else {
+            panic!("expected submitTurn");
+        };
+        assert_eq!(send_id, held_id);
+        let reply = json!({"id": request["id"], "result": {"turnId": "restarted-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    release_held_after_stop(svc, &tab);
+    let mut peer = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("timed out waiting for restart release server")
+            .unwrap()
+    });
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
+
+    let status = svc.chat_send_ledger.status(&held.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Written);
+    assert!(status.pending_reason.is_none());
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}

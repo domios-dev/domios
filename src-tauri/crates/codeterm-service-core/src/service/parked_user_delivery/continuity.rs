@@ -69,6 +69,20 @@ impl super::super::ServiceContext {
         }
         for record in store.records(tab_id)? {
             self.chat_send_ledger.restore_user_record(&record);
+            if record.state == UserSendState::Queued
+                && !record.is_person_message()
+                && self
+                    .chat_send_ledger
+                    .status(&record.send_id)
+                    .is_some_and(|status| status.system_send.is_none())
+            {
+                if let Ok(content) = store.prepared(&record) {
+                    let bounded = truncate_utf8_bytes(&content, 64 * 1024);
+                    let sent_at_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                    self.chat_send_ledger
+                        .attach_system_send(&record.send_id, bounded, sent_at_ms);
+                }
+            }
         }
         Ok(())
     }
@@ -190,4 +204,15 @@ impl super::super::ServiceContext {
         }
         Ok(carried)
     }
+}
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }

@@ -319,7 +319,10 @@ fn receipt_ends_held_status(current: &ChatSendState, active: bool, receipt: Rece
         && !active
         && matches!(
             receipt,
-            ReceiptState::Failed | ReceiptState::Degraded | ReceiptState::Cancelled
+            ReceiptState::Failed
+                | ReceiptState::Degraded
+                | ReceiptState::Cancelled
+                | ReceiptState::Withdrawn
         )
 }
 
