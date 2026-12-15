@@ -22,6 +22,9 @@ module.exports = {
     return {action: {kind: 'request', call}, state: null};
   },
   runtimeResponse(ctx, op, state, reply) {
+    if (reply.kind === 'error') {
+      return {kind: 'refused', reason: {code: 'provider_refused', message: reply.error.message}};
+    }
     if (op.kind === 'initialize') return {kind: 'complete', result: {kind: 'initialized'}};
     if (op.kind === 'resumeThread') return {kind: 'complete', result: {kind: 'threadLoaded', threadId: op.threadId, settings: op.settings}};
     if (op.kind === 'readHistory') return {kind: 'complete', result: {kind: 'historyPage', threadId: op.threadId, items: [], openItems: [], order: op.order}};
@@ -839,4 +842,320 @@ fn withdrawn_requeue_rolls_back_cleanly_on_concurrent_dismissal_and_nonce_rotati
         WithdrawnRequeue::NotRequeued
     ));
     assert!(store.queued("tab").unwrap().is_empty());
+}
+
+async fn publish_working(
+    svc: &ServiceContext,
+    session: &Arc<engine::Session>,
+    epoch: u64,
+    thread_id: String,
+    turn_id: &str,
+) {
+    super::super::super::subscriber::publish_events(
+        svc,
+        session,
+        epoch,
+        vec![
+            codeterm_plugin::agent_runtime::AgentRuntimeEvent::TurnState {
+                thread_id,
+                turn_id: Some(turn_id.into()),
+                parent_thread_id: None,
+                state: codeterm_plugin::agent_runtime::RuntimeTurnState::Working,
+                detail: None,
+                status_line: None,
+                started_at: Some(1),
+                completed_at: None,
+            },
+        ],
+        1,
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+fn stop_refused_before_turn_started_waits_for_working_and_interrupts_once() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    set_idle(&fixture.service, &tab);
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .try_start_scoped_with_normalization(&tab, "opaque", None, None, Default::default())
+        .unwrap();
+    let server_svc = fixture.service.clone();
+    let server_session = session.clone();
+    let server_thread = thread.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(submit["method"], "fixture/submit");
+        let reply = json!({"id": submit["id"], "result": {"turnId": "pre-start-1"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+
+        // First interrupt arrives before turn/started: provider refuses it.
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let first_interrupt: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(first_interrupt["method"], "fixture/interrupt");
+        assert_eq!(first_interrupt["params"]["activeTurnId"], "pre-start-1");
+        let refused = json!({
+            "id": first_interrupt["id"],
+            "error": {"code": -32600, "message": "expected active turn id pre-start-1"}
+        });
+        peer.get_mut()
+            .write_all(format!("{refused}\n").as_bytes())
+            .await
+            .unwrap();
+
+        // Provider now reports turn/started; Stop must carry out the interrupt automatically.
+        publish_working(
+            &server_svc,
+            &server_session,
+            epoch,
+            server_thread.clone(),
+            "pre-start-1",
+        )
+        .await;
+
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let second_interrupt: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(second_interrupt["method"], "fixture/interrupt");
+        assert_eq!(second_interrupt["params"]["activeTurnId"], "pre-start-1");
+        let accepted = json!({"id": second_interrupt["id"], "result": {}});
+        peer.get_mut()
+            .write_all(format!("{accepted}\n").as_bytes())
+            .await
+            .unwrap();
+        publish_interrupted_idle(
+            &server_svc,
+            &server_session,
+            epoch,
+            server_thread,
+            "pre-start-1",
+        )
+        .await;
+        peer
+    });
+
+    crate::async_runtime::block_on(async {
+        let _gate = session.gate.acquire().await.unwrap();
+        super::super::super::transport::submit_loaded(
+            &fixture.service,
+            &session,
+            &process,
+            &status.send_id,
+            crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer("opaque"),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let result = crate::async_runtime::block_on(tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["stopped"], json!(true));
+    assert_eq!(result["reason"], json!("stopped"));
+    assert!(session.context.lock().active_turn_id.is_none());
+    assert!(session
+        .cache
+        .lock()
+        .rows()
+        .any(|row| row.system_subtype.as_deref() == Some("turn_interrupted")));
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+}
+
+#[test]
+fn stop_refused_after_turn_started_returns_stop_refused_without_retry() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    set_idle(&fixture.service, &tab);
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .try_start_scoped_with_normalization(&tab, "opaque", None, None, Default::default())
+        .unwrap();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"id": submit["id"], "result": {"turnId": "started-turn-1"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let interrupt_req: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(interrupt_req["method"], "fixture/interrupt");
+        let refused = json!({
+            "id": interrupt_req["id"],
+            "error": {"code": -32600, "message": "genuine post-start refusal"}
+        });
+        peer.get_mut()
+            .write_all(format!("{refused}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    crate::async_runtime::block_on(async {
+        let _gate = session.gate.acquire().await.unwrap();
+        super::super::super::transport::submit_loaded(
+            &fixture.service,
+            &session,
+            &process,
+            &status.send_id,
+            crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer("opaque"),
+            ),
+        )
+        .await
+        .unwrap();
+        publish_working(&fixture.service, &session, epoch, thread, "started-turn-1").await;
+    });
+
+    let err = crate::async_runtime::block_on(tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
+    ))
+    .unwrap()
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        crate::service::stop_execution::StopTabError::Refused {
+            code: "stop_refused",
+            ..
+        }
+    ));
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+}
+
+#[test]
+fn stop_refused_before_turn_started_settles_if_turn_completes_idle() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    fixture.service.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    set_idle(&fixture.service, &tab);
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .try_start_scoped_with_normalization(&tab, "opaque", None, None, Default::default())
+        .unwrap();
+    let server_svc = fixture.service.clone();
+    let server_session = session.clone();
+    let server_thread = thread.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"id": submit["id"], "result": {"turnId": "fast-turn-1"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let interrupt_req: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(interrupt_req["method"], "fixture/interrupt");
+        let refused = json!({
+            "id": interrupt_req["id"],
+            "error": {"code": -32600, "message": "turn already closing"}
+        });
+        peer.get_mut()
+            .write_all(format!("{refused}\n").as_bytes())
+            .await
+            .unwrap();
+        publish_interrupted_idle(
+            &server_svc,
+            &server_session,
+            epoch,
+            server_thread,
+            "fast-turn-1",
+        )
+        .await;
+        peer
+    });
+
+    crate::async_runtime::block_on(async {
+        let _gate = session.gate.acquire().await.unwrap();
+        super::super::super::transport::submit_loaded(
+            &fixture.service,
+            &session,
+            &process,
+            &status.send_id,
+            crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer("opaque"),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let result = crate::async_runtime::block_on(tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["stopped"], json!(true));
+    assert_eq!(result["reason"], json!("stopped"));
+    assert!(session.context.lock().active_turn_id.is_none());
+    let _peer = crate::async_runtime::block_on(server).unwrap();
 }

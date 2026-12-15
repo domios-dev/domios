@@ -14,12 +14,21 @@ use std::{
     time::Duration,
 };
 
+const PRE_START_INTERRUPT_WAIT: Duration = Duration::from_secs(15);
+
 #[derive(Debug, PartialEq, Eq)]
 enum CompletionState {
     Waiting,
     Complete,
     Superseded,
     Unloaded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PreStartOutcome {
+    Started,
+    Completed,
+    TimedOut,
 }
 
 struct InterruptTarget {
@@ -445,17 +454,41 @@ fn interrupt_pressed(
             }
             session.context.lock().clone()
         };
+        let root_turn = target
+            .turns
+            .iter()
+            .find(|turn| turn.thread_id == target.thread)
+            .map(|turn| turn.turn_id.clone());
+        let starts = svc.runtime_turn_starts(tab, &target.nonce, target.epoch);
+        let mut pre_start_root = root_turn.filter(|turn| {
+            !context
+                .active_turns
+                .iter()
+                .any(|active| active.thread_id == target.thread && &active.turn_id == turn)
+                && !starts.has_observed(turn)
+        });
         {
             let mut current = session.context.lock();
             if current.epoch != context.epoch
                 || current.binding_nonce != context.binding_nonce
                 || current.thread_id != context.thread_id
                 || current.active_turn_id != context.active_turn_id
-                || current.active_turns != context.active_turns
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            current.active_turns = target.turns.clone();
+            if current.active_turns == context.active_turns {
+                current.active_turns = target.turns.clone();
+            } else if same_turn_identities(&current.active_turns, &target.turns) {
+                target.turns = current.active_turns.clone();
+                if pre_start_root
+                    .as_deref()
+                    .is_some_and(|root| starts.has_observed(root))
+                {
+                    pre_start_root = None;
+                }
+            } else {
+                return Err(RuntimeFailure::Superseded);
+            }
         }
         let mut changes = session.control_changes.subscribe();
         let mut ended = process.ended.clone();
@@ -478,21 +511,67 @@ fn interrupt_pressed(
             if target.turns.is_empty() && background {
                 return Ok(());
             }
-            let result = engine::run(
+            match run_interrupt(
                 svc,
-                &session.provider,
                 &session,
                 &process,
-                RuntimeOperation::Interrupt {
-                    thread_id: target.thread.clone(),
-                    active_turn_id: context.active_turn_id,
-                },
+                &target.thread,
+                context.active_turn_id.clone(),
             )
-            .await?;
-            if !matches!(result, RuntimeResult::Done) {
-                return Err(RuntimeFailure::Refused(
-                    "Runtime interrupt was not accepted".into(),
-                ));
+            .await
+            {
+                Ok(()) => {}
+                Err(RuntimeFailure::Refused(first_refusal)) => {
+                    let Some(root_turn) = pre_start_root.as_deref() else {
+                        return Err(RuntimeFailure::Refused(first_refusal));
+                    };
+                    match wait_for_turn_start(
+                        svc,
+                        &session,
+                        &target,
+                        &starts,
+                        root_turn,
+                        &mut changes,
+                        &mut ended,
+                        PRE_START_INTERRUPT_WAIT,
+                    )
+                    .await?
+                    {
+                        PreStartOutcome::Completed => return Ok(()),
+                        PreStartOutcome::TimedOut => {
+                            clear_unstarted_synthetic_turns(&session, &target, &starts, root_turn);
+                            return Err(RuntimeFailure::Refused(first_refusal));
+                        }
+                        PreStartOutcome::Started => {
+                            engine::validate_binding(svc, &session)?;
+                            let current_context = session.context.lock().clone();
+                            let phase = session.state.lock().phase.clone();
+                            match target.state(&current_context, &phase, |thread, turn| {
+                                session.completions.lock().contains(thread, turn)
+                            }) {
+                                CompletionState::Complete => return Ok(()),
+                                CompletionState::Superseded => {
+                                    return Err(RuntimeFailure::Superseded)
+                                }
+                                CompletionState::Unloaded => {
+                                    return Err(RuntimeFailure::Refused(
+                                        "Runtime unloaded before interrupt completion".into(),
+                                    ))
+                                }
+                                CompletionState::Waiting => {}
+                            }
+                            run_interrupt(
+                                svc,
+                                &session,
+                                &process,
+                                &target.thread,
+                                current_context.active_turn_id,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                Err(other) => return Err(other),
             }
             wait(
                 svc,
@@ -573,6 +652,116 @@ fn interrupt_pressed(
         }
         interrupted.map(|()| outcome)
     })
+}
+
+fn same_turn_identities(left: &[RuntimeActiveTurn], right: &[RuntimeActiveTurn]) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|turn| {
+            right
+                .iter()
+                .any(|other| other.thread_id == turn.thread_id && other.turn_id == turn.turn_id)
+        })
+}
+
+async fn run_interrupt(
+    svc: &ServiceContext,
+    session: &Arc<engine::Session>,
+    process: &Arc<super::super::process::Process>,
+    thread: &str,
+    active_turn_id: Option<String>,
+) -> Result<(), RuntimeFailure> {
+    let result = engine::run(
+        svc,
+        &session.provider,
+        session,
+        process,
+        RuntimeOperation::Interrupt {
+            thread_id: thread.to_owned(),
+            active_turn_id,
+        },
+    )
+    .await?;
+    if !matches!(result, RuntimeResult::Done) {
+        return Err(RuntimeFailure::Refused(
+            "Runtime interrupt was not accepted".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn clear_unstarted_synthetic_turns(
+    session: &engine::Session,
+    target: &InterruptTarget,
+    starts: &crate::service::tab_transport_chat::TurnStarts,
+    root_turn: &str,
+) {
+    if starts.has_observed(root_turn) {
+        return;
+    }
+    let mut current = session.context.lock();
+    if current.epoch == target.epoch
+        && current.binding_nonce == target.nonce
+        && current.thread_id.as_deref() == Some(target.thread.as_str())
+        && current.active_turns == target.turns
+    {
+        current.active_turns.clear();
+    }
+}
+
+async fn wait_for_turn_start(
+    svc: &ServiceContext,
+    session: &Arc<engine::Session>,
+    target: &InterruptTarget,
+    starts: &crate::service::tab_transport_chat::TurnStarts,
+    root_turn: &str,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+    ended: &mut tokio::sync::watch::Receiver<Option<RuntimeFailure>>,
+    deadline: Duration,
+) -> Result<PreStartOutcome, RuntimeFailure> {
+    let result = tokio::time::timeout(deadline, async {
+        let mut started = starts.subscribe();
+        loop {
+            changes.borrow_and_update();
+            started.borrow_and_update();
+            engine::validate_binding(svc, session)?;
+            let context = session.context.lock().clone();
+            let phase = session.state.lock().phase.clone();
+            match target.state(&context, &phase, |thread, turn| {
+                session.completions.lock().contains(thread, turn)
+            }) {
+                CompletionState::Complete => return Ok(PreStartOutcome::Completed),
+                CompletionState::Superseded => return Err(RuntimeFailure::Superseded),
+                CompletionState::Unloaded => {
+                    return Err(RuntimeFailure::Refused(
+                        "Runtime unloaded before interrupt completion".into(),
+                    ))
+                }
+                CompletionState::Waiting => {}
+            }
+            if starts.has_observed(root_turn) {
+                return Ok(PreStartOutcome::Started);
+            }
+            if let Some(reason) = ended.borrow_and_update().clone() {
+                return Err(reason);
+            }
+            tokio::select! {
+                changed = started.changed() => {
+                    changed.map_err(|_| RuntimeFailure::Superseded)?;
+                }
+                changed = changes.changed() => {
+                    changed.map_err(|_| RuntimeFailure::Superseded)?;
+                }
+                changed = ended.changed() => {
+                    changed.map_err(|_| RuntimeFailure::PipeEof)?;
+                }
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(outcome) => outcome,
+        Err(_) => Ok(PreStartOutcome::TimedOut),
+    }
 }
 
 async fn wait(
