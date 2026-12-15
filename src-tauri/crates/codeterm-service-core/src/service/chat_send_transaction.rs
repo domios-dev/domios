@@ -271,7 +271,8 @@ impl ChatSendLedger {
             send.tab_id == tab_id
                 && match send.state {
                     ChatSendState::Pending
-                        if send.pending_reason.as_deref() == Some("stopped_by_person") =>
+                        if send.system_send.is_some()
+                            && send.pending_reason.as_deref() == Some("stopped_by_person") =>
                     {
                         false
                     }
