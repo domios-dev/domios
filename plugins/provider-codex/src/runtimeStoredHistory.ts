@@ -19,6 +19,18 @@ export function storedHistoryAvailable(sessionId: string, head: string | null): 
   }
 }
 
+export function interruptedTurnRow(turn: string, seq: number, timestamp?: string): ChatMsg {
+  return {
+    id: `turn-interrupted:${turn}`,
+    seq,
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "",
+    toolFlowId: turn,
+    ...(timestamp ? { timestamp } : {}),
+  };
+}
+
 export function projectHistoryItem(raw: unknown, seq: number, turn: string | undefined, timestamp: unknown, parent?: string, next?: string): ChatMsg[] {
   const source = object(raw);
   const found = findingsRow(source,seq,next);
@@ -122,6 +134,12 @@ function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fro
       if (started && started.turn === payload.turn_id && started.rows === rows.size && !unreadable) {
         unreadable = true;
         add([unreadableNotice(sessionId,started.turn)]);
+      }
+      turn = started = undefined;
+    } else if (record.type === "event_msg" && payload.type === "turn_aborted") {
+      if (payload.reason === "interrupted") {
+        const abortedTurn = text(payload.turn_id) ?? text(payload.root_turn_id) ?? turn;
+        if (abortedTurn) add([interruptedTurnRow(abortedTurn, rows.size, text(record.timestamp))]);
       }
       turn = started = undefined;
     } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
