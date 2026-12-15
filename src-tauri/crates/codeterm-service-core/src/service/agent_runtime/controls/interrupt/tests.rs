@@ -850,6 +850,65 @@ fn control_turn_id_is_tracked_for_interrupt_addressing_while_completion_waits_fo
     assert_eq!(after_clear.turns[0].control_turn_id, None);
 }
 
+const PERSIST_INTERRUPT_SOURCE: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    if (op.kind === 'interrupt') {
+      return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId},target:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
+    }
+    return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
+  },
+  runtimeResponse(ctx, op) {
+    if (op.kind === 'interrupt') return {kind:'complete',result:{kind:'done'}};
+    return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId}};
+  },
+  runtimeReduce(ctx, state) { return {state,events:[]}; }
+};
+"#;
+
+fn lock_fallback_history(
+    provider: &str,
+    thread: &str,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    use crate::service::tab_chat::chatbackend_history::ChatBackendHistory;
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let (lock_provider, lock_thread) = (provider.to_owned(), thread.to_owned());
+    let locker = std::thread::spawn(move || {
+        let shared = ChatBackendHistory::runtime_fallback_shared(&lock_provider, &lock_thread);
+        let _guard = shared.lock();
+        locked_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("transcript history lock acquired");
+    (release_tx, locker)
+}
+
+async fn wait_interrupted_turn(
+    session: &engine::Session,
+    thread: &str,
+    acked_rx: tokio::sync::oneshot::Receiver<()>,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+) {
+    tokio::time::timeout(Duration::from_secs(5), acked_rx)
+        .await
+        .expect("timed out waiting for fixture/interrupt reply")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            changes.borrow_and_update();
+            if session.completions.lock().contains(thread, "running-turn") {
+                break;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("timed out waiting for interrupted turn completion");
+}
+
 #[test]
 fn stop_releases_session_gate_before_transcript_persist() {
     use crate::multiplexer::types::TabBacking;
@@ -858,24 +917,8 @@ fn stop_releases_session_gate_before_transcript_persist() {
     use serde_json::{json, Value};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    const INTERRUPT_SOURCE: &str = r#"
-    module.exports = {
-      runtimePlan(ctx, op) {
-        if (op.kind === 'interrupt') {
-          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId},target:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
-        }
-        return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
-      },
-      runtimeResponse(ctx, op) {
-        if (op.kind === 'interrupt') return {kind:'complete',result:{kind:'done'}};
-        return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId}};
-      },
-      runtimeReduce(ctx, state) { return {state,events:[]}; }
-    };
-    "#;
-
     let (fixture, tab, peer, _cleanup) =
-        engine::test_support::runtime_fixture_with(INTERRUPT_SOURCE);
+        engine::test_support::runtime_fixture_with(PERSIST_INTERRUPT_SOURCE);
     let session = engine::for_tab(&tab).unwrap();
     let thread = format!("persist-gate-{}", uuid::Uuid::new_v4());
     let provider = session.provider.clone();
@@ -910,21 +953,9 @@ fn stop_releases_session_gate_before_transcript_persist() {
 
     // Hold the shared transcript history mutex in a background OS thread so transcript::persist
     // blocks without holding any parking_lot guard across an await point.
-    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-    let lock_provider = provider.clone();
-    let lock_thread_id = thread.clone();
-    let locker = std::thread::spawn(move || {
-        let shared = ChatBackendHistory::runtime_fallback_shared(&lock_provider, &lock_thread_id);
-        let _guard = shared.lock();
-        locked_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_secs(5));
-    });
-    locked_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("transcript history lock acquired");
+    let (release_tx, locker) = lock_fallback_history(&provider, &thread);
 
-    let (idle_tx, idle_rx) = tokio::sync::oneshot::channel::<()>();
+    let (acked_tx, acked_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
@@ -943,6 +974,8 @@ fn stop_releases_session_gate_before_transcript_persist() {
             .write_all(format!("{reply}\n").as_bytes())
             .await
             .unwrap();
+        acked_tx.send(()).unwrap();
+        // publish_events records completion and wakes Stop before awaiting transcript::persist on locker.
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -961,26 +994,27 @@ fn stop_releases_session_gate_before_transcript_persist() {
         )
         .await
         .unwrap();
-        idle_tx.send(()).unwrap();
         peer
     });
 
+    let mut changes = session.control_changes.subscribe();
     let stop_task = crate::async_runtime::spawn(crate::service::stop_execution::stop_agent_turn(
         fixture.service.clone(),
         tab.clone(),
     ));
 
     crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), idle_rx)
-            .await
-            .expect("timed out waiting for interrupted idle event")
-            .unwrap();
+        wait_interrupted_turn(&session, &thread, acked_rx, &mut changes).await;
         // While transcript::persist is blocked on the shared history mutex, session.gate must
         // already be free AND Marker::Interrupted must already be visible in session.cache.
         let gate = tokio::time::timeout(Duration::from_secs(5), session.gate.acquire())
             .await
             .expect("session.gate must not stay held across transcript::persist")
             .unwrap();
+        assert!(
+            !stop_task.is_finished(),
+            "Stop must still be waiting on transcript::persist while session.gate is already free"
+        );
         assert!(
             session
                 .cache
@@ -1026,24 +1060,8 @@ fn delayed_persist_after_stop_does_not_overwrite_newer_rows_on_disk() {
     use serde_json::{json, Value};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    const INTERRUPT_SOURCE: &str = r#"
-    module.exports = {
-      runtimePlan(ctx, op) {
-        if (op.kind === 'interrupt') {
-          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId},target:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
-        }
-        return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
-      },
-      runtimeResponse(ctx, op) {
-        if (op.kind === 'interrupt') return {kind:'complete',result:{kind:'done'}};
-        return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId}};
-      },
-      runtimeReduce(ctx, state) { return {state,events:[]}; }
-    };
-    "#;
-
     let (fixture, tab, peer, _cleanup) =
-        engine::test_support::runtime_fixture_with(INTERRUPT_SOURCE);
+        engine::test_support::runtime_fixture_with(PERSIST_INTERRUPT_SOURCE);
     let session = engine::for_tab(&tab).unwrap();
     let thread = format!("persist-order-{}", uuid::Uuid::new_v4());
     let provider = session.provider.clone();
@@ -1076,21 +1094,9 @@ fn delayed_persist_after_stop_does_not_overwrite_newer_rows_on_disk() {
     ))
     .unwrap();
 
-    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-    let lock_provider = provider.clone();
-    let lock_thread_id = thread.clone();
-    let locker = std::thread::spawn(move || {
-        let shared = ChatBackendHistory::runtime_fallback_shared(&lock_provider, &lock_thread_id);
-        let _guard = shared.lock();
-        locked_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_secs(5));
-    });
-    locked_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("transcript history lock acquired");
+    let (release_tx, locker) = lock_fallback_history(&provider, &thread);
 
-    let (idle_tx, idle_rx) = tokio::sync::oneshot::channel::<()>();
+    let (acked_tx, acked_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
@@ -1108,6 +1114,7 @@ fn delayed_persist_after_stop_does_not_overwrite_newer_rows_on_disk() {
             .write_all(format!("{reply}\n").as_bytes())
             .await
             .unwrap();
+        acked_tx.send(()).unwrap();
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -1126,20 +1133,17 @@ fn delayed_persist_after_stop_does_not_overwrite_newer_rows_on_disk() {
         )
         .await
         .unwrap();
-        idle_tx.send(()).unwrap();
         peer
     });
 
+    let mut changes = session.control_changes.subscribe();
     let stop_task = crate::async_runtime::spawn(crate::service::stop_execution::stop_agent_turn(
         fixture.service.clone(),
         tab.clone(),
     ));
 
     crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), idle_rx)
-            .await
-            .expect("timed out waiting for interrupted idle event")
-            .unwrap();
+        wait_interrupted_turn(&session, &thread, acked_rx, &mut changes).await;
         let gate = tokio::time::timeout(Duration::from_secs(5), session.gate.acquire())
             .await
             .expect("session.gate must be free before transcript::persist completes")

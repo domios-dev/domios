@@ -80,7 +80,10 @@ export function createMidTurnInput({ capability = createMidTurnCapability() } = 
       .map((uuid) => ({ uuid, sendId: inputs.get(uuid).sendId, mark: inputs.get(uuid).mark })),
     /** After close: true once none of the messages can still run, false when the CLI never said so. */
     accounted: () => {
-      if (!hasUnread()) signalAccounted(true);
+      if (!hasUnread()) {
+        signalAccounted(true);
+        return Promise.resolve(true);
+      }
       return Promise.race([allAccounted, abandoned.then(() => false)]);
     },
     abandoned,

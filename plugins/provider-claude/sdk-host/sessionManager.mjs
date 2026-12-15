@@ -970,6 +970,8 @@ export class ClaudeSdkSessionManager {
       }
       return { status, error, userAccepted: streamState.sawUserAccepted, withdrawn: Boolean(turn.ownPrompt?.isWithdrawn()) };
     } catch (error) {
+      midTurn.abandon();
+      await turn.withdrawal;
       const status = controller.signal.aborted ? "interrupted" : "failed";
       const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
