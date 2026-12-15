@@ -286,7 +286,8 @@ export async function markTranscript(env, { cwd, sessionId }) {
 /** The given user messages recorded after `mark`; null when the records there do not settle the question. */
 export async function userMessagesSince(env, { cwd, sessionId }, mark, uuids) {
   const file = await findTranscript(env, { cwd, sessionId });
-  if (!file || (mark.file && mark.file !== file)) return null;
+  if (!file) return mark.file ? null : new Set();
+  if (mark.file && mark.file !== file) return null;
   const handle = await fs.promises.open(file, "r");
   try {
     const { size } = await handle.stat();
