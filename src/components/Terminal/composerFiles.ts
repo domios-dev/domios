@@ -5,7 +5,7 @@ import { invoke } from "../../lib/bridge";
 import { IS_WEB } from "../../lib/webApi";
 import type { InlineAttachment } from "./useComposerCapsules";
 import { storeBlob } from "./voice/audio";
-import { acceptsFileDropPreview, fileNeedsImageType, identifyOpaqueImage, isFileTransfer, partlyUnreadableDrop, planFileDrop, resolveDroppedEntries, unreadableFileDrop } from "./composerTransferModel";
+import { acceptsFileDropPreview, advertisesImage, fileNeedsImageType, identifyOpaqueImage, isFileTransfer, partlyUnreadableDrop, planFileDrop, resolveDroppedEntries, unreadableFileDrop } from "./composerTransferModel";
 
 export async function storeBrowserFiles(
   files: Iterable<File>,
@@ -106,6 +106,7 @@ export function useWebFileDrop(
           if (fileNeedsImageType(file, imageTypes)) {
             const image = await identifyOpaqueImage(file);
             if (image) ready.push(image);
+            else if (combined.length > 1 && !advertisesImage(file.type)) ready.push(file);
           } else {
             ready.push(file);
           }

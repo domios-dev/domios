@@ -30,7 +30,7 @@ const IMAGE_UTI_EXTENSIONS = new Map([
   ["public.image", ""],
 ]);
 
-function advertisesImage(type: string): boolean {
+export function advertisesImage(type: string): boolean {
   const mime = type.toLowerCase();
   return mime.startsWith("image/") || IMAGE_UTI_EXTENSIONS.has(mime);
 }

@@ -181,3 +181,42 @@ test("an iOS drop whose getAsFile is null resolves asynchronously via webkitGetA
     await act(async () => root.unmount());
   }
 });
+
+test("mixed multi-file drop keeps readable extensionless non-image files beside images", async () => {
+  fixture.web = true;
+  const upload = vi.fn<(files: File[]) => Promise<void>>(async () => {});
+  const showError = vi.fn();
+  function Surface() {
+    const { handlers } = useWebFileDrop(() => {}, showError, upload);
+    return <div {...handlers}><textarea aria-label="Composer" /></div>;
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Surface />));
+    const field = host.querySelector("textarea")!;
+    const photo = new File(["pixels"], "photo.png", { type: "image/png" });
+    const readme = new File(["hello readme"], "README", { type: "" });
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [photo, readme],
+        items: [
+          { kind: "file", type: "image/png", getAsFile: () => photo },
+          { kind: "file", type: "", getAsFile: () => readme },
+        ],
+      },
+    });
+    await act(async () => {
+      field.dispatchEvent(drop);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(showError).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload.mock.calls[0]?.[0].map((file) => file.name)).toEqual(["photo.png", "README"]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
