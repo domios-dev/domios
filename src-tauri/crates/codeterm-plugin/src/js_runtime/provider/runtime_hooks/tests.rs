@@ -358,6 +358,7 @@ fn runtime_active_turns_and_interrupt_targets_are_confined() {
         thread_id: "child".into(),
         turn_id: "child-turn".into(),
         parent_thread_id: Some("root".into()),
+        control_turn_id: None,
     }];
     assert!(validate_runtime_context(&ctx).is_ok());
     let op = RuntimeOperation::Interrupt {
@@ -423,6 +424,7 @@ fn runtime_completed_parent_preserves_active_descendant_without_interrupting_par
         thread_id: "grandchild".into(),
         turn_id: "grandchild-turn".into(),
         parent_thread_id: Some("child".into()),
+        control_turn_id: None,
     }];
     assert!(validate_runtime_context(&ctx).is_ok());
     let event:AgentRuntimeEvent=serde_json::from_value(json!({"kind":"turnState","threadId":"grandchild","parentThreadId":"child","turnId":"grandchild-turn","state":"working"})).unwrap();

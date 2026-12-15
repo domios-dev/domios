@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import type { ProviderDescriptor } from "../../lib/types";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { ModelPickerPopover } from "../Terminal/StatusLineModelPicker";
+import { withHarnessDefault } from "../../lib/newSessionChoice";
 import { currentModelId } from "../Terminal/statusLinePickerModel";
 
 export function DefaultModelPicker({ providerId, descriptor: providedDescriptor, value, serviceTier, onChange }: {
@@ -14,10 +15,11 @@ export function DefaultModelPicker({ providerId, descriptor: providedDescriptor,
   onChange: (model: string, serviceTier?: ServiceTierSelection) => void;
 }) {
   const localDescriptor = useAgentDescriptor(providerId);
-  const descriptor = providedDescriptor ?? localDescriptor;
+  const listed = providedDescriptor ?? localDescriptor;
+  const descriptor = listed && withHarnessDefault(listed);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const current = currentModelId(descriptor, [value, descriptor?.default_model]);
+  const current = currentModelId(descriptor, [value, listed?.model_catalogue?.harnessDefault ? undefined : listed?.default_model]);
   const label = descriptor?.available_models.find((model) => model.id === current)?.display_name ?? value;
   const close = () => {
     setOpen(false);

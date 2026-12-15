@@ -85,7 +85,7 @@ async fn runtime_spawn_selects_the_declared_default_and_preserves_explicit_and_r
             assert_eq!(launch.config["model"].as_str(), expected);
         } else {
             let mut config = input;
-            apply_model(&fixture.service, provider, &mut config, resume).unwrap();
+            apply_model(&fixture.service, provider, &mut config, resume, false).unwrap();
             assert_eq!(config["model"].as_str(), expected);
         }
     }

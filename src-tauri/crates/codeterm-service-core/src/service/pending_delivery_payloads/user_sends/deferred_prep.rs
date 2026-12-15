@@ -38,7 +38,7 @@ impl UserSendStore {
             typed_follow_up,
             held_before_readiness,
             deferred_image_prep,
-            false,
+            crate::service::messenger::WorkOrigin::Owner,
         )
     }
 
@@ -52,7 +52,7 @@ impl UserSendStore {
         typed_follow_up: Option<String>,
         held_before_readiness: bool,
         deferred_image_prep: bool,
-        direct_local_owner: bool,
+        origin: crate::service::messenger::WorkOrigin,
     ) -> Result<UserSendRecord, String> {
         self.admit_with_question(
             reservation,
@@ -63,7 +63,8 @@ impl UserSendStore {
             held_before_readiness,
             RuntimeAdmission {
                 deferred_image_prep,
-                direct_local_owner,
+                direct_local_owner: origin.is_direct_owner(),
+                provenance: origin.chat_provenance(),
                 ..RuntimeAdmission::default()
             },
         )

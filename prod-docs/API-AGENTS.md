@@ -210,10 +210,20 @@ completion and failure evidence; an acknowledgement never proves context reducti
 Automatic refresh and compact handoff reseed refuse while they lack a native
 completion contract; save the handoff and request compaction explicitly.
 
+With `agent.compact_idle_chats = true` (default false; Settings > Agents),
+Domios requests that same compaction itself for a long idle Chat, so the next
+message does not re-read a large context uncached. It applies only where the
+provider reports its prompt cache lifetime, the last request got a one-hour
+cache, and the context holds at least 200k tokens. It runs 54 to 58 minutes
+after that request, at most once until the next request. It never runs with a
+turn, background work, question, queued or undelivered message, delayed send,
+scheduled run or Worker task open, never wakes a sleeping tab, and skips managed
+tabs. A changed session, account, model, effort or mode cancels it.
+
 | Method | Path | Operation |
 |--------|------|-----------|
-| POST | `/api/tabs/{id}/agent/runtime/controls` | Select an advertised configuration value or mode on the exact bound runtime session. Changing a mode, as `mode: true` or through a `category: "mode"` option, is owner only: agent callers get 403. |
-| POST | `/api/tabs/{id}/agent/runtime/host-approvals` | Owner only: set this tab's answer to agent permission requests with `{"allowAll":true}` or `{"allowAll":false}`. Applies live and persists. Refused with 409 on a confined tab, or where the agent's own approve-all mode is the switch; refused with 403 for agent callers. |
+| POST | `/api/tabs/{id}/agent/runtime/controls` | Select an advertised configuration value or mode on the exact bound runtime session. Changing a mode, as `mode: true` or through a `category: "mode"` option, is owner only: agent callers get 403. `{"action":"clear","threadId":"session-id"}` leaves that conversation for a fresh one in the same tab and is owner only; it answers 409 while a turn or background work runs, a question is open or a message is unconfirmed, when the tab shows another conversation, and in a tab that works on a task. |
+| POST | `/api/tabs/{id}/agent/runtime/host-approvals` | Owner only: set this tab's answer to agent permission requests with `{"allowAll":true}` or `{"allowAll":false}`. Applies live and persists. Refused with 409 on a confined tab, or where the runtime mode or the agent's own approve-all mode is the switch; refused with 403 for agent callers. |
 
 Requires authenticated API access and the target runtime's current authority
 tuple. Request fields are camelCase; unknown fields are rejected:
@@ -283,4 +293,4 @@ Provider background-work actions require the owner or an authenticated peer. The
 
 An existing CLI sign-in alone still returns false when provider probe policy is disabled, as it is by default. This read never enables that policy. A missing General working directory, an unavailable owner-only store, or model-provider configuration requiring credential injection also returns false.
 
-<!-- revision: 89 -->
+<!-- revision: 93 -->

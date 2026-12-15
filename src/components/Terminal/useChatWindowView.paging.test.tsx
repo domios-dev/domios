@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { HistoryGapProvider, TimelineMarkerRow } from "@codeterm/chat-ui";
 import { clearTranscriptWindows, transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "paging", sessionBindingNonce: "nonce" };
@@ -45,9 +45,10 @@ async function mount(start: number, end: number, loadedRows = rows(start, end),
         const messages = rows(from, cursor);
         setTranscript(current => reduceTranscript(current, { kind: "backfill", authority,
           range: { start: from, end: cursor, unit: "items" }, rows: messages }).state);
-        return { cursor: from, consumedBytes: 0, rows: messages.length, messages: [...messages, ...loadedRows] };
+        return { cursor: from, consumedBytes: 0, rows: messages.length, messages };
       },
     });
+    useOlderRowsReveal(view, false);
     return <><button onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <output>{view.enrichedMessages.map(entry => entry.msg.id).join(",")}</output></>;
   }
@@ -169,10 +170,12 @@ it("continues an inline visit gap after returning to the same harness in one tab
   const firstRequests = [`b-first:${gap.id}`];
   const returnRequests = [...firstRequests, `a-return:${gap.id}`];
   expect(requests).toEqual([]);
-  expect(button()).toBeNull();
+  expect(button()).not.toBeNull();
   await approach();
   expect(requests).toEqual(firstRequests);
-  expect(button()).toBeNull();
+  expect(button()?.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => button()!.click());
+  expect(requests).toEqual(firstRequests);
   await switchTo(2, false);
   expect(staleSignal?.aborted).toBe(true);
   expectPage(245, true);
@@ -223,7 +226,7 @@ it("a leading archive gap uses only the top paging control and disappears when e
 it("a scan-limited initial window reveals exactly one batch without filling unused capacity", async () => {
   const mounted = await mount(300, 367, rows(300, 367), undefined, true);
   expect(mounted.view().enrichedMessages).toHaveLength(67);
-  expect(mounted.view().backfillNotice).toBeNull();
+  expect(mounted.view().backfillNotice).toBe("limit");
   const previous = mounted.view().enrichedMessages.map(entry => entry.msg.id);
   await act(async () => mounted.host.querySelector("button")!.click());
   expect(mounted.view().enrichedMessages).toHaveLength(167);
@@ -233,7 +236,7 @@ it("a scan-limited initial window reveals exactly one batch without filling unus
 
 it("a top paging action crosses multiple byte-bounded scans until an older visible page is filled", async () => {
   const mounted = await mount(300, 367, rows(300, 367), undefined, 12);
-  expect(mounted.view().backfillNotice).toBeNull();
+  expect(mounted.view().backfillNotice).toBe("limit");
   await act(async () => mounted.host.querySelector("button")!.click());
   expect(mounted.requests()).toBe(13);
   expect(mounted.view().enrichedMessages).toHaveLength(167);

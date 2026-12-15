@@ -1669,6 +1669,10 @@ Show capture setup and routing readiness (owner only)
 
 - `--tab` — Exact live transcript owner tab ID
 
+#### `domios machine-load`
+
+Show CPU load, available memory and free data-disk space of this machine or a peer (--mesh)
+
 #### `domios mcp`
 
 Tab-scoped MCP tools using inherited launch authority
@@ -4708,9 +4712,10 @@ Repair a live tab's provider identity from verified session evidence
 
 #### `domios tab respond`
 
-Answer the tab's current provider-declared prompt by numbered option. Sends only when a pending prompt exists; use this instead of raw keys
+Answer the tab's current provider-declared prompt by numbered option. An agent's question also takes your own words. Sends only when a pending prompt exists; use this instead of raw keys
 
-- `<option>` — One-based option number shown by `tab status` or `tab inspect`
+- `<option>` — One-based option number shown by `tab status` or `tab inspect`. For a question also: an option's text, your own words in quotes, or several numbers ("1,3")
+- `--request` — Answer only this request (the key its report gave); refused once that request is closed. A permission request always needs it
 - `--tab` — Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
 
 #### `domios tab restart`

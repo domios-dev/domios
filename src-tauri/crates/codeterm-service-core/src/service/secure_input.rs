@@ -12,7 +12,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
 
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
@@ -22,18 +21,26 @@ mod browser_action;
 mod plugin_input;
 mod protected_slots;
 mod provider_delivery;
+mod retry;
 mod vault_delivery;
 pub use browser_action::{
-    redact_view_for_requester, scrub_urls_from_text, validate_official_provider_login_url,
+    redact_view_for_requester, sanitize_detail, scrub_secret, scrub_urls_from_text,
+    validate_official_provider_login_url, zeroize_secure_input_json_value,
     SecureInputBrowserAction, SecureInputLoginMethodOption,
 };
 pub use plugin_input::{
     is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
     SecureInputPluginMeta,
 };
-use protected_slots::{load_protected_slots, persist_protected_slots};
+use protected_slots::load_protected_slots;
+pub use protected_slots::{
+    is_always_owner_only_vault_slot, is_reserved_vault_slot, is_system_vault_slot,
+};
+use retry::{CODE_OWNER_REFUSED, CODE_REQUESTER_CANCELLED};
+pub use vault_delivery::{save_vault_secret, VaultSaveInput};
 
 pub const SECURE_INPUT_CHANGED_EVENT: &str = "secure-input-requests-changed";
+pub const SECRETS_CHANGED_EVENT: &str = "secrets-changed";
 pub const DEFAULT_TTL_SECS: u64 = 300;
 pub const MAX_TTL_SECS: u64 = 900;
 pub const MAX_ACTIVE_REQUESTS: usize = 64;
@@ -44,7 +51,7 @@ pub const MAX_PROTECTED_SLOTS: usize = 2048;
 pub const MAX_REASON_CHARS: usize = 280;
 pub const MAX_VAULT_NAME_CHARS: usize = 128;
 pub const MAX_VALUE_BYTES: usize = 16_384;
-pub const VAULT_SAVE_TIMEOUT_SECS: u64 = 30;
+pub const VAULT_SAVE_TIMEOUT_SECS: u64 = 60;
 pub const PROTECTED_VAULT_NOTE_MARKER: &str = "domios:secure-input:owner-only";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,24 +266,6 @@ fn clean_optional(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-pub fn is_reserved_vault_slot(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    lower.starts_with("domios.instance:")
-        || lower.starts_with("domios:instance:")
-        || lower.starts_with("domios.bridge:")
-        || lower.starts_with("domios:bridge:")
-        || lower.starts_with("codeterm.plugin.")
-        || lower.starts_with("domios:plugin:")
-}
-
-pub fn is_always_owner_only_vault_slot(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    is_reserved_vault_slot(&lower)
-        || crate::startup::is_telegram_host_secret_slot(&lower)
-        || lower.starts_with("domios:provider:")
-        || lower.starts_with("domios:git:")
-}
-
 pub fn validate_vault_slot_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name != name.trim() {
         return Err("Vault slot name must be non-empty without leading or trailing spaces".into());
@@ -292,7 +281,7 @@ pub fn validate_vault_slot_name(name: &str) -> Result<(), String> {
     if name.chars().any(|c| c.is_control() || c == '\0') {
         return Err("Vault slot name must not contain control characters".into());
     }
-    if is_reserved_vault_slot(name) {
+    if is_system_vault_slot(name) && !crate::startup::is_telegram_host_secret_slot(name) {
         return Err(format!(
             "Vault slot '{name}' is reserved for host authority"
         ));
@@ -365,6 +354,9 @@ pub struct SecureInputRequestView {
     pub reason_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal_code: Option<String>,
+    /// The request that replaced this one when the owner tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retried_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_input: Option<SecureInputPluginMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -379,6 +371,20 @@ pub struct SecureInputRequestView {
     pub awaiting_owner_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
+    /// Host-computed: true only on non-system `vault:<NAME>` cards so the owner can choose
+    /// whether local agents on the target computer may use the saved key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_agent_access_toggle: bool,
+    /// Host-computed initial position of the switch on the card: false when overwriting an
+    /// already-protected local slot so protection is preserved unless the owner turns it on.
+    #[serde(default)]
+    pub default_agent_access: bool,
+    /// Optional human-readable default org/collection destination when configured locally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_destination: Option<String>,
+    /// Set once a `vault:<NAME>` request is delivered: whether agents on the target machine can use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_usable: Option<bool>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
 }
@@ -405,6 +411,7 @@ pub struct SecureInputCreateParams {
     pub target_profile: Option<String>,
     pub awaiting_owner_start: bool,
     pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
+    pub vault_destination: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -416,6 +423,9 @@ pub struct SecureInputDeliveryPayload {
     pub kind: SecureInputKind,
     pub expires_at_ms: u64,
     pub value: SecretString,
+    /// Owner's choice on `vault:<NAME>`. Absent from older peers defaults to false (protected).
+    #[serde(default)]
+    pub allow_agent_access: bool,
 }
 
 impl std::fmt::Debug for SecureInputDeliveryPayload {
@@ -426,6 +436,7 @@ impl std::fmt::Debug for SecureInputDeliveryPayload {
             .field("consumer", &self.consumer)
             .field("kind", &self.kind)
             .field("expires_at_ms", &self.expires_at_ms)
+            .field("allow_agent_access", &self.allow_agent_access)
             .field("value", &"<redacted>")
             .finish()
     }
@@ -439,6 +450,8 @@ pub struct SecureInputDeliveryResult {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_usable: Option<bool>,
 }
 
 impl SecureInputDeliveryResult {
@@ -447,6 +460,16 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Delivered,
             reason: None,
             refusal_code: None,
+            agent_usable: None,
+        }
+    }
+
+    pub fn delivered_vault(agent_usable: bool) -> Self {
+        Self {
+            status: SecureInputStatus::Delivered,
+            reason: None,
+            refusal_code: None,
+            agent_usable: Some(agent_usable),
         }
     }
 
@@ -455,6 +478,7 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Refused,
             reason: Some(reason.into()),
             refusal_code: None,
+            agent_usable: None,
         }
     }
 
@@ -463,6 +487,7 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Refused,
             reason: Some(reason.into()),
             refusal_code: Some(code.into()),
+            agent_usable: None,
         }
     }
 
@@ -471,6 +496,7 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Uncertain,
             reason: Some(reason.into()),
             refusal_code: None,
+            agent_usable: None,
         }
     }
 
@@ -479,6 +505,7 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Uncertain,
             reason: Some(reason.into()),
             refusal_code: Some(code.into()),
+            agent_usable: None,
         }
     }
 
@@ -487,6 +514,7 @@ impl SecureInputDeliveryResult {
             status: SecureInputStatus::Expired,
             reason: Some(reason.into()),
             refusal_code: None,
+            agent_usable: None,
         }
     }
 }
@@ -497,39 +525,18 @@ pub enum SecureInputError {
     NotFound(String),
     Forbidden(String),
     Conflict(String),
+    Internal(String),
 }
 
 impl SecureInputError {
     pub fn message(&self) -> &str {
         match self {
-            Self::BadRequest(m) | Self::NotFound(m) | Self::Forbidden(m) | Self::Conflict(m) => m,
+            Self::BadRequest(m)
+            | Self::NotFound(m)
+            | Self::Forbidden(m)
+            | Self::Conflict(m)
+            | Self::Internal(m) => m,
         }
-    }
-}
-
-/// Zeroizes any string values stored under sensitive keys in a JSON tree.
-pub fn zeroize_secure_input_json_value(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for (k, v) in map.iter_mut() {
-                if matches!(
-                    k.as_str(),
-                    "value" | "code" | "apiKey" | "api_key" | "secret" | "token" | "password"
-                ) {
-                    if let serde_json::Value::String(secret) = v {
-                        secret.zeroize();
-                    }
-                } else {
-                    zeroize_secure_input_json_value(v);
-                }
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items.iter_mut() {
-                zeroize_secure_input_json_value(item);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -553,6 +560,9 @@ struct RegistryInner {
     delivered_target_set: HashSet<String>,
     protected_vault_slots: HashSet<String>,
     protected_slots_path: Option<PathBuf>,
+    protected_slots_load_error: Option<String>,
+    vault_org_names: HashMap<String, String>,
+    vault_coll_names: HashMap<String, String>,
 }
 
 pub struct SecureInputRegistry {
@@ -571,14 +581,15 @@ impl SecureInputRegistry {
     }
 
     pub fn new_at(protected_slots_path: Option<PathBuf>) -> Self {
-        let protected_vault_slots = protected_slots_path
+        let (protected_vault_slots, protected_slots_load_error) = protected_slots_path
             .as_deref()
             .map(load_protected_slots)
-            .unwrap_or_default();
+            .unwrap_or_else(|| (HashSet::new(), None));
         Self {
             inner: Mutex::new(RegistryInner {
                 protected_vault_slots,
                 protected_slots_path,
+                protected_slots_load_error,
                 ..RegistryInner::default()
             }),
         }
@@ -586,6 +597,14 @@ impl SecureInputRegistry {
 
     pub fn create(
         &self,
+        params: SecureInputCreateParams,
+        now: u64,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
+        Self::create_locked(&mut self.inner.lock(), params, now)
+    }
+
+    fn create_locked(
+        inner: &mut RegistryInner,
         params: SecureInputCreateParams,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
@@ -626,6 +645,17 @@ impl SecureInputRegistry {
             .clamp(30, MAX_TTL_SECS);
         let request_id = format!("sir_{}", uuid::Uuid::new_v4().simple());
         let target_label = params.consumer.target_label();
+        let (allow_agent_access_toggle, default_agent_access) = match &params.consumer {
+            SecureInputConsumer::VaultSlot { name, .. } if !is_system_vault_slot(name) => {
+                let already_protected = !params.is_remote
+                    && (inner.protected_slots_load_error.is_some()
+                        || inner
+                            .protected_vault_slots
+                            .contains(&name.trim().to_ascii_lowercase()));
+                (true, !already_protected)
+            }
+            _ => (false, false),
+        };
         let view = SecureInputRequestView {
             request_id: request_id.clone(),
             target_installation_id: params.target_installation_id,
@@ -638,6 +668,7 @@ impl SecureInputRegistry {
             status: SecureInputStatus::Pending,
             reason_detail: None,
             refusal_code: None,
+            retried_as: None,
             plugin_input: params.plugin_input,
             browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
@@ -645,12 +676,15 @@ impl SecureInputRegistry {
             target_profile: params.target_profile,
             awaiting_owner_start: params.awaiting_owner_start,
             owner_start_methods: params.owner_start_methods,
+            allow_agent_access_toggle,
+            default_agent_access,
+            vault_destination: params.vault_destination,
+            agent_usable: None,
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };
 
-        let mut inner = self.inner.lock();
-        expire_stale_locked(&mut inner, now);
+        expire_stale_locked(inner, now);
         let active_count = inner
             .requests
             .values()
@@ -802,7 +836,12 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
-        self.cancel_if(request_id, detail, now, |view| {
+        let code = if is_owner {
+            CODE_OWNER_REFUSED
+        } else {
+            CODE_REQUESTER_CANCELLED
+        };
+        self.cancel_if(request_id, code, detail, now, |view| {
             is_owner
                 || (view.requester_peer_id.is_none()
                     && view.requester_tab_id.as_deref() == requester_tab)
@@ -817,7 +856,7 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
-        self.cancel_if(request_id, detail, now, |view| {
+        self.cancel_if(request_id, CODE_REQUESTER_CANCELLED, detail, now, |view| {
             view.requester_peer_id.as_deref() == Some(requester_peer_id)
                 && (requester_tab.is_none() || view.requester_tab_id.as_deref() == requester_tab)
         })
@@ -826,6 +865,7 @@ impl SecureInputRegistry {
     fn cancel_if(
         &self,
         request_id: &str,
+        code: &str,
         detail: Option<&str>,
         now: u64,
         authorized: impl FnOnce(&SecureInputRequestView) -> bool,
@@ -847,12 +887,12 @@ impl SecureInputRegistry {
             ));
         }
         if entry.view.status != SecureInputStatus::Pending {
-            return Err(SecureInputError::Conflict(format!(
-                "Secure input request is already {:?}",
-                entry.view.status
-            )));
+            return Err(SecureInputError::Conflict(
+                "This secure input request is already closed".into(),
+            ));
         }
         entry.view.status = SecureInputStatus::Refused;
+        entry.view.refusal_code = Some(code.to_owned());
         entry.view.browser_action = None;
         entry.view.reason_detail = Some(
             detail
@@ -943,17 +983,42 @@ impl SecureInputRegistry {
         detail: Option<String>,
         refusal_code: Option<String>,
     ) -> Option<SecureInputRequestView> {
+        self.settle_submission_with_outcome(
+            request_id,
+            &SecureInputDeliveryResult {
+                status,
+                reason: detail,
+                refusal_code,
+                agent_usable: None,
+            },
+        )
+    }
+
+    pub fn settle_submission_with_outcome(
+        &self,
+        request_id: &str,
+        outcome: &SecureInputDeliveryResult,
+    ) -> Option<SecureInputRequestView> {
         let mut inner = self.inner.lock();
         let entry = inner.requests.get_mut(request_id)?;
         entry.in_flight = false;
-        entry.view.status = status;
+        entry.view.status = outcome.status;
         entry.view.browser_action = None;
-        entry.view.reason_detail = detail
-            .map(|s| sanitize_detail(&s))
+        entry.view.reason_detail = outcome
+            .reason
+            .as_deref()
+            .map(sanitize_detail)
             .filter(|s| !s.is_empty());
-        entry.view.refusal_code = refusal_code
-            .map(|s| sanitize_detail(&s))
+        entry.view.refusal_code = outcome
+            .refusal_code
+            .as_deref()
+            .map(sanitize_detail)
             .filter(|s| !s.is_empty());
+        entry.view.agent_usable = if outcome.status == SecureInputStatus::Delivered {
+            outcome.agent_usable
+        } else {
+            None
+        };
         Some(entry.view.clone())
     }
 
@@ -973,40 +1038,6 @@ impl SecureInputRegistry {
         inner.delivered_target_set.insert(request_id.to_owned());
         true
     }
-
-    pub fn mark_protected_vault_slot(&self, name: &str) {
-        let key = name.trim().to_ascii_lowercase();
-        if key.is_empty() {
-            return;
-        }
-        let persist_target = {
-            let mut inner = self.inner.lock();
-            if inner.protected_vault_slots.len() >= MAX_PROTECTED_SLOTS
-                && !inner.protected_vault_slots.contains(&key)
-            {
-                return;
-            }
-            if !inner.protected_vault_slots.insert(key) {
-                return;
-            }
-            inner.protected_slots_path.as_ref().map(|path| {
-                let mut slots: Vec<String> = inner.protected_vault_slots.iter().cloned().collect();
-                slots.sort();
-                (path.clone(), slots)
-            })
-        };
-        if let Some((path, slots)) = persist_target {
-            persist_protected_slots(&path, &slots);
-        }
-    }
-
-    pub fn is_protected_vault_slot(&self, name: &str) -> bool {
-        if is_always_owner_only_vault_slot(name) {
-            return true;
-        }
-        let key = name.trim().to_ascii_lowercase();
-        self.inner.lock().protected_vault_slots.contains(&key)
-    }
 }
 
 fn expire_stale_locked(inner: &mut RegistryInner, now: u64) {
@@ -1022,38 +1053,17 @@ fn expire_stale_locked(inner: &mut RegistryInner, now: u64) {
     }
 }
 
-pub fn sanitize_detail(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > 240 {
-        collapsed.chars().take(239).chain(['…']).collect()
-    } else {
-        collapsed
-    }
-}
-
-pub fn scrub_secret(message: &str, secret: &str) -> String {
-    let mut scrubbed = if secret.is_empty() {
-        message.to_owned()
-    } else {
-        message.replace(secret, "<redacted>")
-    };
-    let trimmed = secret.trim();
-    if !trimmed.is_empty() && trimmed != secret {
-        scrubbed = scrubbed.replace(trimmed, "<redacted>");
-    }
-    sanitize_detail(&scrubbed)
-}
-
 /// Emits a metadata-free invalidation signal so the owner UI refreshes pending requests via the
 /// owner-authenticated `GET /api/secure-input/requests` route. Never carries request IDs, targets,
 /// reasons, or login bindings on the shared event bus.
 pub fn emit_requests_changed(svc: &ServiceContext) {
     svc.ui
         .emit(SECURE_INPUT_CHANGED_EVENT, serde_json::json!({}));
+}
+
+/// Emits a metadata-free invalidation signal so Settings > Secrets refreshes saved entries immediately.
+pub fn emit_secrets_changed(svc: &ServiceContext) {
+    svc.ui.emit(SECRETS_CHANGED_EVENT, serde_json::json!({}));
 }
 
 /// Target-machine consumer delivery. Validates binding, expiry, and single-use dedupe,
@@ -1102,7 +1112,14 @@ pub async fn deliver_to_consumer(
 
     match payload.consumer {
         SecureInputConsumer::VaultSlot { name, overwrite } => {
-            vault_delivery::deliver_vault_slot(svc, &name, overwrite, payload.value).await
+            vault_delivery::deliver_vault_slot(
+                svc,
+                &name,
+                overwrite,
+                payload.allow_agent_access,
+                payload.value,
+            )
+            .await
         }
         SecureInputConsumer::ProviderLogin {
             tab_id,
@@ -1171,3 +1188,5 @@ impl ServiceContext {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_delivery_tests;

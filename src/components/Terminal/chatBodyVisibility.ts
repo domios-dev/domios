@@ -1,4 +1,7 @@
-import type { ChatUnavailableReason } from "./chatSessionAuthority";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
+import type { DeliverySend } from "./chatDeliveryModel";
+import { isLocalSendRow } from "./firstTurnLocalRows";
 import { placeOutboundReports, type OutboundReportPlacement } from "./outboundReportPlacement";
 
 /** What the chat body is allowed to draw. Exactly one authority, so the view
@@ -55,6 +58,44 @@ export function chatRailsVisible(view: ChatBodyView): boolean {
 /** Only part of the transcript is drawn while a relaunch reattaches it: local send rows, without the rows they follow. */
 export function chatRowsPartial(view: ChatBodyView, facts: { snapshotReady: boolean; hasHeldWindow: boolean; firstTurnReady: boolean }): boolean {
   return view.kind !== "none" || (!facts.snapshotReady && !facts.hasHeldWindow && !facts.firstTurnReady);
+}
+
+/** Open questions and approval rows wait on the person, so attach gating never hides them. */
+export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
+  if (msg.interactive && msg.interactive.length > 0) return true;
+  if (msg.systemSubtype === "approval") return true;
+  if (msg.systemSubtype === "action_denied") {
+    const input = msg.toolInput as { approval?: unknown; approved?: unknown } | undefined;
+    if (input?.approval && input.approved !== true) return true;
+  }
+  return false;
+}
+
+/** Rows allowed to paint in the log before a snapshot or held window lands:
+ *  open interactive prompts always paint, current-attempt local sends paint
+ *  immediately, and notices paint once initial attach settles (`awaiting_store`,
+ *  `awaiting_session`, `failed`) — never stale prior-attempt sends. */
+export function chatRowVisible(
+  msg: NormalizedChatMessage,
+  facts: {
+    setupView: ChatBodyView;
+    showRemoteState: boolean;
+    snapshotReady: boolean;
+    hasHeldWindow: boolean;
+    firstTurnReady: boolean;
+    attachmentState?: ChatAttachmentState;
+    localFirstTurnSends: readonly DeliverySend[];
+    undelivered: readonly DeliverySend[];
+  },
+): boolean {
+  if (isOpenInteractiveRow(msg)) return true;
+  if (facts.setupView.kind !== "none") return isLocalSendRow(msg, facts.undelivered);
+  if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
+  if (isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered)) return true;
+  const initialAttachPending = facts.attachmentState === undefined
+    || facts.attachmentState === "idle"
+    || facts.attachmentState === "attaching";
+  return !initialAttachPending && (msg.type === "system" || msg.type === "status");
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */

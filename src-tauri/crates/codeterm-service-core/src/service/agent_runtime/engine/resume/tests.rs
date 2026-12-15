@@ -129,13 +129,18 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
     for evidence in [
         "unused",
         "released-brief",
+        "previous-provider-input",
+        "own-input",
         "used",
         "unknown",
         "foreign",
         "pending-input",
         "archived",
     ] {
-        let never_used = matches!(evidence, "unused" | "released-brief");
+        let never_used = matches!(
+            evidence,
+            "unused" | "released-brief" | "previous-provider-input"
+        );
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with(PROVIDER);
         let session = for_tab(&tab).unwrap();
         crate::async_runtime::block_on(async {
@@ -149,6 +154,9 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
                             "digest".into(),
                             crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
                         ));
+                }
+                if evidence == "previous-provider-input" {
+                    record_delivered_input(svc, &tab, "previous-thread");
                 }
                 let context = session.context.lock().clone();
                 let old = svc
@@ -181,12 +189,14 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
                     .get_tab_mut(&tab)
                     .unwrap()
                     .agent_runtime_config = Some(json!({"unusedThreadId":"foreign-thread"}));
-            } else if matches!(evidence, "pending-input" | "archived") {
+            } else if matches!(evidence, "pending-input" | "own-input" | "archived") {
                 bind(svc, &session, "own-thread", true).unwrap();
                 if evidence == "pending-input" {
                     svc.chat_send_ledger
                         .try_start(&tab, "opaque input", None)
                         .unwrap();
+                } else if evidence == "own-input" {
+                    record_delivered_input(svc, &tab, "own-thread");
                 } else {
                     svc.mux
                         .write()
@@ -282,6 +292,19 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
             }
         });
     }
+}
+
+fn record_delivered_input(svc: &ServiceContext, tab: &str, thread: &str) {
+    let ledger = &svc.chat_send_ledger;
+    let send = ledger.try_start(tab, "opaque input", None).unwrap();
+    assert!(ledger.bind_rpc_send(
+        &send.send_id,
+        crate::service::chat_send_transaction::SendLiveBinding {
+            session_id: Some(thread.into()),
+            binding_nonce: Some("opaque-nonce".into()),
+        },
+    ));
+    ledger.mark_rpc_accepted(&send.send_id).unwrap();
 }
 
 fn assert_neighbor_launch_credential(

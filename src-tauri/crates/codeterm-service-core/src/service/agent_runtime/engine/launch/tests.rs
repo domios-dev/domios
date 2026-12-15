@@ -85,10 +85,10 @@ fn declared_model_mismatch_is_accepted_with_a_host_notice() {
     let notice = validate_loaded_settings(&requested, &reported, |a, b| a == b).unwrap();
     let mut state = super::super::RuntimeState::unloaded(None);
     state.finish_load_notice(notice);
-    assert_eq!(
-        state.snapshot().notice.as_deref(),
-        Some("Requested model requested-model, agent reports agent-model")
-    );
+    let notice = state.snapshot().notice.unwrap();
+    for model in ["requested-model", "agent-model"] {
+        assert!(notice.contains(model), "{notice}");
+    }
 }
 
 #[test]

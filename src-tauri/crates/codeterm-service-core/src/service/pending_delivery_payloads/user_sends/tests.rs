@@ -166,16 +166,51 @@ fn ended_launch_discards_only_never_written_queued_records() {
     assert!(restarted.claim(&handed, "opaque-session").unwrap());
     restarted.finish_handoff(&handed, false).unwrap();
     let next_owner = UserSendStore::open(dir.path()).unwrap();
-    let mut records = next_owner.records("opaque-tab").unwrap();
-    let handed_after_restart = records.remove(0);
+    assert!(next_owner.records("opaque-tab").unwrap().is_empty());
     assert!(!next_owner
-        .discard_queued_from_ended_launch(&handed_after_restart)
+        .discard_queued_from_ended_launch(&handed)
         .unwrap());
-    assert_eq!(handed_after_restart.state, UserSendState::Uncertain);
-    assert_eq!(
-        next_owner.original("opaque-tab", &handed.send_id).unwrap(),
-        "opaque-handed"
-    );
+    let receipts = next_owner.receipts("opaque-tab").unwrap();
+    assert!(receipts.iter().any(|receipt| {
+        receipt.send_id == handed.send_id && receipt.state == continuity::ReceiptState::Uncertain
+    }));
+    assert!(next_owner.original("opaque-tab", &handed.send_id).is_err());
+}
+
+#[test]
+fn restart_retires_prior_epoch_uncertain_sends_and_frees_full_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let store1 = UserSendStore::open(dir.path()).unwrap();
+    let open_mid_turn = admit(&store1, 1, "open mid-turn wait");
+    assert!(store1.claim(&open_mid_turn, "opaque-session").unwrap());
+    store1.finish_handoff(&open_mid_turn, false).unwrap();
+    let tab_dir = store1.tab("opaque-tab").dir.clone();
+    assert!(tab_dir
+        .join(format!("{}.original", open_mid_turn.send_id))
+        .is_file());
+    assert!(tab_dir
+        .join(format!("{}.prepared", open_mid_turn.send_id))
+        .is_file());
+
+    // Simulated daemon restart while the mid-turn send was still kept Uncertain on disk.
+    let store2 = UserSendStore::open(dir.path()).unwrap();
+    assert!(store2.records("opaque-tab").unwrap().is_empty());
+    let receipts = store2.receipts("opaque-tab").unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].send_id, open_mid_turn.send_id);
+    assert_eq!(receipts[0].state, continuity::ReceiptState::Uncertain);
+    assert!(!tab_dir
+        .join(format!("{}.original", open_mid_turn.send_id))
+        .exists());
+    assert!(!tab_dir
+        .join(format!("{}.prepared", open_mid_turn.send_id))
+        .exists());
+
+    // Full MAX_UNSETTLED (32) capacity must be available after restart.
+    let fresh: Vec<_> = (2..=(MAX_UNSETTLED as u64 + 1))
+        .map(|seq| admit(&store2, seq, "after restart"))
+        .collect();
+    assert_eq!(fresh.len(), MAX_UNSETTLED);
 }
 
 #[test]

@@ -133,7 +133,7 @@ export function Model3dBlock({
         <div className="ct-media-3d__stage" data-testid="model3d-poster-card">
           {previewImage ? (
             <>
-              <img className="ct-media-3d__poster" src={previewImage} alt={`Preview of ${title}`} draggable={false} />
+              <img className="ct-media-3d__poster" src={previewImage} alt={`Preview of ${title}`} draggable={false} onLoad={posterLease.loaded} onError={posterLease.renew} />
               <div className="ct-media-3d__overlay">
                 <button
                   type="button"

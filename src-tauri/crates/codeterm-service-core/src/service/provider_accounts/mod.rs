@@ -6,15 +6,15 @@ mod billing;
 mod closing;
 pub mod policy;
 mod removal;
-#[cfg(test)]
-pub(crate) use billing::normalize_billing_method;
 pub(crate) use billing::{
-    advance_scope_generation, clear_confirmed_billing_method, confirm_billing_selection,
-    confirmed_billing_method, current_scope_generation, selected_billing_method,
+    advance_scope_generation, billing_answer, binding_for, clear_confirmed_billing_method,
+    confirm_billing_selection, confirm_bound_billing_selection, confirmed_billing_method,
+    current_scope_generation, normalize_billing_method, selected_billing_answer, BillingAnswer,
     BillingConfirmationRequest,
 };
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
+mod home_writer;
 mod receipt;
 pub mod refusal;
 pub mod roster;
@@ -45,9 +45,13 @@ pub(crate) struct State {
     #[cfg(any(test, feature = "test-support"))]
     work: tokio::sync::watch::Sender<usize>,
     root: std::path::PathBuf,
-    provisioning: parking_lot::Mutex<()>,
+    /// Shared by provisioning, exclusive for removing saved sign-ins.
+    provisioning: parking_lot::RwLock<()>,
     provisioning_job: parking_lot::Mutex<Option<Arc<provisioning::Owner>>>,
-    startup_waiters: parking_lot::Mutex<Vec<Arc<str>>>,
+    provisioning_waiters: parking_lot::Mutex<Vec<Arc<provisioning::Waiter>>>,
+    abandoned_provisioning: std::sync::atomic::AtomicUsize,
+    /// Account homes with a live writer, which can outlive its provisioning turn.
+    writing_homes: parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>,
     observations:
         parking_lot::Mutex<std::collections::BTreeMap<(String, String), roster::Observation>>,
     operations: parking_lot::Mutex<
@@ -64,6 +68,29 @@ pub(crate) struct State {
     continuation_refusals: parking_lot::Mutex<std::collections::BTreeSet<String>>,
     billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
 }
+
+impl State {
+    /// Recursive, so a removal stuck behind an abandoned job cannot block launches.
+    fn share_credentials(&self) -> Result<parking_lot::RwLockReadGuard<'_, ()>, String> {
+        self.provisioning
+            .try_read_recursive_for(CREDENTIAL_WAIT)
+            .ok_or_else(|| {
+                "account_provisioning_busy: a saved sign-in is still being removed; start the tab again"
+                    .into()
+            })
+    }
+
+    fn own_credentials(&self) -> Result<parking_lot::RwLockWriteGuard<'_, ()>, String> {
+        self.provisioning
+            .try_write_for(CREDENTIAL_WAIT)
+            .ok_or_else(|| {
+                "An account is still being prepared for a launch; credentials were retained, try again"
+                    .into()
+            })
+    }
+}
+
+const CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(crate) fn first_run_scope_generation(
     svc: &super::ServiceContext,
@@ -92,7 +119,9 @@ impl Default for State {
             root: crate::paths::data_dir_path(),
             provisioning: Default::default(),
             provisioning_job: Default::default(),
-            startup_waiters: Default::default(),
+            provisioning_waiters: Default::default(),
+            abandoned_provisioning: Default::default(),
+            writing_homes: Default::default(),
             observations: Default::default(),
             operations: Default::default(),
             rechecks: Default::default(),
@@ -490,6 +519,7 @@ pub(crate) fn spawn_params(
 }
 
 /// Call from a blocking operation; provisioning never changes daemon environment or the usual home.
+#[track_caller]
 pub fn invocation(
     svc: &super::ServiceContext,
     provider: &str,
@@ -550,6 +580,7 @@ pub(crate) fn credential_namespace(
     Err("The selected harness account no longer exists".into())
 }
 
+#[track_caller]
 pub(crate) fn invocation_at(
     svc: &super::ServiceContext,
     provider: &str,
@@ -557,7 +588,7 @@ pub(crate) fn invocation_at(
     namespace: Option<&str>,
 ) -> Result<Option<Arc<InvocationContext>>, String> {
     if account.unwrap_or(IMPLICIT_ACCOUNT) == IMPLICIT_ACCOUNT {
-        provisioning::require_idle(svc)?;
+        provisioning::require_running()?;
         return invocation_at_typed(svc, provider, account, namespace)
             .map_err(|error| error.to_string());
     }
@@ -571,6 +602,7 @@ pub(crate) fn invocation_at(
     })
 }
 
+#[track_caller]
 pub(crate) fn login_invocation(
     svc: &super::ServiceContext,
     provider: &str,
@@ -593,6 +625,17 @@ pub(crate) fn implicit_launch_invocation(
         .map_err(|error| error.to_string())
 }
 
+fn require_available(
+    svc: &super::ServiceContext,
+    provider: &str,
+    account: &str,
+) -> Result<(), String> {
+    if !admission::available(svc, provider, account) && tabs_in_use(svc, provider, account) == 0 {
+        return Err("This account is being removed".into());
+    }
+    Ok(())
+}
+
 fn invocation_at_typed(
     svc: &super::ServiceContext,
     provider: &str,
@@ -600,35 +643,38 @@ fn invocation_at_typed(
     namespace: Option<&str>,
 ) -> Result<Option<Arc<InvocationContext>>, ProvisionError> {
     let account = account.unwrap_or(IMPLICIT_ACCOUNT);
-    if !admission::available(svc, provider, account) && tabs_in_use(svc, provider, account) == 0 {
-        return Err("This account is being removed".into());
-    }
+    require_available(svc, provider, account)?;
     if account == IMPLICIT_ACCOUNT {
         return Ok(None);
     }
     let capability =
         capability(svc, provider).ok_or("This harness does not support isolated accounts")?;
-    let policy = policy(svc, provider);
-    policy.validate()?;
-    if !policy.profiles.contains_key(account) && !sign_in::draft_allows(svc, provider, account) {
-        return Err("The selected harness account no longer exists".into());
-    }
+    let namespace = namespace.ok_or("The selected account credential context is unavailable")?;
     let state = svc.ext_or_init::<State>(State::default);
-    let _provisioning = state.provisioning.try_lock().ok_or(
-        "account_provisioning_busy: credential provisioning is still owned by another operation",
-    )?;
-    let usual = storage::usual_home(&capability)?;
-    let invocation = storage::provision_namespace(
-        &state.root,
-        provider,
-        account,
-        namespace.ok_or("The selected account credential context is unavailable")?,
-        &capability,
-        &usual,
-    )?;
+    let home = storage::home_path(&state.root, provider, namespace)?;
+    let invocation = home_writer::write_home(svc, home, || -> Result<_, ProvisionError> {
+        // Checked here because a removal may have finished while this job waited.
+        require_available(svc, provider, account)?;
+        let policy = policy(svc, provider);
+        policy.validate()?;
+        if !policy.profiles.contains_key(account) && !sign_in::draft_allows(svc, provider, account)
+        {
+            return Err("The selected harness account no longer exists".into());
+        }
+        let usual = storage::usual_home(&capability)?;
+        storage::provision_namespace(
+            &state.root,
+            provider,
+            account,
+            namespace,
+            &capability,
+            &usual,
+        )
+    })?;
     Ok(Some(invocation))
 }
 
+#[track_caller]
 pub(crate) fn prepare_named_session_hook(
     svc: &super::ServiceContext,
     invocation: &InvocationContext,
@@ -645,37 +691,45 @@ pub(crate) fn prepare_named_session_hook(
     else {
         return Ok(None);
     };
-    let consent = super::provider_hooks::integration_consent(svc, &provider);
-    if consent == Some(false) {
+    if super::provider_hooks::integration_consent(svc, &provider) == Some(false) {
         return Ok(Some(false));
     }
-    let Some(harness) = svc.agent_registry.provider_arc(&provider) else {
+    if svc.agent_registry.provider_arc(&provider).is_none() {
         return Ok(None);
-    };
-    provisioning::require_idle(svc)?;
-    let available = harness.named_account_session_hook(std::path::Path::new(&home), false)?;
-    if available != Some(false) || consent != Some(true) {
-        return Ok(available);
     }
     let owner = svc.clone();
     provisioning::hook(svc, move || {
-        let _integration_write = codeterm_notifications::provider_hooks::lock_integration_changes();
+        let home = std::path::PathBuf::from(home);
+        let run_hook = |repair: bool| {
+            owner
+                .agent_registry
+                .with_provider(&provider, |provider| {
+                    provider.named_account_session_hook(&home, repair)
+                })
+                .transpose()
+                .map(Option::flatten)
+        };
         let consent = super::provider_hooks::integration_consent(&owner, &provider);
         if consent == Some(false) {
             return Ok(Some(false));
         }
-        let state = owner.ext_or_init::<State>(State::default);
-        let _provisioning = state.provisioning.try_lock()
-            .ok_or("account_provisioning_busy: credential provisioning is still owned by another operation")?;
-        owner
-            .agent_registry
-            .with_provider(&provider, |provider| {
-                provider
-                    .named_account_session_hook(std::path::Path::new(&home), consent == Some(true))
-            })
-            .transpose()
-            .map(Option::flatten)
-            .map_err(|error| error.to_string())
+        let available = {
+            let _credentials = owner
+                .ext_or_init::<State>(State::default)
+                .share_credentials()?;
+            run_hook(false)?
+        };
+        if available != Some(false) || consent != Some(true) {
+            return Ok(available);
+        }
+        home_writer::write_home(&owner, home.clone(), || {
+            // Withdrawal records its refusal before it takes the credentials, so this read is final.
+            let consent = super::provider_hooks::integration_consent(&owner, &provider);
+            if consent == Some(false) {
+                return Ok(Some(false));
+            }
+            run_hook(consent == Some(true))
+        })
     })
 }
 
@@ -690,12 +744,13 @@ pub(super) fn uninstall_named_integrations(
         return Ok(());
     }
     let state = svc.ext_or_init::<State>(State::default);
-    let _provisioning = state.provisioning.lock();
+    let _provisioning = state.own_credentials()?;
     storage::visit_existing_homes(&state.root, provider_id, |home| {
         provider.uninstall_named_account_integration(home)
     })
 }
 
+#[track_caller]
 pub fn for_tab(
     svc: &super::ServiceContext,
     tab: &str,

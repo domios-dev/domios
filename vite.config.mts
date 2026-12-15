@@ -97,7 +97,7 @@ export default defineConfig(({ command }) => {
         },
       },
       watch: {
-        ignored: ["**/src-tauri/target/**", "**/cli/target/**", "**/target-check/**", "**/target/**", "**/src-tauri/crates/**", "**/references/**", "**/refs/**"],
+        ignored: ["**/src-tauri/target/**", "**/cli/target/**", "**/target-check/**", "**/target/**", "**/src-tauri/crates/**", "**/references/**", "**/refs/**", "**/apps-src/*/dist/**", "**/apps-src/*/core-dist/**"],
       },
     },
     envPrefix: ["VITE_", "TAURI_"],

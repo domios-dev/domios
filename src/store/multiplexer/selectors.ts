@@ -262,10 +262,17 @@ export function selectTabAsks(state: ExtendedState, tabId: string): Notification
   const tab = state.tabs[tabId];
   return state.notifications.filter((notification) => {
     if (notification.answer?.asked_from_tab !== tabId) return false;
+    // Runtime stops and billing refusals already render in the chat transcript; the bell keeps the card.
+    if (notification.condition === "provider_turn_error" || notification.condition === "provider_access_lost") return false;
+    // Runtime permissions and questions show above the composer while open, then stay as their tool row.
+    if (notification.condition === "agent_question") return false;
+    if (notification.condition === "pending_prompt" && notification.resolved) return false;
     const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
     if (!action || action.type !== "respond_prompt_option") return true;
+    // A request with its own id is already shown above the composer.
+    if (action.identity.request_id) return false;
     return !notification.resolved && tab?.pending_prompt_kind === action.identity.kind
-      && (tab.pending_prompt?.request_id ?? null) === (action.identity.request_id ?? null)
+      && !tab.pending_prompt?.request_id
       && sameJson(tab.pending_prompt?.options, action.identity.options);
   });
 }
@@ -281,6 +288,7 @@ export function tabAsksEqual(a: Notification[], b: Notification[]): boolean {
       && ask.body === other.body
       && ask.severity === other.severity
       && ask.level === other.level
+      && ask.condition === other.condition
       && ask.actions === other.actions
       && ask.resolved === other.resolved
       && ask.answer_pending === other.answer_pending

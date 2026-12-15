@@ -14,8 +14,10 @@ export function modelWithCapabilities(model: ModelInfo): ModelInfo {
     ...(profile.defaultEffort ? {defaultReasoningEffort:profile.defaultEffort} : {})};
 }
 export function reasoningEffortLaunchArgsForModel(model: string | null, effort: string): string[] {
-  const mapped = modelCapabilities(model)?.efforts[effort];
-  return mapped ? ["--effort",mapped] : model ? [] : effort ? ["--effort",effort] : [];
+  // A model only Claude knows takes the level Claude itself listed for it.
+  const profile = modelCapabilities(model);
+  const mapped = profile ? profile.efforts[effort] : effort;
+  return mapped ? ["--effort",mapped] : [];
 }
 export function modelSettings(args: string[]): {args:string[]; env:Record<string,string>} {
   const enabled = args.includes(MODEL_CAPABILITIES_FLAG);

@@ -321,15 +321,17 @@ impl ExitRecoveryExt for ServiceContext {
         );
         let mut outcome = RestartOutcome::accepted(&snap, false, force);
         outcome.recovered_in_place = true;
-        let Some(relaunch) =
-            super::relaunch::build_relaunch(self, &snap, snap.session_id.is_some())
-        else {
-            crate::service::task_files::release_tab(self, &snap.tab_id);
-            return Err(RestartAttemptError::Failed {
-                reason: format!("provider {} returned no resume command", snap.provider),
-                outcome,
-                timed_out: false,
-            });
+        let relaunch = match super::relaunch::build_relaunch(self, &snap, snap.session_id.is_some())
+        {
+            Ok(relaunch) => relaunch,
+            Err(reason) => {
+                crate::service::task_files::release_tab(self, &snap.tab_id);
+                return Err(RestartAttemptError::Failed {
+                    reason,
+                    outcome,
+                    timed_out: false,
+                });
+            }
         };
         let direct = relaunch.command.direct.is_some();
         if !recovery_has_launch_host(shell.live_generation.is_some(), direct) {

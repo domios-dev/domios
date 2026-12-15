@@ -26,11 +26,20 @@ pub(super) use turn_lifecycle::{
 
 #[path = "subscriber/bookkeeping.rs"]
 mod bookkeeping;
+pub(super) use bookkeeping::{tell, tell_in_turn, Gap as BookkeepingGap};
+
+#[path = "subscriber/reduce.rs"]
+mod reduce;
 
 #[path = "subscriber/batch.rs"]
 mod batch;
 
-pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, process: Arc<Process>) {
+pub fn start(
+    svc: ServiceContext,
+    _provider: String,
+    session: Arc<Session>,
+    process: Arc<Process>,
+) -> crate::async_runtime::JoinHandle<()> {
     super::background::watch(&svc, &session, &process);
     process.client.trace_binding(&session.context.lock());
     let mut events = process.client.subscribe();
@@ -100,15 +109,15 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             match step {
                 bookkeeping::Step::Continue => {}
                 bookkeeping::Step::Break => break,
-                bookkeeping::Step::Close(reason) => {
-                    process.client.close(reason);
-                    break;
-                }
             }
         }
         if session.context.lock().epoch == epoch {
             let client_failure = ended.borrow().clone();
-            let observed = exited.borrow().clone().or_else(|| client_failure.clone());
+            let observed = observed_exit(
+                exited.borrow().clone(),
+                client_failure.clone(),
+                process.stop_requested(),
+            );
             let unexpected = unexpected_exit(observed.as_ref());
             let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
             let before_exit = session.context.lock().clone();
@@ -148,7 +157,21 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     );
                 }
             }
-            let permit = session.gate.try_acquire().ok();
+            let owns_process = || {
+                if session.context.lock().epoch != epoch {
+                    return false;
+                }
+                session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &process))
+            };
+            // Only hold session.gate for cleanup of a process still mounted on the session.
+            let permit = owns_process()
+                .then(|| session.gate.try_acquire().ok())
+                .flatten()
+                .filter(|_| owns_process());
             let bridge_cleanup =
                 super::client_bridge::cancel_all(&svc, &session, &process, true).await;
             if let Err(reason) = bridge_cleanup {
@@ -163,28 +186,38 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 permit.is_some(),
             )
             .await;
-            if session.context.lock().epoch != epoch {
-                return;
+            let expired = {
+                let context = session.context.lock();
+                if context.epoch != epoch {
+                    return;
+                }
+                context.clone()
+            };
+            let reason = observed_exit(
+                exited.borrow().clone(),
+                ended.borrow().clone(),
+                process.stop_requested(),
+            )
+            .unwrap_or(RuntimeFailure::PipeEof);
+            // Also after a wanted stop: nobody answers for its Workers until it runs again.
+            super::agent_left(&svc, &expired.tab_id);
+            if crate::service::background_work::invalidate_runtime_session(
+                &svc,
+                &expired.tab_id,
+                expired.thread_id.as_deref(),
+                &expired.binding_nonce,
+            ) {
+                session.control_changes.send_replace(());
             }
-            let reason = exited
-                .borrow()
-                .clone()
-                .or_else(|| ended.borrow().clone())
-                .unwrap_or(RuntimeFailure::PipeEof);
-            let expired = session.context.lock().clone();
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::service::tab_lifecycle::append_minted(
-                    &journal,
-                    &tab,
-                    "runtime-exit",
-                    crate::session::lifecycle::LifecycleTransition::RuntimeExited { diagnostics },
-                );
-            })
-            .await;
             if let Err(reason) = cleanup {
+                if session.context.lock().epoch != epoch {
+                    return;
+                }
+                svc.chat_send_ledger
+                    .mark_rpc_launch_ended(&expired.tab_id, Some(&expired.binding_nonce));
                 session.state.lock().degrade(epoch, &reason);
                 engine::publish(&svc, &expired.tab_id, &session);
                 svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
@@ -192,7 +225,24 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     "[agent-runtime] tab={} owned process cleanup failed: {reason}",
                     expired.tab_id
                 );
-                if unexpected && was_ready && idle && engine::recovery::transient(&reason) {
+                drop(permit);
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::service::tab_lifecycle::append_minted(
+                        &journal,
+                        &tab,
+                        "runtime-exit",
+                        crate::session::lifecycle::LifecycleTransition::RuntimeExited {
+                            diagnostics,
+                        },
+                    );
+                })
+                .await;
+                if unexpected
+                    && was_ready
+                    && idle
+                    && engine::recovery::transient(&reason)
+                    && session.context.lock().epoch == epoch
+                {
                     engine::recovery::after_idle_exit(
                         svc.clone(),
                         session.clone(),
@@ -202,6 +252,10 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                         exit_handling,
                     );
                 }
+                return;
+            }
+            // Re-check epoch with no await before clearing session state (covers permit == None too).
+            if session.context.lock().epoch != epoch {
                 return;
             }
             super::login::forget(&session);
@@ -237,6 +291,17 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 && was_ready
                 && engine::for_tab(&expired.tab_id)
                     .is_some_and(|current| Arc::ptr_eq(&current, &session));
+            // Fast in-memory teardown is done; release session.gate before blocking exit I/O.
+            drop(permit);
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::service::tab_lifecycle::append_minted(
+                    &journal,
+                    &tab,
+                    "runtime-exit",
+                    crate::session::lifecycle::LifecycleTransition::RuntimeExited { diagnostics },
+                );
+            })
+            .await;
             let owner = svc.clone();
             let ending = expired.clone();
             let detail = format!("runtime process ended: {reason}");
@@ -246,7 +311,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     .runtime_process_exited(&owner, &ending, detail);
             })
             .await;
-            if will_recover {
+            if will_recover && session.context.lock().epoch == epoch {
                 // An always-on Tab has one restart policy for every unexpected stop.
                 let always_on = svc
                     .mux
@@ -294,7 +359,26 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 }
             }
         }
-    });
+    })
+}
+
+fn observed_exit(
+    exited: Option<RuntimeFailure>,
+    client_failure: Option<RuntimeFailure>,
+    stop_requested: bool,
+) -> Option<RuntimeFailure> {
+    exited.or_else(|| {
+        if stop_requested && matches!(client_failure, None | Some(RuntimeFailure::PipeEof)) {
+            Some(RuntimeFailure::ProcessExited {
+                code: None,
+                signal: None,
+                stderr: String::new(),
+                requested: true,
+            })
+        } else {
+            client_failure
+        }
+    })
 }
 
 fn unexpected_exit(reason: Option<&RuntimeFailure>) -> bool {
@@ -302,6 +386,7 @@ fn unexpected_exit(reason: Option<&RuntimeFailure>) -> bool {
         reason,
         Some(
             RuntimeFailure::Superseded
+                | RuntimeFailure::StoppedByPerson
                 | RuntimeFailure::ProcessExited {
                     requested: true,
                     ..
@@ -395,14 +480,26 @@ fn unload_retaining_degradation(
     epoch: u64,
     reason: &RuntimeFailure,
 ) -> bool {
-    let degraded = matches!(state.phase, RuntimePhase::Degraded { .. })
-        .then(|| (state.phase.clone(), state.failure_code));
+    let retained = matches!(
+        state.phase,
+        RuntimePhase::Degraded { .. } | RuntimePhase::LoginPending
+    )
+    .then(|| {
+        (
+            state.phase.clone(),
+            state.failure_code,
+            state.store_mismatch.clone(),
+            state.restore_state.clone(),
+        )
+    });
     if !state.unload(epoch, reason) {
         return false;
     }
-    if let Some((phase, failure_code)) = degraded {
+    if let Some((phase, failure_code, store_mismatch, restore_state)) = retained {
         state.phase = phase;
         state.failure_code = failure_code;
+        state.store_mismatch = store_mismatch;
+        state.restore_state = restore_state;
     }
     true
 }
@@ -416,12 +513,20 @@ mod tests;
 mod batch_tests;
 
 #[cfg(test)]
+#[path = "subscriber/recovery_tests.rs"]
+mod recovery_tests;
+
+#[cfg(test)]
 #[path = "subscriber/fixtures.rs"]
 mod fixtures;
 
 #[cfg(test)]
 #[path = "subscriber/turn_lifecycle_tests.rs"]
 mod turn_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "subscriber/background_work_tests.rs"]
+mod background_work_tests;
 
 #[cfg(test)]
 #[path = "subscriber/capacity_retry_tests.rs"]

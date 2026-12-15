@@ -22,6 +22,7 @@ Pluggable secret-store layer. Active backend is selected by `integrations.secret
 | GET  | `/api/secrets/items` | `?q=...&folder=...&organization=...&collection=...&limit=N` | List or search items. With `q` runs a search; without it lists everything matching the filter. Returns metadata only — never the value. |
 | GET  | `/api/secrets/items/{name}` | — | Item metadata by name (or backend item id). |
 | POST | `/api/secrets/items/{name}/value` | — | **Reveal endpoint.** Returns `{item_id, name, value, notes}`. POST not GET so the item name doesn't land in URL access logs. |
+| POST | `/api/secrets/items/{name}/agent-access` | `{agent_usable}` | Local owner only. Toggles whether local agents on this computer may read the named non-system secret slot. Returns `{ok, name, agent_usable}`. |
 | POST | `/api/secrets/items` | `{name, value, folder?, organization?, collection?, notes?, overwrite?}` | Save a secret. `overwrite: false` (default) errors with HTTP 409 if `name` exists. When `organization` / `collection` are omitted, defaults from `integrations.secrets.default_organization` / `default_collection` are applied. |
 | DELETE | `/api/secrets/items/{name}` | — | Delete by name. Permanent — no trash. |
 | GET  | `/api/secrets/organizations` | — | List Bitwarden organizations the signed-in user belongs to. Empty for `local` / `mock`. |
@@ -223,4 +224,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 57 -->
+<!-- revision: 58 -->

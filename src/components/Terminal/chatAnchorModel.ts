@@ -9,6 +9,9 @@ export interface ChatContentAnchor {
   key: string;
   ordinal: number;
   offset: number;
+  /** Set when this is the top row, whose run of commands an older page may continue: held by the next row instead,
+   *  such a run grows upward and nothing being read moves. */
+  below?: ChatContentAnchor;
 }
 
 /** `top`/`height` frame the whole row for visibility; `contentTop` is the message body, which a day separator above it never shifts. */

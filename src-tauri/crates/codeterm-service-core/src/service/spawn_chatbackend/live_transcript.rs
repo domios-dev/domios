@@ -1020,6 +1020,7 @@ fn archive_source(tab: &Tab, epoch: &ConciergeEpoch) -> ContextEpochArchive {
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
+        empty: false,
     }
 }
 

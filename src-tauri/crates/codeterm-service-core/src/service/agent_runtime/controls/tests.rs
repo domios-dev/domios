@@ -310,6 +310,44 @@ fn tab_stop_interrupts_a_working_runtime_and_keeps_the_tab_open() {
 }
 
 #[test]
+fn tab_stop_interrupts_running_turn_even_with_waiting_start() {
+    let (fixture, id) = runtime_fixture();
+    crate::async_runtime::block_on(async {
+        let session = engine::ensure(&fixture.service, &id).await.unwrap();
+        let epoch = session.context.lock().epoch;
+        super::super::subscriber::publish_events(
+            &fixture.service,
+            &session,
+            epoch,
+            vec![
+                codeterm_plugin::agent_runtime::AgentRuntimeEvent::TurnState {
+                    thread_id: "own-thread".into(),
+                    turn_id: Some("stop-target".into()),
+                    parent_thread_id: None,
+                    state: codeterm_plugin::agent_runtime::RuntimeTurnState::Working,
+                    started_at: None,
+                    completed_at: None,
+                    detail: None,
+                    status_line: None,
+                },
+            ],
+            1,
+        )
+        .await
+        .unwrap();
+        let _waiting = engine::recovery::WaitingStart::enter(&session.recovery);
+        let stopped =
+            crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), id.clone())
+                .await
+                .unwrap();
+        assert_eq!(stopped["stopped"], true, "{stopped}");
+        assert_eq!(stopped["reason"], "stopped", "{stopped}");
+        assert!(!engine::person_stopped(&id));
+        assert!(session.context.lock().active_turn_id.is_none());
+    });
+}
+
+#[test]
 fn service_tier_requires_explicit_matching_runtime_confirmation() {
     for value in [true, false] {
         let requested = RuntimeSettings {

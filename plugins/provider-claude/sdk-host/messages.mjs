@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { RPC_ERROR, redactText } from "./protocol.mjs";
+import { storedNotice, toolResultOutcome } from "./cliNotices.mjs";
 import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
+import { splitMergedUserBlocks } from "./transcriptRecords.mjs";
 
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/png",
@@ -217,20 +219,19 @@ export function createTurnPromptChannel({ signal = null } = {}) {
   return { prompt, push, close, isClosed: () => closed };
 }
 
-export function paginateHistoryItems(mapped, params = {}, pageLimit = 100) {
-  const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > mapped.length) {
-    return { ok: false, reason: "Invalid history cursor" };
-  }
-  if (params.order === "desc") {
-    const end = mapped.length - offset;
-    const start = Math.max(0, end - pageLimit);
-    const items = mapped.slice(start, end);
-    return { ok: true, items, nextCursor: start > 0 ? String(offset + items.length) : null };
-  }
-  const items = mapped.slice(offset, offset + pageLimit);
-  const nextOffset = offset + items.length;
-  return { ok: true, items, nextCursor: nextOffset < mapped.length ? String(nextOffset) : null };
+const STDERR_BUFFER_CHARS = 8_192;
+const STDERR_DETAIL_CHARS = 600;
+
+// Redaction runs on the larger buffer, so a secret cut at its edge never reaches the shown tail.
+export function createStderrTail() {
+  let buffer = "";
+  return {
+    push: (chunk) => { buffer = (buffer + String(chunk ?? "")).slice(-STDERR_BUFFER_CHARS); },
+    describe: (message, secrets = []) => {
+      const detail = redactText(buffer, secrets).trim().slice(-STDERR_DETAIL_CHARS);
+      return detail ? `${message}\nClaude CLI stderr: ${detail}` : message;
+    },
+  };
 }
 
 export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
@@ -400,6 +401,15 @@ export function extractContextTokens(usage) {
   return Math.max(0, Math.round(input + cacheCreate + cacheRead));
 }
 
+// A five-minute write bounds the whole prompt; a pure read renews the lifetime written before it.
+export function promptCacheTtlMs(usage, previousTtlMs = null) {
+  const written = usage?.cache_creation;
+  if (Number(written?.ephemeral_5m_input_tokens) > 0) return 5 * 60_000;
+  if (Number(written?.ephemeral_1h_input_tokens) > 0) return 60 * 60_000;
+  if (Number(usage?.cache_creation_input_tokens) > 0) return null;
+  return Number(usage?.cache_read_input_tokens) > 0 ? previousTtlMs : null;
+}
+
 export function extractModelUsageTotals(modelUsage, fallbackUsage, totalCostUsd) {
   const byModel = modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)
     ? Object.entries(modelUsage)
@@ -512,9 +522,10 @@ export function mapRateLimitEvent(info) {
 
 export function mapHistoryMessages(
   rawMessages,
-  { isSubagent = false, secrets = [], expectedSessionId = null } = {},
+  { isSubagent = false, secrets = [], expectedSessionId = null, mayStillEnd = () => true } = {},
 ) {
   if (!Array.isArray(rawMessages)) return [];
+  const unanswered = new Map();
   const eligibleCursors = computeHistoryEligibleAssistantCursors(rawMessages, {
     isSubagent,
     expectedSessionId,
@@ -531,6 +542,19 @@ export function mapHistoryMessages(
     if (!raw || typeof raw !== "object") continue;
     const baseId = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : `hist-${i + 1}`;
     const timestamp = typeof raw.timestamp === "string" ? raw.timestamp : undefined;
+
+    if (raw.type === "oversized_record") {
+      // It may hold the result of any call before it.
+      unanswered.clear();
+      rows.push({
+        id: baseId,
+        seq: ++seq,
+        type: "system",
+        content: "[content truncated: history item exceeds display budget]",
+        ...(timestamp ? { timestamp } : {}),
+      });
+      continue;
+    }
 
     if (raw.type === "system") {
       if (raw.subtype === "compact_boundary") {
@@ -573,6 +597,11 @@ export function mapHistoryMessages(
         continue;
       }
 
+      const notice = storedNotice(raw, msg.content, baseId, timestamp);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
         rows.push({
@@ -588,47 +617,65 @@ export function mapHistoryMessages(
       if (!Array.isArray(msg.content)) continue;
       const textParts = [];
       const attachments = [];
+      const userParts = [];
       let imageIndex = 0;
 
-      for (const block of msg.content) {
-        if (!block || typeof block !== "object") continue;
+      for (const [index, block] of msg.content.entries()) {
+        if (!block || typeof block !== "object" || index === notice.skipIndex) continue;
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           const target = toolRowsById.get(block.tool_use_id);
           if (target) {
-            const resultText = extractToolResultText(block.content, secrets);
-            target.toolResult = resultText;
-            target.toolError = block.is_error === true;
-            target.toolStatus = block.is_error === true ? "error" : "completed";
-            target.toolPairing = "paired";
+            unanswered.delete(block.tool_use_id);
+            Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content, secrets)));
             const diffs = computeToolDiffs(target.toolName, target.toolInput, raw.tool_use_result ?? raw.toolUseResult);
             if (diffs?.length) target.fileDiffs = diffs;
           }
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+          if (!isImageDisplayMetadata(block.text)) {
+            textParts.push(block.text);
+            userParts.push({ kind: "text", text: block.text });
+          }
         } else if (block.type === "image") {
           imageIndex++;
           const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "image/png";
           attachments.push({ id: `${baseId}:img:${imageIndex}`, mimeType });
+          userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
           imageIndex++;
           const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "application/pdf";
           attachments.push({ id: `${baseId}:doc:${imageIndex}`, mimeType });
+          userParts.push({ kind: "attachment", tag: "doc", mimeType });
         }
       }
 
-      const content = textParts.join("\n").trim();
-      if (content || attachments.length > 0) {
-        rows.push({
-          id: baseId,
-          seq: ++seq,
-          type: "user",
-          content,
-          ...(attachments.length > 0 ? { attachments } : {}),
-          ...(timestamp ? { timestamp } : {}),
-        });
+      const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
+      if (splitRows) {
+        for (const entry of splitRows) {
+          rows.push({
+            id: entry.id,
+            seq: ++seq,
+            type: "user",
+            content: entry.content,
+            ...(entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
+      } else {
+        const content = textParts.join("\n").trim();
+        if (content || attachments.length > 0) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "user",
+            content,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
 
@@ -744,10 +791,21 @@ export function mapHistoryMessages(
                 ...(timestamp ? { timestamp } : {}),
               };
           toolRowsById.set(block.id, row);
+          if (!isAgent) unanswered.set(block.id, row);
           rows.push(row);
         }
       }
     }
   }
+  // The CLI records the result of a call its process took down only when the session next runs.
+  for (const [id, row] of unanswered) {
+    if (!mayStillEnd(id)) Object.assign(row, { toolStatus: "interrupted", toolInterrupted: true });
+  }
   return rows;
+}
+
+export function extractMsgSessionId(msg) {
+  return typeof msg?.session_id === "string" && msg.session_id.trim()
+    ? msg.session_id.trim()
+    : null;
 }

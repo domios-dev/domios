@@ -11,6 +11,8 @@ pub(crate) enum ReceiptState {
     #[serde(alias = "RpcRefused")]
     Uncertain,
     Delivered,
+    /// Written, then given back by the agent with proof that the model never read it.
+    Withdrawn,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -20,8 +22,40 @@ pub(crate) struct UserSendReceipt {
     pub(crate) client_token: Option<String>,
     pub(crate) ledger_sequence: u64,
     pub(crate) state: ReceiptState,
+    /// Why a written send failed or stayed unconfirmed, so a restart still says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) queue_edit: Option<queue::QueuedSendEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum WithdrawnRequeue {
+    /// Person's waiting message: re-queued for immediate next-turn delivery (once).
+    PersonNextTurn(UserSendRecord),
+    /// Non-person envelope (agent/report/cron/peer): held until the person's next message.
+    HeldEnvelope(UserSendRecord),
+    /// Not eligible to re-queue (turn-starter, already re-queued once, dismissed, or missing payload).
+    NotRequeued,
+}
+
+impl UserSendRecord {
+    pub(crate) fn is_person_message(&self) -> bool {
+        if !self.input_provenance.is_local() {
+            return false;
+        }
+        match self.client_token.as_deref() {
+            Some(token) if token.starts_with("runtime-envelope:") => {
+                token.starts_with("runtime-envelope:bridge:")
+                    || token.starts_with("runtime-envelope:bridge-")
+            }
+            _ => true,
+        }
+    }
 }
 
 pub(crate) fn can_carry_held_send(record: &UserSendRecord, current: &UserSendAuthority) -> bool {
@@ -58,11 +92,44 @@ pub(super) fn retain_receipt(index: &mut UserIndex, record: &UserSendRecord, sta
         client_token: record.client_token.clone(),
         ledger_sequence: record.ledger_sequence,
         state,
+        reason: None,
         queue_edit: record.edit.as_ref().map(|edit| edit.view.clone()),
+        provider_id: Some(record.authority.provider_id.clone()),
+        session_id: record
+            .handoff_session
+            .clone()
+            .or_else(|| record.authority.observed_session_id.clone()),
     });
     if index.receipts.len() > MAX_RECEIPTS {
         index.receipts.drain(..index.receipts.len() - MAX_RECEIPTS);
     }
+}
+
+/// Carries a settled send's reason into its receipt. Delivery never passes through here.
+pub(super) fn explain_receipt(
+    index: &mut UserIndex,
+    status: &crate::service::chat_send_transaction::ChatSendStatus,
+) -> bool {
+    use crate::service::chat_send_transaction::ChatSendState;
+    let state = match status.state {
+        ChatSendState::Failed => ReceiptState::Failed,
+        ChatSendState::Unknown => ReceiptState::Uncertain,
+        _ => return false,
+    };
+    let Some(reason) = &status.error else {
+        return false;
+    };
+    let Some(receipt) = index.receipts.iter_mut().find(|receipt| {
+        receipt.send_id == status.send_id && receipt.state == ReceiptState::Uncertain
+    }) else {
+        return false;
+    };
+    if receipt.state == state && receipt.reason.as_ref() == Some(reason) {
+        return false;
+    }
+    receipt.state = state;
+    receipt.reason = Some(reason.clone());
+    true
 }
 
 pub(super) fn validate_receipts(index: &UserIndex, tab_id: &str) -> Result<(), String> {
@@ -79,7 +146,11 @@ pub(super) fn validate_receipts(index: &UserIndex, tab_id: &str) -> Result<(), S
     Ok(())
 }
 
-fn settle_fresh_launch(index: &mut UserIndex, possibly_written: &[String]) -> Vec<UserSendRecord> {
+fn settle_fresh_launch(
+    index: &mut UserIndex,
+    possibly_written: &[String],
+    before: Option<u64>,
+) -> Vec<UserSendRecord> {
     let ended = index
         .records
         .iter()
@@ -87,6 +158,7 @@ fn settle_fresh_launch(index: &mut UserIndex, possibly_written: &[String]) -> Ve
             record.state == UserSendState::Queued
                 && record.handoff_session.is_none()
                 && !possibly_written.contains(&record.send_id)
+                && before.is_none_or(|sequence| record.ledger_sequence < sequence)
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -110,6 +182,364 @@ impl UserSendStore {
         record: &UserSendRecord,
     ) -> Result<bool, String> {
         self.discard_queued(record, ReceiptState::Degraded)
+    }
+
+    pub(crate) fn head_queued_or_claimed_id(&self, tab_id: &str) -> Option<String> {
+        if !self.has_unsettled(tab_id) {
+            return None;
+        }
+        let tab = self.tab(tab_id);
+        let mut data = tab.data.lock();
+        let Ok(loaded) = self.load(&tab, &mut data) else {
+            return None;
+        };
+        loaded
+            .index
+            .records
+            .iter()
+            .find(|record| {
+                record.state == UserSendState::Claimed
+                    || (record.state == UserSendState::Queued
+                        && record.handoff_session.is_none()
+                        && !record.held_after_stop)
+            })
+            .map(|record| record.send_id.clone())
+    }
+
+    pub(crate) fn withdraw_queued_on_idle_stop(
+        &self,
+        tab_id: &str,
+        allowed: &HashSet<String>,
+    ) -> Result<Option<UserSendRecord>, String> {
+        if allowed.is_empty() || !self.has_unsettled(tab_id) {
+            return Ok(None);
+        }
+        let tab = self.tab(tab_id);
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let head = loaded.index.records.iter().find(|record| {
+            record.state == UserSendState::Claimed
+                || (record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && !record.held_after_stop)
+        });
+        let Some(record) = head
+            .filter(|record| {
+                record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && !record.queue_claimed
+                    && !record.held_after_stop
+                    && allowed.contains(&record.send_id)
+            })
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let mut next = loaded.index.clone();
+        next.records.retain(|item| item.send_id != record.send_id);
+        retain_receipt(&mut next, &record, ReceiptState::Withdrawn);
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        self.cleanup_dismissed_payload(&record);
+        self.emit_queue_change(tab_id);
+        Ok(Some(record))
+    }
+
+    fn eligible_withdrawn_requeue(
+        &self,
+        tab: &UserTab,
+        index: &UserIndex,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> WithdrawnRequeue {
+        let Some(record) = index
+            .records
+            .iter()
+            .find(|item| item.send_id == send_id && item.state == UserSendState::Uncertain)
+            .cloned()
+        else {
+            return WithdrawnRequeue::NotRequeued;
+        };
+        if record.owner_epoch != self.epoch || record.authority.binding_nonce != expected_nonce {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if index.dismissals.iter().any(|item| {
+            item.send_id == record.send_id
+                || record.client_token.as_deref() == Some(item.send.correlation_id.as_str())
+        }) {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if index
+            .receipts
+            .iter()
+            .any(|receipt| receipt.send_id == send_id && receipt.state == ReceiptState::Delivered)
+        {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        let person = record.is_person_message();
+        if person && record.requeued_after_stop {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        let payload_suffix = if record.prepared_finalized {
+            "prepared_final"
+        } else {
+            "prepared"
+        };
+        if !tab
+            .payload_path(&record.send_id, payload_suffix)
+            .is_ok_and(|path| path.is_file())
+        {
+            return WithdrawnRequeue::NotRequeued;
+        }
+        if person {
+            WithdrawnRequeue::PersonNextTurn(record)
+        } else {
+            WithdrawnRequeue::HeldEnvelope(record)
+        }
+    }
+
+    /// Read-only eligibility check: leaves the record `Uncertain` (invisible to drain) until the
+    /// ledger transition succeeds.
+    pub(crate) fn prepare_withdrawn_requeue(
+        &self,
+        tab_id: &str,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Result<WithdrawnRequeue, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        Ok(self.eligible_withdrawn_requeue(&tab, &loaded.index, send_id, expected_nonce))
+    }
+
+    /// Commits a previously prepared withdrawn requeue to `Queued` on disk after the ledger has
+    /// already transitioned. Re-checks dismissal, nonce, delivery receipt, and payload presence.
+    pub(crate) fn commit_withdrawn_requeue(
+        &self,
+        tab_id: &str,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Result<WithdrawnRequeue, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(WithdrawnRequeue::NotRequeued);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let eligibility =
+            self.eligible_withdrawn_requeue(&tab, &loaded.index, send_id, expected_nonce);
+        let person = match eligibility {
+            WithdrawnRequeue::PersonNextTurn(_) => true,
+            WithdrawnRequeue::HeldEnvelope(_) => false,
+            WithdrawnRequeue::NotRequeued => return Ok(WithdrawnRequeue::NotRequeued),
+        };
+        let mut next = loaded.index.clone();
+        let current = next
+            .records
+            .iter_mut()
+            .find(|item| item.send_id == send_id)
+            .ok_or("user record disappeared during requeue")?;
+        current.state = UserSendState::Queued;
+        current.handoff_session = None;
+        current.queue_claimed = false;
+        if person {
+            current.requeued_after_stop = true;
+            current.held_after_stop = false;
+        } else {
+            current.held_after_stop = true;
+        }
+        let updated = current.clone();
+        next.receipts.retain(|receipt| receipt.send_id != send_id);
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        self.emit_queue_change(tab_id);
+        Ok(if person {
+            WithdrawnRequeue::PersonNextTurn(updated)
+        } else {
+            WithdrawnRequeue::HeldEnvelope(updated)
+        })
+    }
+
+    pub(crate) fn withdraw_requeued_on_second_stop(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<UserSendRecord>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(Vec::new());
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let withdrawn = loaded
+            .index
+            .records
+            .iter()
+            .filter(|record| {
+                record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && !record.queue_claimed
+                    && record.requeued_after_stop
+                    && record.is_person_message()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if withdrawn.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut next = loaded.index.clone();
+        for record in &withdrawn {
+            next.records.retain(|item| item.send_id != record.send_id);
+            retain_receipt(&mut next, record, ReceiptState::Withdrawn);
+        }
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        for record in &withdrawn {
+            self.cleanup_dismissed_payload(record);
+        }
+        self.emit_queue_change(tab_id);
+        Ok(withdrawn)
+    }
+
+    pub(crate) fn withdraw_held_after_stop(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<UserSendRecord>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(Vec::new());
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let withdrawn = loaded
+            .index
+            .records
+            .iter()
+            .filter(|record| {
+                record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && !record.queue_claimed
+                    && record.held_after_stop
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if withdrawn.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut next = loaded.index.clone();
+        for record in &withdrawn {
+            next.records.retain(|item| item.send_id != record.send_id);
+            retain_receipt(&mut next, record, ReceiptState::Withdrawn);
+        }
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        for record in &withdrawn {
+            self.cleanup_dismissed_payload(record);
+        }
+        self.emit_queue_change(tab_id);
+        Ok(withdrawn)
+    }
+
+    pub(crate) fn hold_queued_envelopes_on_stop(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<String>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(Vec::new());
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let mut next = loaded.index.clone();
+        let mut held = Vec::new();
+        for record in &mut next.records {
+            if record.state == UserSendState::Queued
+                && record.handoff_session.is_none()
+                && !record.held_after_stop
+                && !record.is_person_message()
+            {
+                record.held_after_stop = true;
+                held.push(record.send_id.clone());
+            }
+        }
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        drop(data);
+        self.emit_queue_change(tab_id);
+        Ok(held)
+    }
+
+    pub(crate) fn release_held_after_stop(&self, tab_id: &str) -> Result<Vec<String>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(Vec::new());
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let mut next = loaded.index.clone();
+        let mut released = Vec::new();
+        for record in &mut next.records {
+            if record.state == UserSendState::Queued && record.held_after_stop {
+                record.held_after_stop = false;
+                released.push(record.send_id.clone());
+            }
+        }
+        if released.is_empty() {
+            return Ok(Vec::new());
+        }
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        drop(data);
+        self.emit_queue_change(tab_id);
+        Ok(released)
     }
 
     fn discard_queued(
@@ -171,15 +601,36 @@ impl UserSendStore {
         binding_nonce: Option<String>,
         possibly_written: &[String],
     ) -> Result<Vec<UserSendRecord>, String> {
+        self.end_held(tab_id, possibly_written, None, |tab| {
+            *tab.ended_launch_nonce.lock() = binding_nonce;
+        })
+    }
+
+    pub(crate) fn end_held_before(
+        &self,
+        tab_id: &str,
+        sequence: u64,
+        possibly_written: &[String],
+    ) -> Result<Vec<UserSendRecord>, String> {
+        self.end_held(tab_id, possibly_written, Some(sequence), |_| ())
+    }
+
+    fn end_held(
+        &self,
+        tab_id: &str,
+        possibly_written: &[String],
+        before: Option<u64>,
+        fence: impl FnOnce(&UserTab),
+    ) -> Result<Vec<UserSendRecord>, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
         let mut next = loaded.index.clone();
-        let ended = settle_fresh_launch(&mut next, possibly_written);
+        let ended = settle_fresh_launch(&mut next, possibly_written, before);
         self.persist(&tab, &next)?;
         loaded.index = next;
-        *tab.ended_launch_nonce.lock() = binding_nonce;
+        fence(&tab);
         tab.unsettled
             .store(unsettled_count(&loaded.index), Ordering::Release);
         drop(data);
@@ -243,6 +694,48 @@ impl UserSendStore {
         Ok(Some(carried))
     }
 
+    /// Text prepared for the source's input is prepared again when the target reads a terminal.
+    pub(crate) fn carry_switched_send(
+        &self,
+        record: &UserSendRecord,
+        authority: UserSendAuthority,
+        typed_follow_up: Option<String>,
+        pty_target: bool,
+    ) -> Result<Option<UserSendRecord>, String> {
+        let tab = self.tab(&authority.tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        let mut next = loaded.index.clone();
+        let Some(current) = next
+            .records
+            .iter_mut()
+            .find(|item| item.send_id == record.send_id)
+        else {
+            return Ok(None);
+        };
+        if current.state != UserSendState::Queued
+            || current.handoff_session.is_some()
+            || current.authority != record.authority
+            || current.owner_epoch != self.epoch
+            || current.queue_version() != record.queue_version()
+        {
+            return Ok(None);
+        }
+        let prepare_again = pty_target && current.body_digest.is_none() && current.edit.is_none();
+        current.authority = authority;
+        current.held_before_readiness = true;
+        current.deferred_image_prep = prepare_again;
+        current.typed_follow_up = typed_follow_up.filter(|_| !prepare_again);
+        let carried = current.clone();
+        validate_index(&next, &carried.authority.tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        Ok(Some(carried))
+    }
+
     pub(crate) fn receipts(&self, tab_id: &str) -> Result<Vec<UserSendReceipt>, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
@@ -258,6 +751,7 @@ impl UserSendStore {
         for receipt in &mut next.receipts {
             if receipt.state == ReceiptState::Uncertain && send_ids.contains(&receipt.send_id) {
                 receipt.state = ReceiptState::Delivered;
+                receipt.reason = None;
                 changed = true;
             }
         }

@@ -28,6 +28,14 @@ impl TurnStarts {
         *self.sequence.borrow()
     }
 
+    pub(crate) fn has_observed(&self, turn: &str) -> bool {
+        self.seen.lock().iter().any(|(_, id)| id == turn)
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.sequence.subscribe()
+    }
+
     pub(crate) fn observe(&self, turn: &str) {
         let mut seen = self.seen.lock();
         if seen.iter().any(|(_, id)| id == turn) {

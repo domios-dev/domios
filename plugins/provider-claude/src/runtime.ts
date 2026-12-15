@@ -351,6 +351,12 @@ function validateBinding(ctx: RuntimeContext, op: Operation): void {
   }
 }
 
+/** The mode an approved plan returns to, saved by the app while the tab plans. */
+function planReturn(settings: RuntimeSettings): { planReturnMode?: string } {
+  const mode = asText(asObject(settings).planReturnMode);
+  return mode ? { planReturnMode: mode } : {};
+}
+
 export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
   validateBinding(ctx, op);
   switch (op.kind) {
@@ -361,6 +367,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "openThread":
       return rpcRequest("session/start", {
+        ...planReturn(op.settings),
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
@@ -369,6 +376,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "resumeThread":
       return rpcRequest("session/resume", {
+        ...planReturn(op.settings),
         threadId: op.threadId,
         cwd: ctx.cwd,
         model: op.settings.model,
@@ -402,12 +410,25 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         {
           threadId: op.threadId,
           cursor: op.cursor ?? null,
-          order: op.order ?? "asc",
         },
         { stage: "readHistory", threadId: op.threadId },
         { threadId: op.threadId },
       );
     case "submitTurn": {
+      if (op.activeTurnId) {
+        return rpcRequest(
+          "turn/steer",
+          {
+            threadId: op.threadId,
+            turnId: op.activeTurnId,
+            sendId: op.sendId,
+            prompt: op.input.text,
+            attachments: op.input.attachments,
+          },
+          { stage: "turn/steer" },
+          { threadId: op.threadId, turnId: op.activeTurnId },
+        );
+      }
       const turnId = `${op.threadId}:turn:${op.sendId}`;
       return rpcRequest(
         "turn/start",
@@ -465,10 +486,15 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       fail("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value as Record<string, unknown> : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
-        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
+        const typed = Boolean(op.value && typeof op.value === "object" && (op.value as Record<string, unknown>).typed === true);
+        return rpcRequest(
+          "session/compact",
+          { threadId: op.threadId ?? ctx.threadId, ...(typed ? { typed: true } : {}) },
+          { stage: "compact" },
+        );
       }
       if (op.action === "commands") {
         return rpcRequest("commands/list", {}, { stage: "commands" });
@@ -612,6 +638,7 @@ export function runtimeResponse(
           ...(asText(value.binaryVersion) ? { binaryVersion: asText(value.binaryVersion) } : {}),
           ...(asText(value.agentName) ? { agentName: asText(value.agentName) } : {}),
           midTurnInput: value.midTurnInput === true,
+          ...(value.midTurnInput === true ? { midTurnReply: "queued" as const } : {}),
           sessionCapabilities: {
             compact: caps.compact === true,
             ...(asText(caps.compactCommand) ? { compactCommand: asText(caps.compactCommand) } : {}),
@@ -632,12 +659,14 @@ export function runtimeResponse(
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
       const commands = normalizeCommands(value.commands);
+      const models = Array.isArray(value.models) ? value.models as RuntimeSettings["models"] : undefined;
       const effectiveSettings: RuntimeSettings = {
         ...op.settings,
         ...(asText(value.model) ? { model: asText(value.model) } : {}),
         ...(asText(value.effort) ? { effort: asText(value.effort) } : {}),
         ...(asText(value.mode) ? { mode: asText(value.mode) } : {}),
         ...(commands ? { commands } : {}),
+        ...(models ? { models } : {}),
       };
       return {
         kind: "complete",
@@ -690,12 +719,21 @@ export function runtimeResponse(
           items,
           openItems: [],
           ...(nextCursor ? { nextCursor } : {}),
-          ...(op.order ? { order: op.order } : {}),
+          order: "desc",
         },
       };
     }
     case "submitTurn": {
+      if (state.stage === "turn/steer") {
+        if (value.queued !== true || value.threadId !== op.threadId || value.sendId !== op.sendId) {
+          return refused("Claude did not confirm it queued this message", "protocol_error", false);
+        }
+        // No turn id: the CLI only queued it, and user/delivered proves when the model read it.
+        return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
+      }
       const turnId = asText(value.turnId) ?? asText(state.turnId);
+      const status = asText(value.status);
+      const ended = status === "completed" || status === "interrupted" || status === "failed";
       return {
         kind: "complete",
         result: {
@@ -704,6 +742,16 @@ export function runtimeResponse(
           sendId: op.sendId,
           ...(turnId ? { turnId } : {}),
         },
+        // The SDK host answers a prompt only after its turn; the host drops an end it already has.
+        ...(turnId && ended ? {
+          events: [{
+            kind: "turnState" as const,
+            threadId: op.threadId,
+            turnId,
+            state: "idle" as const,
+            ...(status === "completed" ? {} : { detail: status }),
+          }],
+        } : {}),
       };
     }
     case "interrupt":

@@ -55,6 +55,7 @@ pub use types::{
     OFFICIAL_PLUGIN_CHANNEL_NAME,
 };
 pub mod snapshot_contracts;
+pub mod system_fallback;
 mod update;
 mod user_config;
 mod util;

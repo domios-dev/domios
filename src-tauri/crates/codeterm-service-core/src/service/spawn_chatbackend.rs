@@ -202,7 +202,9 @@ impl ServiceContext {
                 .chatbackend_launch
                 .as_ref()
                 .and_then(|launch| launch.agent.resume_session_id.as_deref());
-            launch_options::apply_model(self, &plugin_id, &mut config, resume)?;
+            let personal_chat =
+                super::provider_accounts::attendance::spec_opens_personal_chat(self, &spec);
+            launch_options::apply_model(self, &plugin_id, &mut config, resume, personal_chat)?;
             config
                 .as_object_mut()
                 .ok_or("Runtime spawn config must be an object")?

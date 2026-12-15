@@ -67,6 +67,9 @@ pub struct ContextEpochArchive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub visit: Option<ProviderSessionVisit>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub empty: bool,
 }
 
 /// Host-recorded authority and native message bounds for one provider visit.
@@ -89,6 +92,85 @@ pub struct ProviderSessionVisit {
 }
 
 impl super::Tab {
+    pub fn archive_context_epoch(&mut self, provider: &str, session_id: &str) {
+        self.archive_context_epoch_with(provider, session_id, false);
+    }
+
+    pub fn archive_empty_context_epoch(&mut self, provider: &str, session_id: &str) {
+        self.archive_context_epoch_with(provider, session_id, true);
+    }
+
+    fn archive_context_epoch_with(&mut self, provider: &str, session_id: &str, empty: bool) {
+        let cwd = self.cwd.clone().unwrap_or_default();
+        let transport = match self.backing {
+            super::TabBacking::ChatBackend { .. } => ContextEpochTransport::ChatBackend,
+            _ => ContextEpochTransport::AgentProvider,
+        };
+        self.archive_provider_session(
+            provider,
+            &cwd,
+            session_id,
+            transport,
+            ContextEpochBoundary::ContextReset,
+            empty,
+        );
+    }
+
+    pub fn archive_provider_handoff(
+        &mut self,
+        provider: &str,
+        cwd: &str,
+        session_id: &str,
+        transport: ContextEpochTransport,
+    ) {
+        self.archive_provider_session(
+            provider,
+            cwd,
+            session_id,
+            transport,
+            ContextEpochBoundary::ProviderHandoff,
+            false,
+        );
+    }
+
+    fn archive_provider_session(
+        &mut self,
+        provider: &str,
+        cwd: &str,
+        session_id: &str,
+        transport: ContextEpochTransport,
+        boundary: ContextEpochBoundary,
+        empty: bool,
+    ) {
+        if session_id.is_empty() {
+            return;
+        }
+        if let Some(archive) = self.context_epoch_archives.iter_mut().find(|archive| {
+            archive.provider == provider
+                && archive.cwd == cwd
+                && archive.session_id == session_id
+                && archive.transport == transport
+        }) {
+            archive.transport = transport;
+            if boundary == ContextEpochBoundary::ProviderHandoff {
+                archive.boundary = boundary;
+            }
+            if !empty {
+                archive.empty = false;
+            }
+            return;
+        }
+        self.context_epoch_archives.push(ContextEpochArchive {
+            provider: provider.to_string(),
+            cwd: cwd.to_string(),
+            session_id: session_id.to_string(),
+            transport,
+            boundary,
+            visit: None,
+            empty,
+        });
+    }
+
     pub fn archive_provider_visit(
         &mut self,
         provider: &str,
@@ -107,6 +189,7 @@ impl super::Tab {
             transport,
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: Some(visit),
+            empty: false,
         });
     }
 }

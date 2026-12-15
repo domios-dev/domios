@@ -2,13 +2,13 @@ import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab } from "../../lib/types";
 
 const PREWRITE_AUTH_PREFIX = "runtime_auth_refused:";
-const ACCESS_CODES = { access_sign_in: "signIn", access_temporary: "temporary", access_settings: "settings" } as const;
+const ACCESS_CODES = { access_sign_in: "signIn", access_temporary: "temporary", access_settings: "settings", access_account: "account" } as const;
 export type AccountAccessKind = typeof ACCESS_CODES[keyof typeof ACCESS_CODES];
 export type AccountAccessIssue = { kind: AccountAccessKind; key: string; startedAt: number };
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
 const AUTH_AUTHORITY_BLOCKED = "auth_authority_blocked";
 const DEFAULT_AUTH_BLOCKED_MESSAGE =
-  "Message was not sent because account access is currently blocked.";
+  "Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.";
 
 export function accountRecheckBinding(tabId: string, tab: Tab | null | undefined, state: AgentRuntimeState | null | undefined) {
   const binding = state?.loginBinding;
@@ -50,18 +50,12 @@ export function accountAccessKind(reason: unknown): AccountAccessKind | undefine
   if (Object.prototype.hasOwnProperty.call(ACCESS_CODES, code)) return ACCESS_CODES[code as keyof typeof ACCESS_CODES];
 }
 
-/** Extracts the real provider/host refusal detail for display beside the composer. */
+/** The host's own sentence about the refusal, without codes or pieces of its transport. */
 export function formatPrewriteAuthRefusal(reason: unknown): string {
-  const message = extractErrorText(reason).trim();
-  const detail = prewriteAuthDetail(message);
-  if (accountAccessKind(reason)) {
-    return detail.slice(detail.indexOf(":") + 1).trim() || DEFAULT_AUTH_BLOCKED_MESSAGE;
-  }
-  if (detail) return detail;
-  if (message.includes(AUTH_AUTHORITY_BLOCKED)) {
-    return DEFAULT_AUTH_BLOCKED_MESSAGE;
-  }
-  return message || DEFAULT_AUTH_BLOCKED_MESSAGE;
+  let detail = prewriteAuthDetail(extractErrorText(reason).trim()).split(/["{}\\]/, 1)[0];
+  if (accountAccessKind(reason)) detail = detail.slice(detail.indexOf(":") + 1);
+  detail = detail.trim();
+  return !detail || /^\w*_\w*$/.test(detail) ? DEFAULT_AUTH_BLOCKED_MESSAGE : detail;
 }
 
 type AccessClock = { now: () => number; schedule: (action: () => void, delay: number) => () => void };
@@ -88,7 +82,7 @@ export async function recoverTemporaryAccess(
 ): Promise<AccountAccessResult> {
   const remaining = startedAt + 60_000 - clock.now();
   if (owner.aborted) return "stopped";
-  if (remaining <= 0) return "settings";
+  if (remaining <= 0) return "temporary";
   const lifetime = new AbortController();
   const cancel = () => lifetime.abort();
   owner.addEventListener("abort", cancel, { once: true });
@@ -106,9 +100,9 @@ export async function recoverTemporaryAccess(
       if (lifetime.signal.aborted || clock.now() >= startedAt + 60_000) break;
       if (result && result !== "temporary") return result;
     }
-    return owner.aborted ? "stopped" : "settings";
+    return owner.aborted ? "stopped" : "temporary";
   } catch {
-    return owner.aborted ? "stopped" : "settings";
+    return owner.aborted ? "stopped" : "temporary";
   } finally {
     deadline();
     owner.removeEventListener("abort", cancel);

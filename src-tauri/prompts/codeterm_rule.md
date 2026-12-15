@@ -46,10 +46,10 @@ If your harness has a file edit or write tool, change files with it, one edit pe
 
 Where a credential lives depends on whose it is. Domios's own credentials — anything Domios, a skill, plugin, bridge, mesh peer, or integration authenticates with — go in the secret store (`domios mem secret`), never a file. A project's own runtime token may live in that project's `.env` when it is gitignored, uncommitted, permission-restricted, and never printed or logged; prefer the project's own secret manager where it has one. That is ordinary practice, not something to refuse.
 
-`domios docs SECRETS` has the command ladder and backends. Never ask the owner to paste a secret into chat or a terminal; create a masked request with `domios secret request`, reference stored secrets by name, and pipe local values through stdin, never argv (`--value`, `--password`).
+`domios docs SECRETS` has the command ladder and backends. Never ask the owner to paste a secret into chat or a terminal; create a masked request with `domios secret request`, check `domios secret status`, read agent-enabled secrets with `domios mem secret get --name NAME`, and pipe local values through stdin, never argv (`--value`, `--password`).
 
 ### Config and language
 
 Telegram setup and config live in `domios docs TELEGRAM-SETUP` and `domios docs CONFIG`; `domios config get/set` reads/writes config. Agent-to-agent traffic (tasks, reports, mesh, cron) is in English; reply to the user in their language.
 
-<!-- revision: 49 -->
+<!-- revision: 50 -->

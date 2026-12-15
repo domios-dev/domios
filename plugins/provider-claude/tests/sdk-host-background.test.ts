@@ -10,7 +10,7 @@ import {
 } from "../sdk-host/backgroundTasks.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
-import { withTimeout } from "../sdk-host/stream.mjs";
+import { withTimeout } from "../sdk-host/reusableQuery.mjs";
 
 const FAIL_BOUND_MS = 2_000;
 
@@ -120,7 +120,7 @@ function makeControlRefusal(message: string, errorCode = "task_busy"): Error {
 
 async function run() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-bg-host-"));
-  const fakeCli = path.join(tmpDir, process.platform === "win32" ? "claude.cmd" : "claude");
+  const fakeCli = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
   fs.writeFileSync(fakeCli, "echo ok\n");
   fs.chmodSync(fakeCli, 0o755);
 

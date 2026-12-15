@@ -3,13 +3,13 @@ import { initializedResult, runtimeBinaryVersion } from "./runtimeVersion";
 import { threadStatus } from "./runtimeTurnStatus";
 import type {
   RuntimeContext, Operation, RuntimePlan, RuntimeStep, RpcReply, RuntimeSettings,
-  RuntimeFailure, JsonValue, ChatMsg, OpenItem, RuntimeHistoryQuestion,
+  RuntimeFailure, OperationResult, JsonValue, ChatMsg, OpenItem, RuntimeHistoryQuestion,
 } from "@codeterm/plugin-sdk";
 import { object, text, list, userThread, steerRefused, archivedResume, missingRollout } from "./runtimeProtocol";
 import { HISTORY_CHUNK_BYTES, serializedBytes, sanitizeHistory, historyItem } from "./runtimeHistoryBounds";
 import { json } from "./runtimeMessages";
-import { pagedHistoryPlan, pagedHistoryResponse } from "./runtimeHistoryPager";
-import { projectHistoryItem } from "./runtimeStoredHistory";
+import { pagedHistoryPlan, pagedHistoryResponse, pagedGoalPlan } from "./runtimeHistoryPager";
+import { interruptedTurnRow, projectHistoryItem } from "./runtimeStoredHistory";
 import { loginFailureReason, loginPlan, loginResponse } from "./runtimeLogin";
 import { rateLimitEvents } from "./runtimeUsage";
 import {resetCredits, resetOutcome} from "./resetCredits";
@@ -20,17 +20,40 @@ import { interruptTargets } from "./runtimeInterrupt";
 import { descendantThread, historyThread } from "./runtimeBinding";
 import { questionAnswerInput, reconcileHistoryQuestions } from "./runtimeQuestions";
 import { runtimeAnswer } from "./runtimePrompts";
+import { approveDeniedParams } from "./runtimeAutoReviews";
 import { restoreContextItems } from "./runtimeContext";
-import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
+import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexAccessNotice, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
+import { liveModels, retiredModel } from "./liveModels";
+import { skillCommands, skillInputs } from "./runtimeSkills";
+import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
+import { isReviewTurn, REVIEW_COMMAND, reviewTarget, saidStart } from "./runtimeReview";
+import { windowsStoreShellWarningRow } from "./runtimeWarnings";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
   throw {code,message} satisfies RuntimeFailure;
 }
+/** An empty list says nothing, so the host keeps its last good one. */
+function modelsResult(read: unknown): OperationResult {
+  const models = liveModels(read);
+  return models.length ? {kind:"models",models} : {kind:"done"};
+}
 function request(method: string, params: unknown, state: unknown = {stage:method}): RuntimePlan {
-  const target = method === "turn/interrupt" ? {threadId:String(object(params).threadId),turnId:String(object(params).turnId)} : undefined;
-  return {action:{kind:"request",call:{method,params:json(params),...(target ? {target} : {})}},state:json(state)};
+  return {action:{kind:"request",call:{method,params:json(params)}},state:json(state)};
+}
+function controlTurnIdFor(ctx: RuntimeContext, threadId: string, turnId: string): string {
+  return ctx.activeTurns.find(turn => turn.threadId === threadId && turn.turnId === turnId)?.controlTurnId ?? turnId;
+}
+function interruptRequest(target: {threadId:string;turnId:string;controlTurnId?:string}, remaining: unknown[]): RuntimePlan {
+  return {
+    action:{kind:"request",call:{
+      method:"turn/interrupt",
+      params:json({threadId:target.threadId,turnId:target.controlTurnId ?? target.turnId}),
+      target:{threadId:target.threadId,turnId:target.turnId},
+    }},
+    state:json({stage:"interrupt",remaining}),
+  };
 }
 function settingsParams(ctx: RuntimeContext, settings: RuntimeSettings, instructions?: string, windowsSandbox?: "mxc"): Record<string,unknown> {
   instructions = codexNeighborReadInstructions(ctx,codexRestrictedCliInstructions(ctx,instructions));
@@ -56,6 +79,7 @@ function turnParams(ctx: RuntimeContext, op: Extract<Operation,{kind:"submitTurn
     else if (attachment.path) input.push({type:"localImage",path:attachment.path});
     else fail("invalid_schema","Attachment has no image source");
   }
+  input.push(...skillInputs(ctx,op.input.text));
   return {threadId:op.threadId,clientUserMessageId:op.sendId,input,cwd:ctx.cwd,
     ...codexRuntimePolicy(op.settings),...codexServiceTier(op.settings),model:op.settings.model,effort:op.settings.effort};
 }
@@ -136,12 +160,13 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
     case "submitTurn": {
       const params = turnParams(ctx,op);
       if (!op.activeTurnId) return request("turn/start",params);
-      return request("turn/steer",{threadId:op.threadId,clientUserMessageId:op.sendId,input:params.input,expectedTurnId:op.activeTurnId});
+      const expectedTurnId = controlTurnIdFor(ctx,op.threadId,op.activeTurnId);
+      return request("turn/steer",{threadId:op.threadId,clientUserMessageId:op.sendId,input:params.input,expectedTurnId},{stage:"turn/steer",expectedTurnId});
     }
     case "interrupt": {
       const turns = interruptTargets(ctx,op.threadId);
       if (!turns.length) fail("provider_refused","No active turn to interrupt");
-      return request("turn/interrupt",{threadId:turns[0].threadId,turnId:turns[0].turnId},{stage:"interrupt",remaining:turns.slice(1)});
+      return interruptRequest(turns[0],turns.slice(1));
     }
     case "answerQuestion": return {action:{kind:"questionAnswer",input:questionAnswerInput(op.itemId,op.answers)},state:null};
     case "answer": {
@@ -165,7 +190,21 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
       if (op.action === "goal") return goalPlan(thread,op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx,thread,op.value);
       if (op.action === "compact") return request("thread/compact/start",{threadId:thread});
+      if (op.action === "review") {
+        if (ctx.activeTurnId) fail("provider_refused","Codex is still working. Wait until it finishes or stop it, then send /review again.");
+        const target = reviewTarget(text(object(op.value).argument) ?? "");
+        return typeof target === "string" ? fail("provider_refused",target) : request("review/start",{threadId:thread,target,delivery:"inline"});
+      }
+      if (op.action === "approveDenied") {
+        const params = approveDeniedParams(thread,ctx.threadParents,op.value);
+        return params ? request("thread/approveGuardianDeniedAction",params) : fail("invalid_schema","This blocked action is no longer available to approve");
+      }
       if (op.action === "serviceTiers") return request("model/list",{includeHidden:true,limit:100},{stage:"serviceTiers",models:[],cursors:[]});
+      if (op.action === "commands") return request("skills/list",{cwds:[ctx.cwd]},{stage:"commands"});
+      if (op.action === "mcp") {
+        const call = mcpCall(thread,op.value);
+        return call ? request(call.method,call.params,call.stage) : fail("unsupported","Codex does not offer this MCP control");
+      }
       if (op.action === "restoreContext") return request("thread/inject_items",{threadId:thread,items:restoreContextItems(op.value)});
       if (!["model","effort","mode","settings"].includes(op.action)) fail("unsupported",`Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? {...ctx.settings,...object(op.value)} : {...ctx.settings,[op.action]:op.value};
@@ -216,9 +255,12 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     return {kind:"complete",result:{kind:"historyPage",threadId:op.threadId,items:[],openItems:[],...(op.order ? {order:op.order} : {})}};
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && ["turns","items"].includes(String(state.stage)))
-      return historyComplete(op,{items:[],openItems:[]});
-    return pagedHistoryResponse(op,state,reply);
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm) {
+      // Codex lists no items of a legacy thread; the stored-history reader has them, the goal is still asked for here.
+      if (state.stage === "items") return continuation(pagedGoalPlan(op));
+      if (state.stage === "turns") return historyComplete(op,{items:[],openItems:[]});
+    }
+    return pagedHistoryResponse(op,state,reply,ctx.activeTurnId);
   }
   if (reply.kind === "error") {
     const model = (op.kind === "openThread" && state.stage === "thread/start"
@@ -232,7 +274,7 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       return continuation(threadPlan(ctx,op,undefined,state.unarchived === true));
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && missingRollout(reply.error,op.threadId))
       return {kind:"refused",reason:{code:"thread_not_found",message:"The provider's saved conversation rollout is unavailable."},beforeAcceptance:true};
-    if (op.kind === "control" && op.action === "serviceTiers") return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:{}}}]};
+    if (op.kind === "control" && op.action === "serviceTiers") return {kind:"complete",result:state.stage === "tierRequirements" ? modelsResult(state.models) : {kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:{}}}]};
     const smaller = object(reply.error.data).historyPageLimit;
     if (op.kind === "readHistory" && state.stage === "items" && reply.error.code === -32097
       && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < Number(state.historyItemLimit ?? 100))
@@ -243,12 +285,15 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     if (op.kind === "readHistory" && state.stage === "goal") return historyComplete(op,state);
     if (op.kind === "readHistory" && ["turns","items"].includes(String(state.stage)) && reply.error.code === -32601)
       return historyComplete(op,{items:[],openItems:[]});
-    if (op.kind === "submitTurn" && state.stage === "turn/steer" && op.activeTurnId && steerRefused(reply.error,op.activeTurnId))
+    const steerExpectedTurn = text(state.expectedTurnId) ?? (op.kind === "submitTurn" ? op.activeTurnId : undefined);
+    if (op.kind === "submitTurn" && state.stage === "turn/steer" && steerExpectedTurn && steerRefused(reply.error,steerExpectedTurn))
       return continuation(request("turn/start",turnParams(ctx,op)),true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived
       && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive",{threadId:op.threadId},{stage:"unarchive",...(state.windowsSandbox === "mxc" ? {windowsSandbox:"mxc"} : {})}));
-    return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error,op.activeTurnId));
+    if (op.kind === "submitTurn" && isReviewTurn(reply.error))
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.",true);
+    return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!steerExpectedTurn && steerRefused(reply.error,steerExpectedTurn));
   }
   const value = object(reply.value);
   if (op.kind === "openThread" || op.kind === "resumeThread") {
@@ -270,13 +315,15 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
         if (auth.billingMode === "subscription") return continuation(request("account/rateLimits/read",{excludeResetCreditDetails:true}, {...state,stage:"initializeLimits",auth}));
         return {kind:"complete",result:initializedResult(state),events:[auth]};
       }
-      return {kind:"complete",result:initializedResult(state),events:[state.auth as unknown as import("@codeterm/plugin-sdk").AgentEvent,...rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)]};
+      return {kind:"complete",result:initializedResult(state),events:[state.auth as unknown as import("@codeterm/plugin-sdk").AgentEvent,...rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)]};
     case "openThread": {
       const threadId = userThread(value);
       if (!threadId) return refused("New thread identity unverified");
       if (op.settings.mode === "workspace-write" && !codexWorkspaceWriteConfirmed(value)) return refused("Provider did not confirm the requested workspace-write sandbox");
       if (!codexWritableRootsConfirmed(op.settings,value)) return refused("Provider did not confirm the exact read-only writable roots");
-      return {kind:"complete",result:{kind:"threadLoaded",threadId,settings:codexEffectiveSettings(op.settings,value)}};
+      const settings = codexEffectiveSettings(op.settings,value);
+      const events = codexAccessNotice(threadId,op.settings,settings);
+      return {kind:"complete",result:{kind:"threadLoaded",threadId,settings},...(events.length ? {events} : {})};
     }
     case "resumeThread": {
       if (state.stage === "unarchive") return continuation(threadPlan(ctx,op,state.windowsSandbox === "mxc" ? "mxc" : undefined,true));
@@ -285,8 +332,10 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       if (state.stage !== "verify" && !codexWritableRootsConfirmed(op.settings,value)) return refused("Provider did not confirm the exact read-only writable roots");
       if (state.stage !== "verify") return continuation(request("thread/read",{threadId:op.threadId,includeTurns:false},{stage:"verify",settings:codexEffectiveSettings(op.settings,value)}));
       const idle = threadStatus(object(value.thread).status)?.state === "idle";
-      return {kind:"complete",result:{kind:"threadLoaded",threadId:op.threadId,settings:state.settings as RuntimeSettings},
-        ...(idle ? {events:[{kind:"turnState",threadId:op.threadId,state:"idle",...(ctx.activeTurnId ? {turnId:ctx.activeTurnId} : {})}]} : {})};
+      const settings = state.settings as RuntimeSettings;
+      const events: import("@codeterm/plugin-sdk").AgentEvent[] = [...codexAccessNotice(op.threadId,op.settings,settings),
+        ...(idle ? [{kind:"turnState" as const,threadId:op.threadId,state:"idle" as const,...(ctx.activeTurnId ? {turnId:ctx.activeTurnId} : {})}] : [])];
+      return {kind:"complete",result:{kind:"threadLoaded",threadId:op.threadId,settings},...(events.length ? {events} : {})};
     }
     case "readHistory": return historyResponse(op,state,value);
     case "submitTurn": {
@@ -295,7 +344,14 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     }
     case "interrupt": {
       const turns = list(state.remaining).map(object);
-      if (turns.length) return continuation(request("turn/interrupt",{threadId:turns[0].threadId,turnId:turns[0].turnId},{stage:"interrupt",remaining:turns.slice(1)}));
+      if (turns.length) {
+        const nextTurn = {
+          threadId:String(turns[0].threadId),
+          turnId:String(turns[0].turnId),
+          ...(text(turns[0].controlTurnId) ? {controlTurnId:text(turns[0].controlTurnId)} : {}),
+        };
+        return continuation(interruptRequest(nextTurn,turns.slice(1)));
+      }
       return {kind:"complete",result:{kind:"done"}};
     }
     case "forkThread": {
@@ -315,14 +371,28 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
           if (cursor) return continuation(request("model/list",{includeHidden:true,limit:100,cursor},{stage:"serviceTiers",models,cursors:[...cursors,cursor]}));
           return continuation(request("configRequirements/read",{}, {stage:"tierRequirements",models}));
         }
-        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
+        const modelInfo = retiredModel(state.models,ctx.settings.model);
+        const settings = {serviceTierAvailability:modelServiceTiers(state.models,value),...(modelInfo ? {modelInfo} : {})};
+        return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings}]};
       }
+      if (op.action === "review") {
+        const threadId = op.threadId ?? ctx.threadId!, turnId = text(object(value.turn).id);
+        return {kind:"complete",result:{kind:"done"},...(turnId ? {events:[{kind:"turnState",threadId,turnId,state:"working"}]} : {})};
+      }
+      if (op.action === "mcp") {
+        const thread = op.threadId ?? ctx.threadId!;
+        if (state.stage === "mcpReload") return {kind:"complete",result:{kind:"done"}};
+        const next = mcpNextCall(thread,state,value);
+        return next ? continuation(request(next.method,next.params,next.stage)) : {kind:"complete",result:mcpResult(ctx,thread,state,value)};
+      }
+      if (op.action === "commands")
+        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{commands:[REVIEW_COMMAND,...skillCommands(value)]}}]};
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
-        return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)};
+        return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};
       }
       if (op.action === "redeemResetCredit") {
-        if (state.stage === "refreshResetCredits") return {kind:"complete",result:{kind:"resetCreditConsumed",outcome:"reset"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits)};
+        if (state.stage === "refreshResetCredits") return {kind:"complete",result:{kind:"resetCreditConsumed",outcome:"reset"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};
         const outcome = resetOutcome(value);
         if (!outcome) return refused("Unknown reset credit outcome");
         if (outcome === "reset") return continuation(request("account/rateLimits/read",{excludeResetCreditDetails:false},{stage:"refreshResetCredits"}));
@@ -348,7 +418,7 @@ function historyResponse(op: Extract<Operation,{kind:"readHistory"}>, state: Rec
   if (state.stage === "turns") {
     const source = list(value.data).map(object);
     if (source.length > 8 || source.some(turn=>typeof turn.id !== "string" || !turn.id || turn.id.length > 4096)) return refused("Invalid history turn page");
-    const turns = (op.order === "desc" ? [...source].reverse() : source).map(turn=>({id:turn.id,status:turn.status === "inProgress" ? "inProgress" : "completed",
+    const turns = (op.order === "desc" ? [...source].reverse() : source).map(turn=>({id:turn.id,status:turn.status === "inProgress" ? "inProgress" : turn.status === "interrupted" ? "interrupted" : "completed",
       startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}));
     const next = text(value.nextCursor);
     if (next && (next.length > 4096 || next === op.cursor)) return refused("Repeated history cursor");
@@ -366,6 +436,11 @@ function historyResponse(op: Extract<Operation,{kind:"readHistory"}>, state: Rec
   if (next && (next.length > 4096 || next === state.cursor)) return refused("Repeated history cursor");
   const collected = {...mapped};
   if (next) return streamHistory(op,historyItems(op,{...collected,cursor:next},next),collected);
+  if (turn.status === "interrupted") {
+    const seq = Number(collected.seq) + 1;
+    collected.seq = seq;
+    collected.items = [...list(collected.items), interruptedTurnRow(String(turn.id), seq)];
+  }
   const index = Number(state.index) + 1;
   if (index < turns.length) return streamHistory(op,historyItems(op,{...collected,index,cursor:null}),collected);
   return historyGoal(op,collected);
@@ -375,24 +450,33 @@ function collectHistoryItems(op: Extract<Operation,{kind:"readHistory"}>, state:
   const openItems = list(state.openItems) as OpenItem[];
   let seq = Number(state.seq);
   let questions = list(state.questions) as RuntimeHistoryQuestion[];
+  let storeShellWarned = state.storeShellWarned === true;
   let bytes = serializedBytes({items,openItems,questions});
   for (let index = Number(state.offset ?? 0); index < entries.length; index++) {
     const record = object(entries[index]); const rawItem = historyItem(record.item ?? record);
     const nextQuestions = reconcileHistoryQuestions(op.threadId,rawItem,questions);
     const timestamp = record.startedAtMs ?? record.completedAtMs;
-    const rows = projectHistoryItem(rawItem,seq+1,String(turn.id),timestamp,op.threadId);
+    const following = object(entries[index+1]);
+    const rows = projectHistoryItem(rawItem,seq+1,String(turn.id),timestamp,op.threadId,saidStart(object(following.item ?? following)));
+    const storeWarning = !storeShellWarned ? windowsStoreShellWarningRow(rawItem,op.threadId,seq+1+rows.length) : undefined;
+    if (storeWarning) {
+      storeWarning.toolFlowId = String(turn.id);
+      if (typeof timestamp === "number" && Number.isFinite(timestamp)) storeWarning.timestamp = new Date(timestamp).toISOString();
+      rows.push(storeWarning);
+    }
     const active = turn.status === "inProgress" && turn.startedAt != null && record.completedAtMs == null
       && !["completed","failed","interrupted","declined"].includes(String(object(rawItem).status));
     const opened = active ? rows.map(item=>({turnId:String(turn.id),item})) : [];
     const rowBytes = serializedBytes(rows) + serializedBytes(opened) + serializedBytes(nextQuestions);
-    if (bytes + rowBytes > HISTORY_CHUNK_BYTES && items.length) return {...state,items,openItems,seq,questions,offset:index};
+    if (bytes + rowBytes > HISTORY_CHUNK_BYTES && items.length) return {...state,items,openItems,seq,questions,storeShellWarned,offset:index};
     bytes += rowBytes;
+    if (storeWarning) storeShellWarned = true;
     questions = nextQuestions;
     seq += rows.length;
     items.push(...rows);
     openItems.push(...opened);
   }
-  return {...state,items,openItems,seq,questions,offset:null};
+  return {...state,items,openItems,seq,questions,storeShellWarned,offset:null};
 }
 function historyItems(op: Extract<Operation,{kind:"readHistory"}>, state: Record<string,unknown>, cursor?: string): RuntimeStep {
   const turn = object(list(state.turns)[Number(state.index)]);

@@ -146,7 +146,6 @@ describe("older-history prepend across a day separator", () => {
     const before = visibleBodies();
     expect(before.get("today-0")).toBe(SEPARATOR_HEIGHT - 10);
 
-    await act(async () => hook!.prepareForHistoryPrepend());
     const older = page("today-older", 8);
     await render([...older, { ...current[0], separator: false }, ...current.slice(1)]);
 

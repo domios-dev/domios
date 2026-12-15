@@ -25,14 +25,14 @@ mod authority;
 mod completion;
 mod process;
 pub(super) mod send_scope;
+pub(in crate::service::agent_runtime) use authority::shareable_check;
 #[cfg(test)]
 use authority::{auth_authority_blocks_inference, classify_auth_authority};
 use authority::{
     base_cli_login_state as state, classify_auth_authority_for_scope, classify_billing_mode,
-    clear_billing_async, confirm_billing_async, empty_cli_login_show, expected_non_code_binding,
-    extract_browser_action, live_session_for_tab, mark_login_expired, probe_auth_observation,
-    project_job_state, refresh_live_session_authority, validate_code_submission_status,
-    validate_confirm_billing_choice, CliAuthObservation,
+    clear_billing_async, empty_cli_login_show, expected_non_code_binding, extract_browser_action,
+    live_session_for_tab, mark_login_expired, probe_auth_observation, project_job_state,
+    refresh_live_session_authority, validate_code_submission_status, CliAuthObservation,
 };
 pub(super) use authority::{
     classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
@@ -549,7 +549,7 @@ fn apply_live_refresh_to_job(
 ) -> Result<(), String> {
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(scope.tab) else {
-        return Err("Sign-in state changed during recheck; try again.".into());
+        return Err("The sign-in changed during the check. Check again.".into());
     };
     if job.job_id != expected_job_id
         || job.provider != scope.provider
@@ -562,7 +562,7 @@ fn apply_live_refresh_to_job(
             .get_tab(scope.tab)
             .is_none_or(|target| !matches_tab(job, target))
     {
-        return Err("Sign-in state was replaced during recheck; try again.".into());
+        return Err("The sign-in changed during the check. Check again.".into());
     }
     job.epoch = new_epoch;
     job.state["epoch"] = json!(new_epoch);
@@ -951,52 +951,7 @@ pub(super) async fn operate_scoped(
             .await;
         }
         Some("confirm_billing") => {
-            let choice = validate_confirm_billing_choice(&request)?.to_owned();
-            let profile = tab_profile(svc, tab);
-            let installation_id = local_installation_id(svc);
-            let expected_generation = crate::service::provider_accounts::current_scope_generation(
-                svc,
-                installation_id.as_deref(),
-                provider.id(),
-                &account,
-                profile.as_deref(),
-            );
-            let obs = probe_auth_observation(provider.clone()).await?;
-            if !obs.logged_in {
-                return Err("Account is signed out; complete provider sign-in first".into());
-            }
-            if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())
-                || tab_profile(svc, tab) != profile
-            {
-                return Err("Sign-in tab binding changed during billing confirmation".into());
-            }
-            let observed_mode = classify_billing_mode(&obs);
-            let committed = confirm_billing_async(
-                svc,
-                installation_id.clone(),
-                provider.id().to_owned(),
-                account.clone(),
-                profile.clone(),
-                choice,
-                observed_mode,
-                expected_generation,
-            )
-            .await?;
-            return finish_idle_cli_action(
-                svc,
-                tab,
-                provider.as_ref(),
-                &cap,
-                installation_id,
-                account,
-                profile,
-                session_id,
-                nonce,
-                &obs,
-                Some(committed.as_str()),
-                true,
-            )
-            .await;
+            return send_scope::billing_choice::confirm(svc, tab, provider, &cap, &request).await;
         }
         None | Some("start" | "check" | "recover_send_login") => {}
         _ => return Err("Unsupported CLI sign-in action".into()),

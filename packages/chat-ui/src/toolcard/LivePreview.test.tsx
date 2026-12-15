@@ -103,4 +103,77 @@ describe("live work on running tool calls", () => {
     expect(view.querySelector('[data-testid="chat-tool-run-now"]')).toBeNull();
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();
   });
+
+  it("shows 'Asking a question' instead of raw JSON while a question tool call starts or waits", async () => {
+    const starting: NormalizedChatMessage = {
+      id: "ask-start", type: "tool_call", content: "", toolId: "tu-ask-1", toolName: "AskUserQuestion",
+      toolKind: "generic", toolStatus: "running", toolInput: {},
+    };
+    let view = await render([starting]);
+    expect(view.textContent).toContain("Asking a question");
+    expect(view.textContent).not.toContain('{"questions"');
+
+    const asking: NormalizedChatMessage = {
+      id: "ask-live", type: "tool_call", content: "", toolId: "tu-ask-2", toolName: "AskUserQuestion",
+      toolKind: "generic", toolStatus: "running",
+      toolInput: { questions: [{ header: "Color", question: "Pick a color?", multiSelect: false, options: [{ label: "Red" }] }] },
+    };
+    view = await render([asking]);
+    const header = view.querySelector(".ct-card__header")?.textContent ?? "";
+    expect(header).toContain("Pick a color?");
+    expect(header).toContain("Asking a question");
+    expect(header).not.toContain('{"questions"');
+  });
+
+  it("shows 'Waiting for your decision on the plan' instead of raw JSON for ExitPlanMode", async () => {
+    const waiting: NormalizedChatMessage = {
+      id: "plan-live", type: "tool_call", content: "", toolId: "tu-plan-1", toolName: "ExitPlanMode",
+      toolKind: "generic", toolStatus: "running",
+      toolInput: { plan: "## Context\nKeep the wake path clean." },
+    };
+    let view = await render([waiting]);
+    let header = view.querySelector(".ct-card__header")?.textContent ?? "";
+    expect(header).toContain("Waiting for your decision on the plan");
+    expect(header).not.toContain('{"plan"');
+
+    const starting: NormalizedChatMessage = {
+      id: "plan-start", type: "tool_call", content: "", toolId: "tu-plan-2", toolName: "ExitPlanMode",
+      toolKind: "generic", toolStatus: "running", toolInput: {},
+    };
+    view = await render([starting]);
+    header = view.querySelector(".ct-card__header")?.textContent ?? "";
+    expect(header).toContain("Waiting for your decision on the plan");
+    expect(header).not.toContain("{");
+  });
+
+  it("shows only a plain short argument or nothing in the live line for generic tools, never raw JSON", async () => {
+    const structured: NormalizedChatMessage = {
+      id: "gen-json", type: "tool_call", content: "", toolId: "tu-gen-1", toolName: "custom_tool",
+      toolKind: "generic", toolStatus: "running",
+      toolInput: { config: { retries: 3 }, items: ["a", "b"] },
+    };
+    let view = await render([structured]);
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+    expect(view.textContent).not.toContain('{"config"');
+
+    const rawStringJson: NormalizedChatMessage = {
+      id: "gen-raw-json", type: "tool_call", content: "", toolId: "tu-gen-2", toolName: "custom_tool",
+      toolKind: "generic", toolStatus: "running",
+      toolInput: '{"plan":"## Context"}' as unknown as Record<string, unknown>,
+    };
+    view = await render([rawStringJson]);
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+
+    for (const [id, toolInput, expected] of [
+      ["gen-path", { path: "src/app.ts", nested: { ok: true } }, "src/app.ts"],
+      ["gen-cmd", { command: "npm test" }, "npm test"],
+      ["gen-query", { query: "wake_tab" }, "wake_tab"],
+    ] as const) {
+      view = await render([{
+        id, type: "tool_call", content: "", toolId: `tu-${id}`, toolName: "custom_tool",
+        toolKind: "generic", toolStatus: "running", toolInput: { ...toolInput },
+      }]);
+      expect(view.querySelector('[data-testid="chat-live-preview"]')?.textContent).toBe(expected);
+    }
+  });
 });

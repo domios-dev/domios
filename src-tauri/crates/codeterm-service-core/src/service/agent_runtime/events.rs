@@ -46,6 +46,11 @@ pub enum RuntimeEvent {
         completed_at: Option<u64>,
         parent_thread_id: Option<String>,
     },
+    ControlTurnUpdated {
+        thread_id: String,
+        turn_id: String,
+        control_turn_id: Option<String>,
+    },
     ItemUpdated {
         thread_id: String,
         item: ChatMsg,
@@ -60,6 +65,7 @@ pub enum RuntimeEvent {
         permission: Option<RuntimePermission>,
         file_diffs: Option<serde_json::Value>,
         elicitation: Option<serde_json::Value>,
+        outlives_turn: bool,
         resolved: bool,
     },
     EvidenceUpdated {
@@ -92,6 +98,9 @@ pub enum RuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
+    CommandsChanged {
+        thread_id: String,
+    },
     SessionTitleUpdated {
         thread_id: String,
         title: String,
@@ -100,6 +109,12 @@ pub enum RuntimeEvent {
         thread_id: String,
         turn_id: String,
         suggestion: String,
+    },
+    PromptCacheUpdated {
+        thread_id: String,
+        context_tokens: u64,
+        age_ms: u64,
+        ttl_ms: Option<u64>,
     },
     Warning {
         id: String,
@@ -148,6 +163,7 @@ pub struct RuntimeMaps {
     epoch: u64,
     restore_binding: Option<RestoreBinding>,
     current_turns: HashMap<String, String>,
+    turn_openers: HashMap<(String, String), String>,
     reconciliation_misses: HashSet<(String, String)>,
     items: Vec<StoredItem>,
     terminal_outputs: VecDeque<(String, String, Arc<TerminalOutput>)>,
@@ -374,6 +390,40 @@ impl RuntimeMaps {
         self.take_evidence(send_id);
         self.routed_inputs.remove(send_id);
     }
+
+    pub(in crate::service::agent_runtime) fn remember_turn_opener(
+        &mut self,
+        epoch: u64,
+        thread: &str,
+        turn: &str,
+        send_id: &str,
+    ) {
+        if self.epoch < epoch {
+            self.reset(epoch);
+        }
+        if self.epoch == epoch {
+            if self.turn_openers.len() >= 64 {
+                self.turn_openers.clear();
+            }
+            self.turn_openers
+                .insert((thread.into(), turn.into()), send_id.into());
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn turn_opener(
+        &self,
+        epoch: u64,
+        thread: &str,
+        turn: &str,
+    ) -> Option<String> {
+        (self.epoch == epoch)
+            .then(|| {
+                self.turn_openers
+                    .get(&(thread.to_owned(), turn.to_owned()))
+                    .cloned()
+            })
+            .flatten()
+    }
 }
 
 pub fn translate_with_items(
@@ -494,6 +544,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: false,
         },
         AgentRuntimeEvent::RateLimits {
@@ -509,6 +560,9 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         },
         AgentRuntimeEvent::ChatItemAppend { .. } | AgentRuntimeEvent::ChatItemPatch { .. } => {
             unreachable!("stream updates require translate_with_items")
+        }
+        AgentRuntimeEvent::SendWithdrawn { .. } => {
+            unreachable!("withdrawn sends settle before translation")
         }
         AgentRuntimeEvent::ChatItem { thread_id, item } => RuntimeEvent::ItemUpdated {
             thread_id: thread_id.clone(),
@@ -532,6 +586,15 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             started_at: *started_at,
             completed_at: *completed_at,
             parent_thread_id: parent_thread_id.clone(),
+        },
+        AgentRuntimeEvent::ControlTurn {
+            thread_id,
+            turn_id,
+            control_turn_id,
+        } => RuntimeEvent::ControlTurnUpdated {
+            thread_id: thread_id.clone(),
+            turn_id: turn_id.clone(),
+            control_turn_id: control_turn_id.clone(),
         },
         AgentRuntimeEvent::SendEvidence {
             item_id,
@@ -568,6 +631,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
         } => RuntimeEvent::RequestUpdated {
             thread_id: thread_id.clone(),
             request_id: Some(request_id.clone()),
@@ -578,6 +642,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: permission.clone(),
             file_diffs: file_diffs.clone(),
             elicitation: elicitation.clone(),
+            outlives_turn: outlives_turn.unwrap_or(false),
             resolved: false,
         },
         AgentRuntimeEvent::PromptResolved {
@@ -593,6 +658,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: true,
         },
         AgentRuntimeEvent::ControlsConfirmed {
@@ -612,6 +678,9 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ThreadReverted { thread_id } => RuntimeEvent::ThreadReverted {
             thread_id: thread_id.clone(),
         },
+        AgentRuntimeEvent::CommandsChanged { thread_id } => RuntimeEvent::CommandsChanged {
+            thread_id: thread_id.clone(),
+        },
         AgentRuntimeEvent::SessionTitle { thread_id, title } => RuntimeEvent::SessionTitleUpdated {
             thread_id: thread_id.clone(),
             title: title.clone(),
@@ -624,6 +693,17 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             thread_id: thread_id.clone(),
             turn_id: turn_id.clone(),
             suggestion: suggestion.clone(),
+        },
+        AgentRuntimeEvent::PromptCache {
+            thread_id,
+            context_tokens,
+            age_ms,
+            ttl_ms,
+        } => RuntimeEvent::PromptCacheUpdated {
+            thread_id: thread_id.clone(),
+            context_tokens: *context_tokens,
+            age_ms: *age_ms,
+            ttl_ms: *ttl_ms,
         },
     }
 }
@@ -724,9 +804,12 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             item.kind = "compaction".into();
             upsert_item(maps, thread_id, item);
         }
-        RuntimeEvent::ThreadReverted { .. }
+        RuntimeEvent::ControlTurnUpdated { .. }
+        | RuntimeEvent::ThreadReverted { .. }
+        | RuntimeEvent::CommandsChanged { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
-        | RuntimeEvent::PromptSuggestionOffered { .. } => {}
+        | RuntimeEvent::PromptSuggestionOffered { .. }
+        | RuntimeEvent::PromptCacheUpdated { .. } => {}
         RuntimeEvent::Warning { id, message } => {
             let mut item = ChatMsg::default();
             item.id = id.clone();
@@ -788,6 +871,21 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             }
         }
     }
+    if let RuntimeEvent::ControlTurnUpdated {
+        thread_id,
+        turn_id,
+        control_turn_id,
+    } = event
+    {
+        if let Some(active) = context
+            .active_turns
+            .iter_mut()
+            .find(|turn| &turn.thread_id == thread_id && &turn.turn_id == turn_id)
+        {
+            active.control_turn_id = control_turn_id.clone();
+        }
+        return;
+    }
     use codeterm_plugin::agent_runtime::{RuntimeActiveTurn, RuntimeThreadParent};
     let RuntimeEvent::TurnUpdated {
         thread_id,
@@ -817,6 +915,11 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             turn.thread_id != *thread_id || turn_id.as_ref().is_some_and(|id| id != &turn.turn_id)
         });
     } else if let Some(turn_id) = turn_id {
+        let existing_control = context
+            .active_turns
+            .iter()
+            .find(|turn| &turn.thread_id == thread_id && &turn.turn_id == turn_id)
+            .and_then(|turn| turn.control_turn_id.clone());
         context
             .active_turns
             .retain(|turn| turn.thread_id != *thread_id);
@@ -829,6 +932,7 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             thread_id: thread_id.clone(),
             turn_id: turn_id.clone(),
             parent_thread_id: parent,
+            control_turn_id: existing_control,
         });
     }
 }

@@ -117,3 +117,104 @@ fn neighbor_secret_refusals_withhold_structured_payloads_and_transport_outages_s
         assert!(!rendered.to_string().contains(SENTINEL));
     }
 }
+
+#[test]
+fn protected_reserved_and_unreadable_list_403_print_actionable_guidance_without_leaking_backend_details(
+) {
+    let cases = [
+        (
+            json!({
+                "error": {
+                    "kind": "forbidden",
+                    "reason": "owner_protected",
+                    "message": format!("This secret is protected from agents. {SENTINEL} \"Agents on this computer can use this key\""),
+                }
+            }),
+            "agents may not use this key",
+            "Settings > Secrets",
+            "Agents on this computer can use this key",
+            Some("owner_protected"),
+        ),
+        (
+            json!({
+                "error": {
+                    "kind": "forbidden",
+                    "reason": "reserved_slot",
+                    "message": format!("This secret is reserved for Domios and cannot be read by agents. {SENTINEL}"),
+                }
+            }),
+            "reserved for Domios",
+            "cannot be read by agents",
+            "reserved for Domios",
+            Some("reserved_slot"),
+        ),
+        (
+            json!({
+                "error": {
+                    "kind": "forbidden",
+                    "reason": "protected_list_unreadable",
+                    "message": format!("All vault secrets are protected from agents because the protected-secrets list could not be loaded (corrupt C:\\Users\\test\\protected-vault-slots.json: {SENTINEL})."),
+                }
+            }),
+            "protected-secrets list could not be loaded",
+            "protected-vault-slots.json",
+            "restart Domios",
+            Some("protected_list_unreadable"),
+        ),
+        (
+            // Older daemon without `reason` still gets plain guidance instead of "details withheld", and never echoes quoted/long backend data.
+            json!({
+                "error": {
+                    "kind": "forbidden",
+                    "message": format!("This secret is protected from agents. To let agents on this computer use it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry. {SENTINEL}"),
+                }
+            }),
+            "agents may not use this key",
+            "Settings > Secrets",
+            "Agents on this computer can use this key",
+            None,
+        ),
+    ];
+
+    for (body, must_a, must_b, must_c, expected_reason) in cases {
+        let (exit, error) = secret_failure(403, &body).expect("403 failure");
+        assert_eq!(exit, 1);
+        assert!(
+            !error.message.contains("details withheld"),
+            "must not collapse 403 refusal to details withheld: {}",
+            error.message
+        );
+        assert!(error.message.contains(must_a), "{}", error.message);
+        assert!(error.message.contains(must_b), "{}", error.message);
+        assert!(error.message.contains(must_c), "{}", error.message);
+        assert!(!error.message.contains(SENTINEL));
+        assert_eq!(
+            error
+                .data
+                .as_ref()
+                .and_then(|d| d.get("secret_reason"))
+                .and_then(|v| v.as_str()),
+            expected_reason
+        );
+        for json_mode in [false, true] {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            crate::cmd::print::write_cli_error(json_mode, &error, &mut out, &mut err);
+            let rendered = format!(
+                "{}{}",
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap()
+            );
+            assert!(rendered.contains(must_a), "{rendered}");
+            assert!(rendered.contains(must_b), "{rendered}");
+            assert!(!rendered.contains("details withheld"), "{rendered}");
+            assert!(!rendered.contains(SENTINEL), "{rendered}");
+        }
+    }
+
+    // Real backend errors remain strictly withheld.
+    let backend = json!({ "error": { "kind": "backend", "message": nested_bw_list() } });
+    let (exit, error) = secret_failure(503, &backend).expect("backend failure");
+    assert_eq!(exit, 6);
+    assert_eq!(error.message, WITHHELD);
+    assert!(!error.message.contains(SENTINEL));
+}

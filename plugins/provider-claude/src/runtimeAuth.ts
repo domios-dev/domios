@@ -9,7 +9,16 @@ export interface ClaudeAuthAuthorityView {
   targetInstallationId: string | null;
   targetAccountId: string | null;
   accountLabel: string | null;
+  organization: string | null;
+  /** One-way; tells raw keys, setup tokens and custom endpoints apart. */
+  credentialFingerprint: string | null;
+  /** The accounts and keys a billing answer is about. */
+  billingSubject: string | null;
+  declinableKey: string | null;
+  signInBillingMode: string | null;
   billingMode: ClaudeBillingMode;
+  /** Cloud or gateway the CLI sends to instead of Anthropic. */
+  apiProvider: string | null;
   confirmedBillingMethod: Exclude<ClaudeBillingMode, "unknown"> | null;
   billingConfirmationRequired: boolean;
   cliAuth: AuthCheckState;
@@ -17,6 +26,8 @@ export interface ClaudeAuthAuthorityView {
   entitlement: EntitlementState;
   skipLogin: boolean;
   allowedForInference: boolean;
+  /** Lets tabs that start at the same moment take over this check instead of running their own. */
+  shared?: { environment: string; commands: unknown[] };
   recoveryAction: string | null;
 }
 
@@ -78,8 +89,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
 
   const skipLogin = cliAuth === "authenticated";
   const billingConfirmationRequired =
-    src.billingConfirmationRequired === true
-    || (skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified");
+    src.billingConfirmationRequired === true;
   const allowedForInference =
     !billingConfirmationRequired
     && (
@@ -90,27 +100,33 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
         && cliAuth === "authenticated"
         && sdkAuth === "authorized"
         && entitlement === "not_required"
-        && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")
       )
+      || (billingMode === "unknown" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required")
     );
 
   const recoveryAction = asText(src.recoveryAction) ?? (
     !allowedForInference
       ? entitlement === "blocked_unverified"
-        ? "Claude account access could not be verified; check the account and billing method, then recheck access."
-        : sdkAuth === "missing"
-          ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login."
-          : cliAuth === "signed_out"
-            ? "Sign in with Claude through the approved provider flow."
-            : null
+        ? "This Claude account can't be used here. Open Account settings to choose another one."
+        : cliAuth === "signed_out"
+          ? "You're signed out of Claude. Sign in here or in your terminal."
+          : "Couldn't check your Claude account. Domios tries again by itself."
       : null
   );
 
+  const shared = asObject(src.shared);
+  const environment = asText(shared.environment);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
+    organization: asText(src.organization),
+    credentialFingerprint: asText(src.credentialFingerprint),
+    billingSubject: asText(src.billingSubject),
+    declinableKey: asText(src.declinableKey),
+    signInBillingMode: asText(src.signInBillingMode),
     billingMode,
+    apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
     billingConfirmationRequired,
     cliAuth,
@@ -118,6 +134,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     entitlement,
     skipLogin,
     allowedForInference,
+    ...(environment ? { shared: { environment, commands: Array.isArray(shared.commands) ? shared.commands : [] } } : {}),
     recoveryAction,
   };
 }
@@ -129,7 +146,13 @@ function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): stri
     targetInstallationId: authority.targetInstallationId,
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
+    organization: authority.organization,
+    credentialFingerprint: authority.credentialFingerprint,
+    billingSubject: authority.billingSubject,
+    declinableKey: authority.declinableKey,
+    signInBillingMode: authority.signInBillingMode,
     billingMode: authority.billingMode,
+    apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,
     billingConfirmationRequired: authority.billingConfirmationRequired,
     cliAuth: authority.cliAuth,
@@ -137,6 +160,7 @@ function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): stri
     entitlement: authority.entitlement,
     skipLogin: authority.skipLogin,
     allowedForInference: authority.allowedForInference,
+    ...(authority.shared ? { shared: authority.shared } : {}),
   });
 }
 

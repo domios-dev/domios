@@ -100,7 +100,13 @@
         "thread/revert",
         "model/list",
         "configRequirements/read",
-        "thread/sample"
+        "thread/sample",
+        "thread/approveGuardianDeniedAction",
+        "skills/list",
+        "mcpServerStatus/list",
+        "config/mcpServer/reload",
+        "mcpServer/oauth/login",
+        "review/start"
       ],
       "backgroundProcesses": [
         "thread/backgroundTerminals/list",
@@ -137,7 +143,18 @@
       "item/fileChange/patchUpdated",
       "item/mcpToolCall/progress",
       "serverRequest/resolved",
-      "error"
+      "error",
+      "item/autoApprovalReview/completed",
+      "guardianWarning",
+      "configWarning",
+      "hook/completed",
+      "modelProvider/authRecoveryStarted",
+      "modelProvider/authRecoveryCompleted",
+      "skills/changed",
+      "mcpServer/oauthLogin/completed",
+      "windows/worldWritableWarning",
+      "deprecationNotice",
+      "mcpServer/startupStatus/updated"
     ],
     "login": {
       "methods": [

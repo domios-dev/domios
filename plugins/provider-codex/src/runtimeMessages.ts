@@ -6,22 +6,13 @@ import { runtimeFileDiffs } from "./runtimeDiffs";
 import { runtimeQuestions } from "./runtimeQuestions";
 import { diffEdits } from "./fileDiffs";
 import { parsedCommandFields } from "./commandActions";
+import { oneLine, plainValue } from "./plainText";
+import { namedInputs } from "./runtimeSkills";
+import { reviewWords } from "./runtimeReview";
+import { agentToolWords, nameWords, toolError, toolOutput, valueLines, waitWords, webActionWords, webResults } from "./runtimeToolWords";
 
 export function json(value: unknown): import("@codeterm/plugin-sdk").JsonValue {
   return JSON.parse(JSON.stringify(value));
-}
-
-function toolOutput(value:unknown): string {
-  const result=json(value);
-  const parts=Array.isArray(result) ? result : list(object(result).content);
-  const mapped=parts.map(part=>{
-    const item=object(part);
-    if(item.type === "image") return typeof item.data === "string" && item.data.startsWith("[image omitted:")
-      ? {type:"text",text:item.data} : {type:"image_url",image_url:{url:`data:${item.mimeType};base64,${item.data}`}};
-    if(item.type === "inputImage") return {type:"image_url",image_url:{url:item.imageUrl}};
-    return part;
-  });
-  return display(Array.isArray(result) ? mapped : parts.length ? {...object(result),content:mapped} : result);
 }
 
 function display(value: unknown): string {
@@ -37,7 +28,9 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
   switch (item.type) {
     case "userMessage": {
       row.type = "user";
-      row.content = list(item.content).map(object).filter(p => p.type === "text").map(p => p.text).join("\n");
+      const parts = list(item.content).map(object);
+      const words = parts.filter(p => p.type === "text").map(p => p.text).join("\n");
+      row.content = [namedInputs(parts,words).join(" "),words].filter(Boolean).join("\n");
       const attachments = list(item.content).map(object).flatMap((p, index) => {
         if (p.type !== "image" && p.type !== "localImage") return [];
         const url = text(p.url);
@@ -50,7 +43,7 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
     }
     case "toolFlow": return {...row,type:"tool_flow",content:String(item.state ?? "")};
     case "sessionIntent": return {...row,type:"custom",sessionIntent:{...(text(item.title) ? {title:String(item.title)} : {}),...(text(item.objective) ? {goal:String(item.objective)} : {})}};
-    case "sleep": row.toolSummary = `Wait ${item.durationMs} ms`; break;
+    case "sleep": row.toolTitle = "Wait"; row.toolSummary = waitWords(item.durationMs); break;
     case "agentMessage": case "plan":
       row.type = "assistant"; row.content = typeof item.text === "string" ? item.text : previous?.content ?? "";
       if (item.delivery === "async" && list(item.questions).length) {
@@ -65,9 +58,11 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
       return {...row, type:"system", content:"context compacted", systemSubtype:"contextCompaction", timelineMarker:{kind:"context_compaction"}};
     case "error":
       return {...row, type:"system", content:String(item.message ?? ""), systemSubtype:"api_error"};
-    case "hookPrompt": case "enteredReviewMode": case "exitedReviewMode":
-      return {...row, type:"system", systemSubtype:String(item.type), content:item.type === "hookPrompt"
-        ? list(item.fragments).map(object).map(p => p.text ?? "").join("\n") : String(item.review ?? "")};
+    case "hookPrompt":
+      return {...row, type:"system", systemSubtype:"hookPrompt", toolTitle:"Message from a hook",
+        content:list(item.fragments).map(object).map(p => p.text ?? "").join("\n")};
+    case "enteredReviewMode": case "exitedReviewMode":
+      return {...row, type:"system", systemSubtype:String(item.type), toolTitle:"Review", content:reviewWords(item)};
     case "commandExecution":
       row.toolKind = "command"; row.toolDetail = activityCommand({toolInput:item});
       row.toolSummary = activityLabel(row);
@@ -89,20 +84,29 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
       const prefix = text(item.server) ?? text(item.namespace);
       row.toolKind = "generic"; row.toolName = [prefix,text(item.tool)].filter(Boolean).join(" · ");
       row.toolInput = item.arguments ?? null;
-      row.toolSummary = display(item.arguments); row.toolTitle = row.toolName;
+      row.toolTitle = [prefix,nameWords(item.tool)].filter(Boolean).join(" · ");
+      const args = valueLines(item.arguments);
+      if (args) {row.toolSummary = plainValue(item.arguments); row.toolDetail = args;}
       if (item.result != null || item.contentItems != null) row.toolResult = toolOutput(item.result ?? item.contentItems);
-      if (item.error != null) {row.toolResult = display(item.error); row.toolError = true;}
+      if (item.error != null) {row.toolResult = toolError(item.error); row.toolError = true;}
       if (item.success === false || object(item.result).isError === true) row.toolError = true;
       break;
     }
     case "functionCallOutput":
-      return {...row,type:"tool_result",toolId:id,toolName:String(item.name ?? ""),toolResult:display(item.output)};
-    case "webSearch":
-      row.toolKind = "web"; row.toolSummary = String(item.query ?? "");
-      row.toolRichResult = json({kind:"web",query:item.query,action:object(item.action).type,url:object(item.action).url,pattern:object(item.action).pattern,
-        resultCount:Array.isArray(item.results) ? item.results.length : undefined});
-      if (item.results != null) row.toolResult = display(item.results);
+      // Input another program gave Codex; no call row exists, so a bare result would stay hidden.
+      row.toolKind = "generic"; row.toolName = text(item.name) ?? "input"; row.toolTitle = nameWords(item.name) || "Input";
+      row.toolResult = toolOutput(item.output); row.toolSummary = oneLine(row.toolResult.startsWith("[{") ? "" : row.toolResult);
+      row.toolInput = json({name:item.name,namespace:item.namespace}); row.toolError = false;
       break;
+    case "webSearch": {
+      const action = object(item.action);
+      const query = text(item.query) || text(action.query) || list(action.queries).filter(entry => typeof entry === "string").join(", ");
+      row.toolKind = "web"; row.toolTitle = webActionWords(action.type) ?? "Web search"; row.toolSummary = query || text(action.url) || "";
+      row.toolRichResult = json({kind:"web",query:query || undefined,action:webActionWords(action.type),url:action.url ?? undefined,pattern:action.pattern ?? undefined,
+        resultCount:Array.isArray(item.results) ? item.results.length : undefined});
+      if (item.results != null) row.toolResult = webResults(item.results);
+      break;
+    }
     case "imageView": case "imageGeneration":
       row.toolKind = "image"; row.toolSummary = String(item.savedPath ?? item.path ?? item.revisedPrompt ?? "");
       row.toolRichResult = json({kind:"image",origin:item.type === "imageGeneration" ? "generated" : "viewed",path:item.savedPath ?? item.path,prompt:item.revisedPrompt,status:item.status});
@@ -112,7 +116,7 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
     case "collabAgentToolCall": case "subAgentActivity": {
       if (item.type === "collabAgentToolCall" && !list(item.receiverThreadIds).length) {
         if (item.tool === "spawnAgent") return undefined;
-        row.toolKind = "generic"; row.toolName = text(item.tool) ?? "collabAgentToolCall";
+        row.toolKind = "generic"; row.toolName = text(item.tool) ?? "collabAgentToolCall"; row.toolTitle = agentToolWords(item.tool);
         break;
       }
       const agent = String(item.agentThreadId ?? list(item.receiverThreadIds)[0] ?? id);
@@ -125,7 +129,9 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
       break;
     }
     case "planUpdate":
-      row.toolName = "update_plan"; row.toolSummary = String(item.explanation ?? ""); row.toolResult = display(item.plan); break;
+      row.toolName = "update_plan"; row.toolTitle = "Plan"; row.toolSummary = String(item.explanation ?? "");
+      row.toolInput = json({plan:list(item.plan),explanation:item.explanation});
+      row.toolResult = list(item.plan).map(object).map(step => `${({completed:"✓",inProgress:"→"} as Record<string,string>)[String(step.status)] ?? "○"} ${step.step ?? ""}`).join("\n") || "No steps"; break;
     default: return undefined;
   }
   row.toolId = id; row.toolName ??= String(item.type); row.toolInput ??= item;

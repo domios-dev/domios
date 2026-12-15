@@ -81,7 +81,15 @@ impl ServiceContext {
     ) -> Result<AiHelperLaunch, String> {
         let placement = ai_helper_placement(&self.mux.read())?;
         let provider = ai_helper_provider(&self.configuration());
-        let params = ai_helper_params(&request, &placement, &provider);
+        let mut params = ai_helper_params(&request, &placement, &provider);
+        // Named here, because a visible tab without a launcher otherwise counts as a person's own chat.
+        params.model = super::spawn::resolve_fresh_agent_model(
+            &self.configuration(),
+            &self.agent_registry,
+            &provider,
+            None,
+            None,
+        );
         if self.classify_spawn_target_for_params(&provider, &params)? {
             let result = self.spawn_ai_helper_agent(params).await?;
             return Ok(AiHelperLaunch {

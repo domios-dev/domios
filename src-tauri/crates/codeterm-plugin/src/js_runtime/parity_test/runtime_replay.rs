@@ -3,6 +3,8 @@ use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 #[path = "runtime_replay/child_retention.rs"]
 mod child_retention;
+#[path = "runtime_replay/review_stop.rs"]
+mod review_stop;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

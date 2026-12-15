@@ -92,7 +92,7 @@ describe("chatHistorySentinelModel", () => {
     expect(port.latest().disconnected).toBe(true);
   });
 
-  it("never loops when a load finishes with nothing more prepended or when exhausted", () => {
+  it("takes the next step when the top is still near after a load, and rests when asked to", () => {
     const root = document.createElement("div");
     const target = document.createElement("div");
     const port = createFakeObserverPort();
@@ -111,18 +111,27 @@ describe("chatHistorySentinelModel", () => {
     port.latest().deliver(true);
     expect(loads).toBe(1);
 
-    // Load completes without pushing the sentinel out of view.
+    // What the old observer saw before the rows moved no longer counts.
     controller.update({ ...baseConfig, loading: true });
+    const before = port.latest();
     controller.update({ ...baseConfig, loading: false });
-    port.latest().deliver(true);
+    before.deliver(true);
     expect(loads).toBe(1);
+    port.latest().deliver(true);
+    expect(loads).toBe(2);
+
+    // A step that found nothing or failed rests instead of trying again by itself.
+    controller.update({ ...baseConfig, loading: true });
+    controller.update({ ...baseConfig, loading: false, paused: true });
+    port.latest().deliver(true);
+    expect(loads).toBe(2);
 
     // Exhaustion disconnects the observer and ignores any late delivery.
     controller.update({ ...baseConfig, hasMore: false });
     expect(port.latest().disconnected).toBe(true);
     port.latest().deliver(false);
     port.latest().deliver(true);
-    expect(loads).toBe(1);
+    expect(loads).toBe(2);
 
     controller.dispose();
   });

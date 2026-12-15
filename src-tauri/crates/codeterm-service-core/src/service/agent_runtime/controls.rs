@@ -475,6 +475,9 @@ async fn switch_inner(
             config["mode"] = value.clone().into();
         }
     }
+    if mode.is_some() {
+        super::permission_policy::follow_chosen_runtime_mode(svc, tab);
+    }
     session.state.lock().notice = None;
     engine::publish_controls(svc, tab, &session);
     super::selections::persist(svc, &session, &before, &settings, &confirmed)?;
@@ -639,12 +642,42 @@ pub(crate) async fn refresh_service_tiers(
     )
     .await?;
     engine::validate_binding(svc, session)?;
-    if !matches!(result, RuntimeResult::Done) {
-        return Err(RuntimeFailure::Refused(
-            "Service tier catalogue unavailable".into(),
-        ));
+    match result {
+        RuntimeResult::Done => {}
+        RuntimeResult::Models { models } => {
+            publish_models(svc, session, process.binary_fingerprint.clone(), &models).await
+        }
+        _ => {
+            return Err(RuntimeFailure::Refused(
+                "Service tier catalogue unavailable".into(),
+            ));
+        }
     }
     Ok(())
+}
+
+/// The picker of the session's own account shows what its running agent offers.
+async fn publish_models(
+    svc: &ServiceContext,
+    session: &engine::Session,
+    reporter: Option<codeterm_plugin::model_catalog::BinaryFingerprint>,
+    models: &[codeterm_plugin::js_runtime::SerdeModelInfo],
+) {
+    let Some(adapter) = session.adapter.lock().clone() else {
+        return;
+    };
+    let invocation = session.invocation.lock().clone();
+    let tab_id = session.context.lock().tab_id.clone();
+    let store_overlay = super::session_store::overlay_for_tab_or_default(svc, &tab_id);
+    let models = models.iter().map(Into::into).collect();
+    codeterm_plugin::provider_account::scope_store_environment(
+        store_overlay,
+        codeterm_plugin::provider_account::scope(
+            invocation,
+            crate::agent::model_catalog::publish_reported(adapter, reporter, models),
+        ),
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -653,7 +686,7 @@ mod tests;
 mod interrupt;
 #[cfg(any(test, feature = "test-support"))]
 pub mod runtime_test_fixture;
-pub(crate) use interrupt::{before_first_turn_pending, InterruptDropped, InterruptOutcome};
+pub(crate) use interrupt::{runtime_stop_pending, InterruptDropped, InterruptOutcome};
 
 /// How long a control or Stop waits for a running runtime operation to release the gate.
 pub(super) const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -667,8 +700,11 @@ pub fn interrupt(svc: &ServiceContext, tab: &str) -> Result<bool, String> {
     })
 }
 
-pub(crate) fn stop(svc: &ServiceContext, tab: &str) -> Result<InterruptOutcome, String> {
-    interrupt::interrupt(svc, tab)
+pub(crate) fn stop_typed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<InterruptOutcome, RuntimeFailure> {
+    interrupt::interrupt_typed(svc, tab)
 }
 
 pub(super) fn observe_event(session: &engine::Session, event: &super::events::RuntimeEvent) {

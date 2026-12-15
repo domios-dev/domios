@@ -8,6 +8,8 @@ import type {
   RuntimePermission,
   RuntimePermissionAction,
 } from "@codeterm/plugin-sdk";
+import { DELIBERATE_ANSWER_SUFFIX } from "@codeterm/plugin-sdk";
+import { elicitationReply } from "./runtimeElicitation";
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -80,6 +82,35 @@ export function extractQuestionItems(raw: unknown): NormalizedQuestionItem[] {
   return out;
 }
 
+interface PermissionChoice {
+  label: string;
+  value: string;
+  decision: "allow_once" | "allow_always" | "reject_once";
+}
+
+/** A request that must not be allowed by a stray key starts with Reject, and its allow value tells the chat to take a click only. */
+function permissionChoices(params: Record<string, unknown>): PermissionChoice[] {
+  const deliberate = params.defaultToNo === true;
+  const reject: PermissionChoice = { label: "Reject", value: "reject_once", decision: "reject_once" };
+  const suffix = deliberate ? DELIBERATE_ANSWER_SUFFIX : "";
+  const allow: PermissionChoice[] = [
+    { label: "Allow once", value: `allow_once${suffix}`, decision: "allow_once" },
+    ...(params.allowAlways === true
+      ? [{ label: asText(params.allowAlwaysLabel) ?? "Always allow", value: `allow_always${suffix}`, decision: "allow_always" as const }]
+      : []),
+  ];
+  return deliberate ? [reject, ...allow] : [...allow, reject];
+}
+
+function needsInput(threadId: string, detail: "awaitingApproval" | "awaitingInput", turnId?: string): AgentEvent {
+  return { kind: "turnState", threadId, ...(turnId ? { turnId } : {}), state: "needs_input", detail };
+}
+
+/** Background work asks beside the answer, so its question neither ends with a turn nor changes one. */
+export function besideTurn(events: AgentEvent[]): AgentEvent[] {
+  return events.flatMap((event) => event.kind === "prompt" ? [{ ...event, outlivesTurn: true }] : []);
+}
+
 export function buildPermissionPromptEvent(
   threadId: string,
   requestId: RpcId,
@@ -88,24 +119,12 @@ export function buildPermissionPromptEvent(
 ): AgentEvent[] {
   const toolName = asText(params.toolName) ?? "tool";
   const summary = asText(params.summary) ?? `Allow ${toolName}?`;
-  const allowAlways = params.allowAlways === true;
   const action = normalizePermissionAction(params.action);
-
-  const options = [
-    { label: "Allow once", value: "allow_once" },
-    ...(allowAlways ? [{ label: "Always allow", value: "allow_always" }] : []),
-    { label: "Reject", value: "reject_once" },
-    { label: "Always reject", value: "reject_always" },
-  ];
-
+  const choices = permissionChoices(params);
+  const options = choices.map(({ label, value }) => ({ label, value }));
   const permission: RuntimePermission = {
     action,
-    options: [
-      { value: "allow_once", decision: "allow_once" },
-      ...(allowAlways ? [{ value: "allow_always", decision: "allow_always" as const }] : []),
-      { value: "reject_once", decision: "reject_once" },
-      { value: "reject_always", decision: "reject_always" },
-    ],
+    options: choices.map(({ value, decision }) => ({ value, decision })),
   };
 
   const fileDiffs = Array.isArray(params.fileDiffs) && params.fileDiffs.length > 0
@@ -126,13 +145,7 @@ export function buildPermissionPromptEvent(
       permission,
       ...(fileDiffs ? { fileDiffs } : {}),
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...(turnId ? { turnId } : {}),
-      state: "needs_input",
-      detail: "awaitingApproval",
-    },
+    needsInput(threadId, "awaitingApproval", turnId),
   ];
 }
 
@@ -154,10 +167,14 @@ export function buildQuestionPromptEvent(
     question: headline,
     options: [],
   };
+  const document = asObject(params.document);
+  const markdown = asText(document.markdown);
   const elicitation = toJson({
     mode: "questions",
     message: headline,
     questions,
+    // Claude waits when a plan is not approved, so a plan offers "Keep planning" instead of Skip.
+    ...(markdown ? { document: { title: asText(document.title) ?? "Document", markdown } } : { canSkip: true }),
   });
 
   return [
@@ -168,13 +185,7 @@ export function buildQuestionPromptEvent(
       prompt,
       elicitation,
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...(turnId ? { turnId } : {}),
-      state: "needs_input",
-      detail: "awaitingInput",
-    },
+    needsInput(threadId, "awaitingInput", turnId),
   ];
 }
 
@@ -185,6 +196,8 @@ export function buildRuntimeAnswerReply(
 ): JsonValue {
   const data = asObject(params);
 
+  if (method === "elicitation/request") return elicitationReply(data, answer);
+
   if (method === "permission/request") {
     if (answer.kind === "cancel") {
       return { decision: "reject_once", message: "Permission cancelled by owner" };
@@ -192,14 +205,11 @@ export function buildRuntimeAnswerReply(
     if (answer.kind !== "choice" || answer.values.length !== 1) {
       fail("invalid_schema", "Permission answer requires exactly one declared option");
     }
-    const chosen = answer.values[0];
-    const allowed = data.allowAlways === true
-      ? ["allow_once", "allow_always", "reject_once", "reject_always"]
-      : ["allow_once", "reject_once", "reject_always"];
-    if (!allowed.includes(chosen)) {
-      fail("invalid_schema", `Permission option '${chosen}' is not valid for this request`);
+    const chosen = permissionChoices(data).find((choice) => choice.value === answer.values[0]);
+    if (!chosen) {
+      fail("invalid_schema", `Permission option '${answer.values[0]}' is not valid for this request`);
     }
-    return { decision: chosen };
+    return { decision: chosen.decision };
   }
 
   if (method === "question/request") {

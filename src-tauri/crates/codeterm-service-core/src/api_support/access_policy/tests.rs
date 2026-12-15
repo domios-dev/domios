@@ -39,6 +39,13 @@ fn remote_team_plan_reads_require_read_plan_and_keep_writes_full() {
 }
 
 #[test]
+fn machine_load_is_readable_by_full_and_read_only_peers() {
+    let read = |access: &AccessLevel| check_access(access, &Method::GET, "/api/machine-load");
+    assert!(read(&AccessLevel::Full) && read(&AccessLevel::ReadOnly));
+    assert!(!read(&AccessLevel::AgentIsolated));
+}
+
+#[test]
 fn local_only_paths_are_denied_at_every_peer_access_level() {
     for path in [
         "/api/secrets/opaque/value",
@@ -129,6 +136,15 @@ fn read_only_allows_reads_and_mesh_control_only() {
     assert!(!check_access(&access, &Method::PUT, "/api/config"));
     assert!(!check_access(&access, &Method::PATCH, "/api/config"));
     assert!(!check_access(&access, &Method::DELETE, "/api/crons/123"));
+}
+
+#[test]
+fn only_full_peers_report_which_tabs_are_in_front() {
+    let allowed = |access| check_access(&access, &Method::POST, "/api/presence");
+    assert!(allowed(AccessLevel::Full));
+    assert!(!allowed(AccessLevel::ReadOnly));
+    assert!(!allowed(AccessLevel::AgentIsolated));
+    assert!(!allowed(AccessLevel::Custom(vec![Permission::Admin])));
 }
 
 #[test]

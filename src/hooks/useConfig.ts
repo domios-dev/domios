@@ -66,6 +66,7 @@ export function defaultConfig(): AppConfig {
       idle_timeout_s: 30,
       resume_sessions: true,
       native_prompt_suggestions: true,
+      compact_idle_chats: false,
     },
     api: {
       enabled: true,

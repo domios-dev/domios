@@ -591,6 +591,8 @@ pub struct AgentConfig {
     /// Per-capability switch for native SDK next-prompt suggestions in the shared composer (on by default).
     #[serde(default = "default_true")]
     pub native_prompt_suggestions: bool,
+    /// Compact a long idle chat shortly before its reported prompt cache expires (off by default).
+    pub compact_idle_chats: bool,
 }
 
 impl Default for AgentConfig {
@@ -603,6 +605,7 @@ impl Default for AgentConfig {
             continue_after_restart: true,
             sandbox_ceiling: None,
             native_prompt_suggestions: true,
+            compact_idle_chats: false,
         }
     }
 }

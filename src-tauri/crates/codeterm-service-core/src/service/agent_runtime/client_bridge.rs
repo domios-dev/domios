@@ -12,6 +12,7 @@ use super::{
     model::RuntimeFailure,
     process::Process,
 };
+use crate::lock_hold::TimedMutex;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::pty::PendingPrompt;
@@ -325,7 +326,7 @@ fn failure(message: String) -> RpcFailure {
 }
 
 fn commit_scoped_write(
-    context: &Mutex<RuntimeContext>,
+    context: &TimedMutex<RuntimeContext>,
     expected: &RuntimeContext,
     commit: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -662,6 +663,7 @@ pub(super) async fn handle(
                         },
                         prompt: Some(prompt.clone()),
                         permission: None,
+                        outlives_turn: false,
                     },
                 );
                 false

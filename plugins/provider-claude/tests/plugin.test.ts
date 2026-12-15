@@ -805,7 +805,7 @@ for (const [name, fixture] of [
       readFile: (path: string) => files.get(path) ?? null,
       readJson: () => null,
       writeFile: () => { writes += 1; return true; },
-      writeJson: () => { writes += 1; return true; },
+      writeFileAtomic: () => { writes += 1; return true; },
     },
   }));
   const result = p.installIntegration(7686, { consent: true });
@@ -830,7 +830,7 @@ for (const [name, fixture] of [
       readFile: (path: string) => files.get(path) ?? null,
       readJson: () => null,
       writeFile: (path: string, value: string) => { writes += 1; files.set(path, value); return true; },
-      writeJson: (path: string, value: unknown) => { writes += 1; files.set(path, JSON.stringify(value)); return true; },
+      writeFileAtomic: (path: string, value: string) => { writes += 1; files.set(path, value); return true; },
     },
   }));
   const result = p.uninstallIntegration();
@@ -854,7 +854,7 @@ for (const [name, fixture] of [
         return value === undefined ? null : JSON.parse(value);
       },
       writeFile: (path: string, value: string) => { files.set(path, value); return true; },
-      writeJson: (path: string, value: unknown) => { files.set(path, JSON.stringify(value)); return true; },
+      writeFileAtomic: (path: string, value: string) => { files.set(path, value); return true; },
     },
   });
   const p = loadClaudeWithHost(host);
@@ -897,7 +897,7 @@ console.log("--- permission_request ingestion ---");
         return value === undefined ? null : JSON.parse(value);
       },
       writeFile: (path: string, value: string) => { files.set(path, value); return true; },
-      writeJson: (path: string, value: unknown) => { files.set(path, JSON.stringify(value)); return true; },
+      writeFileAtomic: (path: string, value: string) => { files.set(path, value); return true; },
     },
   }));
   assert(p.installIntegration(7686, { consent: true }).ok === true, "Claude install for permission_request succeeds");
@@ -1101,7 +1101,7 @@ console.log("\n--- Claude primary alias catalog ---\n");
       readFile: () => JSON.stringify(legacy),
       readJson: () => JSON.parse(JSON.stringify(legacy)),
       writeFile: () => true,
-      writeJson: (_path: string, value: unknown) => { written = value; return true; },
+      writeFileAtomic: (_path: string, value: string) => { written = JSON.parse(value); return true; },
     },
   }));
 

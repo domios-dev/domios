@@ -316,7 +316,7 @@ pub(crate) fn recover(
                         service,
                         tab_id,
                         &verdict.label,
-                        &format!("Verified-session recovery failed: {error:?}"),
+                        &format!("Verified-session recovery failed: {error}"),
                     );
                 }
             } else if let Some(config) = service.try_ext::<crate::config::ConfigState>() {

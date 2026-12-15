@@ -68,6 +68,7 @@ impl ChatSendLedger {
         state
             .owned
             .insert(record.send_id.clone(), (record.authority.clone(), false));
+        state.address(&record.send_id, &record.authority);
         if record.held_before_readiness {
             state
                 .held_before_readiness_by_id
@@ -104,6 +105,7 @@ impl ChatSendLedger {
         state.sessionless_first_turn_by_id.remove(&status.send_id);
         state.deferred_first_turn_by_id.remove(&status.send_id);
         state.terminal_failures.remove(&status.send_id);
+        state.process_ended_by_id.remove(&status.send_id);
         state.payload_by_id.remove(&status.send_id);
         state.by_id.insert(status.send_id.clone(), status.clone());
         if let Some(message) = record
@@ -137,14 +139,51 @@ impl ChatSendLedger {
             if let Some(status) = state.by_id.get_mut(&record.send_id) {
                 status.state = ChatSendState::Unknown;
             }
+        } else if let Some(status) = state.by_id.get_mut(&record.send_id) {
+            if record.held_after_stop {
+                status.pending_reason = Some("stopped_by_person".into());
+            } else if record.requeued_after_stop {
+                status.pending_reason = Some(super::RPC_SENDING_AFTER_STOP.into());
+            }
         }
     }
 
     pub(crate) fn restore_user_receipt(&self, receipt: &UserSendReceipt) {
         let mut state = self.state.lock();
+        let receipt_reason = restored_reason(
+            receipt.reason.as_deref(),
+            state.rpc_by_id.contains_key(&receipt.send_id),
+        );
         if let Some(current) = state.by_id.get(&receipt.send_id) {
             if receipt.state == ReceiptState::Delivered {
                 Self::mark_sent(&mut state, &receipt.send_id);
+                return;
+            }
+            // A receipt written before the ledger moved on must not bring "not read yet" back.
+            let outdated = receipt_reason
+                .as_ref()
+                .is_some_and(|reason| reason.starts_with(super::RPC_KEPT_BY_AGENT))
+                && current
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.starts_with(super::RPC_MAY_HAVE_READ));
+            if let Some(reason) = receipt_reason
+                .clone()
+                .filter(|_| current.state == ChatSendState::Unknown && !outdated)
+            {
+                let failed = receipt.state == ReceiptState::Failed;
+                if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
+                    status.error = Some(reason);
+                    if failed {
+                        status.state = ChatSendState::Failed;
+                    }
+                }
+                if failed {
+                    state.terminal_failures.insert(receipt.send_id.clone());
+                    state
+                        .latest_failure_by_tab
+                        .insert(receipt.tab_id.clone(), receipt.send_id.clone());
+                }
                 return;
             }
             let active = state
@@ -159,7 +198,7 @@ impl ChatSendLedger {
             {
                 if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
                     status.state = ChatSendState::Unknown;
-                    status.error = None;
+                    status.error = receipt_reason;
                     status.pending_reason = None;
                 }
                 state.written_deadlines.remove(&receipt.send_id);
@@ -182,11 +221,19 @@ impl ChatSendLedger {
             return;
         }
         let (send_state, error) = match receipt.state {
-            ReceiptState::Failed | ReceiptState::Degraded | ReceiptState::Cancelled => (
+            ReceiptState::Failed
+            | ReceiptState::Degraded
+            | ReceiptState::Cancelled
+            | ReceiptState::Withdrawn => (
                 ChatSendState::Failed,
-                Some(receipt_failure_reason(receipt.state).into()),
+                Some(
+                    receipt
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| receipt_failure_reason(receipt.state).into()),
+                ),
             ),
-            ReceiptState::Uncertain => (ChatSendState::Unknown, None),
+            ReceiptState::Uncertain => (ChatSendState::Unknown, receipt_reason),
             ReceiptState::Delivered => (ChatSendState::Sent, None),
         };
         let status = ChatSendStatus {
@@ -227,9 +274,27 @@ impl ChatSendLedger {
                 .latest_failure_by_tab
                 .insert(receipt.tab_id.clone(), receipt.send_id.clone());
         }
+        if let Some(provider) = &receipt.provider_id {
+            state.recipient_by_id.insert(
+                receipt.send_id.clone(),
+                (provider.clone(), receipt.session_id.clone()),
+            );
+        }
         state.by_id.insert(receipt.send_id.clone(), status);
         Self::prune_terminal(&mut state);
     }
+}
+
+/// Without this launch's own handoff the agent process that held the message is gone.
+fn restored_reason(reason: Option<&str>, handed_off_here: bool) -> Option<String> {
+    let reason = reason?;
+    Some(
+        if !handed_off_here && reason.starts_with(super::RPC_KEPT_BY_AGENT) {
+            format!("{}: {}", super::RPC_MAY_HAVE_READ, super::RPC_PROCESS_ENDED)
+        } else {
+            reason.to_owned()
+        },
+    )
 }
 
 fn neighbor_message_id(token: &str) -> Option<&str> {
@@ -244,6 +309,7 @@ fn receipt_failure_reason(receipt: ReceiptState) -> &'static str {
     match receipt {
         ReceiptState::Degraded => "launch_degraded_before_write",
         ReceiptState::Cancelled => "user_cancelled_queued_send",
+        ReceiptState::Withdrawn => super::RPC_WITHDRAWN_UNREAD,
         _ => "launch_ended_before_write",
     }
 }
@@ -253,7 +319,10 @@ fn receipt_ends_held_status(current: &ChatSendState, active: bool, receipt: Rece
         && !active
         && matches!(
             receipt,
-            ReceiptState::Failed | ReceiptState::Degraded | ReceiptState::Cancelled
+            ReceiptState::Failed
+                | ReceiptState::Degraded
+                | ReceiptState::Cancelled
+                | ReceiptState::Withdrawn
         )
 }
 

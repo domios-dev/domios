@@ -148,6 +148,17 @@ try {
     try { Invoke-InstallerPreflight $root $ports -GracefulMilliseconds 0 | Out-Null } catch { $refusal = $_.Exception.Message }
     Assert ($refusal -like "*Retry*$($process.Id)*" -and $refusal.Contains($other)) "foreign refusal missing Retry or holder identity: $refusal"
     Assert (-not $process.HasExited) 'foreign other-DEV helper was killed'
+    $released = @{ Waits = 0 }
+    $releasePorts = Ports @{
+        Entries = { @($entry) }.GetNewClosure()
+        Registered = { if ($released.Waits -eq 0) { $registered } else { @() } }.GetNewClosure()
+    }
+    $releasePorts.Wait = { param($record, $remaining) $released.Waits++; $false }.GetNewClosure()
+    $releasePorts.Terminate = { throw 'foreign holder must never be terminated' }
+    Assert (Invoke-InstallerPreflight $root $releasePorts -GracefulMilliseconds 60000) 'released foreign holder still blocked install'
+    Assert ($released.Waits -eq 1 -and -not $process.HasExited) 'release was not proven by a fresh capture of a living holder'
+    Pass 'foreign holder that closes the file without exiting does not refuse'
+
     $output = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$windows/installer-preflight.ps1" -InstallRoot $root -TargetVersion 'fixture-version'
     Assert ($LASTEXITCODE -eq 1) "entrypoint did not refuse foreign holder: $output"
     $refusal = Get-Content -LiteralPath (Join-Path $root '.domios-installer-refusal.json') -Raw | ConvertFrom-Json

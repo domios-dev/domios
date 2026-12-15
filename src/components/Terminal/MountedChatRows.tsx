@@ -3,7 +3,7 @@ import type { Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
-import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
+import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
@@ -45,7 +45,10 @@ export interface MountedChatRowsProps {
   asks: readonly Notification[];
   deliverySends: readonly DeliverySend[];
   claimedSendIds: readonly string[];
+  hostStatuses?: HostSendLedger;
   agentActivityKind: TabActivity["kind"];
+  openingLargeChat?: boolean;
+  runtimeStoppedQuietly?: boolean;
   agentActive: boolean;
   selected: ReadonlySet<string>;
   selecting: boolean;
@@ -78,7 +81,10 @@ export const MountedChatRows = memo(function MountedChatRows({
   asks,
   deliverySends,
   claimedSendIds,
+  hostStatuses,
   agentActivityKind,
+  openingLargeChat = false,
+  runtimeStoppedQuietly = false,
   agentActive,
   selected,
   selecting,
@@ -92,7 +98,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   rowContext,
 }: MountedChatRowsProps) {
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
-  const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
   const queue = useSettledQueue(waiting);
   // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
   const stopEntries = useMemo(() => {
@@ -142,6 +148,8 @@ export const MountedChatRows = memo(function MountedChatRows({
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
               Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)), deliveryNowMs) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
+            waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
+            waitsForStoppedAgent={runtimeStoppedQuietly && waiting[0] === msg.id}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}

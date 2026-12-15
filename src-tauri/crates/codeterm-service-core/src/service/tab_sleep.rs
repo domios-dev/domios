@@ -22,18 +22,50 @@ pub struct TabSleepOutcome {
     pub frozen: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabSleepBusyReason {
+    Working,
+    BackgroundWork,
+    SendingMessage,
+    AwaitingAnswer,
+}
+
+impl TabSleepBusyReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Working => "tab_busy_working",
+            Self::BackgroundWork => "tab_busy_background_work",
+            Self::SendingMessage => "tab_busy_sending_message",
+            Self::AwaitingAnswer => "tab_busy_awaiting_answer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabSleepBusy {
+    pub reason: TabSleepBusyReason,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabSleepError {
     NotFound(String),
     AlreadyAsleep(String),
     Protected(String),
     NotAgent(String),
-    Busy(String),
+    Busy(TabSleepBusy),
     Conflict(String),
     Internal(String),
 }
 
 impl TabSleepError {
+    pub(crate) fn busy(reason: TabSleepBusyReason, message: impl Into<String>) -> Self {
+        Self::Busy(TabSleepBusy {
+            reason,
+            message: message.into(),
+        })
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound(_) => "tab_not_found",
@@ -46,15 +78,22 @@ impl TabSleepError {
         }
     }
 
+    pub fn reason_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Busy(busy) => Some(busy.reason.code()),
+            _ => None,
+        }
+    }
+
     pub fn message(&self) -> &str {
         match self {
             Self::NotFound(message)
             | Self::AlreadyAsleep(message)
             | Self::Protected(message)
             | Self::NotAgent(message)
-            | Self::Busy(message)
             | Self::Conflict(message)
             | Self::Internal(message) => message,
+            Self::Busy(busy) => &busy.message,
         }
     }
 }
@@ -94,36 +133,6 @@ fn is_agent_tab(tab: &Tab) -> bool {
     tab.agent_type.is_some() || matches!(tab.backing, TabBacking::ChatBackend { .. })
 }
 
-fn has_active_runtime_background_processes(tab: &Tab, state: &serde_json::Value) -> bool {
-    if state.get("state").and_then(serde_json::Value::as_str) != Some("loaded") {
-        return false;
-    }
-    let (Some(session_id), Some(nonce)) = (
-        tab.agent_session_id.as_deref(),
-        tab.session_binding_nonce.as_deref(),
-    ) else {
-        return false;
-    };
-    let Some(roster) = state.get("backgroundProcesses") else {
-        return false;
-    };
-    let matching_session = roster
-        .get("rootThreadId")
-        .and_then(serde_json::Value::as_str)
-        == Some(session_id)
-        && roster
-            .get("bindingNonce")
-            .and_then(serde_json::Value::as_str)
-            == Some(nonce)
-        && state.get("epoch").is_some()
-        && roster.get("epoch") == state.get("epoch");
-    matching_session
-        && roster
-            .get("processes")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|processes| !processes.is_empty())
-}
-
 fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
     if is_protected_or_general(tab) {
         return Err(TabSleepError::Protected(
@@ -140,6 +149,10 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
             "Only agent tabs can be put to sleep; utility shells and plain terminals are not eligible".into(),
         ));
     }
+    check_tab_activity(tab)
+}
+
+fn check_tab_activity(tab: &Tab) -> Result<(), TabSleepError> {
     if tab
         .close_restore
         .as_ref()
@@ -163,44 +176,56 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
         )));
     }
     if tab.agent_booting {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} is still starting up",
-            tab.id
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::Working,
+            format!("Tab {} is still starting up", tab.id),
+        ));
     }
     if let Some(stage) = tab.boot_stage {
         if !matches!(stage, BootStage::AgentReady | BootStage::PtyReattached) {
-            let reason = if stage == BootStage::AwaitingOwnerPrompt {
-                format!("Tab {} is waiting on a startup prompt", tab.id)
+            let (reason, message) = if stage == BootStage::AwaitingOwnerPrompt {
+                (
+                    TabSleepBusyReason::AwaitingAnswer,
+                    format!("Tab {} is waiting on a startup prompt", tab.id),
+                )
             } else {
-                format!("Tab {} is still starting up", tab.id)
+                (
+                    TabSleepBusyReason::Working,
+                    format!("Tab {} is still starting up", tab.id),
+                )
             };
-            return Err(TabSleepError::Busy(reason));
+            return Err(TabSleepError::busy(reason, message));
         }
     }
     if tab.pending_prompt.is_some() {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} is waiting on a prompt",
-            tab.id
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::AwaitingAnswer,
+            format!("Tab {} is waiting on a prompt", tab.id),
+        ));
     }
-    if tab.agent_state.as_ref().is_some_and(|state| {
-        matches!(
-            state.state,
-            TimelineState::Working | TimelineState::Question
-        )
-    }) {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} is currently working",
-            tab.id
-        )));
+    if let Some(state) = tab.agent_state.as_ref() {
+        match state.state {
+            TimelineState::Question => {
+                return Err(TabSleepError::busy(
+                    TabSleepBusyReason::AwaitingAnswer,
+                    format!("Tab {} is waiting on an answer", tab.id),
+                ));
+            }
+            TimelineState::Working => {
+                return Err(TabSleepError::busy(
+                    TabSleepBusyReason::Working,
+                    format!("Tab {} is currently working", tab.id),
+                ));
+            }
+            _ => {}
+        }
     }
     if let Some(state) = tab.agent_runtime_state.as_ref() {
         if state.get("state").and_then(serde_json::Value::as_str) == Some("loginPending") {
-            return Err(TabSleepError::Busy(format!(
-                "Tab {} is waiting on sign-in",
-                tab.id
-            )));
+            return Err(TabSleepError::busy(
+                TabSleepBusyReason::AwaitingAnswer,
+                format!("Tab {} is waiting on sign-in", tab.id),
+            ));
         }
         if state
             .get("active_turn_started_at_ms")
@@ -214,16 +239,10 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
                 Some("loading")
             )
         {
-            return Err(TabSleepError::Busy(format!(
-                "Tab {} has an active agent turn",
-                tab.id
-            )));
-        }
-        if has_active_runtime_background_processes(tab, state) {
-            return Err(TabSleepError::Busy(format!(
-                "Tab {} has running background work",
-                tab.id
-            )));
+            return Err(TabSleepError::busy(
+                TabSleepBusyReason::Working,
+                format!("Tab {} has an active agent turn", tab.id),
+            ));
         }
     }
     if tab
@@ -236,34 +255,48 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
                 .any(|item| item.get("resolved").is_none_or(serde_json::Value::is_null))
         })
     {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} has an unresolved question",
-            tab.id
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::AwaitingAnswer,
+            format!("Tab {} has an unresolved question", tab.id),
+        ));
     }
     if tab.pending_delivery.is_some() {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} has a pending delivery in progress",
-            tab.id
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::SendingMessage,
+            format!("Tab {} has a pending delivery in progress", tab.id),
+        ));
     }
-    if !tab.provider_signals.background.is_empty() {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} has running background work",
-            tab.id
-        )));
+    if super::background_work::has_active_for_tab(tab) {
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::BackgroundWork,
+            format_background_work_sleep_message(tab),
+        ));
     }
     if tab
         .turn_resume
         .as_ref()
         .is_some_and(|mark| mark.settled.is_none())
     {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {} has an active turn resume in progress",
-            tab.id
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::Working,
+            format!("Tab {} has an active turn resume in progress", tab.id),
+        ));
     }
     Ok(())
+}
+
+fn format_background_work_sleep_message(tab: &Tab) -> String {
+    let labels = super::background_work::active_labels_for_tab(tab);
+    match labels.as_slice() {
+        [] => "Background work is running. Stop it or wait for it to finish before sleeping this tab.".into(),
+        [only] => format!(
+            "Background work is running ({only}). Stop it or wait for it to finish before sleeping this tab."
+        ),
+        [first, rest @ ..] => format!(
+            "Background work is running ({first} and {} more). Stop it or wait for it to finish before sleeping this tab.",
+            rest.len()
+        ),
+    }
 }
 
 fn check_live_busy_state(
@@ -278,9 +311,10 @@ fn check_live_busy_state(
             .get_status(pty_id)
             .has_active_turn()
         {
-            return Err(TabSleepError::Busy(format!(
-                "Tab {tab_id} is currently working"
-            )));
+            return Err(TabSleepError::busy(
+                TabSleepBusyReason::Working,
+                format!("Tab {tab_id} is currently working"),
+            ));
         }
     }
     if let Some(session) = super::agent_runtime::engine::for_tab(tab_id) {
@@ -290,34 +324,57 @@ fn check_live_busy_state(
         };
         let state_busy = session.state.lock().active_turn_started_at_ms.is_some();
         let prompt_busy = !session.prompts.lock().is_empty();
-        if context_busy || state_busy || prompt_busy {
-            return Err(TabSleepError::Busy(format!(
-                "Tab {tab_id} has an active agent turn"
-            )));
+        if context_busy || state_busy {
+            return Err(TabSleepError::busy(
+                TabSleepBusyReason::Working,
+                format!("Tab {tab_id} has an active agent turn"),
+            ));
+        }
+        if prompt_busy {
+            return Err(TabSleepError::busy(
+                TabSleepBusyReason::AwaitingAnswer,
+                format!("Tab {tab_id} is waiting on a prompt"),
+            ));
         }
     }
     if !super::background_work::running(svc, tab_id).is_empty() {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {tab_id} has running background work"
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::BackgroundWork,
+            "Background work is running. Stop it or wait for it to finish before sleeping this tab.",
+        ));
     }
     if svc.chat_send_ledger.has_unsettled_update_input(tab_id) {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {tab_id} has a message delivery in progress"
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::SendingMessage,
+            format!("Tab {tab_id} has a message delivery in progress"),
+        ));
     }
     if svc
         .pending_delivery_payloads
         .user_sends
         .queued(tab_id)
         .ok()
-        .is_some_and(|queued| !queued.is_empty())
+        .is_some_and(|queued| queued.iter().any(|record| !record.held_after_stop))
     {
-        return Err(TabSleepError::Busy(format!(
-            "Tab {tab_id} has queued messages pending delivery"
-        )));
+        return Err(TabSleepError::busy(
+            TabSleepBusyReason::SendingMessage,
+            format!("Tab {tab_id} has queued messages pending delivery"),
+        ));
     }
     Ok(())
+}
+
+/// Refuses a tab with open work, and one that is asleep or not fully started.
+pub(crate) fn require_idle(svc: &ServiceContext, tab_id: &str) -> Result<(), TabSleepError> {
+    let pty_id = {
+        let mux = svc.mux.read();
+        let tab = mux
+            .get_tab(tab_id)
+            .ok_or_else(|| TabSleepError::NotFound(format!("Tab {tab_id} not found")))?;
+        check_tab_activity(tab)?;
+        tab.pty_id.clone()
+    };
+    check_live_busy_state(svc, tab_id, pty_id.as_deref())
 }
 
 fn prepare_sleep(svc: &ServiceContext, tab_id: &str) -> Result<SleepPlan, TabSleepError> {
@@ -412,6 +469,7 @@ fn finalize_sleep(
         tab.agent_booting = false;
         tab.agent_state = None;
         tab.agent_runtime_state = None;
+        tab.provider_signals.background.invalidate();
         tab.pending_prompt = None;
         tab.pending_prompt_kind = None;
         tab.pending_prompt_text_entry = false;
@@ -439,6 +497,7 @@ fn finalize_sleep(
     let _ = session_persist::persist_session_after_mutation(svc, SessionPersistUrgency::Prompt);
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);
     claim.finish(Ok(()));
+    super::agent_runtime::agent_left(svc, tab_id);
 
     Ok(TabSleepOutcome {
         tab_id: tab_id.to_string(),

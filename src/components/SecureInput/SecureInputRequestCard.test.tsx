@@ -362,6 +362,51 @@ describe("SecureInputRequestCard", () => {
     }
   });
 
+  it("tells a failed save from the person's own refusal and an uncertain one, and offers Try again only for the failure", async () => {
+    const onRetry = vi.fn(async (_requestId: string) => {});
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const show = async (overrides: Partial<SecureInputRequestView>) => {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={sampleRequest(overrides)}
+            onSubmit={vi.fn(async () => sampleRequest())}
+            onRefuse={vi.fn(async () => {})}
+            onRetry={onRetry}
+          />,
+        );
+      });
+      return {
+        line: host.querySelector('[role="status"]')?.textContent,
+        button: host.querySelector("button"),
+      };
+    };
+    try {
+      const failed = await show({ status: "refused", reasonDetail: "The vault needs a folder" });
+      expect(failed.line).toBe("Not saved. The vault needs a folder.");
+      expect(failed.button?.textContent).toBe("Try again");
+      await act(async () => failed.button!.click());
+      expect(onRetry).toHaveBeenCalledExactlyOnceWith("sir_ui_test_1");
+
+      const refused = await show({
+        status: "refused",
+        refusalCode: "owner_refused",
+        reasonDetail: "Refused by owner",
+      });
+      expect(refused.line).toBe("You refused this request.");
+      expect(refused.button).toBeNull();
+
+      const uncertain = await show({ status: "uncertain", reasonDetail: "Timed out" });
+      expect(uncertain.line).not.toMatch(/not saved|refused/i);
+      expect(uncertain.button).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it("renders one owner-only browser action for verified HTTPS destinations without exposing raw OAuth URL in DOM text", async () => {
     nativeBridgeMock.openUrl.mockReset();
     nativeBridgeMock.openUrl.mockResolvedValue(undefined);
@@ -649,6 +694,220 @@ describe("SecureInputRequestCard", () => {
       );
       expect(host.textContent).toContain("Open sign-in page");
       expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("shows the agent-access switch ON by default on vault cards, sends the owner choice, and hides it on reserved/non-vault cards", async () => {
+    const localVault = sampleRequest({
+      requestId: "sir_vault_toggle_1",
+      isRemote: false,
+      targetMachineName: "local",
+      consumer: { type: "vault_slot", name: "demo-api-key", overwrite: false },
+      targetLabel: "vault:demo-api-key",
+      kind: "key",
+      allowAgentAccessToggle: true,
+    });
+    const submittedChoices: boolean[] = [];
+    const onSubmit = vi.fn(
+      async (
+        _id: string,
+        _value: string,
+        _inst: string,
+        allowAgentAccess?: boolean,
+      ): Promise<SecureInputRequestView> => {
+        submittedChoices.push(Boolean(allowAgentAccess));
+        return {
+          ...localVault,
+          status: "delivered",
+          agentUsable: Boolean(allowAgentAccess),
+        };
+      },
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      // 1. Default ON -> submits allowAgentAccess=true and says agents can use it.
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={localVault}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.checked).toBe(true);
+      expect(host.textContent).toContain("Agents on this computer can use this key");
+      expect(host.textContent).toContain("Agents on this computer can use it.");
+
+      const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input, "FAKE-KEY-1"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([true]);
+      expect(host.textContent).toContain("Saved as demo-api-key. Agents on this computer can use it.");
+
+      // 2. Owner turns switch OFF -> submits allowAgentAccess=false and says Protected.
+      const secondVault = { ...localVault, requestId: "sir_vault_toggle_2" };
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={secondVault}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle2 = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      await act(async () => {
+        toggle2.click();
+      });
+      expect(toggle2.checked).toBe(false);
+      expect(host.textContent).toContain("Protected — agents cannot use it.");
+      const input2 = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input2, "FAKE-KEY-2"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([true, false]);
+      expect(host.textContent).toContain("Saved as demo-api-key. Protected — agents cannot use it.");
+
+      // 3. Reserved vault slot (allowAgentAccessToggle=false) and provider_key show NO switch.
+      for (const req of [
+        sampleRequest({
+          requestId: "sir_reserved_tg",
+          isRemote: false,
+          consumer: { type: "vault_slot", name: "telegram_bot_token", overwrite: false },
+          allowAgentAccessToggle: false,
+        }),
+        sampleRequest({
+          requestId: "sir_provider_key",
+          isRemote: false,
+          consumer: { type: "provider_key", provider_id: "anthropic" },
+          allowAgentAccessToggle: false,
+        }),
+      ]) {
+        await act(async () => {
+          root.render(
+            <SecureInputRequestCard
+              request={req}
+              onSubmit={onSubmit}
+              onRefuse={async () => {}}
+            />,
+          );
+        });
+        expect(host.querySelector('[data-testid="secure-input-allow-agent-access"]')).toBeNull();
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("opens switch OFF when overwriting an already-protected key and shows default destination before and after saving", async () => {
+    const submittedChoices: boolean[] = [];
+    const protectedOverwrite = sampleRequest({
+      requestId: "sir_protected_overwrite",
+      isRemote: false,
+      targetMachineName: "local",
+      consumer: { type: "vault_slot", name: "existing-secret", overwrite: true },
+      targetLabel: "vault:existing-secret",
+      allowAgentAccessToggle: true,
+      defaultAgentAccess: false,
+      vaultDestination: "Bitwarden: Acme / Shared",
+    });
+    const onSubmit = vi.fn(
+      async (
+        _id: string,
+        _value: string,
+        _inst: string,
+        allowAgentAccess?: boolean,
+      ): Promise<SecureInputRequestView> => {
+        submittedChoices.push(Boolean(allowAgentAccess));
+        return {
+          ...protectedOverwrite,
+          status: "delivered",
+          agentUsable: Boolean(allowAgentAccess),
+        };
+      },
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={protectedOverwrite}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.checked).toBe(false);
+      expect(host.textContent).toContain("Will be saved in Bitwarden: Acme / Shared.");
+      expect(host.textContent).toContain("Protected — agents cannot use it.");
+
+      // Submitting without flipping the switch preserves protection.
+      const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input, "FAKE-ROTATED-KEY"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([false]);
+      expect(host.textContent).toContain(
+        "Saved as existing-secret in Bitwarden: Acme / Shared. Protected — agents cannot use it.",
+      );
+
+      // Owner can still explicitly turn the switch ON on another protected-default card.
+      const reopenReq = { ...protectedOverwrite, requestId: "sir_protected_overwrite_2" };
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={reopenReq}
+            onSubmit={onSubmit}
+            onRefuse={async () => {}}
+          />,
+        );
+      });
+      const toggle2 = host.querySelector<HTMLInputElement>(
+        '[data-testid="secure-input-allow-agent-access"]',
+      )!;
+      expect(toggle2.checked).toBe(false);
+      await act(async () => toggle2.click());
+      expect(toggle2.checked).toBe(true);
+      const input2 = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+      await act(async () => setInputValue(input2, "FAKE-OPENED-KEY"));
+      await act(async () => {
+        host.querySelector("form")!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      expect(submittedChoices).toEqual([false, true]);
+      expect(host.textContent).toContain(
+        "Saved as existing-secret in Bitwarden: Acme / Shared. Agents on this computer can use it.",
+      );
     } finally {
       await act(async () => root.unmount());
       host.remove();

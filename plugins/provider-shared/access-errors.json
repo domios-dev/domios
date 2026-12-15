@@ -3,6 +3,23 @@
     "claude": {
       "type": "assistant",
       "isApiErrorMessage": true,
+      "error": "billing_error",
+      "apiErrorStatus": 403,
+      "sessionId": "own"
+    },
+    "codex": {
+      "type": "event_msg",
+      "payload": {
+        "type": "error",
+        "error": "billing_error"
+      }
+    },
+    "expected": "billing"
+  },
+  {
+    "claude": {
+      "type": "assistant",
+      "isApiErrorMessage": true,
       "error": "authentication_error",
       "sessionId": "own"
     },

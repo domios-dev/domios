@@ -351,7 +351,7 @@ export function TabTopBar({
         else planSidePanelStore.open({ planId: "", documentsTabId: tabId, tabView: "changes" });
       },
     })
-      .catch((error) => reportFailure(error, "updating this tab"));
+      .catch((error) => reportFailure(error, action.type === "sleep" ? "putting this tab to sleep" : "updating this tab"));
   };
 
   const usageLabel = shellTab ? (shellTab.agent_runtime_state?.agentName ?? resolveTabProvider(shellTab)?.displayName) : undefined;

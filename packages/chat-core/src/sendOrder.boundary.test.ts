@@ -373,3 +373,83 @@ test("model_switch system rows never reconcile an owner send", () => {
   assert.deepEqual(result.pending.map((item) => item.id), ["send-model"]);
   assert.equal(result.echoes.size, 0);
 });
+
+test("a delivered send from yesterday on an unloaded page stays out of today's page even with live rows and clock skew, while unsent and fresh skewed sends stay visible", () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const yesterday = serverAt - dayMs;
+  const today = serverAt;
+  const pagedToday = reduceTranscript(
+    reduceTranscript(createTranscriptState(), {
+      kind: "snapshot",
+      authority,
+      range: { start: 500_000, end: 520_000 },
+      rows: [
+        { id: "today-u1", type: "user", content: "today ask", sourceSessionId: "own-session",
+          timestamp: String(today), sourceRecord: { kind: "jsonl", incarnation: "file", record_start: 500_000, record_row: 0 } },
+        { id: "today-a1", type: "assistant", content: "today reply", sourceSessionId: "own-session",
+          timestamp: String(today + 1_000), sourceRecord: { kind: "jsonl", incarnation: "file", record_start: 505_000, record_row: 0 } },
+      ],
+    }).state,
+    // Live SDK rows without sourceRecord (like a live Claude tab running today).
+    {
+      kind: "delta",
+      authority,
+      range: null,
+      rows: [
+        { id: "live-u2", type: "user", content: "live today", sourceSessionId: "own-session", timestamp: String(today + 2_000) },
+        { id: "live-tool", type: "tool_call", content: "", toolName: "Bash", toolStatus: "running", sourceSessionId: "own-session", timestamp: String(today + 3_000) },
+      ],
+    },
+  ).state;
+
+  // 1. Delivered JSONL send from yesterday (even if phone clock was 10h ahead): byte offset < 500_000 proves it precedes today's page.
+  const yesterdayMatched: ChatSend = {
+    id: "yesterday-matched",
+    correlationId: "yesterday-matched",
+    content: "sent yesterday with jsonl match",
+    sentAtMs: today + 10 * 60 * 60 * 1000,
+    delivered: true,
+    matchedRow: {
+      source: { source_session_id: "own-session", record: { kind: "jsonl", incarnation: "file", record_start: 1_000, record_row: 0 } },
+      ordinal: 1,
+    },
+    echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "older-launch", lastRowId: "yesterday-row", endOffset: 900 },
+  };
+  // 2. Delivered send from yesterday with recorded echo no longer in today's loaded window: marked outside so memory.pending drops it.
+  const yesterdayEchoed: ChatSend = {
+    id: "yesterday-echoed",
+    correlationId: "yesterday-echoed",
+    content: "sent yesterday echoed",
+    sentAtMs: yesterday,
+    delivered: true,
+    echo: { content: "sent yesterday echoed", timestampMs: yesterday + 500 },
+    echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "launch-1", lastRowId: "yesterday-row", endOffset: 2_000 },
+  };
+  // 3. Brand-new delivered send on a phone whose clock is 10 minutes behind server: boundary is in today's loaded page, must NOT be marked outside!
+  const freshSkewed: ChatSend = {
+    id: "fresh-skewed",
+    correlationId: "fresh-skewed",
+    content: "just sent on slow phone",
+    sentAtMs: today - 10 * 60 * 1000,
+    delivered: true,
+    echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "launch-1", lastRowId: "today-a1", endOffset: 520_000 },
+  };
+  // 4. Truly unsent (failed) send from yesterday: NEVER dropped.
+  const yesterdayFailed: ChatSend = {
+    id: "yesterday-failed",
+    correlationId: "yesterday-failed",
+    content: "never sent yesterday",
+    sentAtMs: yesterday,
+    echoEligible: false,
+    echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "older-launch", lastRowId: "yesterday-row", endOffset: 800 },
+  };
+
+  const result = projectTranscript(pagedToday, [yesterdayMatched, yesterdayEchoed, freshSkewed, yesterdayFailed], "source");
+  assert.equal(result.outside.has("yesterday-matched"), true, "yesterday's matched JSONL send must be marked outside despite live rows and clock skew");
+  assert.equal(result.outside.has("yesterday-echoed"), true, "yesterday's echoed send outside the loaded window must be marked outside");
+  assert.equal(result.outside.has("fresh-skewed"), false, "brand-new send with slow phone clock whose boundary is loaded must NOT be hidden");
+  assert.equal(result.outside.has("yesterday-failed"), false, "truly unsent send from yesterday must never be hidden");
+  assert.deepEqual(result.pending.map(item => item.id).sort(), ["fresh-skewed", "yesterday-failed"]);
+  assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed"), false);
+  assert.equal(result.rows.some(row => row.id === "yesterday-failed"), true);
+});

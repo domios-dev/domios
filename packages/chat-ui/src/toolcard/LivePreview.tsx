@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { ToolEvent } from "@codeterm/chat-core";
+import { askedQuestions, proposedPlan, type ToolEvent } from "@codeterm/chat-core";
 import { scanStreamingArgs, streamingEditLine, type ArgsScan } from "./streamingArgs";
 
 /** True while a call is actually running (not merely pending approval or queued). */
@@ -50,15 +50,49 @@ function streamingArgsLine(event: ToolEvent, memo?: LiveLineMemo): { text: strin
   return { text: line.clipped && text.length >= LINE_CHARS ? `…${text.slice(1 - LINE_CHARS)}` : clipLine(text), mark: line.mark };
 }
 
-function compactPayload(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return clipLine((text ?? "").replace(/\s+/g, " ").trim());
+const LIVE_ARG_KEYS = [
+  "action_summary",
+  "command",
+  "cmd",
+  "path",
+  "file_path",
+  "filePath",
+  "file",
+  "target",
+  "query",
+  "pattern",
+  "url",
+  "prompt",
+  "title",
+  "description",
+  "name",
+  "action",
+] as const;
+
+function looksLikeJsonContainer(text: string): boolean {
+  return (text.startsWith("{") && (text.includes(":") || text.endsWith("}")))
+    || (text.startsWith("[") && text.endsWith("]"));
+}
+
+function plainArgument(value: unknown): string {
+  if (typeof value === "string") {
+    const text = value.replace(/\s+/g, " ").trim();
+    return !text || looksLikeJsonContainer(text) ? "" : clipLine(text);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+  const record = value as Record<string, unknown>;
+  for (const key of LIVE_ARG_KEYS) {
+    const candidate = record[key];
+    if (typeof candidate !== "string") continue;
+    const text = candidate.replace(/\s+/g, " ").trim();
+    if (text && !looksLikeJsonContainer(text)) return clipLine(text);
+  }
+  return "";
 }
 
 /** The one line a running call shows in its own header: the newest output line of a command, the newest
- *  changed line of an edit, or the arguments of a tool call. Reads, searches and fetches already name their
- *  target in the header, so they add nothing. */
+ *  changed line of an edit, or a plain short argument of a tool call (never raw JSON). Reads, searches
+ *  and fetches already name their target in the header, so they add nothing. */
 export function liveLine(event: ToolEvent, memo?: LiveLineMemo): { text: string; mark?: "+" | "-" } | null {
   const running = (event.commandBatch ?? [event]).find(isLiveToolEvent);
   if (!running) return null;
@@ -73,8 +107,14 @@ export function liveLine(event: ToolEvent, memo?: LiveLineMemo): { text: string;
     return last ? { text: last.text.trim(), mark: last.mark } : streamingArgsLine(running, memo);
   }
   if (running.kind === "generic" || running.kind === "codeterm") {
-    const args = compactPayload(running.message.toolInput);
-    return args && args !== "{}" ? { text: args } : null;
+    if (askedQuestions(running)) return { text: "Asking a question" };
+    if (running.message.toolName === "AskUserQuestion") return null;
+    if (proposedPlan(running) || running.message.toolName === "ExitPlanMode") {
+      return { text: "Waiting for your decision on the plan" };
+    }
+    const arg = plainArgument(running.message.toolInput);
+    if (!arg || arg === running.summary?.trim() || arg === running.description?.trim()) return null;
+    return { text: arg };
   }
   return null;
 }

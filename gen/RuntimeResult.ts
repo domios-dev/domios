@@ -8,15 +8,21 @@ import type { RuntimeBackgroundProcess } from "./RuntimeBackgroundProcess";
 import type { RuntimeHistoryQuestion } from "./RuntimeHistoryQuestion";
 import type { RuntimeListedSession } from "./RuntimeListedSession";
 import type { RuntimeMcpServer } from "./RuntimeMcpServer";
+import type { RuntimeMidTurnReply } from "./RuntimeMidTurnReply";
 import type { RuntimeSessionCapabilities } from "./RuntimeSessionCapabilities";
 import type { RuntimeSettings } from "./RuntimeSettings";
+import type { SerdeModelInfo } from "./SerdeModelInfo";
 
 export type RuntimeResult = { "kind": "goal", threadId: string, intent: ChatSessionIntent | null, } | { "kind": "mcpServers", threadId: string, available: boolean, reason?: string, servers: Array<RuntimeMcpServer>, generation: number, } | { "kind": "backgroundProcesses", threadId: string, processes: Array<RuntimeBackgroundProcess>, nextCursor: string | null, } | { "kind": "backgroundProcessTermination", threadId: string, processId: string, acknowledged: boolean, } | { "kind": "initialized", binaryVersion?: string, agentName?: string,
 /**
  * This agent takes input into a running turn, as it declared for this process.
  */
-midTurnInput?: boolean, sessionCapabilities?: RuntimeSessionCapabilities, } | { "kind": "sessionsListed", sessions: Array<RuntimeListedSession>, nextCursor?: string, } | { "kind": "threadLoaded", threadId: string, settings: RuntimeSettings, } | { "kind": "threadForked", sourceThreadId: string, threadId: string, turnId: string, } | { "kind": "historyPage", threadId: string, items: Array<ChatMsg>, nextCursor?: string, openItems: Array<OpenItem>, questions?: Array<RuntimeHistoryQuestion>,
+midTurnInput?: boolean,
+/**
+ * What this agent's reply to input joined into a running turn proves.
+ */
+midTurnReply?: RuntimeMidTurnReply, sessionCapabilities?: RuntimeSessionCapabilities, } | { "kind": "sessionsListed", sessions: Array<RuntimeListedSession>, nextCursor?: string, } | { "kind": "threadLoaded", threadId: string, settings: RuntimeSettings, } | { "kind": "threadForked", sourceThreadId: string, threadId: string, turnId: string, } | { "kind": "historyPage", threadId: string, items: Array<ChatMsg>, nextCursor?: string, openItems: Array<OpenItem>, questions?: Array<RuntimeHistoryQuestion>,
 /**
  * Echo of the requested order; absent means ascending.
  */
-order?: HistoryOrder, } | { "kind": "turnAccepted", threadId: string, sendId: string, turnId?: string, } | { "kind": "resetCreditConsumed", outcome: ResetCreditOutcome, } | { "kind": "done" };
+order?: HistoryOrder, } | { "kind": "turnAccepted", threadId: string, sendId: string, turnId?: string, } | { "kind": "resetCreditConsumed", outcome: ResetCreditOutcome, } | { "kind": "models", models: Array<SerdeModelInfo>, } | { "kind": "done" };

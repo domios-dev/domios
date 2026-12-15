@@ -799,13 +799,16 @@ impl PlanStore {
                     .execution_attempts
                     .iter()
                     .find(|attempt| attempt.id == attempt_id);
+                // A failed delivery wrote nothing, so the same round may be claimed again.
                 let valid = task.status == TaskStatus::InReview
-                    && task.status_label.as_deref() == Some("awaiting_continuation")
+                    && matches!(
+                        task.status_label.as_deref(),
+                        Some("awaiting_continuation" | "bounce_continuation_failed")
+                    )
                     && attempt.is_some_and(|attempt| {
                         attempt.closed_at.is_none()
                             && attempt.continuation.epoch == epoch
-                            && attempt.continuation.state.as_deref()
-                                == Some("awaiting_continuation")
+                            && attempt.continuation.state == task.status_label
                     });
                 if !valid {
                     return Err(PlanError::ReviewContinuationDeliveryRefused {

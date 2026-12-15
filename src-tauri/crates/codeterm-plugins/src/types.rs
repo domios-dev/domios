@@ -269,6 +269,10 @@ pub struct InstalledPluginRow {
     )]
     #[ts(optional)]
     pub load_error: Option<Option<crate::snapshot_contracts::PluginLoadError>>,
+    /// Set while the bundled copy runs because this host cannot load the installed one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fallback: Option<crate::system_fallback::PluginFallback>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

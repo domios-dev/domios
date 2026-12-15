@@ -27,8 +27,8 @@ test("notification and inline capsule bodies load images with their owning tab",
     expect([...host.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8=",
     ]);
-    expect(loader).toHaveBeenCalledWith("/work/notice.png", "image", "mesh:peer/owner");
-    expect(loader).toHaveBeenCalledWith("/work/capsule.png", "image", "local-owner");
+    expect(loader).toHaveBeenCalledWith("/work/notice.png", "image", "mesh:peer/owner", undefined, expect.any(AbortSignal));
+    expect(loader).toHaveBeenCalledWith("/work/capsule.png", "image", "local-owner", undefined, expect.any(AbortSignal));
     expect(host.querySelector('[data-attachment-path="/work/note.txt"]')).not.toBeNull();
     loader.mockClear();
     await act(async () => root.render(<NotificationBody text="<ds-image src='/work/unknown.png' />" tabId={null} />));
@@ -116,7 +116,7 @@ test("a chat error shows an app-authored cause as its detail while a raw transpo
     createChatErrorNotice("t", { upsertToast: vi.fn(), dismissToast: () => {}, report }).show(error);
     return report.mock.lastCall![0] as { title: string; detail: string; raw: string };
   };
-  const cause = "This drop contains no readable file. Use the file picker to attach the image.";
+  const cause = "This drop didn't include a readable file. Tap + to attach it instead.";
   const drop = publish(planFileDrop({ types: ["text/uri-list"] }).error!);
   expect(drop).toMatchObject({ detail: cause, raw: "" });
   const raw = "/api/tabs/t/send → HTTP 502: upstream connection reset";

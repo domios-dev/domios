@@ -206,6 +206,9 @@ fn continuation_allows_binding_restore(
     task: &crate::plan::Task,
     attempt: &crate::plan::TaskExecutionAttempt,
 ) -> bool {
+    if undelivered_bounce_matches_round(task, attempt) {
+        return true;
+    }
     let mut idle = attempt.continuation.clone();
     idle.epoch = 0;
     idle == Default::default()
@@ -223,6 +226,26 @@ fn continuation_allows_binding_restore(
                             .reported_at
                             .is_some_and(|reported_at| evidence.at < reported_at)
                 })))
+}
+
+/// The recorded bounce of this exact round that never reached the Worker.
+fn undelivered_bounce_matches_round(
+    task: &crate::plan::Task,
+    attempt: &crate::plan::TaskExecutionAttempt,
+) -> bool {
+    let continuation = &attempt.continuation;
+    task.status == TaskStatus::InReview
+        && matches!(
+            task.status_label.as_deref(),
+            Some("awaiting_continuation" | "bounce_continuation_failed")
+        )
+        && continuation.state == task.status_label
+        && continuation.epoch > 0
+        && task.review_round > 0
+        && continuation.review_round == Some(task.review_round)
+        && continuation.milestone_id.is_some()
+        && continuation.delivered_at.is_none()
+        && attempt.reported_at.is_some()
 }
 
 fn valid_receipt(request: &RestoreCurrentAttemptBinding, now_ms: u64) -> bool {

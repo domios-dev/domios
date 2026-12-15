@@ -531,3 +531,19 @@ fn test_wake_up_injects_identity_into_agent_md() {
     assert!(rendered.contains("never edit autogen"));
     assert!(!rendered.contains("{wake_up}"));
 }
+
+#[test]
+fn continued_chat_keeps_its_text_until_the_contract_itself_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let hints = format!("{}opaque-hint\n", super::super::capability_hints::HEADING);
+    let frame = compose_general_prompt_at(dir.path(), "provider-a", MEMORY_SNAPSHOT_SLOT, None);
+    for (snapshot, fragment) in [("", None), ("opaque-memory", Some(hints.as_str()))] {
+        let saved = compose_general_prompt_at(dir.path(), "provider-a", snapshot, fragment);
+        assert!(same_apart_from_snapshot(&saved, &frame));
+    }
+    let other = compose_general_prompt_at(dir.path(), "provider-b", "opaque-memory", None);
+    assert!(!same_apart_from_snapshot(&other, &frame));
+    assert!(!same_apart_from_snapshot("opaque", &frame));
+    let edited = compose_general_prompt_at(dir.path(), "provider-a", "", Some("opaque-tail"));
+    assert!(!same_apart_from_snapshot(&edited, &frame));
+}

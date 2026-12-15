@@ -8,7 +8,7 @@ const agent: TabActivityInput = { tab_type: "Terminal", agent_type: "fixture", a
 const background: TabActivityInput["provider_signals"] = { auth: null, api_error: null, permission_mode: null, background: { running: { shell: "", child: "Inspect" }, kinds: { shell: "shell", child: "subagent" }, overflow: false, history_incomplete: false, history_initialized: true } };
 const finishedWithBackground = tabActivity({ ...agent, provider_signals: background, agent_state: { state: "idle" } }, "Idle");
 assert.deepEqual([finishedWithBackground.kind, finishedWithBackground.canStop, finishedWithBackground.backgroundTasks], ["idle", false, 2]);
-assert.equal(idleBackgroundLabel(finishedWithBackground), "1 background process running · 1 sub-agent running");
+assert.equal(idleBackgroundLabel(finishedWithBackground), "1 background command running · 1 sub-agent running");
 const wokenByBackground = tabActivity({ ...agent, provider_signals: background, agent_state: { state: "working" } }, "Working");
 assert.deepEqual([wokenByBackground.kind, wokenByBackground.canStop, wokenByBackground.backgroundTasks], ["working", true, 2]);
 assert.equal(tabActivity({ ...agent, provider_signals: background, agent_state: { state: "question" } }, "Waiting").status, "Waiting");
@@ -203,3 +203,17 @@ const groupedRuntimeBg: Tab = {
 const groupedActivity = tabActivity(groupedRuntimeBg, "Idle");
 assert.equal(groupedActivity.backgroundProcesses, 1, "grouped process tree counts as one top-level command");
 assert.equal(groupedActivity.backgroundTasks, 1, "grouped process tree never inflates backgroundTasks");
+
+const observed = (pid: number, command: string) => ({
+  threadId: "root-session", processId: `os:${pid}:1`, itemId: `os-bg:${pid}:1`, command, cwd: "/work", osPid: pid,
+});
+const twoCommands = tabActivity({
+  ...runtimeBgBase,
+  provider_signals: { auth: null, api_error: null, permission_mode: null, background: { running: { a: "sleep 600", b: "npm run dev" }, kinds: { a: "shell", b: "shell" }, overflow: false, history_incomplete: false, history_initialized: true } },
+  agent_runtime_state: {
+    state: "loaded", epoch: 3,
+    backgroundProcesses: { rootThreadId: "root-session", bindingNonce: "nonce-1", epoch: 3,
+      processes: [observed(1, "sleep 600"), observed(2, "bash"), observed(3, "npm run dev"), observed(4, "node server.js")] },
+  },
+}, "Idle");
+assert.deepEqual([twoCommands.backgroundTasks, twoCommands.backgroundProcesses], [2, 2], "observed processes are not counted beside the provider's commands");

@@ -75,10 +75,17 @@ fn render_socket_refusal(error: &SocketCallError) -> String {
         }
     }
     match error {
-        SocketCallError::Rpc(rpc) => format!(
-            "Error: {}",
-            crate::cmd::print::rpc_explanation(&rpc.message)
-        ),
+        SocketCallError::Rpc(rpc) => {
+            let message = format!(
+                "Error: {}",
+                crate::cmd::print::rpc_explanation(&rpc.message)
+            );
+            rpc.data
+                .as_ref()
+                .and_then(crate::cmd::error_contract::declared_hint)
+                .filter(|hint| !message.contains(hint.as_str()))
+                .map_or_else(|| message.clone(), |hint| format!("{message}\nfix: {hint}"))
+        }
         SocketCallError::Transport(message) => format!("Error: {message}"),
     }
 }

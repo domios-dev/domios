@@ -69,6 +69,7 @@ pub fn clear_launch_marker(tab_id: &str) {
 
 /// A launch command carrying the inert marker this launch registers for its
 /// tab. Minted for every provider; the provider alone decides whether to use it.
+#[cfg(test)]
 pub(crate) fn marked_agent_command(
     tab_id: &str,
     agent_cmd: &str,

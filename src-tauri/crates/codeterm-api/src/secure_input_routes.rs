@@ -5,6 +5,7 @@
 //! - `GET  /api/secure-input/requests/{id}`: Local Owner or creating Tab reads typed status only.
 //! - `POST /api/secure-input/requests/{id}/submit`: Strictly Local Owner submits value once.
 //! - `POST /api/secure-input/requests/{id}/cancel`: Local Owner or creating Tab cancels request.
+//! - `POST /api/secure-input/requests/{id}/retry`: Local Owner opens a new field after a failure.
 //! - `POST /api/secure-input/deliver`: Target machine accepts Local Owner or Full-access Peer
 //!   with Owner origin and routes the value directly to its declared consumer.
 
@@ -21,7 +22,7 @@ use codeterm_service_core::{
         secure_input::{
             self, ConsumerParseOptions, SecureInputBrowserAction, SecureInputConsumer,
             SecureInputCreateParams, SecureInputDeliveryPayload, SecureInputDeliveryResult,
-            SecureInputError, SecureInputKind, SecureInputRequestView,
+            SecureInputError, SecureInputKind, SecureInputRequestView, SecureInputStatus,
         },
     },
 };
@@ -63,6 +64,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/secure-input/requests/{id}/cancel",
             post(cancel_request),
         )
+        .route("/api/secure-input/requests/{id}/retry", post(retry_request))
         .route("/api/secure-input/deliver", post(deliver_secret))
         .route(
             "/api/secure-input/provider-login/browser-action",
@@ -169,6 +171,9 @@ struct SubmitRequestBody {
     value: SecretString,
     #[serde(default)]
     expected_installation_id: Option<String>,
+    /// Owner's choice on `vault:<NAME>` cards; absent defaults to false (protected).
+    #[serde(default)]
+    allow_agent_access: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -190,6 +195,7 @@ pub(super) fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
         SecureInputError::NotFound(_) => StatusCode::NOT_FOUND,
         SecureInputError::Forbidden(_) => StatusCode::FORBIDDEN,
         SecureInputError::Conflict(_) => StatusCode::CONFLICT,
+        SecureInputError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, err.message().to_owned())
 }
@@ -731,6 +737,20 @@ async fn create_request(
     )
     .await?;
 
+    let vault_destination = match &consumer {
+        SecureInputConsumer::VaultSlot { name, .. }
+            if !target_machine.is_remote
+                && !codeterm_service_core::startup::is_telegram_host_secret_slot(name) =>
+        {
+            let secrets_cfg = state.svc.configuration().integrations.secrets;
+            state
+                .svc
+                .secure_input()
+                .describe_vault_destination(&secrets_cfg)
+        }
+        _ => None,
+    };
+
     let is_tab_requester = requester_tab_id.is_some();
     let view = state
         .svc
@@ -751,6 +771,7 @@ async fn create_request(
                 target_profile: None,
                 awaiting_owner_start: false,
                 owner_start_methods: None,
+                vault_destination,
             },
             secure_input::now_ms(),
         )
@@ -845,6 +866,21 @@ async fn cancel_request(
     Ok(no_store_json(response_view))
 }
 
+async fn retry_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<(HeaderMap, Json<SecureInputRequestView>), (StatusCode, String)> {
+    require_local_owner(&state, &headers)?;
+    let view = state
+        .svc
+        .secure_input()
+        .retry(&id, secure_input::now_ms())
+        .map_err(map_service_error)?;
+    secure_input::emit_requests_changed(&state.svc);
+    Ok(no_store_json(view))
+}
+
 async fn submit_request(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -871,6 +907,7 @@ async fn submit_request(
     // Publish `Submitting` state immediately so any concurrent UI refresh stays locked.
     secure_input::emit_requests_changed(&state.svc);
 
+    let allow_agent_access = body.allow_agent_access && claimed.allow_agent_access_toggle;
     let delivery = if !claimed.is_remote {
         let own_id = state.mesh.lock().status().instance_id;
         secure_input::deliver_to_consumer(
@@ -884,29 +921,30 @@ async fn submit_request(
                 kind: claimed.kind,
                 expires_at_ms: claimed.expires_at_ms,
                 value: body.value,
+                allow_agent_access,
             },
             secure_input::now_ms(),
         )
         .await
     } else {
-        submit_remote_delivery(&state, &headers, &claimed, body.value).await
+        submit_remote_delivery(&state, &headers, &claimed, body.value, allow_agent_access).await
     };
 
     let updated = state
         .svc
         .secure_input()
-        .settle_submission_with_code(
-            &id,
-            delivery.status,
-            delivery.reason.clone(),
-            delivery.refusal_code.clone(),
-        )
+        .settle_submission_with_outcome(&id, &delivery)
         .unwrap_or_else(|| {
             claimed.status = delivery.status;
             claimed.reason_detail = delivery.reason.map(|r| secure_input::sanitize_detail(&r));
             claimed.refusal_code = delivery
                 .refusal_code
                 .map(|c| secure_input::sanitize_detail(&c));
+            claimed.agent_usable = if delivery.status == SecureInputStatus::Delivered {
+                delivery.agent_usable
+            } else {
+                None
+            };
             claimed
         });
     secure_input::emit_requests_changed(&state.svc);
@@ -918,6 +956,7 @@ async fn submit_remote_delivery(
     headers: &HeaderMap,
     claimed: &SecureInputRequestView,
     value: SecretString,
+    allow_agent_access: bool,
 ) -> SecureInputDeliveryResult {
     // Re-verify peer Full access and live traffic before transmitting any secret bytes.
     let authorized = {
@@ -934,6 +973,7 @@ async fn submit_remote_delivery(
         );
     }
 
+    let is_vault = matches!(claimed.consumer, SecureInputConsumer::VaultSlot { .. });
     let mut payload_json = serde_json::json!({
         "requestId": claimed.request_id,
         "targetInstallationId": claimed.target_installation_id,
@@ -942,7 +982,33 @@ async fn submit_remote_delivery(
         "expiresAtMs": claimed.expires_at_ms,
         "value": value.as_str(),
     });
-    drop(value);
+    // Only send `allowAgentAccess` when true so older peers with `deny_unknown_fields` accept
+    // protected deliveries without an extra round-trip.
+    if allow_agent_access && is_vault {
+        if let Some(obj) = payload_json.as_object_mut() {
+            obj.insert("allowAgentAccess".to_owned(), serde_json::Value::Bool(true));
+        }
+    }
+    if !allow_agent_access || !is_vault {
+        drop(value);
+        let relay_result = crate::mesh_routes::relay::send_owner_secure_delivery(
+            state,
+            headers,
+            &claimed.target_installation_id,
+            &claimed.request_id,
+            &mut payload_json,
+        )
+        .await;
+        secure_input::zeroize_secure_input_json_value(&mut payload_json);
+        let mut result = classify_remote_delivery_result(relay_result);
+        if is_vault
+            && result.status == SecureInputStatus::Delivered
+            && result.agent_usable.is_none()
+        {
+            result.agent_usable = Some(false);
+        }
+        return result;
+    }
 
     let relay_result = crate::mesh_routes::relay::send_owner_secure_delivery(
         state,
@@ -953,7 +1019,53 @@ async fn submit_remote_delivery(
     )
     .await;
     secure_input::zeroize_secure_input_json_value(&mut payload_json);
-    classify_remote_delivery_result(relay_result)
+
+    // An older peer with `deny_unknown_fields` rejects `allowAgentAccess` with HTTP 400 before
+    // writing anything; fall back once without the field so it saves protected and tell the truth.
+    let older_peer_rejected_field = matches!(
+        &relay_result,
+        Ok(resp) if resp.status == 400
+            && resp
+                .error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("allowAgentAccess"))
+    );
+    if older_peer_rejected_field {
+        let mut fallback_json = serde_json::json!({
+            "requestId": claimed.request_id,
+            "targetInstallationId": claimed.target_installation_id,
+            "consumer": claimed.consumer,
+            "kind": claimed.kind,
+            "expiresAtMs": claimed.expires_at_ms,
+            "value": value.as_str(),
+        });
+        drop(value);
+        let fallback_relay = crate::mesh_routes::relay::send_owner_secure_delivery(
+            state,
+            headers,
+            &claimed.target_installation_id,
+            &claimed.request_id,
+            &mut fallback_json,
+        )
+        .await;
+        secure_input::zeroize_secure_input_json_value(&mut fallback_json);
+        let mut result = classify_remote_delivery_result(fallback_relay);
+        if result.status == SecureInputStatus::Delivered {
+            result.agent_usable = Some(false);
+            result.reason = Some(format!(
+                "Saved on {}, which runs an older Domios version so the key stayed protected.",
+                claimed.target_machine_name
+            ));
+        }
+        return result;
+    }
+
+    drop(value);
+    let mut result = classify_remote_delivery_result(relay_result);
+    if result.status == SecureInputStatus::Delivered && result.agent_usable.is_none() {
+        result.agent_usable = Some(false);
+    }
+    result
 }
 
 pub(crate) fn classify_remote_delivery_result(
@@ -1023,3 +1135,5 @@ async fn deliver_secret(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_agent_access_tests;

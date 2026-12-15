@@ -4,6 +4,10 @@ use std::io::Read;
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
 use serde_json::{json, Value};
 
+use super::cli_notices::{
+    interruption_in, is_cut_off, is_task_notification, task_notification_label, Interruption,
+};
+
 const HEAD_BYTES: u64 = 262_144;
 const MAX_TOOL_RESULT_CHARS: usize = 32_768;
 
@@ -110,6 +114,99 @@ pub(super) fn runtime_stored_history_available(cwd: &str, session_id: &str) -> b
     stored_history_available_from_head(session_id, &head)
 }
 
+fn is_command_text(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with("<local-command-") || text.starts_with("<command-")
+}
+
+/// Native twin of `withQueuedPrompt` in the plugin's `sdk-host/transcriptRecords.mjs`.
+fn with_queued_prompt(mut raw: Value) -> Value {
+    let attachment = &raw["attachment"];
+    let mode = &attachment["commandMode"];
+    let prompt = &attachment["prompt"];
+    let has_prompt = prompt.as_str().is_some_and(|text| !text.is_empty())
+        || prompt.as_array().is_some_and(|blocks| !blocks.is_empty());
+    if raw["type"] != "attachment"
+        || attachment["type"] != "queued_command"
+        || !(mode.is_null() || mode == "prompt")
+        || !has_prompt
+    {
+        return raw;
+    }
+    let message = json!({ "role": "user", "content": prompt });
+    let sent_as = non_empty_str(attachment.get("source_uuid")).map(str::to_owned);
+    let named_mode = !mode.is_null();
+    if let Some(record) = raw.as_object_mut() {
+        record.remove("attachment");
+        record.insert("type".into(), "user".into());
+        record.insert("message".into(), message);
+        if named_mode {
+            record.insert("promptSource".into(), "queued".into());
+        }
+        if let Some(uuid) = sent_as {
+            record.insert("uuid".into(), uuid.into());
+        }
+    }
+    raw
+}
+
+/// Native twin of `unansweredTurnReplies` in the plugin's `sdk-host/transcriptRecords.mjs`.
+#[derive(Default)]
+struct UnansweredTurnReplies {
+    commands: std::collections::HashSet<String>,
+}
+
+impl UnansweredTurnReplies {
+    fn hides(&mut self, raw: &Value) -> bool {
+        let kind = raw["type"].as_str();
+        let content = &raw["message"]["content"];
+        let command = kind == Some("system")
+            || kind == Some("user")
+                && match content {
+                    Value::String(text) => is_command_text(text),
+                    Value::Array(blocks) => blocks
+                        .iter()
+                        .any(|block| block["text"].as_str().is_some_and(is_command_text)),
+                    _ => false,
+                };
+        if command {
+            self.commands
+                .extend(raw["uuid"].as_str().map(str::to_owned));
+            return false;
+        }
+        let message = &raw["message"];
+        kind == Some("assistant")
+            && message["model"] == "<synthetic>"
+            && raw["isApiErrorMessage"] == false
+            && raw["error"].is_null()
+            && message["usage"]["input_tokens"] == 0
+            && message["usage"]["output_tokens"] == 0
+            && !raw["parentUuid"]
+                .as_str()
+                .is_some_and(|parent| self.commands.contains(parent))
+    }
+}
+
+fn interrupted_row(
+    id: String,
+    seq: i64,
+    interruption: &Interruption,
+    timestamp: Option<String>,
+) -> ChatMsg {
+    ChatMsg {
+        id,
+        seq,
+        kind: "system".into(),
+        system_subtype: Some("turn_interrupted".into()),
+        tool_input: interruption
+            .reason
+            .as_ref()
+            .map(|reason| json!({ "reason": reason })),
+        timestamp,
+        ..Default::default()
+    }
+}
+
 pub(super) fn runtime_stored_history(
     session_id: &str,
     records: &str,
@@ -120,6 +217,7 @@ pub(super) fn runtime_stored_history(
     let mut seen_uuid_block_by_msg: HashMap<(String, String), usize> = HashMap::new();
     let mut seq: i64 = 0;
     let mut child_ordinal: u64 = 0;
+    let mut unanswered = UnansweredTurnReplies::default();
 
     for (idx, line) in records.lines().enumerate() {
         let trimmed = line.trim();
@@ -129,6 +227,9 @@ pub(super) fn runtime_stored_history(
         let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        // A prompt queued during a turn is a person's text, whatever it says.
+        let written = raw["type"] == "user";
+        let raw = with_queued_prompt(raw);
         let Some(obj) = raw.as_object() else {
             continue;
         };
@@ -141,6 +242,7 @@ pub(super) fn runtime_stored_history(
         }
         if obj.get("isSidechain").and_then(Value::as_bool) == Some(true)
             || obj.get("isMeta").and_then(Value::as_bool) == Some(true)
+            || unanswered.hides(&raw)
         {
             continue;
         }
@@ -200,7 +302,32 @@ pub(super) fn runtime_stored_history(
                 }
                 continue;
             }
+            let interruption = msg
+                .get("content")
+                .filter(|_| written)
+                .and_then(|content| interruption_in(&raw, content));
+            if let Some(interruption) = interruption
+                .as_ref()
+                .filter(|found| found.beside_block.is_none())
+            {
+                seq += 1;
+                rows.push(interrupted_row(base_id, seq, interruption, timestamp));
+                continue;
+            }
             if let Some(content) = msg.get("content").and_then(Value::as_str) {
+                if is_task_notification(&raw, content) {
+                    seq += 1;
+                    rows.push(ChatMsg {
+                        id: base_id,
+                        seq,
+                        kind: "status".into(),
+                        system_subtype: Some("task_notification".into()),
+                        content: task_notification_label(content),
+                        timestamp,
+                        ..Default::default()
+                    });
+                    continue;
+                }
                 if content.is_empty() || is_image_display_metadata(content) {
                     continue;
                 }
@@ -221,7 +348,11 @@ pub(super) fn runtime_stored_history(
             let mut text_parts = Vec::new();
             let mut attachments = Vec::new();
             let mut image_index = 0usize;
-            for block in blocks {
+            let skipped = interruption.as_ref().and_then(|found| found.beside_block);
+            for (index, block) in blocks.iter().enumerate() {
+                if Some(index) == skipped {
+                    continue;
+                }
                 let Some(block_obj) = block.as_object() else {
                     continue;
                 };
@@ -230,17 +361,37 @@ pub(super) fn runtime_stored_history(
                         if let Some(tool_use_id) =
                             block_obj.get("tool_use_id").and_then(Value::as_str)
                         {
-                            if let Some(&row_idx) = tool_index_by_id.get(tool_use_id) {
-                                let is_err = block_obj.get("is_error").and_then(Value::as_bool)
-                                    == Some(true);
-                                let target = &mut rows[row_idx];
+                            let is_err =
+                                block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
+                            let row_idx = match tool_index_by_id.get(tool_use_id) {
+                                Some(&row_idx) => row_idx,
+                                None => {
+                                    // The call is in an earlier window; the chat joins them by tool id.
+                                    seq += 1;
+                                    rows.push(ChatMsg {
+                                        id: format!("{tool_use_id}:result"),
+                                        seq,
+                                        kind: "tool_result".into(),
+                                        tool_id: Some(tool_use_id.to_owned()),
+                                        timestamp: timestamp.clone(),
+                                        ..Default::default()
+                                    });
+                                    rows.len() - 1
+                                }
+                            };
+                            let target = &mut rows[row_idx];
+                            if is_cut_off(&raw, is_err) {
+                                target.tool_status = Some("interrupted".into());
+                                target.tool_interrupted = Some(true);
+                                target.tool_error = Some(false);
+                            } else {
                                 target.tool_result =
                                     Some(extract_tool_result_text(block_obj.get("content")));
                                 target.tool_error = Some(is_err);
                                 target.tool_status =
                                     Some(if is_err { "error" } else { "completed" }.into());
-                                target.tool_pairing = Some("paired".into());
                             }
+                            target.tool_pairing = Some("paired".into());
                         }
                     }
                     Some("text") => {
@@ -283,14 +434,19 @@ pub(super) fn runtime_stored_history(
             if !content.is_empty() || !attachments.is_empty() {
                 seq += 1;
                 rows.push(ChatMsg {
-                    id: base_id,
+                    id: base_id.clone(),
                     seq,
                     kind: "user".into(),
                     content,
                     attachments: (!attachments.is_empty()).then_some(attachments),
-                    timestamp,
+                    timestamp: timestamp.clone(),
                     ..Default::default()
                 });
+            }
+            if let Some(interruption) = &interruption {
+                seq += 1;
+                let id = format!("{base_id}:interrupted");
+                rows.push(interrupted_row(id, seq, interruption, timestamp));
             }
             continue;
         }

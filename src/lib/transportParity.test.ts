@@ -8,7 +8,7 @@ import fixtures from "./transportCommandContracts.json";
 const peerScopedCommands = [
   "usage_history", "usage_latest", "usage_projection", "provider_model_usage",
   "provider_cli_status", "install_provider_in_tab",
-  "get_config", "list_agent_providers", "push_channel_roster", "check_provider_integration",
+  "get_config", "list_agent_providers", "push_channel_roster", "check_provider_integration", "machine_load",
 ] as const;
 const localScopedCommands = new Set<string>([
   ...peerScopedCommands, "usage_refresh", "update_config", "restart_general_agent", "shell_profiles",

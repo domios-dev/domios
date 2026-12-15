@@ -224,6 +224,20 @@ pub(crate) async fn close_tab_as_owner(
         .await
         .map_err(crate::tab_routes::map_close_error)?;
     if !closed {
+        let svc = state.svc.clone();
+        let tab = tab_id.to_string();
+        let confirmation_message =
+            tokio::task::spawn_blocking(move || svc.tab_close_confirmation_message(&tab))
+                .await
+                .ok()
+                .flatten();
+        if let Some(message) = confirmation_message {
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "confirmation_required": true,
+                "confirmation_message": message,
+            })));
+        }
         return Ok(Json(
             serde_json::json!({"ok": false, "confirmation_required": true}),
         ));
@@ -383,6 +397,7 @@ pub async fn events_stream(
         q.tab_id.as_deref(),
     );
     let events = state.events.clone();
+    let limited = peer_events::limited(caller.as_ref());
     let scope = q.scope;
     let tab = q.tab_id.clone();
     Ok(events_sse_filtered_with_scope(
@@ -391,6 +406,7 @@ pub async fn events_stream(
         &STREAMS,
         stream_scope,
         placement_stream,
+        limited,
         move |event| peer_events::visible(&state, caller.as_ref(), scope, tab.as_deref(), event),
     ))
 }
@@ -406,6 +422,7 @@ pub(crate) fn events_sse(
         census,
         crate::stream_census::StreamScope::Local,
         None,
+        false,
         |_| true,
     )
 }
@@ -423,6 +440,7 @@ fn events_sse_filtered(
         census,
         crate::stream_census::StreamScope::Local,
         None,
+        false,
         visible,
     )
 }
@@ -446,6 +464,7 @@ fn events_sse_filtered_with_scope(
     census: &StreamCensus,
     stream_scope: crate::stream_census::StreamScope,
     placement_stream: Option<codeterm_service_core::service::workspace_apps::PlacementStreamGuard>,
+    limited: bool,
     visible: impl Fn(&crate::events::SystemEvent) -> bool + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
     use crate::events::ReplayPlan;
@@ -494,7 +513,7 @@ fn events_sse_filtered_with_scope(
                 replayed_max = se.seq;
             }
             if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
-            yield Ok(event_frame(se, previous, peer_scope.then_some(boot.as_str())));
+            yield Ok(event_frame(&peer_events::shown(se, limited), previous, peer_scope.then_some(boot.as_str())));
             previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));
         }
         if peer_scope {
@@ -517,7 +536,7 @@ fn events_sse_filtered_with_scope(
                     replayed_max = se.seq;
                     if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
                     trace_app_event(&se);
-                    yield Ok(event_frame(&se, previous, peer_scope.then_some(boot.as_str())));
+                    yield Ok(event_frame(&peer_events::shown(&se, limited), previous, peer_scope.then_some(boot.as_str())));
                     previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
@@ -1077,13 +1096,20 @@ pub struct RuntimeQuestionAnswerBody {
 
 pub async fn agent_runtime_answer_question(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path((tab_id, item_id)): Path<(String, String)>,
     Json(body): Json<RuntimeQuestionAnswerBody>,
 ) -> Result<
     Json<codeterm_service_core::service::chat_send_transaction::ChatSendStatus>,
     (StatusCode, String),
 > {
+    crate::auth::authorize_prompt_answer(
+        &state,
+        &headers,
+        &tab_id,
+        codeterm_service_core::service::prompt_authority::AskedFor::Answer,
+    )
+    .await?;
     codeterm_service_core::service::agent_runtime::answer_question(
         &state.svc,
         &tab_id,

@@ -20,6 +20,7 @@ import { UI_BUTTON } from "../shared/design";
 import { AgentIcon } from "../AgentIcon";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { runtimeAgentLabel } from "../../lib/tabProvider";
+import { findCatalogueModel } from "../../lib/agentModelName";
 import { selectRuntimeControl, setHostApprovals } from "../../lib/runtimeDeclaredControls";
 import { declaredAskScope, hostApprovalsChoice, hostFullAccessOverride, pickerSections, pickerDescriptor, type HostApprovalsValue } from "../../lib/pickerSettings";
 import { PickerSettingSection } from "./PickerSettingSection";
@@ -39,6 +40,7 @@ import {
   type ModelFallbackPresentation,
   type PickerSelection,
   type StatusLineTabFacts,
+  withRetiredModel,
 } from "./statusLinePickerModel";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { DropdownGroupLabel } from "../shared/DropdownMenu";
@@ -71,6 +73,7 @@ function AccountStatusLineModelPicker(props: TabPickerProps & { descriptor: Prov
 function TabModelIdentity({ tab, label, descriptor, account, triggerLabel, unavailableModel }: TabPickerProps & { descriptor: ProviderDescriptor | undefined; account?: ProviderAccountRow | null }) {
   const effort = tab.reasoning_effort_identity;
   const unavailable = [...(tab.agent_runtime_state?.unavailableModels ?? []), ...(account?.unavailableModels ?? [])];
+  descriptor = withRetiredModel(descriptor, tab.agent_runtime_state?.controls);
   if (descriptor && (unavailable.length || unavailableModel)) {
     const available_models = descriptor.available_models.map(model =>
       unavailable.includes(model.id) || model.id === unavailableModel
@@ -220,7 +223,7 @@ export function StatusLineModelPicker({
   const pending: PickerSelection | undefined = pendingSelection ? { model: pendingSelection.model, effort: pendingSelection.effort ?? undefined } : undefined;
   const selection = (restartBased ? applied : null) ?? pending ?? applied
     ?? { model: currentModel ?? "", effort: currentEffort, ...(descriptor?.agent_runtime?.serviceTiers ? { serviceTier: currentServiceTier } : {}), ...(descriptor?.agent_runtime?.runtimeModes?.length ? { runtimeMode: currentRuntimeMode } : {}) };
-  const modelName = descriptor?.available_models.find((model) => matchesModel(model, selection.model))?.display_name
+  const modelName = findCatalogueModel(descriptor?.available_models, selection.model)?.display_name
     || selection.model;
   const afterTurn = Boolean(pendingSelection);
   const confirmedModelName = modelName;

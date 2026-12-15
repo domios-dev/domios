@@ -132,6 +132,8 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::service::model_providers::ModelProviderClientState>();
         self.insert_late::<crate::service::cloud_machines::CloudMachinesHandle>();
         self.insert_late::<crate::service::workspace_apps::app_server::AppHostOrigins>();
+        #[cfg(test)]
+        self.insert_late::<crate::service::provider_accounts::provisioning::QueueLimit>();
     }
 
     pub fn finish(self) -> Extensions {

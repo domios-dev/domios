@@ -2,6 +2,7 @@ use super::ServiceContext;
 use crate::notification::dedupe::TabCondition;
 use crate::service::message_gateway::{DeliveryClass, MessageBody, MessageOrigin, OutboundMessage};
 use crate::service::messenger::MessageEnvelope;
+use codeterm_provider_signals::ApiErrorKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IncidentTransition {
@@ -51,6 +52,7 @@ pub(super) fn incident(
     session: &str,
     nonce: &str,
     transition: IncidentTransition,
+    action_url: Option<&str>,
 ) {
     let context = {
         let mux = svc.mux.read();
@@ -78,9 +80,11 @@ pub(super) fn incident(
                 .as_ref()
                 .and_then(|binding| binding.plan_id.clone()),
             tab.agent_type.clone().unwrap_or_default(),
+            super::super::provider_accounts::selected_account(tab).to_string(),
+            tab.provider_signals.api_error,
         )
     };
-    let (title, role, role_tab, parent, plan, provider) = context;
+    let (title, role, role_tab, parent, plan, provider, account, reason) = context;
     if transition != IncidentTransition::Enter {
         let resolved = {
             let mut store = svc.notif.lock();
@@ -90,6 +94,7 @@ pub(super) fn incident(
             resolved
         };
         svc.announce_resolved(&resolved);
+        super::billing::resolved(svc, &provider, &account);
         log::debug!("[provider-access] recovered tab={tab_id}");
         return;
     }
@@ -97,12 +102,21 @@ pub(super) fn incident(
         .bridge_sender_identity(tab_id)
         .map(|identity| identity.machine)
         .unwrap_or_default();
-    let body = format!("Tab {title} ({tab_id}), role {role}, machine {machine}, provider {provider}: provider access lost. Work is blocked. Run /login in that tab, or use the provider's token setup command (Claude: claude setup-token). The work owner can respawn on another provider.");
-    let id = svc.log_system_notice(
-        "Provider access lost".into(),
-        Some(body.clone()),
-        Some("error"),
-    );
+    let billing = reason == Some(ApiErrorKind::Billing);
+    let identity =
+        format!("Tab {title} ({tab_id}), role {role}, machine {machine}, provider {provider}");
+    let (body, id) = if billing {
+        let id = super::billing::announce(svc, tab_id, &provider, &account, action_url);
+        (super::billing::parent_body(&identity, tab_id), id)
+    } else {
+        let body = format!("{identity}: provider access lost. Work is blocked. Run /login in that tab, or use the provider's token setup command (Claude: claude setup-token). The work owner can respawn on another provider.");
+        let id = svc.log_system_notice(
+            "Provider access lost".into(),
+            Some(body.clone()),
+            Some("error"),
+        );
+        (body, Some(id))
+    };
     let retained = svc.mux.read().get_tab(tab_id).is_some_and(|tab| {
         tab.agent_session_id.as_deref() == Some(session)
             && tab.session_binding_nonce.as_deref() == Some(nonce)
@@ -123,8 +137,21 @@ pub(super) fn incident(
     };
     let target = parent_target(role_tab, parent, owner, tab_id);
     log::debug!("[provider-access] incident tab={tab_id} target={target:?} level=action_needed");
-    svc.events.publish_generic("provider-access-lost", serde_json::json!({"tab_id":tab_id,"provider":provider,"session_id":session,"notification_id":id,"target":target}));
+    svc.events.publish_generic("provider-access-lost", serde_json::json!({"tab_id":tab_id,"provider":provider,"session_id":session,"notification_id":id,"target":target,"reason":reason.map(ApiErrorKind::as_str)}));
+    // A parent stopped by the same refusal cannot act on it.
+    let target = target.filter(|target| {
+        !billing
+            || svc.mux.read().get_tab(target).is_none_or(|parent| {
+                parent.provider_signals.api_error != Some(ApiErrorKind::Billing)
+            })
+    });
     if let Some(target) = target {
+        let heading = if billing {
+            "provider billing refusal"
+        } else {
+            "provider access lost"
+        };
+        let key = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let svc = svc.clone();
         std::thread::spawn(move || {
             let result = svc.gateway.submit(
@@ -132,12 +159,12 @@ pub(super) fn incident(
                 OutboundMessage {
                     target,
                     body: MessageBody::Text {
-                        body: format!("[provider access lost] {body}"),
+                        body: format!("[{heading}] {body}"),
                     },
                     envelope: Some(MessageEnvelope::codeterm_reminder("provider-access-lost")),
                     class: DeliveryClass::SystemNotice,
                     origin: MessageOrigin::System,
-                    idempotency_key: Some(format!("provider-access-lost:{id}")),
+                    idempotency_key: Some(format!("provider-access-lost:{key}")),
                 },
             );
             log::debug!("[provider-access] parent route result={result:?}");

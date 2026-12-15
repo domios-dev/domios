@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import type { AgentRuntime, JsonValue, RuntimeContext } from "@codeterm/plugin-sdk";
+
+const sandbox = vm.createContext({module:{exports:{}},exports:{}});
+sandbox.exports = sandbox.module.exports;
+vm.runInContext(fs.readFileSync(new URL("../plugin.js",import.meta.url),"utf8"),sandbox);
+const hooks = sandbox.module.exports.default as AgentRuntime;
+type Note = [string, Record<string,JsonValue>];
+const context = (threadId?: string): RuntimeContext => ({epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",...(threadId ? {threadId} : {}),
+  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[]});
+const reduce = (ctx: RuntimeContext, state: JsonValue, ...notes: Note[]) => {
+  const step = JSON.parse(JSON.stringify(hooks.runtimeReduce(ctx,state,notes.map(([method,params]) => ({kind:"notification",method,params}))))) as ReturnType<AgentRuntime["runtimeReduce"]>;
+  const rows = step.events.flatMap(event => event.kind === "chatItem" ? [event.item] : []);
+  for (const row of rows) assert.equal(row.systemSubtype,"runtime_warning");
+  return {state:step.state as JsonValue,rows};
+};
+const turn = (id: string): Note => ["turn/started",{threadId:"root",turn:{id}}];
+
+const broken: Note = ["configWarning",{summary:"Invalid configuration; using defaults.",details:"expected `=`",path:"/home/me/config.toml",range:{start:{line:3,column:1},end:{line:3,column:4}}}];
+const routine: Note = ["configWarning",{summary:"Project-local config, hooks, and exec policies are disabled",details:null}];
+const early = reduce(context(),null,broken,routine,broken);
+assert.equal(early.rows.length,0);
+const first = reduce(context("root"),early.state,turn("a"));
+assert.deepEqual(first.rows.map(row => row.content),["Codex could not read its settings, so it is using the default ones. Fix /home/me/config.toml, line 3 and restart this agent. Codex says: expected `=`"]);
+assert.equal(reduce(context("root"),first.state,["turn/completed",{threadId:"root",turn:{id:"a",status:"completed"}}],turn("b")).rows.length,0);
+
+const startup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
+  ["mcpServer/startupStatus/updated",{threadId:"root",name,environmentId:null,status,error:null,failureReason:null,...extra}];
+const setup = reduce(context("root"),null,turn("a"),
+  ["windows/worldWritableWarning",{samplePaths:["C:\\shared"],extraCount:2,failedScan:false}],["windows/worldWritableWarning",{samplePaths:[],extraCount:0,failedScan:true}],
+  ["deprecationNotice",{summary:"`old` is deprecated.",details:"Use `new`."}],
+  startup("slow","starting"),startup("fine","ready"),startup("gone","cancelled"),startup("child","failed",{threadId:"other"}),
+  startup("broken","failed",{error:"spawn npx ENOENT"}),startup("broken","failed",{error:"spawn npx ENOENT"}),startup("login","failed",{failureReason:"reauthenticationRequired"}));
+assert.equal(setup.rows.length,4);
+for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/,/broken did not start.*ENOENT/,/login needs you to sign in again/].entries()) assert.match(String(setup.rows[index].content),words);
+
+const run = (status: string, eventName: string): Note => ["hook/completed",{threadId:"root",turnId:"a",run:{id:"h",eventName,status,statusMessage:null,sourcePath:"/home/me/hooks.json",entries:[{kind:"error",text:"exit code 1"}]}}];
+assert.deepEqual(reduce(context("root"),null,run("failed","postToolUse")).rows.map(row => row.content),
+  ["A hook failed after a tool ran. You can change it in /home/me/hooks.json. It says: exit code 1"]);
+assert.match(String(reduce(context("root"),null,run("blocked","userPromptSubmit")).rows[0].content),/^A hook refused your message/);
+for (const quiet of [run("completed","stop"),run("blocked","preToolUse"),run("blocked","stop")]) assert.equal(reduce(context("root"),null,quiet).rows.length,0);
+
+const signIn = {threadId:"root",turnId:"a",provider:"Amazon Bedrock",message:"internal"};
+const recovered = reduce(context("root"),null,["modelProvider/authRecoveryStarted",signIn],["modelProvider/authRecoveryCompleted",signIn]);
+assert.equal(new Set(recovered.rows.map(row => row.id)).size,1);
+assert.equal(recovered.rows.at(-1)?.content,"Signed in to Amazon Bedrock again. Codex is continuing.");
+
+const EXPECTED_STORE_SHELL_WARNING =
+  "Codex couldn't start the Microsoft Store version of PowerShell in its Windows sandbox, so this command did not run. Install PowerShell 7 with the installer from Microsoft (MSI), then restart this tab.";
+const reduceAll = (ctx: RuntimeContext, state: JsonValue, ...notes: Note[]) => {
+  const step = JSON.parse(JSON.stringify(hooks.runtimeReduce(ctx,state,notes.map(([method,params]) => ({kind:"notification",method,params}))))) as ReturnType<AgentRuntime["runtimeReduce"]>;
+  const rows = step.events.flatMap(event => event.kind === "chatItem" ? [event.item] : []);
+  return {state:step.state as JsonValue,rows};
+};
+
+// Real rollout item shape (neutral paths, localized OS error text): stored history emits raw tool details + one plain notice per session.
+const storeShellExe = "C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe";
+const rawStoreFailure = `Failed to create unified exec process: CreateProcessAsUserW failed: 5 (Отказано в доступе.) | cwd=C:\\work\\project | cmd=${storeShellExe} -Command "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\ndomios mem search --help; domios tab --help" | env_u16_len=8012 | si_flags=256 | creation_flags=134743040`;
+const rolloutSessionId = "session-store-shell-1";
+const rolloutRecords = [
+  {timestamp:"2026-12-15T06:25:17.000Z",type:"session_meta",payload:{id:rolloutSessionId,cwd:"C:\\work\\project"}},
+  {timestamp:"2026-12-15T06:25:28.023Z",ordinal:17,type:"event_msg",payload:{
+    type:"item_completed",thread_id:rolloutSessionId,turn_id:"turn-store-1",
+    item:{
+      type:"CommandExecution",id:"exec-store-1",
+      command:[storeShellExe,"-Command","domios mem search --help; domios tab --help"],
+      cwd:"file:///C:/work/project",
+      parsed_cmd:[{type:"unknown",cmd:"domios mem search --help; domios tab --help"}],
+      source:"unified_exec_startup",status:"failed",
+      aggregated_output:rawStoreFailure,exit_code:-1,duration:{secs:0,nanos:0},
+    },
+    started_at_ms:1797315927289,completed_at_ms:1797315928023,
+  }},
+  {timestamp:"2026-12-15T06:25:30.000Z",ordinal:18,type:"event_msg",payload:{
+    type:"item_completed",thread_id:rolloutSessionId,turn_id:"turn-store-2",
+    item:{
+      type:"CommandExecution",id:"exec-store-2",
+      command:[storeShellExe,"-Command","domios tab --help"],
+      cwd:"file:///C:/work/project",
+      source:"unified_exec_startup",status:"failed",
+      aggregated_output:rawStoreFailure,exit_code:-1,duration:{secs:0,nanos:0},
+    },
+    started_at_ms:1797315929000,completed_at_ms:1797315930000,
+  }},
+];
+const storedRows = hooks.runtimeStoredHistory!(rolloutSessionId, rolloutRecords.map(record => JSON.stringify(record)).join("\n"));
+const storedWarnings = storedRows.filter(row => row.systemSubtype === "runtime_warning");
+assert.equal(storedWarnings.length, 1);
+assert.equal(storedWarnings[0].id, `${rolloutSessionId}:windows-store-shell`);
+assert.equal(storedWarnings[0].content, EXPECTED_STORE_SHELL_WARNING);
+assert.equal(storedRows.find(row => row.id === "exec-store-1")?.toolResult, rawStoreFailure);
+assert.equal(storedRows.find(row => row.id === "exec-store-2")?.toolResult, rawStoreFailure);
+
+// Live RPC item/completed: handles shlex-escaped doubled backslashes + spaces, emits once across turns, resets on new session.
+const quotedStoreCommand = "\"C:\\\\Users\\\\example user\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command 'domios mem search --help'";
+const liveFirst = reduceAll(context("root"), null, turn("t1"),
+  ["item/completed", {threadId:"root",turnId:"t1",item:{id:"cmd-1",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure}}],
+  ["item/completed", {threadId:"root",turnId:"t1",item:{id:"cmd-2",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure}}]);
+const liveWarnings1 = liveFirst.rows.filter(row => row.systemSubtype === "runtime_warning");
+assert.equal(liveWarnings1.length, 1);
+assert.equal(liveWarnings1[0].id, "root:windows-store-shell");
+assert.equal(liveWarnings1[0].content, EXPECTED_STORE_SHELL_WARNING);
+assert.equal(liveFirst.rows.find(row => row.id === "cmd-1")?.toolResult, rawStoreFailure);
+const liveSecondTurn = reduceAll(context("root"), liveFirst.state,
+  ["turn/completed", {threadId:"root",turn:{id:"t1",status:"completed"}}],
+  turn("t2"),
+  ["item/completed", {threadId:"root",turnId:"t2",item:{id:"cmd-3",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure}}]);
+assert.equal(liveSecondTurn.rows.filter(row => row.systemSubtype === "runtime_warning").length, 0);
+const nextSession = reduceAll(context("other-session"), liveSecondTurn.state,
+  ["turn/started", {threadId:"other-session",turn:{id:"t1"}}],
+  ["item/completed", {threadId:"other-session",turnId:"t1",item:{
+    id:"cmd-other",type:"commandExecution",
+    command:`${storeShellExe} -Command "echo hi"`,
+    status:"failed",exitCode:-1,
+    aggregatedOutput:"Failed to create unified exec process: CreateProcessAsUserW failed: 5 (Zugriff verweigert.)",
+  }}]);
+assert.deepEqual(nextSession.rows.filter(row => row.systemSubtype === "runtime_warning").map(row => row.content), [EXPECTED_STORE_SHELL_WARNING]);
+
+// Paged RPC history (desc) emits the warning once across multiple failing turns and keeps raw output.
+const pagerCtx = context(rolloutSessionId);
+const pagerOp = {kind:"readHistory" as const, threadId:rolloutSessionId, order:"desc" as const};
+const p1 = hooks.runtimePlan(pagerCtx, pagerOp);
+const p2 = hooks.runtimeResponse(pagerCtx, pagerOp, p1.state, {kind:"success",value:{data:[{id:"turn-store-2",status:"completed",startedAt:1797315929}],nextCursor:"c-turn-1"}});
+assert.equal(p2.kind, "continue");
+if (p2.kind !== "continue") throw new Error("expected turn 2 items");
+const p3 = hooks.runtimeResponse(pagerCtx, pagerOp, p2.plan.state, {kind:"success",value:{data:[{
+  item:{id:"exec-store-2",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  startedAtMs:1797315929000,completedAtMs:1797315930000,
+}],nextCursor:null}});
+assert.equal(p3.kind, "complete");
+if (p3.kind !== "complete" || p3.result.kind !== "historyPage") throw new Error("expected history page");
+assert.equal(p3.result.items.filter(row => row.systemSubtype === "runtime_warning").length, 1);
+assert.equal(p3.result.items.find(row => row.id === "exec-store-2")?.toolResult, rawStoreFailure);
+const p4 = hooks.runtimePlan(pagerCtx, {...pagerOp, cursor:p3.result.nextCursor});
+const p5 = hooks.runtimeResponse(pagerCtx, {...pagerOp, cursor:p3.result.nextCursor}, p4.state, {kind:"success",value:{data:[{id:"turn-store-1",status:"completed",startedAt:1797315927}],nextCursor:null}});
+assert.equal(p5.kind, "continue");
+if (p5.kind !== "continue") throw new Error("expected turn 1 items");
+const p6 = hooks.runtimeResponse(pagerCtx, {...pagerOp, cursor:p3.result.nextCursor}, p5.plan.state, {kind:"success",value:{data:[{
+  item:{id:"exec-store-1",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  startedAtMs:1797315927289,completedAtMs:1797315928023,
+}],nextCursor:null}});
+assert.equal(p6.kind, "complete");
+if (p6.kind !== "complete" || p6.result.kind !== "historyPage") throw new Error("expected older history page");
+assert.equal(p6.result.items.filter(row => row.systemSubtype === "runtime_warning").length, 0);
+
+// Ascending RPC history (readHistory without order) also emits the warning once across failing turns.
+const ascOp = {kind:"readHistory" as const, threadId:rolloutSessionId};
+const a1 = hooks.runtimePlan(pagerCtx, ascOp);
+const a2 = hooks.runtimeResponse(pagerCtx, ascOp, a1.state, {kind:"success",value:{data:[
+  {id:"turn-store-1",status:"completed",startedAt:1797315927},
+  {id:"turn-store-2",status:"completed",startedAt:1797315929},
+],nextCursor:null}});
+assert.equal(a2.kind, "continue");
+if (a2.kind !== "continue") throw new Error("expected asc turn 1 items");
+const a3 = hooks.runtimeResponse(pagerCtx, ascOp, a2.plan.state, {kind:"success",value:{data:[{
+  item:{id:"exec-store-1",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  startedAtMs:1797315927289,completedAtMs:1797315928023,
+}],nextCursor:null}});
+assert.equal(a3.kind, "continue");
+if (a3.kind !== "continue") throw new Error("expected asc turn 2 items");
+const a4 = hooks.runtimeResponse(pagerCtx, ascOp, a3.plan.state, {kind:"success",value:{data:[{
+  item:{id:"exec-store-2",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  startedAtMs:1797315929000,completedAtMs:1797315930000,
+}],nextCursor:null}});
+assert.equal(a4.kind, "continue");
+if (a4.kind !== "continue") throw new Error("expected asc goal step");
+const a5 = hooks.runtimeResponse(pagerCtx, ascOp, a4.plan.state, {kind:"success",value:{goal:null}});
+assert.equal(a5.kind, "complete");
+const ascItems = [
+  ...(a3.history?.items ?? []),
+  ...(a4.history?.items ?? []),
+  ...(a5.kind === "complete" && a5.result.kind === "historyPage" ? a5.result.items : []),
+];
+assert.equal(ascItems.filter(row => row.systemSubtype === "runtime_warning").length, 1);
+assert.equal(ascItems.find(row => row.id === "exec-store-1")?.toolResult, rawStoreFailure);
+
+// Negative cases: other shells, other error codes, ordinary access denied, argument-only path mention, or non-failed status must stay silent.
+const nonMatchingItems: Record<string, JsonValue>[] = [
+  {id:"neg-msi",type:"commandExecution",command:"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'echo hi'",status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  {id:"neg-ps51",type:"commandExecution",command:"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command echo hi",status:"failed",exitCode:-1,aggregatedOutput:rawStoreFailure},
+  {id:"neg-arg-only",type:"commandExecution",command:`"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "Get-Item '${storeShellExe}'"`,status:"failed",exitCode:1,aggregatedOutput:rawStoreFailure},
+  {id:"neg-unquoted-cmd-arg",type:"commandExecution",command:`C:\\tools\\run.cmd ${storeShellExe}`,status:"failed",exitCode:1,aggregatedOutput:rawStoreFailure},
+  {id:"neg-unquoted-ps-arg",type:"commandExecution",command:`C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell ${storeShellExe}`,status:"failed",exitCode:1,aggregatedOutput:rawStoreFailure},
+  {id:"neg-late-output",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:1,aggregatedOutput:`${"x".repeat(2048)}\n${rawStoreFailure}`},
+  {id:"neg-code-50",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:"Failed to create unified exec process: CreateProcessAsUserW failed: 50 (The request is not supported.)"},
+  {id:"neg-code-1312",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:-1,aggregatedOutput:"Failed to create unified exec process: CreateProcessAsUserW failed: 1312 (A specified logon session does not exist.)"},
+  {id:"neg-plain-denied",type:"commandExecution",command:quotedStoreCommand,status:"failed",exitCode:1,aggregatedOutput:"Access is denied.\nОтказано в доступе."},
+  {id:"neg-completed",type:"commandExecution",command:quotedStoreCommand,status:"completed",exitCode:0,aggregatedOutput:rawStoreFailure},
+];
+for (const item of nonMatchingItems) {
+  const res = reduceAll(context(`neg-${item.id}`), null,
+    ["turn/started", {threadId:`neg-${item.id}`,turn:{id:"t1"}}],
+    ["item/completed", {threadId:`neg-${item.id}`,turnId:"t1",item}]);
+  assert.equal(res.rows.filter(row => row.systemSubtype === "runtime_warning").length, 0, `unexpected warning for ${item.id}`);
+}
+console.log("runtime warnings: passed");

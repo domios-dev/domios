@@ -18,6 +18,9 @@ export function chatAskChoiceState(notification: Notification, tapped: string | 
   const slot = notification.answer;
   const recorded = slot?.answered ?? null;
   const chosen = recorded ?? tapped;
+  if (recorded !== null && slot?.delivered && !notification.answer_pending && !notification.answer_error && !notification.answer_unconfirmed) {
+    return { phase: "answered", chosen: recorded, error: null, showChoices: false };
+  }
   if (notification.resolved) return { phase: "resolved", chosen: recorded, error: null, showChoices: false };
   if (notification.answer_pending) return { phase: "sending", chosen, error: null, showChoices: true };
   if (notification.answer_error) {

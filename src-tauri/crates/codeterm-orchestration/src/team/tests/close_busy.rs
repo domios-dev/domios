@@ -126,3 +126,26 @@ fn working_worker_without_a_task_still_blocks_close() {
         .refusal(&team_id)
         .starts_with(codeterm_service_core::service::TEAM_CLOSE_BUSY_REFUSAL_PREFIX));
 }
+
+#[test]
+fn team_close_busy_ignores_finished_worker_background_work() {
+    let (mut mux, team_id, orchestrator, planner, worker) = team_members();
+    {
+        let tab = mux.get_tab_mut(&worker).unwrap();
+        tab.agent_state = Some(
+            codeterm_types::pty::TabVerdict {
+                state: codeterm_types::pty::TimelineState::Idle,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.provider_signals
+            .background
+            .running
+            .insert("bxsazcja0".into(), "npm run dev".into());
+    }
+    let members = vec![orchestrator, planner, worker];
+    let busy = super::super::close_busy::team_close_busy(&mux, &[], &team_id, &members);
+    assert!(busy.workers.is_empty());
+    assert!(busy.tasks.is_empty());
+}

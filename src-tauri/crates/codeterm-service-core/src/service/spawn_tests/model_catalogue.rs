@@ -718,6 +718,51 @@ fn authoritative_ids_accept_matching_provider_prefix() {
 }
 
 #[test]
+fn harness_default_sends_no_model_until_one_is_chosen() {
+    for capability in [
+        crate::agent::provider::ModelCatalogueCapability::authoritative(),
+        crate::agent::provider::ModelCatalogueCapability::authoritative_live(),
+    ] {
+        let provider_id = "harness-default-fixture";
+        let registry = registry_with(
+            ModelProvider::new(provider_id, &["declared", "chosen"]).with_model_catalogue(
+                crate::agent::provider::ModelCatalogueCapability {
+                    harness_default: true,
+                    ..capability
+                },
+            ),
+        );
+        let resolve = |config: &crate::config::schema::AppConfig, requested: Option<&str>| {
+            crate::service::spawn::resolve_personal_chat_model_with_notice(
+                config,
+                &registry,
+                provider_id,
+                requested.map(str::to_string),
+                None,
+            )
+        };
+        let mut config = crate::config::schema::AppConfig::default();
+        let unset = resolve(&config, None);
+        assert_eq!(unset.model, None);
+        assert_eq!(unset.warning, None);
+        assert_eq!(
+            resolve(&config, Some("chosen")).model.as_deref(),
+            Some("chosen")
+        );
+        let unwatched =
+            resolve_fresh_agent_model_with_notice(&config, &registry, provider_id, None, None);
+        assert_eq!(unwatched.model.as_deref(), Some("declared"));
+
+        config
+            .agents
+            .entry(provider_id.into())
+            .or_default()
+            .default_model = Some("chosen".into());
+        assert_eq!(resolve(&config, None).model.as_deref(), Some("chosen"));
+    }
+}
+
+#[test]
 fn authoritative_live_default_warns_when_provider_default_is_stale() {
     let provider_id = "live-default-fallback-fixture";
     let registry = registry_with(

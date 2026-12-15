@@ -1,5 +1,6 @@
 import { baseName } from "./actionTitle";
 import type { ActivityMessage } from "./activity";
+import { webActionWords } from "./runtimeToolWords";
 
 type Source = Record<string, unknown>;
 
@@ -30,7 +31,8 @@ function webFields(source: Source): RichResult {
   const query = text(source.query) || text(action?.query);
   if (query) rich.query = query;
   const actionName = text(source.action) || text(action?.type);
-  if (actionName) rich.action = actionName;
+  const actionWords = webActionWords(actionName);
+  if (actionWords) rich.action = actionWords;
   if (text(action?.url)) rich.url = text(action?.url);
   if (text(action?.pattern)) rich.pattern = text(action?.pattern);
   if (Array.isArray(source.results)) rich.resultCount = source.results.length;

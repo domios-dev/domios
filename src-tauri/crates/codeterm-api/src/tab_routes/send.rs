@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use codeterm_service_core::service::delivery_error::{DeliveryError, PayloadTooLarge, SendOrigin};
 use codeterm_service_core::service::input_transport::{should_prepend_source, TabInputTransport};
+use codeterm_service_core::service::messenger::{HumanInput, WorkOrigin};
 
 use super::AppState;
 
@@ -21,6 +22,8 @@ mod preparation;
 pub use admissions::chat_send_admissions;
 mod queue;
 pub use queue::{chat_send_queue, chat_send_queue_change};
+mod limited_peer;
+use limited_peer::{limited_peer_access, send_preflight_failed};
 
 fn chat_admission_rejection(tab_id: &str, detail: String) -> SendRejection {
     if detail.starts_with("admission_unknown:") {
@@ -59,7 +62,7 @@ fn validate_user_client_token(tab: &str, token: Option<&str>) -> Result<(), Send
 pub async fn chat_send_text(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    origin: authority::DirectLocalOwner,
+    origin: authority::SenderOrigin,
     Path(id): Path<String>,
     Json(body): Json<SendTextBody>,
 ) -> Result<Json<codeterm_service_core::service::agent_pad::ChatSendResult>, SendRejection> {
@@ -92,19 +95,21 @@ pub async fn chat_send_text(
     let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
-    let direct_local_owner = origin.0
-        && body.source_tab.is_none()
-        && body.source_peer.is_none()
-        && body.system_context.is_none();
+    let typed_here =
+        body.source_tab.is_none() && body.source_peer.is_none() && body.system_context.is_none();
+    let origin = match origin.0 {
+        WorkOrigin::DirectOwner => WorkOrigin::owner(typed_here),
+        origin => origin,
+    };
     let owner = state.clone();
     let target = tab_id.clone();
     let client_token = body.client_token.clone();
     let replay_only = body.replay_only;
     let expected = body.expected_recipient;
     let check_text = body.text.clone();
-    let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
-        let state = owner;
-        let tab_id = target;
+    let (admitted, admitted_tab) = (state.clone(), tab_id.clone());
+    let has_agent_identity = tokio::task::spawn_blocking(move || {
+        let (state, tab_id) = (admitted, admitted_tab);
         chat_send_allowed(&state, &tab_id)?;
         let has_agent_identity = state.svc.tab_has_chat_send_target(&tab_id);
         if let Some(error) = chat_send_target_refusal(
@@ -115,10 +120,17 @@ pub async fn chat_send_text(
             return Err(error.into());
         }
         codeterm_service_core::service::agent_runtime::login::preflight_chat_send_auth_authority(
-            &state.svc,
-            &tab_id,
+            &state.svc, &tab_id,
         )
         .map_err(|detail| chat_admission_rejection(&tab_id, detail))?;
+        Ok::<_, SendRejection>(has_agent_identity)
+    })
+    .await
+    .map_err(|_| send_preflight_failed())??;
+    limited_peer_access(&state, &headers, &tab_id).await?;
+    let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
+        let state = owner;
+        let tab_id = target;
         if check_text.as_deref().is_some_and(|text| {
             codeterm_service_core::service::agent_runtime::compact::matches_command(
                 &state.svc, &tab_id, text,
@@ -162,29 +174,18 @@ pub async fn chat_send_text(
         };
         #[cfg(debug_assertions)]
         log::debug!(
-            "[sub-origin] stage=chat_send_route direct_local_owner={direct_local_owner} reserved={}",
+            "[sub-origin] stage=chat_send_route origin={origin:?} reserved={}",
             reservation.is_some()
         );
         Ok::<_, SendRejection>((run_stages, reservation))
     })
     .await
-    .map_err(|_| {
-        SendRejection::from((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "send preflight task failed",
-        ))
-    })??;
+    .map_err(|_| send_preflight_failed())??;
     state.svc.clear_prompt_suggestion(&tab_id);
     let svc = state.svc.clone();
     let send_tab = tab_id.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let human_input = |text: String| {
-            if direct_local_owner {
-                codeterm_service_core::service::messenger::HumanInput::local_owner_composer(text)
-            } else {
-                codeterm_service_core::service::messenger::HumanInput::composer(text)
-            }
-        };
+        let human_input = |text: String| HumanInput::with_origin(text, origin);
         if let Some(reservation) = reservation {
             svc.prepare_and_admit_user_send(
                 reservation,
@@ -593,8 +594,12 @@ pub async fn send_text(
         })?;
     authority::bind_source(&state, &headers, &mut body, svc_token_match.is_some())?;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
+    let caller = crate::auth::authenticated_request(&state, &headers);
+    let limited_peer = caller
+        .as_ref()
+        .is_ok_and(|(identity, _)| crate::auth::is_limited_caller(identity));
     let local_tab = matches!(
-        crate::auth::authenticated_request(&state, &headers),
+        caller,
         Ok((CallerIdentity::Tab(_), AuthenticatedOrigin::Agent))
             | Ok((CallerIdentity::Local, AuthenticatedOrigin::Owner))
     ) && body.source_peer.is_none()
@@ -619,9 +624,10 @@ pub async fn send_text(
         .system_context
         .clone()
         .filter(|_| !body.raw && body.actions.is_none() && body.batch.is_none());
-    let (_origin, transport, target_has_agent) = tokio::task::spawn_blocking(move || {
-        let state = owner;
-        let tab_id = target;
+    let (admitted, admitted_tab, admitted_source) =
+        (state.clone(), tab_id.clone(), source_tab.clone());
+    tokio::task::spawn_blocking(move || {
+        let (state, tab_id, source_tab) = (admitted, admitted_tab, admitted_source);
         surface_send_refusal(&state, &tab_id)?;
 
         let admission = match system_context.as_deref() {
@@ -638,6 +644,14 @@ pub async fn send_text(
             tab: tab_id.clone(),
             detail,
         })?;
+        Ok::<_, SendRejection>(())
+    })
+    .await
+    .map_err(|_| send_preflight_failed())??;
+    limited_peer_access(&state, &headers, &tab_id).await?;
+    let (_origin, transport, target_has_agent) = tokio::task::spawn_blocking(move || {
+        let state = owner;
+        let tab_id = target;
 
         // Refuse over-bound programmatic payloads (16MB bound) before any delivery
         // machinery runs; user-origin sends keep today's behavior.
@@ -667,12 +681,7 @@ pub async fn send_text(
         Ok::<_, SendRejection>((origin, transport, target_has_agent))
     })
     .await
-    .map_err(|_| {
-        SendRejection::from((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "send preflight task failed",
-        ))
-    })??;
+    .map_err(|_| send_preflight_failed())??;
 
     if !body.raw && body.actions.is_none() {
         state.svc.clear_prompt_suggestion(&tab_id);
@@ -1065,17 +1074,22 @@ pub async fn send_text(
         )
     {
         let result =
-            codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+            codeterm_service_core::service::agent_runtime::compact::operate_current_runtime_typed(
                 &state.svc,
                 &tab_id,
                 body.source_tab.as_deref(),
+                true,
             )
             .await
-            .map_err(|detail| {
-                SendRejection::from(DeliveryError::TabBusyRefused {
+            .map_err(|refusal| {
+                let mut rejection = SendRejection::from(DeliveryError::TabBusyRefused {
                     tab: tab_id.clone(),
-                    detail,
-                })
+                    detail: refusal.message,
+                });
+                if let Some(code) = refusal.code {
+                    rejection.body["error"]["reason"] = serde_json::json!(code);
+                }
+                rejection
             })?;
         record_push_activity(&state, &svc_token_match, &tab_id, &raw_text);
         return Ok(Json(serde_json::json!({
@@ -1087,6 +1101,7 @@ pub async fn send_text(
     }
     let mut envelope = source_envelope.unwrap_or_default();
     envelope.require_agent = body.require_agent;
+    envelope.from_limited_peer = limited_peer;
     let router_tab = envelope
         .from_transcript_router
         .then(|| envelope.from_tab.clone());

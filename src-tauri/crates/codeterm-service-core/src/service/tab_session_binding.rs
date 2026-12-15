@@ -225,46 +225,44 @@ impl ServiceContext {
             let current = mux
                 .get_tab_mut(&expected.id)
                 .ok_or("launch_account_source_unavailable")?;
-            if current.agent_type != expected.agent_type
-                || current.agent_session_id != expected.agent_session_id
-                || current.session_binding_nonce != expected.session_binding_nonce
-                || current.reported_session_binding_nonce != expected.reported_session_binding_nonce
-                || current.lifecycle_epoch != expected.lifecycle_epoch
-                || current.lifecycle_operation_id != expected.lifecycle_operation_id
-                || current.restorable_launch.account_id != expected.restorable_launch.account_id
-                || current.restorable_launch.account_namespace
-                    != expected.restorable_launch.account_namespace
-                || current.prior_session_binding_nonces != expected.prior_session_binding_nonces
-                || current.restorable_launch.exited_chat_binding
-                    != expected.restorable_launch.exited_chat_binding
-                || current.role != expected.role
-                || current.role_profile != expected.role_profile
-                || current.team_id != expected.team_id
-                || current.parent_tab_id != expected.parent_tab_id
-                || current.task_binding != expected.task_binding
-                || current.cwd != expected.cwd
-                || current.can_spawn != expected.can_spawn
-                || current.depth != expected.depth
-                || current.report_target_tab_id != expected.report_target_tab_id
-                || current.report_target_mesh_peer != expected.report_target_mesh_peer
-                || current.spawned_by_tab_id != expected.spawned_by_tab_id
-                || current.neighbor_authority != expected.neighbor_authority
-                || current.pty_id.as_deref() != owned_pty_transition.or(expected.pty_id.as_deref())
-                || current.backing != expected.backing
-                || current.frozen != expected.frozen
-                || current.ownership != expected.ownership
-                || current.remote_origin_peer_id != expected.remote_origin_peer_id
-                || current.protected != expected.protected
-                || current
-                    .close_restore
+            let mut changed = super::launch_authority::changed(expected, current);
+            let closed = |tab: &crate::multiplexer::types::Tab| {
+                tab.close_restore
                     .as_ref()
                     .is_some_and(|closed| closed.stopped)
-                    != expected
-                        .close_restore
-                        .as_ref()
-                        .is_some_and(|closed| closed.stopped)
-            {
-                return Err("launch_account_source_changed: reservation authority changed".into());
+            };
+            changed.extend(super::launch_authority::differing(&[
+                ("provider", current.agent_type != expected.agent_type),
+                (
+                    "conversation",
+                    current.agent_session_id != expected.agent_session_id,
+                ),
+                (
+                    "reported launch nonce",
+                    current.reported_session_binding_nonce
+                        != expected.reported_session_binding_nonce,
+                ),
+                (
+                    "earlier launches",
+                    current.prior_session_binding_nonces != expected.prior_session_binding_nonces
+                        || current.restorable_launch.exited_chat_binding
+                            != expected.restorable_launch.exited_chat_binding,
+                ),
+                (
+                    "terminal process",
+                    current.pty_id.as_deref()
+                        != owned_pty_transition.or(expected.pty_id.as_deref()),
+                ),
+                ("sleep state", current.frozen != expected.frozen),
+                (
+                    "origin machine",
+                    current.remote_origin_peer_id != expected.remote_origin_peer_id,
+                ),
+                ("protection", current.protected != expected.protected),
+                ("closed state", closed(current) != closed(expected)),
+            ]));
+            if !changed.is_empty() {
+                return Err(super::launch_authority::refusal(&changed));
             }
             if current.launch_session_authenticated() {
                 return Ok((None, current.clone()));

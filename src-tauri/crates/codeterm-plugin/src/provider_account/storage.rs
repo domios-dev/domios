@@ -14,6 +14,10 @@ pub struct AccountCapability {
     pub isolated_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credential_files: Vec<String>,
+    /// Settings beside the credentials that decide the account, as file name and dotted keys.
+    #[serde(default, skip_serializing)]
+    #[ts(skip)]
+    pub account_settings: Vec<AccountSettingsFile>,
     // Provisioning consumes this host-only manifest field.
     #[serde(default, skip_serializing)]
     #[ts(skip)]
@@ -25,6 +29,16 @@ pub struct AccountCapability {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_index_paths: Vec<String>,
     pub continuation: AccountContinuation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountSettingsFile {
+    pub file: String,
+    pub keys: Vec<String>,
+    /// Read in the folder the agent works in instead of the account folder.
+    #[serde(default)]
+    pub project: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -94,6 +108,13 @@ impl AccountCapability {
             || self.credential_files.len() > 16
             || self.credential_files.iter().any(|path| {
                 !relative(path) || path.contains(['/', '\\']) || !self.isolated_paths.contains(path)
+            })
+            || self.account_settings.len() > 8
+            || self.account_settings.iter().any(|settings| {
+                !relative(&settings.file)
+                    || (!settings.project && settings.file.contains(['/', '\\']))
+                    || settings.keys.is_empty()
+                    || settings.keys.len() > 32
             })
             || self.onboarding_flag.as_ref().is_some_and(|flag| {
                 !relative(&flag.file)
@@ -182,76 +203,50 @@ impl AccountCapability {
         Some(std::path::PathBuf::from(&self.default_home))
     }
 
-    pub fn onboarding_record_candidates(&self) -> Vec<std::path::PathBuf> {
-        let Some(flag) = self.onboarding_flag.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Ok(env_root) = std::env::var(&self.home_environment) {
-            let trimmed = env_root.trim();
-            if !trimmed.is_empty() {
-                out.push(std::path::PathBuf::from(trimmed).join(&flag.file));
-                return out;
-            }
+    /// The one file the CLI itself reads: below a redirected home, else a dotfile beside the default home.
+    pub(super) fn onboarding_record(&self) -> Option<std::path::PathBuf> {
+        let file = &self.onboarding_flag.as_ref()?.file;
+        let redirected = std::env::var(&self.home_environment)
+            .ok()
+            .filter(|root| !root.trim().is_empty());
+        if redirected.is_none() && file.starts_with('.') {
+            return dirs::home_dir().map(|home| home.join(file));
         }
-        if let Some(default_home) = self.resolved_default_home() {
-            out.push(default_home.join(&flag.file));
-        }
-        if flag.file.starts_with('.') {
-            if let Some(home) = dirs::home_dir() {
-                let candidate = home.join(&flag.file);
-                if !out.contains(&candidate) {
-                    out.push(candidate);
-                }
-            }
-        }
-        out
+        self.resolved_default_home().map(|home| home.join(file))
     }
 
     pub fn is_default_onboarding_completed(&self) -> bool {
-        let Some(flag) = self.onboarding_flag.as_ref() else {
-            return false;
-        };
-        self.onboarding_record_candidates().into_iter().any(|path| {
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                .and_then(|doc| doc.get(&flag.key).and_then(serde_json::Value::as_bool))
-                == Some(true)
-        })
+        self.onboarding_flag
+            .as_ref()
+            .zip(self.onboarding_record())
+            .is_some_and(|(flag, path)| {
+                std::fs::read_to_string(path)
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .and_then(|doc| doc.get(&flag.key)?.as_bool())
+                    == Some(true)
+            })
     }
 
-    pub fn record_default_onboarding(&self, theme: Option<&str>) -> Result<(), String> {
+    pub fn record_default_onboarding(&self) -> Result<(), String> {
+        use crate::provider::PreTrustOutcome;
         let Some(flag) = self.onboarding_flag.as_ref() else {
             return Ok(());
         };
-        let candidates = self.onboarding_record_candidates();
-        let path = candidates
-            .iter()
-            .find(|p| p.exists())
-            .or_else(|| candidates.first())
-            .cloned()
-            .ok_or_else(|| "Provider onboarding configuration path is unavailable".to_owned())?;
+        let path = self
+            .onboarding_record()
+            .ok_or("Provider onboarding configuration path is unavailable")?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("Failed to create provider config directory: {err}"))?;
         }
-        let mut doc = match std::fs::read_to_string(&path) {
-            Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
-                .unwrap_or_else(|_| serde_json::json!({})),
-            Err(_) => serde_json::json!({}),
-        };
-        let Some(map) = doc.as_object_mut() else {
-            return Err("Provider onboarding configuration file is not a JSON object".into());
-        };
-        map.insert(flag.key.clone(), serde_json::Value::Bool(true));
-        if let Some(theme) = theme.map(str::trim).filter(|t| !t.is_empty()) {
-            map.insert("theme".into(), serde_json::Value::String(theme.to_owned()));
+        // A dotfile manager may link this file: write the real one and keep the link.
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        match crate::json_boolean_record::seed_true(&path, std::slice::from_ref(&flag.key)) {
+            PreTrustOutcome::Granted | PreTrustOutcome::AlreadyTrusted => Ok(()),
+            PreTrustOutcome::Skipped(reason) | PreTrustOutcome::Failed(reason) => {
+                Err(format!("{}: {reason}", path.display()))
+            }
         }
-        let body = serde_json::to_string_pretty(&doc)
-            .map_err(|err| format!("Failed to serialize onboarding config: {err}"))?;
-        std::fs::write(&path, body)
-            .map_err(|err| format!("Failed to persist provider onboarding config: {err}"))?;
-        Ok(())
     }
 }

@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { createTranscriptState, reduceTranscript, type TranscriptState } from "@codeterm/chat-core";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
 import { __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState,
   requestChatSendDismissalMarkers } from "./chatSendStore";
@@ -42,6 +42,7 @@ test("backfill rendered before request completion still reveals the merged older
         return { cursor: 0, consumedBytes: 0, rows: 220 };
       },
     });
+    useOlderRowsReveal(view, false);
     return createElement("output", null, view.enrichedMessages[0]?.msg.id);
   }
   const host = document.createElement("main");

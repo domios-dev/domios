@@ -383,3 +383,73 @@ fn only_agent_notify_send_with_a_caller_reaches_the_bell_list() {
         Some("asking-tab")
     );
 }
+
+#[test]
+fn notification_created_event_includes_snake_case_tab_condition() {
+    use crate::notification::dedupe::TabCondition;
+    use crate::notification::deep_link::NotificationTarget;
+
+    let sinks = Sinks::new();
+    let question_id = create_notification_with_delivery(
+        NotificationAdmission::Explicit,
+        &sinks.store,
+        |_, _| panic!("desktop disabled"),
+        "Agent has a question".into(),
+        Some("Which option?".into()),
+        Some("info"),
+        Ask::about(TabCondition::AgentQuestion, None),
+        Some(true),
+        NotificationOrigin {
+            caller_tab_id: Some("asking-tab".into()),
+            target: NotificationTarget {
+                tab_id: Some("asking-tab".into()),
+                chat_message_id: Some("msg-1".into()),
+            },
+            ..Default::default()
+        },
+        |candidate| {
+            Some(NotificationProvenance {
+                tab_id: Some(candidate.into()),
+                tab_title: Some("QaMt".into()),
+                ..Default::default()
+            })
+        },
+        PushDispatch::inert(),
+        SurfaceDispatch::silent(),
+        |payload| sinks.emitted.lock().push(payload),
+    );
+    create_notification_with_delivery(
+        NotificationAdmission::Explicit,
+        &sinks.store,
+        |_, _| panic!("desktop disabled"),
+        "Plain notice".into(),
+        None,
+        Some("info"),
+        Ask::default(),
+        None,
+        NotificationOrigin::local_tab("asking-tab".into()),
+        |candidate| {
+            Some(NotificationProvenance {
+                tab_id: Some(candidate.into()),
+                ..Default::default()
+            })
+        },
+        PushDispatch::inert(),
+        SurfaceDispatch::silent(),
+        |payload| sinks.emitted.lock().push(payload),
+    );
+    let stored = sinks
+        .store
+        .lock()
+        .notification(&question_id)
+        .cloned()
+        .expect("stored notification");
+    let emitted = sinks.emitted.lock();
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(emitted[0], serde_json::to_value(&stored).unwrap());
+    assert_eq!(emitted[0]["condition"], "agent_question");
+    assert_eq!(emitted[0]["tab_title"], "QaMt");
+    assert_eq!(emitted[0]["target_tab_id"], "asking-tab");
+    assert_eq!(emitted[0]["chat_message_id"], "msg-1");
+    assert!(emitted[1].get("condition").is_none());
+}

@@ -175,6 +175,7 @@ fn claude_settings_schema_round_trips_as_json() {
     let decoded: crate::provider::ProviderDescriptor =
         serde_json::from_str(&json).expect("deserialize");
     let accounts = desc.accounts.as_mut().expect("account access");
+    assert!(!std::mem::take(&mut accounts.account_settings).is_empty());
     assert!(accounts.onboarding_flag.take().is_some());
     assert!(accounts.process_registry_directory.take().is_some());
     let login = desc.cli_login.as_mut().expect("cli login");

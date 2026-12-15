@@ -17,15 +17,15 @@ fn map_sleep_error(error: TabSleepError) -> Response {
         }
         TabSleepError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (
-        status,
-        Json(serde_json::json!({
-            "ok": false,
-            "code": error.code(),
-            "error": error.message(),
-        })),
-    )
-        .into_response()
+    let mut payload = serde_json::json!({
+        "ok": false,
+        "code": error.code(),
+        "error": error.message(),
+    });
+    if let Some(reason) = error.reason_code() {
+        payload["reason"] = serde_json::Value::String(reason.to_string());
+    }
+    (status, Json(payload)).into_response()
 }
 
 pub(crate) async fn sleep_tab(

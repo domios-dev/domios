@@ -1,11 +1,20 @@
 {
   "id": "claude",
-  "version": "1.15.1",
-  "minCodeterm": "1.24.6",
+  "version": "1.15.4",
+  "minCodeterm": "1.24.7",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
       ".credentials.json"
+    ],
+    "accountSettings": [
+      { "file": "settings.json", "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
+      { "file": ".claude/settings.json", "project": true, "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
+      { "file": ".claude/settings.local.json", "project": true, "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
+      {
+        "file": ".claude.json",
+        "keys": ["oauthAccount.accountUuid", "oauthAccount.organizationUuid", "oauthAccount.emailAddress", "primaryApiKey", "customApiKeyResponses"]
+      }
     ],
     "onboardingFlag": {
       "file": ".claude.json",
@@ -46,7 +55,6 @@
   },
   "generalAgentOfferWhenAbsent": true,
   "firstRunOnboarding": {
-    "theme": true,
     "securityAcknowledgement": true,
     "directoryTrust": true,
     "environmentSetup": true,
@@ -215,7 +223,8 @@
   ],
   "defaultModel": "sonnet",
   "modelCatalogue": {
-    "authority": "authoritative"
+    "authority": "authoritative",
+    "harnessDefault": true
   },
   "reasoningEfforts": [
     {
@@ -468,12 +477,13 @@
       "sdkRuntime": {
         "bundleScript": "sdk-host/index.mjs",
         "sdkPackage": "@anthropic-ai/claude-agent-sdk",
-        "sdkVersion": "0.3.321",
+        "sdkVersion": "0.3.346",
         "minHostRuntimeVersion": "18.14.0",
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
         "requiredCliBinary": "claude",
         "nativeLocalOwnerSubscription": true,
         "nativePromptSuggestions": true,
+        "promptCacheLifetime": true,
         "liveMcpControls": true
       },
       "infrastructureProcesses": [
@@ -501,10 +511,15 @@
         }
       ],
       "interrupt": {
-        "beforeFirstTurn": true
+        "beforeFirstTurn": true,
+        "agentStartedTurns": true
       },
       "turnScopedRequests": [
         "submitTurn"
+      ],
+      "unwrittenRefusalCodes": [
+        -32602,
+        -32096
       ],
       "requestMethods": {
         "initialize": [
@@ -523,7 +538,8 @@
           "session/history"
         ],
         "submitTurn": [
-          "turn/start"
+          "turn/start",
+          "turn/steer"
         ],
         "interrupt": [
           "turn/interrupt"
@@ -547,8 +563,11 @@
       "notificationMethods": [
         "account/updated",
         "session/updated",
+        "session/notice",
+        "turn/compacting",
         "turn/started",
         "user/delivered",
+        "user/withdrawn",
         "turn/completed",
         "item/started",
         "item/delta",
@@ -558,10 +577,13 @@
         "background/tasksChanged",
         "compaction/completed",
         "context/updated",
+        "cache/updated",
         "usage/updated",
         "rateLimits/updated",
         "request/resolved",
+        "action/denied",
         "prompt/suggestion",
+        "api/retry",
         "error"
       ],
       "runtimeModes": [
@@ -578,6 +600,10 @@
           "displayName": "Auto"
         },
         {
+          "id": "plan",
+          "displayName": "Plan"
+        },
+        {
           "id": "full-access",
           "displayName": "Full access"
         }
@@ -591,7 +617,41 @@
       },
       "storedHistory": {
         "format": "jsonl",
-        "filter": {}
+        "filter": {},
+        "oversized": {
+          "keep": [
+            [
+              "type"
+            ],
+            [
+              "uuid"
+            ],
+            [
+              "sessionId"
+            ],
+            [
+              "timestamp"
+            ],
+            [
+              "isSidechain"
+            ],
+            [
+              "isMeta"
+            ],
+            [
+              "isCompactSummary"
+            ],
+            [
+              "apiBlockIndex"
+            ],
+            [
+              "message"
+            ],
+            [
+              "attachment"
+            ]
+          ]
+        }
       }
     },
     "graphNodes": {

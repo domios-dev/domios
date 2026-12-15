@@ -42,6 +42,28 @@ fn send_router(state: super::AppState) -> Router {
 }
 
 #[test]
+fn only_a_peer_with_full_access_counts_as_the_owner() {
+    use crate::auth::{is_limited_caller, CallerIdentity};
+    use codeterm_service_core::mesh::types::{AccessLevel, Permission};
+
+    let peer = |access_level| CallerIdentity::Peer {
+        instance_id: "peer".into(),
+        access_level,
+        relay_protocol_version: 0,
+    };
+    assert!(!is_limited_caller(&CallerIdentity::Local));
+    assert!(!is_limited_caller(&peer(AccessLevel::Full)));
+    for limited in [
+        AccessLevel::ReadOnly,
+        AccessLevel::AgentIsolated,
+        AccessLevel::Custom(vec![Permission::SendInput]),
+        AccessLevel::Custom(vec![Permission::Admin]),
+    ] {
+        assert!(is_limited_caller(&peer(limited)));
+    }
+}
+
+#[test]
 fn chat_send_route_preserves_direct_local_owner_origin_through_chat_backend_runtime_pipe() {
     let (fixture, tab_id, peer, _cleanup) =
         sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);

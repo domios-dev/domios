@@ -103,7 +103,7 @@ describe("local daemon request callers", () => {
     });
     await render(<SecretsTab config={config} onUpdate={() => {}} />);
     expect(request.mock.calls.map(([path]) => path)).toEqual([
-      "/api/secrets/status", "/api/secrets/items?limit=10", "/api/secrets/organizations",
+      "/api/secrets/status", "/api/secrets/items?sort=recent&limit=25", "/api/secrets/organizations",
       "/api/secrets/collections?organization=org%2Fa%20b",
     ]);
   });

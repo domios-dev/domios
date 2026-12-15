@@ -195,17 +195,21 @@ export function classifiedTurnError(error: unknown, modelId: string | undefined,
   return { content: runtimeErrorMessage(object(error), fallback) };
 }
 
+/** An error outside a turn is one warning row after the last turn, however often it is reported. */
 export function runtimeTurnErrorEvents(
   threadId: string,
   turnId: string | undefined,
+  lastTurnId: string | undefined,
   seq: number,
   message: string,
   remediation?: ProviderErrorRemediation,
 ): AgentEvent[] {
   const content = clampUtf8(message, 4096);
-  const notice: AgentEvent = { kind: "notice", threadId, message: content };
-  if (!turnId) return [notice];
-  return [notice, {
+  if (!turnId) return [{
+    kind: "chatItem", threadId,
+    item: { id: `${lastTurnId ?? threadId}:error-outside-turn`, seq, type: "system", systemSubtype: "runtime_warning", content },
+  }];
+  return [{
     kind: "chatItem", threadId,
     item: {
       id: `${turnId}:error`,

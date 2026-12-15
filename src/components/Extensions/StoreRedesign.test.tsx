@@ -504,6 +504,27 @@ test("Plugins All IA: Needs attention, Featured, Agents strip, capability groups
   }
 });
 
+test("a system plugin running its bundled copy needs attention and states why", async () => {
+  const fallback = { installed_version: "1.3.0", running_version: "1.2.0", reason: "opaque load refusal" };
+  const snapshot: PluginSnapshot = {
+    ...RICH_PLUGIN_SNAPSHOT,
+    plugins: RICH_PLUGIN_SNAPSHOT.plugins.map((plugin) => (plugin.id === "claude" ? { ...plugin, fallback } : plugin)),
+  };
+  const view = await mountStore({ snapshot });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-attention="true"][data-plugin-id="claude"]');
+    assert(card, "the fallback should surface under Needs attention");
+    await act(async () => card.click());
+    const notices = view.host.querySelectorAll('[data-testid="extensions-plugin-fallback"]');
+    assert(notices.length === 1, "the fallback is stated once");
+    for (const fact of Object.values(fallback)) {
+      assert(notices[0].textContent?.includes(fact), `the notice should name ${fact}`);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("zero empty right pane when unselected; clicking a card opens detail sheet; Esc and close button dismiss it", async () => {
   const view = await mountStore();
   try {

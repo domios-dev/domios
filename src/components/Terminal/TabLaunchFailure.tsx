@@ -11,11 +11,11 @@ import { PaneState } from "../shared/PaneState";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 
-export function relocateTabFolder(tabId: string, path: string) {
+export function relocateTabFolder(tabId: string, path: string, fresh = false) {
   return recoverTabFolder(tabId, path, {
     update: (tabId, cwd) => invoke("mux_update_tab_cwd", { tabId, cwd }),
-    restart: (tabId, fresh) => invoke("restart_agent_tab", { tabId, fresh }),
-  });
+    restart: (tabId, isFresh) => invoke("restart_agent_tab", { tabId, fresh: isFresh }),
+  }, fresh);
 }
 
 export function TabLaunchFailure({ tabId, workspace, cwd, reason, actions = [], description, inline = false }: {

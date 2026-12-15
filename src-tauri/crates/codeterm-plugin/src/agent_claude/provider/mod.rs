@@ -6,6 +6,7 @@
 //! trait impl, which delegates each method to the right child.
 
 mod background_work;
+mod cli_notices;
 mod context;
 mod detection;
 mod external_imports;
@@ -821,7 +822,10 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn model_catalogue_capability(&self) -> crate::provider::ModelCatalogueCapability {
-        crate::provider::ModelCatalogueCapability::authoritative()
+        crate::provider::ModelCatalogueCapability {
+            harness_default: true,
+            ..crate::provider::ModelCatalogueCapability::authoritative()
+        }
     }
 
     fn default_model(&self) -> Option<String> {

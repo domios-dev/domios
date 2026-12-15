@@ -11,6 +11,11 @@ nativeLocalOwnerSubscription?: boolean,
  */
 nativePromptSuggestions?: boolean,
 /**
+ * SDK runtime reports the prompt cache lifetime of every request, so an idle chat can be
+ * compacted before that cache expires.
+ */
+promptCacheLifetime?: boolean,
+/**
  * SDK runtime exposes live session-scoped MCP server status, reconnect and toggle controls.
  */
 liveMcpControls?: boolean, };

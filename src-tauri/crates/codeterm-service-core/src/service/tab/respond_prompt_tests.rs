@@ -240,11 +240,39 @@ fn tab_respond_answers_trust_prompt_in_pair_tabs() {
         kind,
         true,
     );
-    assert!(fixture.service.notif.lock().list(false).is_empty());
+    let offered_id = {
+        let notifications = fixture.service.notif.lock();
+        let offered = notifications.list(false);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].tab_id.as_deref(), Some(tab_id.as_str()));
+        assert_eq!(
+            offered[0].condition,
+            Some(codeterm_notification_core::dedupe::TabCondition::PendingPrompt)
+        );
+        assert_eq!(
+            offered[0].level,
+            Some(codeterm_notification_core::contract::NotifyLevel::ActionNeeded)
+        );
+        assert!(!offered[0].resolved);
+        offered[0].id.clone()
+    };
     assert_eq!(
         fixture.service.respond_prompt(&tab_id, "1"),
         Ok(RespondPromptOutcome::Sent)
     );
+    let notifications = fixture.service.notif.lock();
+    let answered = notifications
+        .notification(&offered_id)
+        .expect("offered trust prompt notice remains stored");
+    assert!(answered.resolved);
+    assert_eq!(
+        answered
+            .answer
+            .as_ref()
+            .and_then(|slot| slot.answered_via.as_deref()),
+        Some("tab_respond")
+    );
+    drop(notifications);
     let _ = fixture.service.pty.lock().kill(&pty_id);
 }
 

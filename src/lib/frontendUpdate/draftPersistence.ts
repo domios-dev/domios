@@ -17,6 +17,7 @@ export class DraftPersistence {
   private readonly consecutiveFailures = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private readonly scopedListeners = new Map<string, Set<() => void>>();
+  private readonly unsaved = new Map<string, { holds: number; edited: boolean }>();
   private loading?: Promise<void>;
   private loaded = false;
   private pruneRevision = 0;
@@ -76,8 +77,36 @@ export class DraftPersistence {
   edit(scope: string, value: string): void {
     if (this.records.get(scope) === value && !this.errors.has(scope)) return;
     this.records.set(scope, value);
-    this.enqueue(scope, value);
+    const unsaved = this.unsaved.get(scope);
+    if (unsaved) unsaved.edited = value !== "";
+    if (!unsaved?.edited) this.enqueue(scope, value);
+    this.settle(scope);
     this.emit(scope);
+  }
+
+  /** Whether the next text of this draft must not be written anywhere. */
+  staysInMemory(scope: string): boolean { return this.unsaved.has(scope); }
+
+  /** True while this draft may contain a secret: its text then lives here only. */
+  isUnsaved(scope: string): boolean { return this.unsaved.get(scope)?.edited === true; }
+
+  /** Text typed from now on is not saved, until the release and until that text is gone. */
+  keepInMemory(scope: string): () => void {
+    const entry = this.unsaved.get(scope) ?? { holds: 0, edited: false };
+    entry.holds += 1;
+    this.unsaved.set(scope, entry);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      entry.holds -= 1;
+      this.settle(scope);
+    };
+  }
+
+  private settle(scope: string): void {
+    const entry = this.unsaved.get(scope);
+    if (entry && entry.holds === 0 && !entry.edited) this.unsaved.delete(scope);
   }
 
   private enqueue(scope: string, value: string | null): void {
@@ -140,6 +169,7 @@ export class DraftPersistence {
       const match = /^(?:tab-session-chat(?:-capsules|-reply)?|chat-view):(.+)$/.exec(scope);
       if (match && !liveTabIds.has(match[1])) {
         this.records.delete(scope);
+        this.unsaved.delete(scope);
         this.enqueue(scope, null);
       }
     }

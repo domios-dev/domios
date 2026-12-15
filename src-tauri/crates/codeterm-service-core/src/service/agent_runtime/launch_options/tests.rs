@@ -93,6 +93,8 @@ fn fresh_full_access_spawn_carries_its_profile_mode_before_the_tab_config_names_
     }
 }
 
+const HOST_MODES: &str = "host-modes";
+
 fn host_approval_fixture(profile: &str) -> (crate::service::test_fixture::ServiceFixture, String) {
     use crate::{multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture};
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
@@ -110,7 +112,7 @@ fn host_approval_fixture(profile: &str) -> (crate::service::test_fixture::Servic
     tab.restorable_launch.permission_bypass_requested = false;
     let fixture = ServiceFixture::new(mux);
     fixture.install_seeded_storage_desk();
-    let manifest = PluginManifest::from_json_str(&serde_json::json!({
+    let mut manifest = serde_json::json!({
         "id":"host-runtime","version":"1.0.0","displayName":"Fixture",
         "capabilities":{"agentProvider":true,"chatBackend":{"spawnable":true,"sessionConfig":true,"agentTasks":true},
             "agentRuntime":{"hostApprovals":true,"runtime":"stdio-jsonrpc","command":{"binary":"fixture-cli","args":[]},
@@ -118,7 +120,15 @@ fn host_approval_fixture(profile: &str) -> (crate::service::test_fixture::Servic
                     "native":{"binary":"fixture-cli","args":[],"fullAccessMode":"opaque-approve-all"}},
                 "requestMethods":{"initialize":["handshake"]},"notificationMethods":[]}},
         "permissions":{"subprocess":{"allow":["fixture-cli"]}}
-    }).to_string()).unwrap();
+    });
+    if profile == HOST_MODES {
+        manifest["capabilities"]["agentRuntime"]["runtimeModes"] = serde_json::json!([
+            {"id":"approval-required","displayName":"Approval required"},
+            {"id":"auto-accept-edits","displayName":"Auto accept edits"},
+            {"id":"full-access","displayName":"Full access"}
+        ]);
+    }
+    let manifest = PluginManifest::from_json_str(&manifest.to_string()).unwrap();
     let vm = std::sync::Arc::new(
         PluginVm::from_source("host-runtime", "module.exports={}".into()).unwrap(),
     );
@@ -241,6 +251,53 @@ fn a_native_mode_stays_the_single_switch_and_its_choice_is_reapplied_on_restore(
 }
 
 #[test]
+fn a_chosen_host_mode_is_the_only_switch_and_survives_restore_over_a_stored_allow_all() {
+    use crate::multiplexer::types::HostApprovalChoice;
+    use crate::service::agent_runtime::permission_policy::follow_chosen_runtime_mode;
+    let (fixture, id) = host_approval_fixture(HOST_MODES);
+    let svc = &fixture.service;
+    let launch = |change: &dyn Fn(&mut crate::multiplexer::types::RestorableLaunchParameters)| {
+        change(&mut svc.mux.write().get_tab_mut(&id).unwrap().restorable_launch)
+    };
+    assert_eq!(
+        restore(svc, &id).unwrap().mode.as_deref(),
+        Some("full-access"),
+        "a chat nobody changed starts as before"
+    );
+    assert!(svc.effective_full_access(&id));
+
+    launch(&|launch| {
+        launch.host_approval_choice = Some(HostApprovalChoice::AllowAll);
+        launch.structured_runtime_mode = Some("approval-required".into());
+    });
+    assert!(!svc.effective_full_access(&id));
+    for _ in 0..2 {
+        assert_eq!(
+            restore(svc, &id).unwrap().mode.as_deref(),
+            Some("approval-required")
+        );
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&id).unwrap();
+        assert!(!tab.auto_approve);
+        assert!(!tab.restorable_launch.permission_bypass_requested);
+        assert_eq!(
+            tab.agent_runtime_config.as_ref().unwrap()["mode"],
+            "approval-required",
+            "the mode shown while the chat loads is the chosen one"
+        );
+    }
+    assert!(svc.set_tab_host_approvals(&id, true).is_err());
+
+    launch(&|launch| launch.structured_runtime_mode = Some("full-access".into()));
+    follow_chosen_runtime_mode(svc, &id);
+    assert!(svc.mux.read().get_tab(&id).unwrap().auto_approve);
+    assert_eq!(
+        restore(svc, &id).unwrap().mode.as_deref(),
+        Some("full-access")
+    );
+}
+
+#[test]
 fn an_agents_own_mode_change_neither_widens_nor_narrows_the_owners_choice() {
     let (fixture, id) = host_approval_fixture("native");
     let svc = &fixture.service;
@@ -285,6 +342,16 @@ fn confinement_refuses_the_host_switch_and_locks_the_picker() {
         Some("locked")
     );
     assert!(!svc.effective_full_access(&id));
+}
+
+#[test]
+fn a_restart_while_planning_keeps_the_way_back_except_full_access_for_confined_tabs() {
+    let full = || Some("full-access".to_owned());
+    assert_eq!(restored_plan_return(Some("plan"), full(), false), full());
+    assert_eq!(restored_plan_return(Some("plan"), full(), true), None);
+    assert_eq!(restored_plan_return(Some("auto"), full(), false), None);
+    let edits = || Some("auto-accept-edits".to_owned());
+    assert_eq!(restored_plan_return(Some("plan"), edits(), true), edits());
 }
 
 #[test]

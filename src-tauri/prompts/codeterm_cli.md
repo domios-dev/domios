@@ -40,7 +40,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Delayed/repeated messages, cron | `send --delay\|--at\|--every`, `delayed --help`, `cron create\|edit\|complete` | `API-CHAT`, `API-INTEGRATIONS` |
 | Blueprints (CI/files/tabs/webhooks) | `blueprint new --intent`, `check`, `apply`, `keep`, `input`, `webhook` | `BLUEPRINTS`, `domios docs BLUEPRINT-AUTHORING` |
 | Telegram and bridges | `bridge send --to ID --service telegram` | `TELEGRAM-SETUP` |
-| Remote machines & paste | Mesh block below (`--mesh PEER`), `paste put\|get`, `service --help` | `MESH`, `MESH-SERVICES` |
+| Remote machines & paste | Mesh block below (`--mesh PEER`), `machine-load`, `paste put\|get`, `service --help` | `MESH`, `MESH-SERVICES` |
 | Memory, skills, past chats | Memory block below (`mem --help`), `sessions search\|get\|resume\|backups` | `MEMORY`, `API-CHAT` |
 | Spinal Cord (Supporter Agent) | `supporter --help` (`spinal-cord` alias) | `domios docs SPINAL-CORD` |
 | Config, REST recovery, diagnostics | `config get\|set`, `rest-api status\|restart`, `diagnostics memory` | `CONFIG` |

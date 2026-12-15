@@ -138,7 +138,7 @@ fn template_outcome_code(data: &Value) -> Option<ErrorCode> {
     ErrorCode::from_wire(outcome.error_code()?)
 }
 
-fn declared_hint(data: &Value) -> Option<String> {
+pub(crate) fn declared_hint(data: &Value) -> Option<String> {
     ["hint", "retry_hint"]
         .iter()
         .find_map(|key| data.get(*key).and_then(Value::as_str))

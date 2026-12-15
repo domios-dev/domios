@@ -21,6 +21,7 @@ import {
 } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { runIsolatedRerank } from "../sdk-host/rerank.mjs";
+import { storeTranscript } from "./scripted-session";
 import {
   VENDOR_BUNDLE_FILE,
   VENDOR_MANIFEST_FILE,
@@ -160,13 +161,15 @@ try {
   const turnOptionsSeen: any[] = [];
   const emitted: any[] = [];
   const providerCorrelatedId = "11111111-2222-4333-8444-555555555555";
-  const persistedTranscript = [
+  const apiStore = path.join(tmpDir, "api-store");
+  storeTranscript(apiStore, tmpDir, providerCorrelatedId, [
     { type: "user", uuid: "u-1", message: { content: "hi" } },
     { type: "assistant", uuid: "a-1", message: { content: [{ type: "text", text: "Hello from Haiku" }] } },
-  ];
+  ]);
   const apiMgr = new ClaudeSdkSessionManager({
     env: {
       DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      CLAUDE_CONFIG_DIR: apiStore,
       HOME: "/home/owner",
       DOMIOS_RUNTIME_BILLING_METHOD: "api",
     },
@@ -175,13 +178,6 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        getSessionMessages: async (sessionId: string) => {
-          if (sessionId === providerCorrelatedId) return persistedTranscript;
-          return [];
-        },
-        forkSession: async (sourceId: string) => ({
-          sessionId: sourceId === providerCorrelatedId ? "22222222-3333-4444-8555-666666666666" : "",
-        }),
         query: ({ prompt, options }: any) => {
           if (options.persistSession === false) {
             return makeProbeQuery({
@@ -214,7 +210,7 @@ try {
   assert.match(started.threadId, UUID_RE);
   assert.ok(!started.threadId.startsWith("claude-sdk-"));
 
-  // Fresh unpersisted session history is empty without calling getSessionMessages for an uncreated transcript.
+  // Fresh unpersisted session history is empty without reading a transcript.
   const emptyHist = await apiMgr.handle("session/history", { threadId: started.threadId });
   assert.deepEqual(emptyHist.items, []);
 
@@ -234,7 +230,7 @@ try {
   assert.equal(turnOptionsSeen[1].sessionId, undefined);
   assert.equal(turnOptionsSeen[1].forkSession, undefined);
 
-  // Real session-bound history reads persisted transcript from sdk.getSessionMessages().
+  // Real session-bound history reads the persisted transcript file.
   const realHist = await apiMgr.handle("session/history", { threadId: providerCorrelatedId });
   assert.equal(realHist.items.length, 2);
   assert.equal(realHist.items[0].content, "hi");
@@ -252,53 +248,14 @@ try {
   const resumed = await apiMgr.handle("session/resume", { threadId: providerCorrelatedId, cwd: tmpDir });
   assert.equal(resumed.threadId, providerCorrelatedId);
 
-  // 8. Fork happens ONCE via real sdk.forkSession and never sets forkSession:true on subsequent turns.
+  // 8. A fork is a session of its own before its first turn, which resumes it like any other.
   const forked = await apiMgr.handle("session/fork", { sourceThreadId: providerCorrelatedId, cwd: tmpDir });
-  assert.equal(forked.threadId, "22222222-3333-4444-8555-666666666666");
+  assert.notEqual(forked.threadId, providerCorrelatedId);
   await apiMgr.handle("turn/start", { prompt: "after-fork", sendId: "s-3" });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(turnOptionsSeen[2].resume, "22222222-3333-4444-8555-666666666666");
+  assert.equal(turnOptionsSeen[2].resume, forked.threadId);
   assert.equal(turnOptionsSeen[2].forkSession, undefined);
   await apiMgr.handle("session/close");
-
-  // 9. Deferred fork fallback (when sdk.forkSession is absent) sets forkSession:true ONLY on the first turn.
-  const deferredTurnOpts: any[] = [];
-  const deferredForkMgr = new ClaudeSdkSessionManager({
-    env: {
-      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-      HOME: "/home/owner",
-      DOMIOS_RUNTIME_BILLING_METHOD: "api",
-    },
-    nodeVersion: "v22.14.0",
-    sdkLoader: async () => ({
-      version: PINNED_SDK_VERSION,
-      module: {
-        query: ({ prompt, options }: any) => {
-          if (options.persistSession === false) {
-            return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
-          }
-          deferredTurnOpts.push(options);
-          const gen: any = (async function* () {
-            const first = (await prompt[Symbol.asyncIterator]().next()).value;
-            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "33333333-4444-4555-8666-777777777777", parent_tool_use_id: null, message: first.message };
-            yield { type: "result", subtype: "success", is_error: false, session_id: "33333333-4444-4555-8666-777777777777" };
-          })();
-          return gen;
-        },
-      },
-    }),
-  });
-  await deferredForkMgr.handle("initialize", { cwd: tmpDir });
-  await deferredForkMgr.handle("session/fork", { sourceThreadId: providerCorrelatedId, cwd: tmpDir });
-  await deferredForkMgr.handle("turn/start", { prompt: "fork-turn-1" });
-  await new Promise((r) => setTimeout(r, 20));
-  await deferredForkMgr.handle("turn/start", { prompt: "fork-turn-2" });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(deferredTurnOpts[0].resume, providerCorrelatedId);
-  assert.equal(deferredTurnOpts[0].forkSession, true);
-  assert.equal(deferredTurnOpts[1].resume, "33333333-4444-4555-8666-777777777777");
-  assert.equal(deferredTurnOpts[1].forkSession, undefined);
-  await deferredForkMgr.handle("session/close");
 
   // 10. Host-bound authority ignores untrusted RPC approval/billing params and strips ambient API keys under Subscription mode.
   const observedSubEnv: Record<string, string | undefined>[] = [];
@@ -358,7 +315,7 @@ try {
     selectedBillingMethod: "sso",
   });
   assert.equal(mismatchSso.allowedForInference, false);
-  // Missing explicit billing selection with observed API key is DENIED before inference.
+  // An unconfirmed API key outside the owner scope is DENIED before inference.
   let unselectedInferenceCalls = 0;
   const unselectedApiMgr = new ClaudeSdkSessionManager({
     env: {
@@ -381,7 +338,7 @@ try {
   assert.equal(unselectedInit.account.skipLogin, true);
   assert.equal(unselectedInit.account.entitlement, "blocked_unverified");
   assert.equal(unselectedInit.account.allowedForInference, false);
-  assert.match(String(unselectedInit.account.recoveryAction), /without repeating sign-in/i);
+  assert.match(String(unselectedInit.account.recoveryAction), /can't use your Claude account/i);
   await unselectedApiMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
   await assert.rejects(
     () => unselectedApiMgr.handle("turn/start", { prompt: "must not bill without selection" }),
@@ -422,10 +379,51 @@ try {
   let sawPermDecision: any = null;
   let sawDeniedToolDecision: any = null;
   let sawCompactCall = false;
+  let compactOptions: any, turnOptions: any;
   let mgrRef: ClaudeSdkSessionManager | null = null;
+  const fullStore = path.join(tmpDir, "full-store");
+  storeTranscript(fullStore, tmpDir, providerCorrelatedId, [
+    {
+      type: "user",
+      uuid: "u-img",
+      message: {
+        content: [
+          { type: "text", text: "Inspect image" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
+        ],
+      },
+    },
+    {
+      type: "assistant",
+      uuid: "a-tool",
+      message: {
+        content: [
+          { type: "thinking", thinking: "Checking file" },
+          { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+          { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
+          { type: "text", text: "Done." },
+        ],
+      },
+    },
+    {
+      type: "user",
+      uuid: "u-res",
+      toolUseResult: {
+        filePath: "a.ts",
+        structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
+      },
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
+      },
+    },
+  ]);
+  storeTranscript(fullStore, tmpDir, providerCorrelatedId, [
+    { type: "assistant", uuid: "c-1", isSidechain: true, sessionId: providerCorrelatedId, message: { content: [{ type: "text", text: "subagent ok" }] } },
+  ], "child-sub-1");
   const fullMgr = new ClaudeSdkSessionManager({
     env: {
       DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      CLAUDE_CONFIG_DIR: fullStore,
       HOME: "/home/owner",
       DOMIOS_RUNTIME_BILLING_METHOD: "api",
     },
@@ -456,45 +454,6 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        getSessionMessages: async () => [
-          {
-            type: "user",
-            uuid: "u-img",
-            message: {
-              content: [
-                { type: "text", text: "Inspect image" },
-                { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
-              ],
-            },
-          },
-          {
-            type: "assistant",
-            uuid: "a-tool",
-            message: {
-              content: [
-                { type: "thinking", thinking: "Checking file" },
-                { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
-                { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
-                { type: "text", text: "Done." },
-              ],
-            },
-          },
-          {
-            type: "user",
-            uuid: "u-res",
-            tool_use_result: {
-              filePath: "a.ts",
-              structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
-            },
-            message: {
-              content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
-            },
-          },
-        ],
-        getSubagentMessages: async (_sessionId: string, subId: string) =>
-          subId === "child-sub-1"
-            ? [{ type: "assistant", uuid: "c-1", message: { content: [{ type: "text", text: "subagent ok" }] } }]
-            : [],
         query: ({ prompt, options }: any) => {
           if (typeof prompt !== "string" && options.persistSession === false) {
             return makeProbeQuery({
@@ -504,6 +463,7 @@ try {
           }
           if (prompt === "/compact") {
             sawCompactCall = true;
+            compactOptions = options;
             const cgen: any = (async function* () {
               // Foreign compact boundary must be ignored without mutating session.
               yield { type: "system", subtype: "compact_boundary", uuid: "cmp-foreign", session_id: "foreign-sess", compact_metadata: { post_tokens: 99 } };
@@ -514,6 +474,7 @@ try {
           }
           const gen: any = (async function* () {
             assert.ok(Array.isArray(options.disallowedTools) && options.disallowedTools.includes("Bash(rm *)"));
+            turnOptions = options;
             const iter = prompt[Symbol.asyncIterator]();
             const first = (await iter.next()).value;
             sawPromptBlocks = first.message.content;
@@ -584,8 +545,8 @@ try {
     disallowedTools: ["Bash(rm *)"],
   });
   assert.equal(iStart.commands.length, 2);
-  // Switch model/effort/mode before first send on bound empty session; reject unsupported model without mutating.
-  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "not-a-claude-model" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+  // Switch model/effort/mode before first send on bound empty session; reject an unusable model id without mutating.
+  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "two words" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
   const switched = await fullMgr.handle("session/setSettings", { model: "haiku", effort: "high", mode: "auto-accept-edits" });
   assert.equal(switched.model, "haiku");
   assert.equal(switched.effort, "high");
@@ -644,6 +605,10 @@ try {
   const compacted = await fullMgr.handle("session/compact");
   assert.equal(compacted.compacted, true);
   assert.equal(sawCompactCall, true);
+  // Compaction reads the turn's prompt cache only when everything that shapes the prompt matches.
+  for (const key of ["cwd", "effort", "disallowedTools", "allowedTools", "systemPrompt", "thinking", "settings"]) assert.deepEqual(compactOptions[key], turnOptions[key], key);
+  assert.equal(compactOptions.resume, providerCorrelatedId);
+  assert.equal((await compactOptions.canUseTool("Bash", {}, {})).behavior, "deny");
   const compactEvents = iFrames.filter((f) => f.method === "compaction/completed");
   assert.equal(compactEvents.length, 1);
   assert.equal(compactEvents[0].params.threadId, providerCorrelatedId);
@@ -660,6 +625,7 @@ try {
     let plainTextStreamClosedAfterResult = false;
     let bounceMgrRef: ClaudeSdkSessionManager | null = null;
     const bounceMgr = new ClaudeSdkSessionManager({
+      interruptSettleTimeoutMs: 20,
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         HOME: "/home/owner",
@@ -875,6 +841,12 @@ try {
       preserveTabIdentity: true,
     });
     assert.equal(interactiveEnv.CODETERM_API_URL, "http://127.0.0.1:7686");
+    const connectors = (env: Record<string, string>, scope: object) =>
+      buildScopedSdkEnv({ ...baseEnv, ...env }, scope).ENABLE_CLAUDEAI_MCP_SERVERS;
+    assert.equal(connectors({}, {}), "false", "connectors are off unless the host asks for them");
+    assert.equal(connectors({ enable_claudeai_mcp_servers: "true" }, {}), "false");
+    assert.equal(connectors({}, { connectors: true }), undefined, "Claude Code's own default applies");
+    assert.equal(connectors({ ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, { connectors: true }), "false", "the person's own setting wins");
     assert.equal(interactiveEnv.CODETERM_API_TOKEN, "tok-tab-1");
     assert.equal(interactiveEnv.CODETERM_TAB_ID, "tab-worker-1");
     assert.equal(interactiveEnv.CODETERM_TEAM_ID, "team-1");
@@ -1092,6 +1064,8 @@ try {
       sdkAuth: { status: "authorized" },
       billingMode: "api",
       selectedBillingMethod: null,
+      subscriptionScope: "owner",
+      choiceRequired: true,
     });
     assert.equal(unconfirmedApi.billingConfirmationRequired, true);
     assert.equal(unconfirmedApi.allowedForInference, false);

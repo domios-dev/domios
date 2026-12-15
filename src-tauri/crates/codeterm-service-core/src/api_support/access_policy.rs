@@ -184,7 +184,9 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
         }
         (&Method::PATCH, "/api/config") => PeerScope::new(FullAccess, Host),
         (&Method::POST, "/api/mesh/rpc") => PeerScope::new(FullAccess, Host),
-        (&Method::POST, "/api/secure-input/deliver")
+        // Presence holds back the owner's notifications, so only the owner's machines report it.
+        (&Method::POST, "/api/presence")
+        | (&Method::POST, "/api/secure-input/deliver")
         | (&Method::POST, "/api/secure-input/provider-login/browser-action")
         | (&Method::POST, "/api/secure-input/provider-login/notify-changed")
         | (&Method::POST, "/api/secure-input/provider-login/start")
@@ -253,6 +255,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
             | "/api/system/default-cwd"
             | "/api/config"
             | "/api/network"
+            | "/api/machine-load"
             | "/api/notifications"
             | "/api/notifications/channels"
             | "/api/agents/done"

@@ -4,6 +4,11 @@ import type { ModelCatalogueConfigFileEnvironment } from "./ModelCatalogueConfig
 
 export type ModelCatalogueCapability = { authority: ModelCatalogueAuthority, liveDiscoveryRequired: boolean,
 /**
+ * With no model chosen, a session starts without one, so the person's own
+ * CLI default applies instead of the declared default model.
+ */
+harnessDefault: boolean,
+/**
  * Config files whose change voids a cached model snapshot (e.g. the
  * provider's own model registry). Fingerprint-only, never a sandboxed read.
  */

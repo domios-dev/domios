@@ -1,10 +1,9 @@
 import type { NormalizedChatMessage, ToolEvent } from "@codeterm/chat-core";
 import { materializeToolEvent, reduceToolEvents, toolCommand } from "@codeterm/chat-core";
 import type { BackgroundProcessEntry } from "../../lib/backgroundProcesses";
-import { groupBackgroundProcesses, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
+import { groupBackgroundProcesses, isObservedProcess, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
 import type { ChildTranscriptAuthority } from "../../lib/childTranscript";
 import type { ProviderBackgroundRoster } from "../../lib/providerSignals";
-import { activityLabel } from "../../../packages/plugin-sdk/src/activityLabel";
 
 export interface ComposerBackgroundWorkItem {
   id: string;
@@ -38,6 +37,8 @@ export interface ComposerBackgroundWorkItem {
   osPid?: number | null;
   processes?: readonly BackgroundProcessMember[];
   helperCount?: number;
+  /** An observed process that fits none of the running commands: listed so it can be stopped, never counted. */
+  unmatched?: boolean;
   memberProcessIds?: readonly string[];
   memberItemIds?: readonly string[];
   /** Set when the provider gave nothing readable. */
@@ -47,15 +48,13 @@ export interface ComposerBackgroundWorkItem {
 }
 
 export const SUBAGENT_NAME = "Sub-agent";
-export const BACKGROUND_PROCESS_NAME = "Background process";
+export const BACKGROUND_PROCESS_NAME = "Background command";
 export const BACKGROUND_TASK_NAME = "Background task";
 
 export interface ComposerBackgroundWorkBubble {
   count: number;
   commandCount: number;
   subagentCount: number;
-  unknownCount: number;
-  unknownOnly: boolean;
   items: ComposerBackgroundWorkItem[];
 }
 
@@ -91,6 +90,8 @@ const SHELL_INTERPRETERS = new Set(["sh", "bash", "zsh", "dash"]);
 const POWERSHELL_INTERPRETERS = new Set(["pwsh", "powershell"]);
 const SCRIPT_INTERPRETERS = new Set(["node", "npx", "bun", "bunx", "deno", "python", "python3", "py", "ruby", "perl", "tsx", "ts-node"]);
 const CODE_FLAGS = new Set(["-e", "--eval", "-c", "-p", "--print"]);
+const SHELL_SYNTAX_WORDS = new Set(["if", "then", "else", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "test", "export", "set", "eval", "true", "false"]);
+const PLAIN_WORD = /^[\p{L}\p{N}_.@:+=-]+$/u;
 const VALUE_FLAGS = new Set(["-o", "-p", "--package", "-executionpolicy", "-windowstyle", "--import", "-r", "--require", "-m"]);
 
 function truncateLabel(value: string, max = 24): string {
@@ -180,7 +181,7 @@ export function backgroundCommandName(command: string): string {
   while (index < rawTokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rawTokens[index]) || rawTokens[index] === "env" || rawTokens[index] === "nohup")) {
     index++;
   }
-  if (index >= rawTokens.length) return activityLabel({ toolKind: "command", toolInput: { command } });
+  if (index >= rawTokens.length) return BACKGROUND_PROCESS_NAME;
 
   const head = executableLeaf(rawTokens[index]).toLowerCase();
   const isInterpreter = SHELL_INTERPRETERS.has(head) || POWERSHELL_INTERPRETERS.has(head) || SCRIPT_INTERPRETERS.has(head);
@@ -202,14 +203,12 @@ export function backgroundCommandName(command: string): string {
   }
 
   const target = executableLeaf(rawTokens[index]);
-  if (!target) return activityLabel({ toolKind: "command", toolInput: { command } });
+  if (!PLAIN_WORD.test(target) || SHELL_SYNTAX_WORDS.has(target.toLowerCase())) return BACKGROUND_PROCESS_NAME;
   const next = rawTokens[index + 1];
   const includeArg = Boolean(
     next
     && !next.startsWith("-")
-    && !isRedirectionToken(next)
-    && !/[\r\n]/.test(next)
-    && !/[\\/]/.test(next),
+    && PLAIN_WORD.test(next),
   );
   const label = includeArg ? `${target} ${next}` : target;
   return truncateLabel(label, 24);
@@ -291,7 +290,6 @@ function nativeBackgroundTasks(
   rootThreadId: string,
   nowMs: number,
   authority?: ChildTranscriptAuthority,
-  includeTerminal = false,
 ): { active: ComposerBackgroundWorkItem[]; terminalIds: Set<string>; allByTaskId: Map<string, ComposerBackgroundWorkItem> } {
   const latest = new Map<string, { item: ComposerBackgroundWorkItem; order: number }>();
   const terminalIds = new Set<string>();
@@ -406,7 +404,7 @@ function nativeBackgroundTasks(
     if (item.rawId) allByTaskId.set(item.rawId, item);
   }
   return {
-    active: ordered.filter((item) => isRunningWork(item) || item.status === "unknown" || (includeTerminal && isTerminalWork(item))),
+    active: ordered.filter((item) => isRunningWork(item) || item.status === "unknown"),
     terminalIds,
     allByTaskId,
   };
@@ -417,7 +415,6 @@ function agentWork(
   rootThreadId: string,
   nowMs: number,
   authority?: ChildTranscriptAuthority,
-  includeTerminal = false,
 ): ComposerBackgroundWorkItem[] {
   const latest = new Map<string, { item: ComposerBackgroundWorkItem; order: number }>();
   messages.forEach((message, order) => {
@@ -505,18 +502,18 @@ function agentWork(
   return [...latest.values()]
     .sort((a, b) => a.order - b.order)
     .map(({ item }) => item)
-    .filter((item) => isRunningWork(item) || item.status === "unknown" || (includeTerminal && isTerminalWork(item)));
+    .filter((item) => isRunningWork(item) || item.status === "unknown");
 }
 
 export function composerBackgroundWorkItems(
   messages: readonly NormalizedChatMessage[],
   terminals: readonly BackgroundProcessEntry[],
   nowMs: number,
-  options: { subagentsVisible?: boolean; rootThreadId?: string; authority?: ChildTranscriptAuthority; includeTerminal?: boolean } = {},
+  options: { subagentsVisible?: boolean; rootThreadId?: string; authority?: ChildTranscriptAuthority } = {},
 ): ComposerBackgroundWorkItem[] {
-  const { subagentsVisible = false, rootThreadId, includeTerminal = false } = options;
+  const { subagentsVisible = false, rootThreadId } = options;
   const native = rootThreadId
-    ? nativeBackgroundTasks(messages, rootThreadId, nowMs, options.authority, includeTerminal)
+    ? nativeBackgroundTasks(messages, rootThreadId, nowMs, options.authority)
     : { active: [] as ComposerBackgroundWorkItem[], terminalIds: new Set<string>(), allByTaskId: new Map<string, ComposerBackgroundWorkItem>() };
   const nativeShells = native.active.filter((item) => item.kind !== "agent");
   const nativeAgents = native.active.filter((item) => item.kind === "agent");
@@ -527,7 +524,7 @@ export function composerBackgroundWorkItems(
   const terminalItems: ComposerBackgroundWorkItem[] = [];
   for (const group of groups) {
     const terminal = group.primary;
-    const isSyntheticOs = terminal.processId.startsWith("os:");
+    const isSyntheticOs = isObservedProcess(terminal.processId);
     if (isSyntheticOs && nativeShells.length > 0) {
       const normalizedTerminalCmd = normalizeComparableCommand(terminal.command);
       const matchIndex = nativeShells.findIndex((item, index) => (
@@ -577,7 +574,7 @@ export function composerBackgroundWorkItems(
     });
   }
 
-  const agents = subagentsVisible && rootThreadId ? agentWork(messages, rootThreadId, nowMs, options.authority, includeTerminal) : [];
+  const agents = subagentsVisible && rootThreadId ? agentWork(messages, rootThreadId, nowMs, options.authority) : [];
   const agentKeys = new Set(agents.flatMap((item) => [item.threadId, ...(item.rawId ? [item.rawId] : [])]));
   const extraNativeAgents = subagentsVisible
     ? nativeAgents.filter((item) => !agentKeys.has(item.threadId) && (!item.rawId || !agentKeys.has(item.rawId)))
@@ -591,24 +588,54 @@ export function isRunningWork(item: ComposerBackgroundWorkItem): boolean {
   return item.status === "running" || item.status === "started";
 }
 
+/** The button and its list hold running work only; how other work ended is told by its own card in the chat. */
 export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundWorkItem[]): ComposerBackgroundWorkBubble | null {
-  const running = items.filter(isRunningWork);
-  const unknown = items.filter((item) => item.status === "unknown");
-  const terminal = items.filter(isTerminalWork);
+  const live = items.filter(isRunningWork);
+  if (live.length === 0) return null;
+  const unmatched = live.filter((item) => item.unmatched);
+  const running = live.filter((item) => !item.unmatched);
   const commandCount = running.filter((item) => item.kind === "terminal" || item.kind === "shell").length;
   const subagentCount = running.filter((item) => item.kind === "agent").length;
-  const count = running.length;
-  const unknownCount = unknown.length;
-  if (count === 0 && unknownCount === 0) return null;
-  const visible = [...running, ...unknown, ...terminal];
   return {
-    count,
+    count: running.length,
     commandCount,
     subagentCount,
-    unknownCount,
-    unknownOnly: count === 0 && unknownCount > 0,
-    items: visible,
+    items: [...running, ...unmatched],
   };
+}
+
+/**
+ * While the provider reports its own running commands, processes the host observes belong to them. They join the
+ * command they match, or the only one running; with several and no match they are listed as unmatched.
+ */
+function foldObservedProcesses(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
+  const isObserved = (item: ComposerBackgroundWorkItem) =>
+    item.kind === "terminal" && item.processId !== undefined && isObservedProcess(item.processId);
+  const commands = items.filter((item) => item.kind === "shell" && isRunningWork(item));
+  if (commands.length === 0 || !items.some(isObserved)) return items;
+  const folded = new Map(commands.map((item) => [item.id, item]));
+  const unmatched: ComposerBackgroundWorkItem[] = [];
+  for (const observed of items.filter(isObserved)) {
+    const text = normalizeComparableCommand(observed.command);
+    const open = [...folded.values()];
+    const owner = open.find((item) => !item.processes && text !== null && normalizeComparableCommand(item.command) === text)
+      ?? (open.length === 1 ? open[0] : undefined);
+    if (!owner) {
+      unmatched.push({ ...observed, unmatched: true });
+      continue;
+    }
+    const held = owner.processes ?? [];
+    const processes = [...held, ...(observed.processes ?? []).map((member) => held.length ? { ...member, role: "helper" as const } : member)];
+    folded.set(owner.id, {
+      ...owner,
+      osPid: owner.osPid ?? observed.osPid,
+      processes,
+      helperCount: Math.max(0, processes.length - 1),
+      memberProcessIds: [...(owner.memberProcessIds ?? []), ...(observed.memberProcessIds ?? [])],
+      memberItemIds: [...(owner.memberItemIds ?? []), ...(observed.memberItemIds ?? [])],
+    });
+  }
+  return [...items.filter((item) => !isObserved(item)).map((item) => folded.get(item.id) ?? item), ...unmatched];
 }
 
 function numberUnnamedSubagents(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
@@ -667,7 +694,7 @@ export function withProviderBackgroundWork(
   rootThreadId?: string,
   messages: readonly NormalizedChatMessage[] = [],
 ): ComposerBackgroundWorkItem[] {
-  if (!rootThreadId || !roster) return numberUnnamedSubagents(items);
+  if (!rootThreadId || !roster) return numberUnnamedSubagents(foldObservedProcesses(items));
   const { running, unknown = {}, kinds = {}, tool_use_ids: toolUseIds = {} } = roster;
   const shellIds = new Set([...Object.keys(running), ...Object.keys(unknown)].filter(id => kinds[id] === "shell"));
   const commands = shellIds.size ? providerBackgroundCommands(messages, rootThreadId, shellIds) : new Map<string, string>();
@@ -696,7 +723,7 @@ export function withProviderBackgroundWork(
       if (agentId) liveTerminalIds.delete(agentId);
     }
   }
-  return numberUnnamedSubagents([...items, ...[
+  return numberUnnamedSubagents(foldObservedProcesses([...items, ...[
     ...Object.entries(running).map(([id, label]) => ({id, label: label.trim(), status: "running"})),
     ...Object.entries(unknown).map(([id, label]) => ({id, label: label.trim(), status: "unknown"})),
   ].filter(({id}) => !known.has(id) && !liveTerminalIds.has(id)).map(({id, label, status}): ComposerBackgroundWorkItem => {
@@ -721,5 +748,5 @@ export function withProviderBackgroundWork(
       ...(sourceItemId ? { sourceItemId } : {}),
       prompt: kind === "shell" ? undefined : (label || undefined),
     };
-  })]);
+  })]));
 }

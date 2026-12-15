@@ -206,7 +206,7 @@
             {
               "kind": "notice",
               "threadId": "session-fixture",
-              "message": "Domios tools are unavailable for this agent: mcp-client(domios): initial connection failed"
+              "message": "The Domios tools did not start for this agent. It can still answer you. Restart the agent to try them again."
             }
           ]
         }
@@ -223,7 +223,7 @@
       {
         "kind": "notice",
         "threadId": "session-fixture",
-        "message": "Domios tools are unavailable for this agent: mcp-client(domios): initial connection failed"
+        "message": "The Domios tools did not start for this agent. It can still answer you. Restart the agent to try them again."
       }
     ]
   }

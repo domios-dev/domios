@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { BusyState } from "../shared/BusyState";
-import { RotateCw, TriangleAlert, X } from "lucide-react";
+import { Pencil, RotateCw, TriangleAlert, X } from "lucide-react";
 import { AttachmentCapsule, capsuleTitle, CapsulePreview, LocalArtifactScope, capsuleLabelParts } from "@codeterm/chat-ui";
 import {
   CAPSULE_GAP,
@@ -15,6 +15,8 @@ import {
 } from "./composerCapsules";
 
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { Button } from "../shared/Button";
+import { ImageMarkupDialog } from "./ImageMarkupDialog";
 import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
 import type { ComposerUpload } from "./composerUploadModel";
@@ -66,7 +68,7 @@ function UploadCard({ upload, span, onRemove, onRetry }: { upload: ComposerUploa
  * The composer textarea with its capsules painted on an inert mirror; the textarea keeps
  * editing, IME and undo while its own glyphs go transparent under the mirror.
  */
-export function ComposerCapsuleField({ tabId, value, registry, active, textareaRef, marginPx, onRemove, onRetry = () => {}, uploads = [], children }: {
+export function ComposerCapsuleField({ tabId, value, registry, active, textareaRef, marginPx, onRemove, onReplacePath, onRetry = () => {}, uploads = [], children }: {
   tabId: string;
   value: string;
   registry: CapsuleRegistry;
@@ -74,6 +76,8 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   marginPx: number;
   onRemove: (span: CapsuleSpan) => void;
+  /** Offers drawing on images; receives the capsule label, its current path and the marked copy's path. */
+  onReplacePath?: (label: string, from: string, to: string) => void;
   children: ReactNode;
   uploads?: ComposerUpload[];
   onRetry?: (id: number) => void;
@@ -82,6 +86,7 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
   const mirrorRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  const [drawing, setDrawing] = useState<ComposerCapsule | null>(null);
 
   useComposerMirror(textareaRef, mirrorRef, active);
 
@@ -108,7 +113,7 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
     const found = capsuleSegments(value, registry).find((segment) => "span" in segment && segment.span.label === upload.label);
     return found && "span" in found ? [{ upload, span: found.span, presence: uploadCardPresence(hoveredUpload?.id === upload.id) }] : [];
   });
-  return (
+  return (<>
     <div ref={fieldRef} className="relative min-w-0 flex-1 self-center" onPointerMove={(event) => { if (event.pointerType === "mouse") track(event); }} onPointerUp={(event) => { if (event.pointerType === "touch") track(event); }} onPointerLeave={(event) => { if (event.pointerType === "mouse" && (!(event.relatedTarget instanceof Node) || !cardRef.current?.contains(event.relatedTarget))) setHover(null); }}>
       {children}
       {uploadEntries.map((entry) => {
@@ -145,7 +150,12 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
               path={hoverCapsule.path}
               label={hover.span.label}
               onClose={() => setHover(null)}
-              actions={(
+              actions={(<>
+                {onReplacePath && hoverCapsule.kind === "image" && (
+                  <Button size="compact" aria-label={`Draw on ${hover.span.label}`} onClick={() => { setDrawing(hoverCapsule); setHover(null); }}>
+                    <Pencil size={12} aria-hidden />Draw
+                  </Button>
+                )}
                 <button
                   type="button"
                   aria-label={`Remove ${hover.span.label}`}
@@ -157,12 +167,16 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
                 >
                   <X size={12} aria-hidden />
                 </button>
-              )}
+              </>)}
             />
           </LocalArtifactScope>
           </div>
         </AnchoredPopover>
       )}
     </div>
-  );
+    {drawing && onReplacePath && (
+      <ImageMarkupDialog tabId={tabId} path={drawing.path} label={drawing.label} onClose={() => setDrawing(null)}
+        onMarked={(path) => onReplacePath(drawing.label, drawing.path, path)} />
+    )}
+  </>);
 }

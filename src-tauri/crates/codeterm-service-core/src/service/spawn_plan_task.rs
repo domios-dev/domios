@@ -33,6 +33,19 @@ pub(crate) fn worker_spawn_plan_task_ref(params: &SpawnAgentParams) -> Option<&s
         .filter(|s| !s.is_empty())
 }
 
+fn binds_attempt(
+    binding: Option<&crate::multiplexer::types::TaskBinding>,
+    plan_id: &str,
+    task_id: &str,
+    attempt_id: &str,
+) -> bool {
+    binding.is_some_and(|binding| {
+        binding.plan_id.as_deref() == Some(plan_id)
+            && binding.task_id.as_deref() == Some(task_id)
+            && binding.attempt_id.as_deref() == Some(attempt_id)
+    })
+}
+
 fn is_worker_spawn(params: &SpawnAgentParams) -> bool {
     params.role.as_deref() == Some("Worker")
 }
@@ -464,11 +477,12 @@ impl ServiceContext {
                 let tab = mux
                     .get_tab_mut(tab_id)
                     .ok_or_else(|| format!("remote task-bound Worker tab {tab_id} disappeared"))?;
-                let already_bound = tab.task_binding.as_ref().is_some_and(|existing| {
-                    existing.plan_id.as_deref() == Some(binding.plan_id.as_str())
-                        && existing.task_id.as_deref() == Some(binding.task_id.as_str())
-                        && existing.attempt_id.as_deref() == Some(binding.attempt_id.as_str())
-                });
+                let already_bound = binds_attempt(
+                    tab.task_binding.as_ref(),
+                    &binding.plan_id,
+                    &binding.task_id,
+                    &binding.attempt_id,
+                );
                 if !already_bound {
                     tab.task_binding = Some(crate::multiplexer::types::TaskBinding {
                         plan_id: Some(binding.plan_id.clone()),
@@ -538,11 +552,12 @@ impl ServiceContext {
         let binding = match binding {
             Ok(binding) => binding,
             Err(error) => {
+                self.clear_refused_task_binding(params, tab_id);
                 return Err(self.rollback_failed_agent_spawn_if_created(
                     tab_id,
                     &error,
                     params.existing_tab_id.is_none(),
-                ))
+                ));
             }
         };
         {
@@ -550,13 +565,21 @@ impl ServiceContext {
             let target = mux
                 .get_tab_mut(tab_id)
                 .ok_or("Runtime task tab unavailable")?;
-            target.task_binding = Some(crate::multiplexer::types::TaskBinding {
-                plan_id: Some(binding.plan_id.clone()),
-                task_id: Some(binding.task_id.clone()),
-                attempt_id: Some(binding.attempt_id.clone()),
-                spawn_handle: None,
-                bound_at: now_ms,
-            });
+            // A starting launch compares this binding, so the same attempt is never rewritten.
+            if !binds_attempt(
+                target.task_binding.as_ref(),
+                &binding.plan_id,
+                &binding.task_id,
+                &binding.attempt_id,
+            ) {
+                target.task_binding = Some(crate::multiplexer::types::TaskBinding {
+                    plan_id: Some(binding.plan_id.clone()),
+                    task_id: Some(binding.task_id.clone()),
+                    attempt_id: Some(binding.attempt_id.clone()),
+                    spawn_handle: None,
+                    bound_at: now_ms,
+                });
+            }
         }
         if let Some(speed) = params.speed.as_deref() {
             self.plan_store
@@ -566,6 +589,22 @@ impl ServiceContext {
         self.persist_current_attempt_session_model(tab_id);
         self.emit_committed_plan_changed(&binding.plan_id);
         Ok(())
+    }
+
+    fn clear_refused_task_binding(&self, params: &SpawnAgentParams, tab_id: &str) {
+        let Some(authority) = params.task_launch_authority.as_ref() else {
+            return;
+        };
+        if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+            if binds_attempt(
+                tab.task_binding.as_ref(),
+                &authority.plan_id,
+                &authority.task_id,
+                &authority.attempt_id,
+            ) {
+                tab.task_binding = None;
+            }
+        }
     }
 
     fn create_worker_task_binding(

@@ -66,3 +66,53 @@ test("a claim whose session or file is not loaded keeps its send-time slot inste
     assert.deepEqual(placePendingSends(rows, [{ ...claimed, held: true }]).map(item => item.id).at(-1), "old-send");
   }
 });
+
+test("withdrawn sends queued during an assistant turn stay after that turn instead of jumping between thinking and text", () => {
+  const user = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "user", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const thinking = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "thinking", content: "reasoning", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const answer = (id: string, delta?: number): NormalizedChatMessage => ({
+    id, type: "assistant", content: id, timestamp: delta == null ? undefined : String(at + delta), sourceSessionId: "s1",
+  });
+  const interrupted = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const withdrawn = (id: string, delta: number, lastRowId: string) => ({
+    ...send(id, delta),
+    echoEligible: false,
+    afterTurn: true,
+    echoBoundary: { sourceSessionId: "s1", sessionBindingNonce: "n1", lastRowId },
+  });
+
+  const liveBeforeNext = [user("u1", 0), thinking("think-1", 100), answer("ans-1"), interrupted("int-1", 600)];
+  const queuedThree = [
+    withdrawn("m1", 200, "think-1"),
+    withdrawn("m2", 300, "think-1"),
+    withdrawn("m3", 400, "think-1"),
+  ];
+  assert.deepEqual(
+    placePendingSends(liveBeforeNext, queuedThree).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3"],
+  );
+
+  // After the next message is sent and stored JSONL gives ans-1 its completion timestamp (500 > 200..400),
+  // m1..m3 must stay after ans-1/int-1 and before u2 — never jumping between think-1 and ans-1.
+  const afterNext = [
+    user("u1", 0), thinking("think-1", 100), answer("ans-1", 500), interrupted("int-1", 600),
+    user("u2", 1000), answer("ans-2", 1500),
+  ];
+  assert.deepEqual(
+    placePendingSends(afterNext, queuedThree).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3", "u2", "ans-2"],
+  );
+
+  // Even when sent right after ans-1 was already visible with slight clock skew (sentAtMs < ans-1), echoBoundary keeps it after ans-1.
+  const skewed = [withdrawn("m-skew", 450, "ans-1")];
+  assert.deepEqual(
+    placePendingSends(afterNext, skewed).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-skew", "u2", "ans-2"],
+  );
+});

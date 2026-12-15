@@ -39,9 +39,39 @@ const MAX_IN_FLIGHT: usize = 32;
 /// Marks a written prompt the agent refused while busy; it stays unconfirmed and is never resent.
 pub(crate) const RPC_REFUSED_WHILE_BUSY: &str = "agent_refused_while_busy";
 
-/// Later transport classification keeps the refusal note; only exact evidence clears it.
+/// Marks a message the agent took into a turn that ended before it showed it had read it.
+pub(crate) const RPC_KEPT_BY_AGENT: &str = "agent_kept_unread";
+
+/// Marks such a message once the agent worked on or ended without proof either way; the rest says which.
+pub(crate) const RPC_MAY_HAVE_READ: &str = "agent_may_have_read";
+const RPC_PROCESS_ENDED: &str = "The agent stopped before it showed it had read this";
+
+/// Pending reason of a message written into a running turn: the row the host drew for it is no proof.
+pub(crate) const RPC_AWAITS_READ: &str = "awaiting_agent_read";
+/// Pending reason of a message accepted into a running turn's queue while awaiting read evidence.
+pub(crate) const RPC_QUEUED_IN_TURN: &str = "queued_in_turn";
+/// Pending reason of a proven-unread waiting message re-queued to run right after Stop.
+pub(crate) const RPC_SENDING_AFTER_STOP: &str = "sending_after_stop";
+
+/// Fails a send the agent gave back with proof that the model never read it.
+pub(crate) const RPC_WITHDRAWN_UNREAD: &str = "withdrawn_unread";
+
+/// Marks an unconfirmed send whose turn ended without the agent's answer, followed by the reason.
+pub(crate) const RPC_TURN_UNANSWERED: &str = "agent_turn_unanswered";
+const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
+
+/// Later transport classification keeps the reason; only exact evidence clears it.
 fn rpc_refusal_note(error: Option<String>) -> Option<String> {
-    error.filter(|error| error.starts_with(RPC_REFUSED_WHILE_BUSY))
+    error.filter(|error| {
+        [
+            RPC_REFUSED_WHILE_BUSY,
+            RPC_KEPT_BY_AGENT,
+            RPC_MAY_HAVE_READ,
+            RPC_TURN_UNANSWERED,
+        ]
+        .iter()
+        .any(|marker| error.starts_with(marker))
+    })
 }
 
 pub use codeterm_types::agent::delivery::{ChatSendState, ChatSendStatus};
@@ -109,6 +139,8 @@ struct ChatSendLedgerState {
     /// emitted status, never read by evidence/confirm/retry logic.
     token_by_id: HashMap<String, String>,
     neighbor_message_by_send: HashMap<String, String>,
+    /// Provider and session each stored user send was addressed to; outlives its settlement.
+    recipient_by_id: HashMap<String, (String, Option<String>)>,
     anchor_by_id: HashMap<String, SendEvidenceAnchor>,
     rpc_by_id: HashMap<String, SendLiveBinding>,
     live_binding_by_id: HashMap<String, SendLiveBinding>,
@@ -126,6 +158,41 @@ struct ChatSendLedgerState {
     claimed_first_turn_by_tab: HashMap<String, (String, String)>,
     live_evidence_progress_by_tab: HashMap<String, LiveEvidenceProgress>,
     consumed_turn_by_tab: HashMap<String, ConsumedTurnWatermark>,
+    /// Sends whose target process (runtime launch or PTY) ended in this run, so that process can
+    /// no longer act on an `Unknown` send; the record stays `Unknown` (never deleted or retryable).
+    process_ended_by_id: HashSet<String>,
+}
+
+impl ChatSendLedgerState {
+    fn addressed_elsewhere(&self, send_id: &str, provider_id: &str, session_id: &str) -> bool {
+        // The binding the bytes were written under outranks the address given at admission.
+        let written_to = self
+            .rpc_by_id
+            .get(send_id)
+            .or_else(|| self.live_binding_by_id.get(send_id))
+            .and_then(|binding| binding.session_id.as_deref());
+        if let Some(written_to) = written_to {
+            return written_to != session_id;
+        }
+        self.recipient_by_id
+            .get(send_id)
+            .is_some_and(|(provider, session)| {
+                provider != provider_id || session.as_deref().is_some_and(|id| id != session_id)
+            })
+            || self.anchor_by_id.get(send_id).is_some_and(|anchor| {
+                anchor.provider_id != provider_id || anchor.session_id != session_id
+            })
+    }
+
+    fn address(&mut self, send_id: &str, authority: &UserSendAuthority) {
+        self.recipient_by_id.insert(
+            send_id.to_string(),
+            (
+                authority.provider_id.clone(),
+                authority.observed_session_id.clone(),
+            ),
+        );
+    }
 }
 
 impl Default for ChatSendLedgerState {
@@ -139,6 +206,7 @@ impl Default for ChatSendLedgerState {
             turn_normalization_by_id: HashMap::new(),
             token_by_id: HashMap::new(),
             neighbor_message_by_send: HashMap::new(),
+            recipient_by_id: HashMap::new(),
             anchor_by_id: HashMap::new(),
             rpc_by_id: HashMap::new(),
             live_binding_by_id: HashMap::new(),
@@ -156,6 +224,7 @@ impl Default for ChatSendLedgerState {
             claimed_first_turn_by_tab: HashMap::new(),
             live_evidence_progress_by_tab: HashMap::new(),
             consumed_turn_by_tab: HashMap::new(),
+            process_ended_by_id: HashSet::new(),
         }
     }
 }
@@ -170,13 +239,49 @@ pub struct ChatSendLedger {
 }
 
 impl ChatSendLedger {
+    fn live_submit_claim_ids(&self) -> HashSet<String> {
+        self.submit_claims
+            .lock()
+            .iter()
+            .filter(|(_, claim)| !claim.provider_exited())
+            .map(|(send_id, _)| send_id.clone())
+            .collect()
+    }
+
+    /// An `Unknown` send blocks only while the process it was written to still lives in this run
+    /// and may still act on it (active RPC/PTY binding, active owned handoff, or submit recovery).
+    fn unknown_may_still_act(
+        state: &ChatSendLedgerState,
+        send_id: &str,
+        live_submit_claims: &HashSet<String>,
+    ) -> bool {
+        if state.process_ended_by_id.contains(send_id) {
+            return false;
+        }
+        state.rpc_by_id.contains_key(send_id)
+            || state.live_binding_by_id.contains_key(send_id)
+            || state.owned.get(send_id).is_some_and(|(_, active)| *active)
+            || live_submit_claims.contains(send_id)
+    }
+
     pub(crate) fn has_unsettled_update_input(&self, tab_id: &str) -> bool {
-        self.state.lock().by_id.values().any(|send| {
+        let live_submit_claims = self.live_submit_claim_ids();
+        let state = self.state.lock();
+        state.by_id.values().any(|send| {
             send.tab_id == tab_id
-                && matches!(
-                    send.state,
-                    ChatSendState::Pending | ChatSendState::Written | ChatSendState::Unknown
-                )
+                && match send.state {
+                    ChatSendState::Pending
+                        if send.system_send.is_some()
+                            && send.pending_reason.as_deref() == Some("stopped_by_person") =>
+                    {
+                        false
+                    }
+                    ChatSendState::Pending | ChatSendState::Written => true,
+                    ChatSendState::Unknown => {
+                        Self::unknown_may_still_act(&state, &send.send_id, &live_submit_claims)
+                    }
+                    ChatSendState::Sent | ChatSendState::Failed => false,
+                }
         })
     }
 
@@ -223,13 +328,20 @@ impl ChatSendLedger {
             .any(|status| status.tab_id == tab_id)
     }
 
-    /// Failed sends are proven unwritten; everything else may have reached the conversation.
-    pub(crate) fn may_have_written_for_tab(&self, tab_id: &str) -> bool {
-        self.state
-            .lock()
-            .by_id
-            .values()
-            .any(|status| status.tab_id == tab_id && status.state != ChatSendState::Failed)
+    /// Failed sends are proven unwritten, and a send addressed to another conversation never
+    /// reached this one. Every other send, a send of unknown address included, may have.
+    pub(crate) fn may_have_written_to_conversation(
+        &self,
+        tab_id: &str,
+        provider_id: &str,
+        session_id: &str,
+    ) -> bool {
+        let state = self.state.lock();
+        state.by_id.values().any(|status| {
+            status.tab_id == tab_id
+                && status.state != ChatSendState::Failed
+                && !state.addressed_elsewhere(&status.send_id, provider_id, session_id)
+        })
     }
 
     pub fn status(&self, send_id: &str) -> Option<ChatSendStatus> {
@@ -382,6 +494,7 @@ impl ChatSendLedger {
             state.by_id.remove(send_id);
             state.order.retain(|id| id != send_id);
             state.terminal_failures.remove(send_id);
+            state.process_ended_by_id.remove(send_id);
             state.payload_by_id.remove(send_id);
             if state.latest_by_tab.get(tab_id).map(String::as_str) == Some(send_id) {
                 state.latest_by_tab.remove(tab_id);
@@ -439,6 +552,7 @@ impl ChatSendLedger {
             .latest_by_tab
             .insert(tab_id.to_string(), status.send_id.clone());
         state.order.push_back(status.send_id.clone());
+        state.process_ended_by_id.remove(&status.send_id);
         state.by_id.insert(status.send_id.clone(), status.clone());
         state
             .payload_by_id
@@ -652,6 +766,7 @@ impl ChatSendLedger {
         state.written_deadlines.remove(send_id);
         state.sessionless_first_turn_by_id.remove(send_id);
         state.deferred_first_turn_by_id.remove(send_id);
+        state.process_ended_by_id.remove(send_id);
         state.owned.remove(send_id);
         let status = state.by_id.get(send_id).cloned();
         if let Some(status) = status.as_ref() {
@@ -950,6 +1065,7 @@ impl ChatSendLedger {
             state.turn_normalization_by_id.remove(&expired);
             state.token_by_id.remove(&expired);
             state.neighbor_message_by_send.remove(&expired);
+            state.recipient_by_id.remove(&expired);
             state.anchor_by_id.remove(&expired);
             state.rpc_by_id.remove(&expired);
             state.live_binding_by_id.remove(&expired);
@@ -957,6 +1073,7 @@ impl ChatSendLedger {
             state.sessionless_first_turn_by_id.remove(&expired);
             state.deferred_first_turn_by_id.remove(&expired);
             state.terminal_failures.remove(&expired);
+            state.process_ended_by_id.remove(&expired);
             state.held_before_readiness_by_id.remove(&expired);
             state.latest_by_tab.retain(|_, send_id| send_id != &expired);
             state

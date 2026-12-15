@@ -86,7 +86,9 @@ Type and where are optional; missing paths never satisfy equality. Only
 filesystem, environment, sqlite or subprocess host function is exposed.
 `maxRecordBytes` may lower the existing source threshold; omitted retains it.
 `oversized.keep` lists paths whose bounded metadata survives in oversized
-records; the plugin owns its truncation rows. Invalid JSON records are counted
+records; the plugin owns its truncation rows. A kept object or array over half
+the remaining budget has its long strings cut, and is left out when it still does
+not fit; a kept string is never cut. Invalid JSON records are counted
 and dropped. Keep text/records sibling fixture parity, including offsets and
 oversized metadata. Measure the 1 MiB marshalling oracle in canonical before
 claiming a speedup; live VM timing remains a separate end-to-end gate.
@@ -823,7 +825,8 @@ mode is the tab's single switch. The owner's choice of mode is persisted and rea
 `sessionMode`, which it enters on every open and resume ahead of `fullAccessMode`, because agents
 rebuild their own default on load. The host decides from that choice and never from the agent's
 live mode: an agent can ask in its approve-all mode, and must not lift its own Ask by changing
-mode. Mode changes on the controls route are owner only. A profile with no such mode gets the
+mode. A provider that declares `runtimeModes` works the same way: the chosen runtime mode alone
+decides, only `full-access` answers for the owner. Mode changes on the controls route are owner only. A profile with no such mode gets the
 picker's Permissions row (`POST .../agent/runtime/host-approvals`).
 
 What a session reports as its mode is one value, `RuntimeSettings::effective_mode`: a mode config
@@ -841,6 +844,11 @@ row reads "Ask when the agent asks".
 beyond it (DeepSeek Harness pins workspace-write + ask into each session at creation and offers no
 permission control over ACP). The switch stays live because the host still answers those questions.
 Read the agent's permission model before declaring it, and again when its pinned package moves.
+
+A launch profile's `midTurnPrompt` declares that the agent reads a `session/prompt` sent during a
+turn inside that turn: `minVersion` is the first release, by the agent's own `agentInfo.version`,
+where a live run proved it, and `replyBoundary` the `_meta` path on a usage update that ends one
+model reply. Record the raw frames first; acceptance of the prompt is not proof of reading.
 
 A launch profile's `limitsSource` names where its account limits come from:
 `{kind:"account",provider}` reuses that native provider's account meter,

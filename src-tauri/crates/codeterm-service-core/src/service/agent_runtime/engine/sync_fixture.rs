@@ -106,7 +106,7 @@ fn runtime_fixture_options(
         "capabilities":{"agentProvider":true,"chatBackend":{"spawnable":true,"sessionConfig":true,"agentTasks":true},
             "agentRuntime":{"runtime":"stdio-jsonrpc","storedHistory":stored_history,"command":{"binary":"fixture-cli","args":[]},
                 "login":{"methods":["browser","device","apiKey"]},
-                "requestMethods":{"control":["fixture/control"],"initialize":["fixture/initialize"],"openThread":["fixture/open"],"resumeThread":["fixture/resume"],"readHistory":["fixture/history"],"submitTurn":["fixture/submit"]},"notificationMethods":notifications}},
+                "requestMethods":{"control":["fixture/control"],"initialize":["fixture/initialize"],"interrupt":["fixture/interrupt"],"openThread":["fixture/open"],"resumeThread":["fixture/resume"],"readHistory":["fixture/history"],"submitTurn":["fixture/submit"]},"notificationMethods":notifications}},
         "permissions":{"subprocess":{"allow":["fixture-cli"]}}
     });
     if turn_scoped {
@@ -164,32 +164,35 @@ pub fn attach_runtime_peer(
     let epoch = state.begin();
     assert!(state.load(epoch, &thread));
     let session = Arc::new(Session {
-        account: Mutex::new("default".into()),
+        account: TimedMutex::new("session.account", "default".into()),
         invocation: Mutex::new(None),
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider,
         adapter: Mutex::new(Some(adapter)),
-        context: Mutex::new(RuntimeContext {
-            restricted_cli: None,
-            host_owned: Default::default(),
-            epoch,
-            tab_id: tab_id.into(),
-            binding_nonce: nonce,
-            thread_id: Some(thread),
-            cwd: crate::test_support::fixture_manifest_dir()
-                .to_string_lossy()
-                .into_owned()
-                .into(),
-            host_version: codeterm_build_info::version().into(),
-            provider_settings: json!({}),
-            ..Default::default()
-        }),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch,
+                tab_id: tab_id.into(),
+                binding_nonce: nonce,
+                thread_id: Some(thread),
+                cwd: crate::test_support::fixture_manifest_dir()
+                    .to_string_lossy()
+                    .into_owned()
+                    .into(),
+                host_version: codeterm_build_info::version().into(),
+                provider_settings: json!({}),
+                ..Default::default()
+            },
+        ),
         completions: Mutex::new(Default::default()),
-        state: Mutex::new(state),
+        state: TimedMutex::new("session.state", state),
         cache: Mutex::new(Default::default()),
-        login: Mutex::new(Default::default()),
+        login: TimedMutex::new("session.login", Default::default()),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
         credential_stamp: Mutex::new(None),
         thread_loaded: std::sync::atomic::AtomicBool::new(true),
@@ -197,8 +200,7 @@ pub fn attach_runtime_peer(
         turn_requests: Mutex::new(HashMap::new()),
         hook_state: Mutex::new(Value::Null),
         maps: Mutex::new(super::super::events::RuntimeMaps::default()),
-        provider_operation_failures: std::sync::atomic::AtomicU32::new(0),
-        bookkeeping_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+        bookkeeping: Default::default(),
         transcript_io: Default::default(),
         prompts: Mutex::new(HashMap::new()),
         prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
@@ -208,6 +210,7 @@ pub fn attach_runtime_peer(
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        older_history: Default::default(),
         pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
         controls_confirmation: Mutex::new(None),

@@ -13,6 +13,9 @@ mod sse;
 
 const RESPONSE_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const REQUEST_LIMIT: usize = 8;
+// A long turn may lose its stream many times; only a stream that never holds is dead.
+const RECONNECTS_PER_WINDOW: u32 = 8;
+const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
 
 type ResponseFields = BTreeMap<String, Vec<String>>;
 
@@ -176,19 +179,30 @@ async fn stream_events(
         &launch.password,
         pending,
     )
-    .await?;
-    log::debug!("[runtime-http] SSE disconnected; reconnecting to the same runtime");
-    let response = connect_events(http, endpoint, launch).await?;
-    client.note_stream_gap();
-    sse::consume(
-        response,
-        client,
-        &launch.declaration,
-        &launch.password,
-        pending,
-    )
-    .await?;
-    Err(failure("SSE disconnected after reconnect"))
+    .await;
+    let mut window = tokio::time::Instant::now();
+    let mut reconnects = 0;
+    loop {
+        if window.elapsed() > RECONNECT_WINDOW {
+            window = tokio::time::Instant::now();
+            reconnects = 0;
+        }
+        if reconnects == RECONNECTS_PER_WINDOW {
+            return Err(failure("SSE disconnects without recovery"));
+        }
+        reconnects += 1;
+        log::debug!("[runtime-http] SSE disconnected; reconnecting to the same runtime");
+        let response = connect_events(http, endpoint, launch).await?;
+        client.note_stream_gap();
+        sse::consume(
+            response,
+            client,
+            &launch.declaration,
+            &launch.password,
+            pending,
+        )
+        .await;
+    }
 }
 
 async fn connect_events(
@@ -384,12 +398,12 @@ async fn execute(
         return Ok(());
     }
     let Some(raw_id) = frame.get("id") else {
-        write.finish(Ok(()));
-        return if status.is_success() {
+        write.finish(if status.is_success() {
             Ok(())
         } else {
-            Err(failure("HTTP notification outcome uncertain"))
-        };
+            Err(failure("HTTP notification refused"))
+        });
+        return Ok(());
     };
     let id: RpcId =
         serde_json::from_value(raw_id.clone()).map_err(|_| failure("HTTP request id invalid"))?;
@@ -438,12 +452,18 @@ fn call_timeout(turn: bool) -> Duration {
 
 /// A transport failure after the request left the host. Once an own-session echo or a 2xx status
 /// admitted the turn, the late failure is a no-op: its reply settles without closing the runtime.
+/// A call that is no prompt, such as a history read, fails alone.
 fn lost_after_handoff(
     client: &Client,
     frame: &Value,
     write: Write,
     reason: RuntimeFailure,
 ) -> Result<(), RuntimeFailure> {
+    if write.turn_write.is_none() {
+        log::warn!("[runtime-http] one call failed without a usable reply: {reason}");
+        write.finish(Err(reason));
+        return Ok(());
+    }
     let admitted = write
         .turn_write
         .as_ref()

@@ -39,6 +39,7 @@ fn visit_range_excludes_prior_and_later_session_rows() {
             end_digest: None,
             source_identity: None,
         }),
+        empty: false,
     };
     let selected = visit_messages(&archive, rows).unwrap();
     assert_eq!(
@@ -186,6 +187,7 @@ fn current_visit_rows_handles_null_end_at_and_cursorless_live_runtime_rows() {
                 end_digest: None,
                 source_identity: Some("inc-1".into()),
             }),
+            empty: false,
         };
 
     // Case 1: archived visit with end_at: None and valid end_offset + cursorless runtime rows.
@@ -340,6 +342,7 @@ fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: Some(visit),
+        empty: false,
     };
     let visit2_rows = || {
         ["v2-1", "v2-2", "v2-3"]
@@ -428,5 +431,56 @@ fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
         ["real-gap", "v2-1", "v2-2", "v2-3"]
+    );
+}
+
+#[test]
+fn empty_cleared_archive_shows_nothing_while_missing_non_empty_archive_still_warns() {
+    let (mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let archives = vec![
+        ContextEpochArchive {
+            provider: "missing-provider".into(),
+            cwd: "cwd".into(),
+            session_id: "session-with-messages".into(),
+            transport: ContextEpochTransport::ChatBackend,
+            boundary: ContextEpochBoundary::ContextReset,
+            visit: None,
+            empty: false,
+        },
+        ContextEpochArchive {
+            provider: "missing-provider".into(),
+            cwd: "cwd".into(),
+            session_id: "empty-cleared-session".into(),
+            transport: ContextEpochTransport::ChatBackend,
+            boundary: ContextEpochBoundary::ContextReset,
+            visit: None,
+            empty: true,
+        },
+    ];
+    let rows = project_with_archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        "current-session",
+        vec![ChatMsg {
+            id: "current-user".into(),
+            kind: "user".into(),
+            content: "after clears".into(),
+            ..Default::default()
+        }],
+    );
+    let subtypes: Vec<Option<&str>> = rows
+        .iter()
+        .map(|row| row.system_subtype.as_deref())
+        .collect();
+    assert_eq!(
+        subtypes,
+        vec![
+            Some("archived_session_unavailable"),
+            Some("context_epoch_boundary"),
+            Some("context_epoch_boundary"),
+            None,
+        ]
     );
 }

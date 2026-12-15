@@ -889,6 +889,7 @@ fn create_provider_login_request(
                 target_profile: None,
                 awaiting_owner_start: false,
                 owner_start_methods: None,
+                vault_destination: None,
             },
             secure_input::now_ms(),
         )

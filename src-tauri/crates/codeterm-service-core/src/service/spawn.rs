@@ -28,6 +28,8 @@ pub use spawn_model::normalize_session_model;
 pub use spawn_model::persist_model_launch_identity;
 pub use spawn_model::resolve_fresh_agent_model;
 pub use spawn_model::resolve_fresh_agent_model_with_notice;
+pub use spawn_model::resolve_launch_model_with_notice;
+pub use spawn_model::resolve_personal_chat_model_with_notice;
 pub use spawn_model::CatalogBackgroundModelPort;
 pub use spawn_model::ModelFallbackNotice;
 pub use spawn_model_catalogue::{
@@ -306,7 +308,8 @@ impl ServiceContext {
         if let Some(ref warning) = cli_warning {
             log::warn!("[spawn] {}", warning);
         }
-        let mut model_resolution = resolve_fresh_agent_model_with_notice(
+        let mut model_resolution = resolve_launch_model_with_notice(
+            super::provider_accounts::attendance::spec_opens_personal_chat(self, &spec),
             &self.configuration(),
             &self.agent_registry,
             &agent_cmd,
@@ -553,7 +556,13 @@ impl ServiceContext {
             }
         }
         if let Some(binding) = task_binding_from_spawn(&agent) {
-            let _ = self.mux.write().set_task_binding_once(&tab_id, binding);
+            let mut mux = self.mux.write();
+            if binding.attempt_id.is_none() {
+                let _ = mux.set_task_binding_once(&tab_id, binding);
+            } else if let Some(tab) = mux.get_tab_mut(&tab_id) {
+                // The launch compares this binding, so an attempt is written before it starts.
+                tab.task_binding = Some(binding);
+            }
         }
         if cron_launch.is_none() {
             if let Err(error) = self.ensure_agent_pad(&tab_id) {

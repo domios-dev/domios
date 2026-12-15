@@ -70,6 +70,7 @@ impl AgentProvider for Provider {
                 break;
             }
             let content: String = serde_json::from_str(&line).ok()?;
+            assert_ne!(content, "reader panics here");
             messages.push(RichMessage {
                 role: "assistant".into(),
                 record_start: Some(offset),
@@ -156,6 +157,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
     assert!(super::super::read(
         &fixture.service,
         &tab,
+        super::super::OwnFiles::Open,
         &[],
         historical.to_str().unwrap(),
         "image"
@@ -167,6 +169,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             unreferenced.to_str().unwrap(),
             "image"
@@ -227,7 +230,8 @@ fn replacement_binding_change_and_shutdown_revoke_indexed_references() {
 fn inventory_still_denies_referenced_private_and_secret_paths() {
     let (fixture, tab, _) = fixture();
     let root = codeterm_local_preview::html_preview::preview_test_root(fixture.temp.path());
-    let secret = root.join("auth-token.png");
+    let secret = root.join("secrets/auth-token.png");
+    std::fs::create_dir(root.join("secrets")).unwrap();
     let private = root.join("private.png");
     for path in [&secret, &private] {
         std::fs::write(path, b"private").unwrap();
@@ -249,6 +253,7 @@ fn inventory_still_denies_referenced_private_and_secret_paths() {
             super::super::read(
                 &fixture.service,
                 &tab,
+                super::super::OwnFiles::Open,
                 &[private.to_string_lossy().into_owned()],
                 path.to_str().unwrap(),
                 "image"
@@ -262,7 +267,14 @@ fn inventory_still_denies_referenced_private_and_secret_paths() {
 #[test]
 fn empty_check_never_reads_transcript_or_allocates_an_index() {
     let (fixture, tab, reads) = fixture();
-    let result = super::super::check(&fixture.service, &tab, &[], Vec::new()).unwrap();
+    let result = super::super::check(
+        &fixture.service,
+        &tab,
+        super::super::OwnFiles::Open,
+        &[],
+        Vec::new(),
+    )
+    .unwrap();
     assert!(result.paths.is_empty());
     assert!(reads.lock().is_empty());
     assert!(fixture
@@ -303,6 +315,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -317,6 +330,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -344,6 +358,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             second_page.to_str().unwrap(),
             "page",
@@ -428,4 +443,148 @@ async fn wait_bounded_follows_newer_run_on_uncancelled_entry_and_prepare_recover
         .unwrap();
     assert_eq!(recovered.state, "ready");
     assert!(entry.state.lock().error.is_none());
+}
+
+#[test]
+fn own_files_open_in_every_index_state_while_outside_files_report_why_they_wait() {
+    let (fixture, tab, reads) = fixture();
+    let svc = &fixture.service;
+    let work = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let root = codeterm_local_preview::html_preview::preview_test_root(work.path());
+    svc.mux.write().get_tab_mut(&tab).unwrap().cwd = Some(root.to_string_lossy().into_owned());
+    let pad = svc.ensure_agent_pad(&tab).unwrap();
+    let pad_image = codeterm_local_preview::html_preview::preview_test_root(pad.path())
+        .join("shots before.png");
+    let work_image = root.join("after.png");
+    let outside = codeterm_local_preview::html_preview::preview_test_root(elsewhere.path())
+        .join("outside.png");
+    for path in [&pad_image, &work_image, &outside] {
+        std::fs::write(path, b"image").unwrap();
+    }
+    append(&root.join("own.jsonl"), "no references yet");
+    let open = |own_files, path: &Path| {
+        super::super::open_passive_media(svc, &tab, own_files, &[], path.to_str().unwrap())
+            .map(drop)
+    };
+    use super::super::OwnFiles::{Open, ReferencedOnly};
+    let assert_state = |expected: &str| {
+        for path in [&pad_image, &work_image] {
+            open(Open, path).unwrap();
+            assert_eq!(open(ReferencedOnly, path).unwrap_err(), expected);
+        }
+        assert_eq!(open(Open, &outside).unwrap_err(), expected);
+    };
+
+    for path in [&pad_image, &work_image] {
+        open(Open, path).unwrap();
+    }
+    assert!(reads.lock().is_empty(), "own files never touch the index");
+    assert_state(INDEXING);
+
+    let entry = index(svc, &tab);
+    assert_state("Preview path is not referenced");
+
+    // Another card is already catching up on the message that names these files.
+    entry.state.lock().running = true;
+    assert_state(INDEXING);
+
+    let mut state = entry.state.lock();
+    state.running = false;
+    state.complete = false;
+    state.error = Some("Preview reference index capacity exceeded".into());
+    drop(state);
+    assert_state("Preview reference index capacity exceeded");
+}
+
+#[test]
+fn a_panicking_transcript_reader_fails_the_index_instead_of_leaving_it_running() {
+    let (fixture, tab, _) = fixture();
+    let svc = &fixture.service;
+    let transcript = fixture.temp.path().join("own.jsonl");
+    append(&transcript, "no references yet");
+    let entry = index(svc, &tab);
+    append(&transcript, "reader panics here");
+    assert!(catch_up_if_grown(svc, &tab).is_err());
+    let state = entry.state.lock();
+    assert!(!state.running);
+    assert!(state.error.is_some());
+}
+
+#[test]
+fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
+    use super::super::OwnFiles::Open;
+    let (fixture, tab, _) = fixture();
+    let svc = &fixture.service;
+    append(&fixture.temp.path().join("own.jsonl"), "no references yet");
+    index(svc, &tab);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = codeterm_local_preview::html_preview::preview_test_root(elsewhere.path())
+        .join("outside.md");
+    std::fs::write(&outside, "opaque").unwrap();
+    let pad = svc.ensure_agent_pad(&tab).unwrap();
+    let pad = codeterm_local_preview::html_preview::preview_test_root(pad.path());
+    let own = pad.join("own.md");
+    std::fs::write(&own, "own").unwrap();
+    let board = pad.join("board.canvas.json");
+    let item = |id: &str, path: &Path| serde_json::json!({"id":id,"kind":"document","x":0,"y":0,"w":10,"h":10,"src":path});
+    std::fs::write(
+        &board,
+        serde_json::json!({"format":"domios.canvas/2","items":[item("a", &own), item("b", &outside)]})
+            .to_string(),
+    )
+    .unwrap();
+    let open = |path: &Path| {
+        super::super::read_canvas_item(
+            svc,
+            &tab,
+            Open,
+            &[],
+            board.to_str().unwrap(),
+            path.to_str().unwrap(),
+            "document",
+        )
+    };
+    open(&own).unwrap();
+    assert!(open(&outside).is_err());
+}
+
+#[test]
+fn the_source_of_an_own_svg_opens_once_the_chat_names_it() {
+    let (fixture, tab, _) = fixture();
+    let work = tempfile::tempdir().unwrap();
+    let root = codeterm_local_preview::html_preview::preview_test_root(work.path());
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().cwd =
+        Some(root.to_string_lossy().into_owned());
+    let icon = root.join("icon.svg");
+    std::fs::write(&icon, "<svg/>").unwrap();
+    let log = root.join("own.jsonl");
+    append(&log, "nothing named yet");
+    let open = |kind: &str| {
+        super::super::read(
+            &fixture.service,
+            &tab,
+            super::super::OwnFiles::Open,
+            &[],
+            icon.to_str().unwrap(),
+            kind,
+        )
+        .map(|file| file.data)
+    };
+    index(&fixture.service, &tab);
+    assert!(open("image").is_ok());
+    assert_eq!(
+        open("document").unwrap_err(),
+        "Preview path is not referenced"
+    );
+    append(
+        &log,
+        &codeterm_local_preview::artifact_directive::serialize_artifact(
+            "document",
+            &[icon.to_string_lossy().into_owned()],
+        )
+        .unwrap(),
+    );
+    index(&fixture.service, &tab);
+    assert_eq!(open("document").unwrap(), "<svg/>");
 }

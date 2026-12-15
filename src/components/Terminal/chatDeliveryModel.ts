@@ -27,7 +27,13 @@ export interface ChatSendTarget {
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
-  writtenAtMs?: number };
+  writtenAtMs?: number;
+  /** Host ids of failed attempts this send was retried from; their rows never reached the agent. */
+  retiredSendIds?: readonly string[];
+  /** When the owner clicked Retry/Resend, so the fresh attempt flows as a new message at the tail. */
+  retriedAtMs?: number;
+  /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
+  restored?: boolean };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -85,9 +91,33 @@ function mergeSystemSend(
   return priorSegments ? { ...incoming, segments: prior.segments, segments_version: prior.segments_version } : incoming;
 }
 
+/** The host's verdict that a written message was not read; markers of the same names in the delivery ledger. */
+const UNREAD_VERDICTS = ["agent_kept_unread:", "agent_refused_while_busy:", "agent_may_have_read:"];
+/** Pending reason of a message written into a running turn that the agent has not shown it read. */
+const AWAITING_AGENT_READ = "awaiting_agent_read";
+
+/** The host draws a row for every message it writes, so beside this verdict a matching row proves no delivery. */
+function hostSaysUnread(send: DeliverySend): boolean {
+  return send.status?.state === "submit_unconfirmed"
+    && UNREAD_VERDICTS.some((verdict) => send.status!.error?.startsWith(verdict));
+}
+
+/** The host drew this row at the write, so until the ledger confirms the send the row is no echo. */
+function awaitsAgentRead(send: DeliverySend): boolean {
+  return send.status?.state === "written" && send.status.pending_reason === AWAITING_AGENT_READ;
+}
+
+/** Also a turn that ended without an answer, which says nothing about whether the agent read the message. */
+function hostDoubtsDelivery(send: DeliverySend): boolean {
+  return hostSaysUnread(send)
+    || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
+  if (hostSaysUnread(send)) return "uncertain";
+  if (awaitsAgentRead(send)) return "sending";
   if (send.echo || send.status?.state === "delivered") return "delivered";
   if (!send.status && send.requestUncertain) return "uncertain";
   if (send.status?.state === "submit_unconfirmed") return "uncertain";
@@ -132,11 +162,36 @@ export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?
 }
 
 export const ACTIVE_TURN_HOLD = "held_active_turn";
+/** Mid-turn message written to an agent that queues it behind the running turn until a tool boundary or Stop. */
+export const QUEUED_IN_TURN = "queued_in_turn";
+/** Unread waiting message re-queued on Stop so it runs immediately as the next turn. */
+export const SENDING_AFTER_STOP = "sending_after_stop";
+/** Non-person envelope parked on Stop until the person sends a message or restarts. */
+export const STOPPED_BY_PERSON = "stopped_by_person";
+
+export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
+
+/** The host still owes this send a write. A stored hold its current ledger does not list proves nothing is waiting. */
+export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  const state = deliveryState(send);
+  if (state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD)) return false;
+  return ledger === undefined || (send.status != null && ledger.get(send.status.send_id)?.state === "held");
+}
 
 /** A send waits for the running turn when the host holds it for that turn, or while the agent is mid-turn. */
 export function queuedBehindTurn(send: DeliverySend, activity: TabActivity["kind"]): boolean {
-  return deliveryState(send) === "queued" && activity !== "failed"
-    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || activity === "working");
+  if (activity === "failed") return false;
+  if (send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN) return activity === "working";
+  return deliveryState(send) === "queued"
+    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || send.status?.pending_reason === SENDING_AFTER_STOP || activity === "working");
+}
+
+/** Counts person messages waiting behind the running turn that Stop delivers next, never startup/recovery holds or turn-starting writes. */
+export function isWaitingSend(send: DeliverySend, ledger?: HostSendLedger, activity?: TabActivity["kind"]): boolean {
+  if (send.dismissed || send.status?.system_send) return false;
+  const state = deliveryPresentation(send);
+  if (state === "queued") return send.status?.pending_reason === ACTIVE_TURN_HOLD && waitsOnHost(send, ledger);
+  return state === "written" && send.status?.pending_reason === QUEUED_IN_TURN && activity === "working";
 }
 
 /** Sends nothing has confirmed yet: each keeps its bubble until it is delivered or dismissed. */
@@ -161,9 +216,14 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
+  let requeuedFromMidTurn = false;
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
-    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held") return send;
+    requeuedFromMidTurn = send.status.state === "written"
+      && (send.status.pending_reason === QUEUED_IN_TURN || send.status.pending_reason === AWAITING_AGENT_READ)
+      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON);
+    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
+      && !requeuedFromMidTurn) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;
   }
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
@@ -184,7 +244,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
       ? { requestError: nextStatus.state === "failed" ? chatSendFailureReason(nextStatus.error || send.requestError) : undefined } : {}),
     requestUncertain: false,
     remoteFailure: undefined,
-    echo: nextStatus.state === "failed" ? undefined : send.echo,
+    echo: nextStatus.state === "failed" || requeuedFromMidTurn ? undefined : send.echo,
     ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
   };
 }
@@ -317,7 +377,7 @@ export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSen
 
 export function deliveryProjectionSends(
   sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
-  deliveredAt: ReadonlyMap<string, number> = new Map(),
+  deliveredAt: ReadonlyMap<string, number> = new Map(), ledger?: HostSendLedger,
 ): readonly (DeliverySend & { echoEligible: boolean })[] {
   return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
     .map((send) => {
@@ -330,14 +390,21 @@ export function deliveryProjectionSends(
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
+        unconfirmed: hostDoubtsDelivery(send),
+        // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
+        echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        // A send that waited at the tail flows from where it was delivered, not from when it was sent.
-        flowAtMs: Math.max(send.sentAtMs, deliveredAt.get(send.id) ?? 0),
-        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.echo)
+        // A send that waited at the tail flows from where it was delivered or retried, not from an earlier send time.
+        flowAtMs: Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
+        // A voice note waits at the tail only while this window is still preparing it.
+        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
-          || state === "queued"
-          || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD),
+          || waitsOnHost(send, ledger),
+        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread",
+        retiredSendIds: state === "failed" && send.status?.send_id && send.status.send_id !== send.id && send.status.error === "withdrawn_unread"
+          ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
+          : send.retiredSendIds,
       };
     });
 }
@@ -360,6 +427,13 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
+  // The host withdraws the row of a send that failed, so the send's own bubble stands alone.
+  for (const send of sends) {
+    const written = send.status?.send_id;
+    if (written && written !== send.id && deliveryState(send) === "failed" && rows.some((row) => row.id === send.id)) retired.add(written);
+  }
+  if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
   if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {

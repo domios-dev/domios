@@ -11,11 +11,13 @@ interface Props {
   bodyClassName?: string;
   /** Stays inline beside the label whether or not the body is expanded. */
   status?: ReactNode;
+  /** Quiet status note shown below the header while collapsed (e.g. parked waiting notice). */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Quiet, borderless disclosure row for host-delivered system frames; collapsed by default. */
-export function SystemInboundRow({ testId = "chat-system-event", title, subtitle, expanded, onToggle, bodyClassName = "", status, children }: Props) {
+export function SystemInboundRow({ testId = "chat-system-event", title, subtitle, expanded, onToggle, bodyClassName = "", status, footer, children }: Props) {
   const detailsId = useId();
   return (
     <div className="mb-1.5 w-full max-w-4xl min-w-0 mx-auto" role="status">
@@ -46,6 +48,7 @@ export function SystemInboundRow({ testId = "chat-system-event", title, subtitle
           </button>
           {status}
         </div>
+        {footer && <div className="mt-1">{footer}</div>}
         {expanded && (
           <div
             id={detailsId}

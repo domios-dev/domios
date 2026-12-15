@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TransportError } from "../../lib/transportClient";
+import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
 import { canRetryUpload, classifyUploadFailure, createAttachmentUploads, uploadCardPresence, type AttachmentUpload } from "./attachmentUploadModel";
 
 test("interrupted and malformed multipart uploads allow retry, permanent rejection does not", () => {
-  for (const error of [new TransportError(400, "/api/attachments/upload", "Error parsing multipart/form-data request"), new TypeError("network"), Object.assign(new Error("interrupted"), { name: "AbortError" }), Object.assign(new Error("Error parsing multipart/form-data request"), { status: 400 }), Object.assign(new Error("busy"), { status: 503 })]) {
-    assert.equal(classifyUploadFailure(error).retryable, true);
+  for (const error of [
+    new TransportError(400, "/api/attachments/upload", "Error parsing multipart/form-data request"),
+    new TypeError("Load failed"),
+    new OutcomeUnknown("POST", "/api/attachments/upload", "Load failed"),
+    new RetryableMuxError("/api/attachments/upload", "Mux connection lost"),
+    Object.assign(new Error("interrupted"), { name: "AbortError" }),
+    Object.assign(new Error("Error parsing multipart/form-data request"), { status: 400 }),
+    Object.assign(new Error("busy"), { status: 503 }),
+  ]) {
+    const failure = classifyUploadFailure(error);
+    assert.equal(failure.retryable, true);
+    assert.ok(!/reconcile its status|Load failed/i.test(failure.message), `plain wording for ${failure.message}`);
   }
   for (const status of [400, 401, 403, 413]) assert.equal(classifyUploadFailure(Object.assign(new Error("rejected"), { status })).retryable, false);
 });

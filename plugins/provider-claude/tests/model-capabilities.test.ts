@@ -12,6 +12,7 @@ assert.deepEqual(modelWithCapabilities({id:"claude-haiku-4-5",displayName:"fixtu
 assert.deepEqual(reasoningEffortLaunchArgsForModel("claude-opus-4-7","xhigh"),["--effort","max"]);
 assert.deepEqual(reasoningEffortLaunchArgsForModel("haiku","xhigh"),["--effort","xhigh"]);
 assert.deepEqual(reasoningEffortLaunchArgsForModel("claude-haiku-4-5","high"),[]);
+assert.deepEqual(reasoningEffortLaunchArgsForModel("claude-only-knows","max"),["--effort","max"]);
 assert.deepEqual(modelSettings(["--model","opus[1m]"]).env,{});
 const args=composeSettingsArgs(["--model","opus[1m]","--codeterm-model-capabilities","--settings",'{"env":{"FIXTURE":"keep"}}'])!;
 const settings=JSON.parse(args[args.length-1]);

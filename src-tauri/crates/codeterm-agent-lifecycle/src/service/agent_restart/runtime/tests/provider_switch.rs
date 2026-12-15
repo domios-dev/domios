@@ -7,6 +7,7 @@ use helpers::{
 
 mod binding;
 pub mod fixture;
+mod queued_sends;
 use fixture::{prepared_switch_worker_fixture, switch_worker_fixture};
 
 use super::*;

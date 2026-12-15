@@ -671,6 +671,16 @@ fn restore_window_defaults_to_two_days() {
 }
 
 #[test]
+fn idle_chat_compaction_is_off_until_enabled() {
+    for source in ["", "[agent]\npoll_interval_ms = 250\n"] {
+        let config: super::AppConfig = toml::from_str(source).unwrap();
+        assert!(!config.agent.compact_idle_chats);
+    }
+    let enabled: super::AppConfig = toml::from_str("[agent]\ncompact_idle_chats = true\n").unwrap();
+    assert!(enabled.agent.compact_idle_chats);
+}
+
+#[test]
 fn agent_native_prompt_suggestions_defaults_on_and_round_trips_off() {
     assert!(super::AgentConfig::default().native_prompt_suggestions);
 
