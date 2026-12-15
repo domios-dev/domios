@@ -72,6 +72,7 @@ export function tabFieldsEqual(a: Tab | undefined, b: Tab | undefined): boolean 
   if (!a || !b) return !a && !b;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Tab)[]);
   for (const key of keys) {
+    if (key === "last_active_at_ms") continue;
     const av = a[key];
     const bv = b[key];
     if (av === bv) continue;

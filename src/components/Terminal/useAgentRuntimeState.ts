@@ -7,6 +7,7 @@ import {
   shareRuntimeState, type AgentRuntimeState, type AgentRuntimeStateEvent,
 } from "../../lib/agentRuntimeState";
 
+import { sameJson } from "../../lib/sameJson";
 import type { AgentRuntimeQuestion } from "../../lib/agentRuntimeQuestions";
 
 const EMPTY_QUESTIONS: AgentRuntimeQuestion[] = [];
@@ -21,9 +22,12 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
   const heldSnapshot = useRef<AgentRuntimeState | null>(snapshot ?? null);
   heldSnapshot.current = shareRuntimeState(heldSnapshot.current, snapshot ?? null);
   const stableSnapshot = heldSnapshot.current;
+  const heldQuestions = useRef(snapshotQuestions);
+  if (!sameJson(heldQuestions.current, snapshotQuestions)) heldQuestions.current = snapshotQuestions;
+  const stableQuestions = heldQuestions.current;
   const pending = useRef(false);
   const publish = (state: AgentRuntimeState | null) => {
-    current.current = { key, state, questions: current.current.key === key ? current.current.questions : snapshotQuestions };
+    current.current = { key, state, questions: current.current.key === key ? current.current.questions : stableQuestions };
     setRecord(current.current);
   };
 
@@ -32,10 +36,10 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
     const previous = current.current.key === key ? current.current.state : null;
     const state = shareRuntimeState(previous, frozen && !stableSnapshot ? null : runtimeStateFromSnapshot(previous, stableSnapshot));
     if (state?.auth === "signedOut") clearResetCreditsForTab(tabId);
-    if (current.current.key === key && current.current.state === state && current.current.questions === snapshotQuestions) return;
-    current.current = { key, state, questions: snapshotQuestions };
+    if (current.current.key === key && current.current.state === state && current.current.questions === stableQuestions) return;
+    current.current = { key, state, questions: stableQuestions };
     setRecord(current.current);
-  }, [key, stableSnapshot, snapshotQuestions, tabId, frozen]);
+  }, [key, stableSnapshot, stableQuestions, tabId, frozen]);
 
   useEffect(() => {
     generation.current++;
@@ -86,7 +90,7 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
     }
   }, [tabId]);
 
-  const effectiveQuestions = record.key === key ? record.questions : snapshotQuestions;
+  const effectiveQuestions = record.key === key ? record.questions : stableQuestions;
   const effectiveState = record.key === key ? (frozen && !snapshot ? null : record.state) : runtimeStateFromSnapshot(null, snapshot);
   const heldDetail = useRef<RuntimePromptDetail | null>(null);
   const promptDetail = promptDetailFor(promptRequestId, effectiveState?.pendingPromptDetail, heldDetail.current);
