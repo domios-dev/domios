@@ -422,8 +422,8 @@ function TabSessionChatBody({
   const renderedEnrichedMessages = useMemo(
     () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
-      && chatRowVisible(msg, { setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, localFirstTurnSends, undelivered })), transientChat),
-    [enrichedMessages, ownerStopEchoes, setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, localFirstTurnSends, undelivered, transientChat],
+      && chatRowVisible(msg, { setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered })), transientChat),
+    [enrichedMessages, ownerStopEchoes, setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;

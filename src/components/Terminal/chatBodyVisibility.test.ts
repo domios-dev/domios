@@ -301,19 +301,38 @@ describe("chatRowVisible", () => {
   const accountNotice = { id: "account-notice:1", type: "system" as const, systemSubtype: "account_transition", content: "Switched account", timestamp: "900" };
   const textRow = { id: "a-1", type: "assistant" as const, content: "reply", timestamp: "950" };
 
-  it("hides notices while an undelivered send keeps the body open before the snapshot loads", () => {
+  it("hides notices only while initial attach is actively running, never on settled empty/failed chats or open prompts", () => {
     const frame1 = {
       setupView: none,
       showRemoteState: false,
       snapshotReady: false,
       hasHeldWindow: false,
       firstTurnReady: false,
+      attachmentState: "attaching" as const,
       localFirstTurnSends: [],
       undelivered: [undeliveredSend],
     };
     expect(chatRowVisible(localRow, frame1)).toBe(true);
     expect(chatRowVisible(runtimeNotice, frame1)).toBe(false);
     expect(chatRowVisible(accountNotice, frame1)).toBe(false);
+    expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: "idle" })).toBe(false);
+
+    // Brand-new/empty history (awaiting_store / awaiting_session) and failed attach show notices and errors normally.
+    for (const settled of ["awaiting_store", "awaiting_session", "failed"] as const) {
+      expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(accountNotice, { ...frame1, attachmentState: settled })).toBe(true);
+    }
+
+    // Open interactive prompts and approvals are never held back, even during initial attach or a setup overlay.
+    const approvalRow = { id: "app-1", type: "system" as const, systemSubtype: "approval", content: "Allow command?" };
+    const deniedPending = { id: "den-1", type: "system" as const, systemSubtype: "action_denied", content: "Blocked", toolInput: { title: "Blocked", subject: "rm", approval: { id: "a1" } } };
+    const deniedApproved = { id: "den-2", type: "system" as const, systemSubtype: "action_denied", content: "Blocked", toolInput: { title: "Blocked", subject: "rm", approval: { id: "a1" }, approved: true } };
+    const questionRow = { id: "q-1", type: "assistant" as const, content: "Pick one", interactive: [{ id: "e1", kind: "choice", question: "Pick?", options: [] }] as never };
+    expect(chatRowVisible(approvalRow, frame1)).toBe(true);
+    expect(chatRowVisible(deniedPending, frame1)).toBe(true);
+    expect(chatRowVisible(questionRow, frame1)).toBe(true);
+    expect(chatRowVisible(approvalRow, { ...frame1, setupView: { kind: "starting", label: "Loading" } })).toBe(true);
+    expect(chatRowVisible(deniedApproved, frame1)).toBe(false);
 
     // Frame 2: once the snapshot lands (or a held window is already present), texts and notices paint together.
     expect(chatRowVisible(textRow, { ...frame1, snapshotReady: true })).toBe(true);

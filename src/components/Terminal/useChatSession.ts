@@ -104,6 +104,8 @@ function needsRecovery(outcome: TranscriptOutcome): boolean {
   return outcome === "recover_gap";
 }
 
+const MAX_PENDING_LIVE_EVENTS = 64;
+
 function bindingKey(sessionId: string | null, nonce: string | null | undefined): string {
   return `${sessionId ?? ""}|${nonce ?? ""}`;
 }
@@ -291,7 +293,12 @@ export function useChatSession({
       && requested.session_binding_nonce === (sessionBindingNonceRef.current ?? null)) return;
     frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "cold_attach", at: performance.now(),
       state: { cause, state: attachmentStateRef.current, session: agentSessionIdRef.current, nonce: sessionBindingNonceRef.current } } });
-    pendingLiveEventsRef.current = [];
+    // Keep same-authority events buffered before or across a failed attach so they replay once after chat_start lands.
+    const currentSession = agentSessionIdRef.current;
+    const currentNonce = sessionBindingNonceRef.current ?? null;
+    pendingLiveEventsRef.current = pendingLiveEventsRef.current.filter((event) =>
+      event.tab_id === tabId && canAdoptTranscriptAuthority(event, currentSession, currentNonce, allowUnboundAuthorityRef.current),
+    );
     snapshotOnNextLiveEventRef.current = false;
     const authority = readTranscriptWindow(windowKeyRef.current).transcript.authority;
     if (authority != null && (
@@ -634,7 +641,9 @@ export function useChatSession({
               sessionBindingNonce: ev.payload.session_binding_nonce,
             };
             if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching") {
-              pendingLiveEventsRef.current.push(ev.payload);
+              const queue = pendingLiveEventsRef.current;
+              if (queue.length >= MAX_PENDING_LIVE_EVENTS) queue.splice(0, queue.length - MAX_PENDING_LIVE_EVENTS + 1);
+              queue.push(ev.payload);
               return;
             }
             if (needsRecovery(commitLiveEvent(ev.payload))) requestRecoveryAttach(true, "recover_gap");
@@ -823,7 +832,9 @@ export function useChatSession({
           // attach. Nothing here waits on elapsed time.
           if (res.source_missing === true) setTranscriptUnavailable("no_transcript_source");
           snapshotOnNextLiveEventRef.current = true;
-          const pending = pendingLiveEventsRef.current.splice(0);
+          const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
+            event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
+          );
           if (pending.length > 0) {
             let recoverPending = false;
             for (const event of pending) {
@@ -869,7 +880,9 @@ export function useChatSession({
         } else {
           rememberCursor(res, "ignored_empty");
         }
-        const pending = pendingLiveEventsRef.current.splice(0);
+        const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
+          event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
+        );
         for (const event of pending) {
           if (needsRecovery(commitLiveEvent(event))) recover = true;
         }
