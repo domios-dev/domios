@@ -606,6 +606,7 @@ fn bridge_replayed_update_and_retranscribed_voice_dedupe_across_restart_while_ne
 
     // Fresh ServiceContext + fresh ChatSendLedger over the same durable user-sends directory.
     let mut mux2 = MultiplexerState::from_session_snapshot(&snapshot);
+    general_agent::ensure_general_workspace(&mut mux2, false);
     let id2 = configure_runtime_general_tab(&mut mux2);
     assert_eq!(id2, tab_id);
     let fixture2 = ServiceFixture::new_at(mux2, shared_dir.path());
