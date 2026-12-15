@@ -10,7 +10,25 @@ import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 import { queuedReleasedByStop } from "./ownerStopQueue";
 import { ChatLiveTail } from "./ChatLiveTail";
 import { useUnconfirmedGraceNow } from "./useUnconfirmedGraceNow";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { toolCommand, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import type { ChatOrigin } from "../../lib/chatPrefixes";
+
+const CODETERM_CMD_RE = /\b(?:codeterm|domios)\b/i;
+
+function toolEventUsesTabName(event: ToolEvent): boolean {
+  if (event.kind === "codeterm") return true;
+  if (event.kind === "command" && CODETERM_CMD_RE.test(toolCommand(event.message) || event.detail || event.summary || "")) return true;
+  if (event.stream?.members.some(toolEventUsesTabName)) return true;
+  if (event.toolRun?.members.some(toolEventUsesTabName)) return true;
+  if (event.commandBatch?.some(toolEventUsesTabName)) return true;
+  if (event.agents?.some((agent) => Boolean(agent.actions?.length))) return true;
+  return false;
+}
+
+function rowUsesTabName(entry: EnrichedChatEntry, origin?: ChatOrigin): boolean {
+  if ((origin ?? entry.origin)?.kind === "tab") return true;
+  return entry.item.kind === "tool" && toolEventUsesTabName(entry.item.event);
+}
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -46,6 +64,7 @@ export interface MountedChatRowsProps {
   deliverySends: readonly DeliverySend[];
   claimedSendIds: readonly string[];
   hostStatuses?: HostSendLedger;
+  tabCommunicationNames?: ReadonlyMap<string, string>;
   agentActivityKind: TabActivity["kind"];
   openingLargeChat?: boolean;
   runtimeStoppedQuietly?: boolean;
@@ -82,6 +101,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   deliverySends,
   claimedSendIds,
   hostStatuses,
+  tabCommunicationNames,
   agentActivityKind,
   openingLargeChat = false,
   runtimeStoppedQuietly = false,
@@ -135,13 +155,16 @@ export const MountedChatRows = memo(function MountedChatRows({
         const nextId = rows[messageIndex + 1]?.msg.id;
         const reports = rowReports(reportRowsByRow.get(messageIndex), following, outboundReports);
         const deliverySend = deliverySendForRow(deliverySends, msg);
+        const originProps = originPropsById.get(msg.id);
+        const rowTabNames = tabCommunicationNames && rowUsesTabName(entry, originProps?.origin) ? tabCommunicationNames : undefined;
         const row = (
           <ChatTranscriptRow
             key={msg.id}
             entry={stopEntries.get(msg.id) ?? entry}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}
-            originProps={originPropsById.get(msg.id)}
+            originProps={originProps}
+            tabNames={rowTabNames}
             reports={reports}
             asks={followingAsks.length ? followingAsks.map((index) => asks[index]).filter(Boolean) : NO_ASKS}
             deliverySend={deliverySend}
