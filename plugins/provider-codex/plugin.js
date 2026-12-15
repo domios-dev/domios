@@ -2896,6 +2896,7 @@ var SIGN_IN_COMPLETED = "modelProvider/authRecoveryCompleted";
 var WINDOWS_STORE_SHELL_WARNING = "Codex couldn't start the Microsoft Store version of PowerShell in its Windows sandbox, so this command did not run. Install PowerShell 7 with the installer from Microsoft (MSI), then restart this tab.";
 var CREATE_PROCESS_ACCESS_DENIED = /\bCreateProcessAsUserW failed:\s*5(?:\D|$)/;
 var WINDOWS_APPS_SEGMENT = "\\microsoft\\windowsapps\\";
+var STORE_SHELL_OUTPUT_SCAN_LIMIT = 1024;
 function shellExecutablePath(command) {
   if (Array.isArray(command)) return typeof command[0] === "string" ? command[0].trim() : void 0;
   if (typeof command !== "string") return void 0;
@@ -2926,7 +2927,7 @@ function shellExecutablePath(command) {
   }
   if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(trimmed)) {
     const exe = /^([^"'|;\r\n]+?\.exe)(?=\s|$)/i.exec(trimmed);
-    if (exe && !/\s[-/]/.test(exe[1])) return exe[1];
+    if (exe && !/\s(?:[-/]|[A-Za-z]:[\\/]|\\\\)/.test(exe[1]) && !/\.(?:cmd|bat|ps1|sh)\s/i.test(exe[1])) return exe[1];
   }
   return trimmed.split(/\s/, 1)[0];
 }
@@ -2940,9 +2941,9 @@ function windowsStoreShellWarningRow(rawItem, sessionId, seq, fallbackOutput) {
   const exitCode = typeof item.exitCode === "number" ? item.exitCode : typeof item.exit_code === "number" ? item.exit_code : void 0;
   const failed2 = item.status === "failed" || item.status == null && exitCode !== void 0 && exitCode !== 0;
   if (!failed2) return void 0;
-  const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : typeof item.aggregated_output === "string" ? item.aggregated_output : fallbackOutput ?? "";
-  if (!CREATE_PROCESS_ACCESS_DENIED.test(output)) return void 0;
   if (!isWindowsAppsShell(item.command)) return void 0;
+  const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : typeof item.aggregated_output === "string" ? item.aggregated_output : fallbackOutput ?? "";
+  if (!CREATE_PROCESS_ACCESS_DENIED.test(output.slice(0, STORE_SHELL_OUTPUT_SCAN_LIMIT))) return void 0;
   return warning(`${sessionId}:windows-store-shell`, seq, WINDOWS_STORE_SHELL_WARNING);
 }
 

@@ -87,6 +87,7 @@ const WINDOWS_STORE_SHELL_WARNING =
   "Codex couldn't start the Microsoft Store version of PowerShell in its Windows sandbox, so this command did not run. Install PowerShell 7 with the installer from Microsoft (MSI), then restart this tab.";
 const CREATE_PROCESS_ACCESS_DENIED = /\bCreateProcessAsUserW failed:\s*5(?:\D|$)/;
 const WINDOWS_APPS_SEGMENT = "\\microsoft\\windowsapps\\";
+const STORE_SHELL_OUTPUT_SCAN_LIMIT = 1024;
 
 function shellExecutablePath(command: unknown): string | undefined {
   if (Array.isArray(command)) return typeof command[0] === "string" ? command[0].trim() : undefined;
@@ -117,7 +118,7 @@ function shellExecutablePath(command: unknown): string | undefined {
   }
   if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(trimmed)) {
     const exe = /^([^"'|;\r\n]+?\.exe)(?=\s|$)/i.exec(trimmed);
-    if (exe && !/\s[-/]/.test(exe[1])) return exe[1];
+    if (exe && !/\s(?:[-/]|[A-Za-z]:[\\/]|\\\\)/.test(exe[1]) && !/\.(?:cmd|bat|ps1|sh)\s/i.test(exe[1])) return exe[1];
   }
   return trimmed.split(/\s/, 1)[0];
 }
@@ -140,10 +141,10 @@ export function windowsStoreShellWarningRow(
     : typeof item.exit_code === "number" ? item.exit_code : undefined;
   const failed = item.status === "failed" || (item.status == null && exitCode !== undefined && exitCode !== 0);
   if (!failed) return undefined;
+  if (!isWindowsAppsShell(item.command)) return undefined;
   const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput
     : typeof item.aggregated_output === "string" ? item.aggregated_output
     : fallbackOutput ?? "";
-  if (!CREATE_PROCESS_ACCESS_DENIED.test(output)) return undefined;
-  if (!isWindowsAppsShell(item.command)) return undefined;
+  if (!CREATE_PROCESS_ACCESS_DENIED.test(output.slice(0, STORE_SHELL_OUTPUT_SCAN_LIMIT))) return undefined;
   return warning(`${sessionId}:windows-store-shell`, seq, WINDOWS_STORE_SHELL_WARNING);
 }
