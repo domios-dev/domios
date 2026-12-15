@@ -143,107 +143,10 @@ export function createWindowPresence(ports: PresencePorts) {
   };
 }
 
-const COVER_SELECTOR = '[aria-modal="true"]:not([data-shows-tab])';
-const COVER_ATTRIBUTES = ["aria-modal", "data-shows-tab", "hidden", "style", "class"];
-const ANCESTOR_ATTRIBUTES = ["hidden", "style", "class"];
-
-function isCoverElement(element: Element): boolean {
-  return element.isConnected
-    && element.getAttribute("aria-modal") === "true"
-    && !element.hasAttribute("data-shows-tab")
-    && element.getClientRects().length > 0;
-}
-
 /** A dialog lies over the tabs. Settings is one too, but the only tab in view then is the one inside it. */
 export function tabsCovered(root: ParentNode): boolean {
-  return [...root.querySelectorAll(COVER_SELECTOR)]
+  return [...root.querySelectorAll('[aria-modal="true"]:not([data-shows-tab])')]
     .some((element) => element.getClientRects().length > 0);
-}
-
-/** Caches a covering dialog and watches it so inputs while covered do not re-query the DOM. */
-export function createCoverTracker(
-  root: ParentNode,
-  onUncover: () => void,
-  options?: {
-    MutationObserver?: typeof MutationObserver;
-    ResizeObserver?: typeof ResizeObserver;
-  },
-) {
-  let activeCover: Element | null = null;
-  let activeParent: Node | null = null;
-  let mutationObserver: MutationObserver | null = null;
-  let resizeObserver: ResizeObserver | null = null;
-
-  const detach = () => {
-    mutationObserver?.disconnect();
-    mutationObserver = null;
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    activeCover = null;
-    activeParent = null;
-  };
-
-  const recheckCover = () => {
-    if (!activeCover) return;
-    if (isCoverElement(activeCover)) {
-      if (activeCover.parentNode !== activeParent) watch(activeCover);
-      return;
-    }
-    detach();
-    onUncover();
-  };
-
-  const watch = (cover: Element) => {
-    detach();
-    const MO = options?.MutationObserver ?? (typeof MutationObserver !== "undefined" ? MutationObserver : undefined);
-    if (!MO) return;
-    activeCover = cover;
-    activeParent = cover.parentNode;
-    mutationObserver = new MO(recheckCover);
-    mutationObserver.observe(cover, { attributes: true, attributeFilter: COVER_ATTRIBUTES });
-    for (let ancestor = cover.parentNode; ancestor; ancestor = ancestor.parentNode) {
-      const isElement = ancestor.nodeType === 1;
-      mutationObserver.observe(
-        ancestor,
-        isElement ? { childList: true, attributes: true, attributeFilter: ANCESTOR_ATTRIBUTES } : { childList: true },
-      );
-      if (ancestor === root) break;
-    }
-    const RO = options?.ResizeObserver ?? (typeof ResizeObserver !== "undefined" ? ResizeObserver : undefined);
-    if (RO) {
-      resizeObserver = new RO((entries) => {
-        if (!activeCover) return;
-        for (const entry of entries) {
-          if (entry.contentRect.width === 0 && entry.contentRect.height === 0) {
-            recheckCover();
-            return;
-          }
-        }
-      });
-      resizeObserver.observe(cover);
-    }
-  };
-
-  return {
-    isCovered(): boolean {
-      if (activeCover) {
-        if (activeCover.isConnected
-          && activeCover.getAttribute("aria-modal") === "true"
-          && !activeCover.hasAttribute("data-shows-tab")) {
-          return true;
-        }
-        detach();
-      }
-      for (const element of root.querySelectorAll(COVER_SELECTOR)) {
-        if (element.getClientRects().length > 0) {
-          watch(element);
-          return true;
-        }
-      }
-      return false;
-    },
-    dispose: detach,
-  };
 }
 
 type WindowPresence = ReturnType<typeof createWindowPresence>;
@@ -253,9 +156,7 @@ function windowPresence(): WindowPresence {
   if (current) return current;
   const id = uid();
   let nativeFocused = nativeBridge.windowFocus ? document.hasFocus() : null;
-  let presence: WindowPresence | null = null;
-  const coverTracker = createCoverTracker(document, () => presence?.windowChanged());
-  presence = createWindowPresence({
+  const presence = createWindowPresence({
     now: () => Date.now(),
     after: (ms, run) => {
       const timer = window.setTimeout(run, ms);
@@ -266,7 +167,7 @@ function windowPresence(): WindowPresence {
       focused: document.hasFocus(),
       focusInFrame: document.activeElement instanceof HTMLIFrameElement,
       nativeFocused,
-    }) && !coverTracker.isCovered(),
+    }) && !tabsCovered(document),
     // A lost report needs no retry: the next one replaces it, and silence counts as gone.
     send: (peerId, sequence, tabs) => daemonTransportForPeer(peerId ?? undefined)
       // The goodbye of a closing page has to outlive the page.
