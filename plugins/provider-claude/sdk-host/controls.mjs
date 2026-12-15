@@ -399,7 +399,8 @@ export function matchesReusableAuth(live, next) {
   if (live.credentialFingerprint && next.credentialFingerprint && live.credentialFingerprint !== next.credentialFingerprint) {
     const sameSubscriptionAccount = live.billingMode === "subscription"
       && next.billingMode === "subscription"
-      && Boolean(live.accountLabel && next.accountLabel && live.accountLabel === next.accountLabel);
+      && Boolean(live.accountLabel && next.accountLabel && live.accountLabel === next.accountLabel)
+      && (live.organization || "") === (next.organization || "");
     if (!sameSubscriptionAccount) return false;
   }
   return true;
