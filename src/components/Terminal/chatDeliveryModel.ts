@@ -162,6 +162,10 @@ export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?
 }
 
 export const ACTIVE_TURN_HOLD = "held_active_turn";
+/** Mid-turn message written to an agent that queues it behind the running turn until a tool boundary or Stop. */
+export const QUEUED_IN_TURN = "queued_in_turn";
+/** Unread waiting message re-queued on Stop so it runs immediately as the next turn. */
+export const SENDING_AFTER_STOP = "sending_after_stop";
 
 export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
 
@@ -174,8 +178,18 @@ export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolea
 
 /** A send waits for the running turn when the host holds it for that turn, or while the agent is mid-turn. */
 export function queuedBehindTurn(send: DeliverySend, activity: TabActivity["kind"]): boolean {
-  return deliveryState(send) === "queued" && activity !== "failed"
-    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || activity === "working");
+  if (activity === "failed") return false;
+  if (send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN) return activity === "working";
+  return deliveryState(send) === "queued"
+    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || send.status?.pending_reason === SENDING_AFTER_STOP || activity === "working");
+}
+
+/** Counts person messages waiting behind the running turn that Stop delivers next, never startup/recovery holds or turn-starting writes. */
+export function isWaitingSend(send: DeliverySend, ledger?: HostSendLedger, activity?: TabActivity["kind"]): boolean {
+  if (send.dismissed || send.status?.system_send) return false;
+  const state = deliveryPresentation(send);
+  if (state === "queued") return send.status?.pending_reason === ACTIVE_TURN_HOLD && waitsOnHost(send, ledger);
+  return state === "written" && send.status?.pending_reason === QUEUED_IN_TURN && activity === "working";
 }
 
 /** Sends nothing has confirmed yet: each keeps its bubble until it is delivered or dismissed. */
@@ -202,7 +216,8 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
-    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held") return send;
+    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
+      && !(send.status.state === "written" && send.status.pending_reason === QUEUED_IN_TURN && status.pending_reason === SENDING_AFTER_STOP)) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;
   }
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);

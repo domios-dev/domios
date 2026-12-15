@@ -77,6 +77,7 @@ export function projectCompactionRows(messages: readonly NormalizedChatMessage[]
     const providerIndex = row.providerRowId ? messages.findIndex((message) => message.id === row.providerRowId) : -1;
     const provider = providerIndex >= 0 ? messages[providerIndex] : undefined;
     let index = -1;
+    if (row.providerRowId && providerIndex < 0) continue;
     if (providerIndex >= 0) {
       let prevAnchor = -1;
       for (let i = providerIndex - 1; i >= 0; i -= 1) {
@@ -87,6 +88,10 @@ export function projectCompactionRows(messages: readonly NormalizedChatMessage[]
       index = prevAnchor >= 0 ? prevAnchor + 1 : 0;
     } else {
       const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
+      if (row.state !== "running" && anchor < 0 && row.afterId != null) {
+        const firstTimed = result.map((message) => timestampMs(message.timestamp)).find((at) => at != null);
+        if (firstTimed != null && firstTimed > (row.endedAt ?? row.startedAt)) continue;
+      }
       index = row.state === "running" ? result.length : anchor >= 0 ? anchor + 1
         : result.findIndex((message) => (timestampMs(message.timestamp) ?? -1) >= row.startedAt);
       if (index < 0) {

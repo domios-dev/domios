@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import type { DeliveryState } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, QUEUED_IN_TURN, SENDING_AFTER_STOP, type DeliveryState } from "./chatDeliveryModel";
 
 const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
   sending: "Sending",
@@ -11,6 +11,8 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
   failed: "Not delivered",
 };
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
+const QUEUED_BEHIND_TURN_STOP_SENDS = "Waiting for this turn to finish — Stop sends it now";
+const SENDING_AFTER_STOP_LABEL = "Sending next after stop";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 /** The turn ended without the agent's answer, so the message may or may not have arrived; the reason follows. */
 const TURN_UNANSWERED = "agent_turn_unanswered:";
@@ -79,8 +81,8 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   </div>;
 }
 
-export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
-  state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
+export function ChatDeliveryState({ state, error, pendingReason, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
+  state: DeliveryState; error?: string | null; pendingReason?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
 }) {
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
@@ -95,7 +97,15 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? sanitizeFailureReason(trimmedError, agentName) || "Message was not sent; the failure reason is unavailable." : null;
-  const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
+  const waitingLabel = state === "queued" && pendingReason === SENDING_AFTER_STOP
+    ? SENDING_AFTER_STOP_LABEL
+    : ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
+      || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
+      ? QUEUED_BEHIND_TURN_STOP_SENDS
+      : state === "queued" && queuedBehindTurn
+        ? QUEUED_BEHIND_TURN
+        : null;
+  const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || waitingLabel || LABEL[state];
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },
