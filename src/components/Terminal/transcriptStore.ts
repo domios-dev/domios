@@ -14,6 +14,7 @@ import {
   type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptOutcome,
+  type TranscriptRange,
   type TranscriptState,
 } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -127,16 +128,25 @@ export function releaseTranscriptReading(key: string, all = false): void {
   updateTranscript(key, (state) => releaseReadHistory(state, all));
 }
 
-/** Resolves live row appends against this window's stored rows. Rows held under another
- *  authority never serve as a base, so their appends report `mismatch`. A `preview` leaves
- *  the remembered hashes as they are for the commit that follows it. */
-export function resolveTranscriptAppends(
+export interface LiveReplayEvent {
+  authority: TranscriptAuthority;
+  range: TranscriptRange | null;
+  messages: NormalizedChatMessage[];
+  appends?: readonly LiveRowAppend[];
+}
+
+export interface LiveReplayOutcome {
+  cursorOutcome: TranscriptOutcome;
+  outcome: TranscriptOutcome;
+}
+
+function resolveAppendsForTranscript(
   key: string,
+  transcript: TranscriptState,
   authority: TranscriptAuthority,
   appends: readonly LiveRowAppend[],
   preview = false,
 ): LiveRowAppendResult {
-  const { transcript } = readTranscriptWindow(key);
   const owned = transcript.authority?.sourceSessionId === authority.sourceSessionId
     && transcript.authority?.sessionBindingNonce === authority.sessionBindingNonce;
   if (!owned) return resolveLiveRowAppends(() => undefined, appends);
@@ -149,6 +159,69 @@ export function resolveTranscriptAppends(
     }
     return undefined;
   }, appends, preview ? new Map(cache) : cache);
+}
+
+/** Reduce a buffered sequence of live events in order and publish once at the end,
+ *  preserving exact dedupe, append resolution, and gap/rotation outcomes. */
+export function commitTranscriptReplay(
+  key: string,
+  events: readonly LiveReplayEvent[],
+  options: { snapshotFirst?: boolean; reading?: boolean } = {},
+): LiveReplayOutcome[] {
+  if (events.length === 0) return [];
+  const { snapshotFirst = false, reading = false } = options;
+  const current = readTranscriptWindow(key);
+  let state = current.transcript;
+  let anchorKey = current.anchorKey;
+  let publishedSnapshot = false;
+  const outcomes: LiveReplayOutcome[] = [];
+  const echoBatches: Array<{ rows: NormalizedChatMessage[]; ownerSessionId: string | null }> = [];
+
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    const appended = event.appends?.length
+      ? resolveAppendsForTranscript(key, state, event.authority, event.appends) : null;
+    const kind = snapshotFirst && index === 0 ? "snapshot" : "delta";
+    if (kind === "snapshot") {
+      knownWindows.delete(key);
+      publishedSnapshot = true;
+    }
+    const rows = appended ? [...event.messages, ...appended.rows] : event.messages;
+    const prevState = state;
+    const reduced = reduceTranscript(
+      state,
+      { kind, authority: event.authority, range: event.range, rows },
+      undefined,
+      kind === "snapshot" ? false : reading,
+    );
+    state = reduced.state;
+    if (kind === "snapshot" && reduced.outcome === "rotated") anchorKey = null;
+    if (state !== prevState || kind === "snapshot") {
+      echoBatches.push({ rows, ownerSessionId: event.authority.sourceSessionId });
+    }
+    outcomes.push({
+      cursorOutcome: reduced.outcome,
+      outcome: appended?.verdicts.includes("mismatch") ? "recover_gap" : reduced.outcome,
+    });
+  }
+
+  if (state !== current.transcript || anchorKey !== current.anchorKey || publishedSnapshot) {
+    publish(key, { ...current, transcript: state, anchorKey }, !publishedSnapshot);
+    for (const batch of echoBatches) stampLandedEchoes(key, batch.rows, batch.ownerSessionId);
+  }
+  return outcomes;
+}
+
+/** Resolves live row appends against this window's stored rows. Rows held under another
+ *  authority never serve as a base, so their appends report `mismatch`. A `preview` leaves
+ *  the remembered hashes as they are for the commit that follows it. */
+export function resolveTranscriptAppends(
+  key: string,
+  authority: TranscriptAuthority,
+  appends: readonly LiveRowAppend[],
+  preview = false,
+): LiveRowAppendResult {
+  return resolveAppendsForTranscript(key, readTranscriptWindow(key).transcript, authority, appends, preview);
 }
 
 export function expandTranscriptWindowGap(

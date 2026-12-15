@@ -3,7 +3,8 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, reconcileTranscriptWindow, useTranscriptWindowSelector } from "./transcriptStore";
+import { transcriptRows } from "@codeterm/chat-core";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -795,6 +796,130 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
     await act(async () => streamApp.root.unmount());
     await flush();
     streamApp.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Replaying buffered live events uses one batched store publish while preserving exact order, dedupe, and gap recovery.
+  const replayServer = new FakeChatServer();
+  const replaySnap = deferred<StartResult>();
+  const replayRecoverySnap = deferred<StartResult>();
+  replayServer.queueStart(async (subscriptionId) => ({ ...await replaySnap.promise, subscription_id: subscriptionId }));
+  replayServer.queueStart(async (subscriptionId) => ({ ...await replayRecoverySnap.promise, subscription_id: subscriptionId }));
+  const replayApp = await mount(replayServer);
+  const savedRaf = globalThis.requestAnimationFrame;
+  (globalThis as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame = undefined;
+  let replayNotifies = 0;
+  let countNotifies = false;
+  const observerHost = document.createElement("div");
+  document.body.appendChild(observerHost);
+  const observerRoot = createRoot(observerHost);
+  function ReplayCounter() {
+    useTranscriptWindowSelector("tab:sid-replay", () => {
+      if (countNotifies) replayNotifies += 1;
+      return 0;
+    });
+    return null;
+  }
+  await act(async () => observerRoot.render(createElement(ReplayCounter)));
+  try {
+    await replayApp.render("sid-replay", "nonce-replay", true);
+    assert(replayApp.attachmentState() === "attaching", `expected attaching, got ${replayApp.attachmentState()}`);
+    const bufferedEvents = [
+      { messages: [message("m-1")], start_offset: 10, offset: 20 },
+      // Duplicate of m-1 with identical offset range.
+      { messages: [message("m-1")], start_offset: 10, offset: 20 },
+      { messages: [message("m-2")], start_offset: 20, offset: 30 },
+      // Gap in the middle: skips bytes 30..50.
+      { messages: [message("m-gap")], start_offset: 50, offset: 60 },
+      ...Array.from({ length: 16 }, (_, idx) => ({
+        messages: [message("m-tail", `tail-${idx + 1}`)],
+        start_offset: 60 + idx * 10,
+        offset: 70 + idx * 10,
+      })),
+    ];
+    await act(async () => {
+      for (const ev of bufferedEvents) {
+        replayServer.handler!({
+          payload: {
+            tab_id: "tab",
+            messages: ev.messages,
+            start_offset: ev.start_offset,
+            offset: ev.offset,
+            source_session_id: "sid-replay",
+            session_binding_nonce: "nonce-replay",
+          },
+        });
+      }
+    });
+    countNotifies = true;
+    replayNotifies = 0;
+    await act(async () => {
+      replaySnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 10,
+        pending: false,
+        messages: [message("base-0")],
+        source_session_id: "sid-replay",
+        session_binding_nonce: "nonce-replay",
+      });
+    });
+    await flush();
+    countNotifies = false;
+    // Expect at most 3 store publishes total (1 snapshot + 1 batched replay of all 20 events + 1 snapshot-ready mark).
+    assert(
+      replayNotifies <= 3,
+      `replaying 20 buffered events must publish in one batch (expected <= 3 publishes, got ${replayNotifies})`,
+    );
+    assert(
+      replayServer.starts.length === 2,
+      `gap in the middle of replayed events must still trigger recovery chat_start (got ${replayServer.starts.length} starts)`,
+    );
+
+    // Compare final rows against single-event commits on a reference window key.
+    const refKey = "tab-ref:sid-replay";
+    const refAuth = { sourceSessionId: "sid-replay", sessionBindingNonce: "nonce-replay" };
+    reconcileTranscriptWindow(refKey, {
+      kind: "snapshot",
+      authority: refAuth,
+      range: { start: 0, end: 10, kind: "bytes" },
+      rows: [message("base-0")],
+    });
+    for (const ev of bufferedEvents) {
+      commitTranscriptBatch(refKey, {
+        kind: "delta",
+        authority: refAuth,
+        range: { start: ev.start_offset, end: ev.offset, kind: "bytes" },
+        rows: ev.messages,
+      });
+    }
+    const batchedRows = transcriptRows(readTranscriptWindow("tab:sid-replay").transcript).map((r) => `${r.id}:${r.content}`);
+    const singleRows = transcriptRows(readTranscriptWindow(refKey).transcript).map((r) => `${r.id}:${r.content}`);
+    assert(
+      JSON.stringify(batchedRows) === JSON.stringify(singleRows),
+      `batched replay rows must match single-event commits (batched=${JSON.stringify(batchedRows)}, single=${JSON.stringify(singleRows)})`,
+    );
+    assert(batchedRows.filter((entry) => entry.startsWith("m-1:")).length === 1, "duplicate m-1 must appear once");
+
+    await act(async () => {
+      replayRecoverySnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 220,
+        pending: false,
+        messages: [message("base-0"), message("m-1"), message("m-2"), message("m-missing"), message("m-gap"), message("m-tail", "tail-16")],
+        source_session_id: "sid-replay",
+        session_binding_nonce: "nonce-replay",
+      });
+    });
+    await flush();
+  } finally {
+    globalThis.requestAnimationFrame = savedRaf;
+    await act(async () => observerRoot.unmount());
+    observerHost.remove();
+    await act(async () => replayApp.root.unmount());
+    await flush();
+    replayApp.host.remove();
     clearTranscriptWindows();
   }
 }
