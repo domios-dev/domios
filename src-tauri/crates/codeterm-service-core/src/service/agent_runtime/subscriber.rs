@@ -152,7 +152,21 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     );
                 }
             }
-            let permit = session.gate.try_acquire().ok();
+            let owns_process = || {
+                if session.context.lock().epoch != epoch {
+                    return false;
+                }
+                session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &process))
+            };
+            // Only hold session.gate for cleanup of a process still mounted on the session.
+            let permit = owns_process()
+                .then(|| session.gate.try_acquire().ok())
+                .flatten()
+                .filter(|_| owns_process());
             let bridge_cleanup =
                 super::client_bridge::cancel_all(&svc, &session, &process, true).await;
             if let Err(reason) = bridge_cleanup {
@@ -167,6 +181,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 permit.is_some(),
             )
             .await;
+            drop(permit);
             if session.context.lock().epoch != epoch {
                 return;
             }
