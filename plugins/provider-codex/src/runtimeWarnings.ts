@@ -82,3 +82,68 @@ export function signInRow(method: string, params: Record<string,unknown>, turnId
 
 export const SIGN_IN_STARTED = "modelProvider/authRecoveryStarted";
 export const SIGN_IN_COMPLETED = "modelProvider/authRecoveryCompleted";
+
+const WINDOWS_STORE_SHELL_WARNING =
+  "Codex couldn't start the Microsoft Store version of PowerShell in its Windows sandbox, so this command did not run. Install PowerShell 7 with the installer from Microsoft (MSI), then restart this tab.";
+const CREATE_PROCESS_ACCESS_DENIED = /\bCreateProcessAsUserW failed:\s*5(?:\D|$)/;
+const WINDOWS_APPS_SEGMENT = "\\microsoft\\windowsapps\\";
+
+function shellExecutablePath(command: unknown): string | undefined {
+  if (Array.isArray(command)) return typeof command[0] === "string" ? command[0].trim() : undefined;
+  if (typeof command !== "string") return undefined;
+  const trimmed = command.trimStart();
+  if (!trimmed) return undefined;
+  const quote = trimmed[0];
+  if (quote === '"' || quote === "'") {
+    let i = 1;
+    while (i < trimmed.length) {
+      if (quote === '"' && trimmed[i] === "\\" && i + 1 < trimmed.length && (trimmed[i + 1] === '"' || trimmed[i + 1] === "\\")) {
+        i += 2;
+        continue;
+      }
+      if (trimmed[i] === quote) {
+        const token = trimmed.slice(0, i + 1);
+        if (quote === '"') {
+          try {
+            const decoded = JSON.parse(token);
+            if (typeof decoded === "string") return decoded;
+          } catch { /* plain Windows double-quoted path */ }
+        }
+        return trimmed.slice(1, i);
+      }
+      i++;
+    }
+    return trimmed.slice(1);
+  }
+  if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(trimmed)) {
+    const exe = /^([^"'|;\r\n]+?\.exe)(?=\s|$)/i.exec(trimmed);
+    if (exe && !/\s[-/]/.test(exe[1])) return exe[1];
+  }
+  return trimmed.split(/\s/, 1)[0];
+}
+
+function isWindowsAppsShell(command: unknown): boolean {
+  const exe = shellExecutablePath(command);
+  return !!exe && exe.replace(/[\\/]+/g, "\\").toLowerCase().includes(WINDOWS_APPS_SEGMENT);
+}
+
+/** Plain notice when the Windows sandbox refuses to spawn a Microsoft Store shell from WindowsApps. */
+export function windowsStoreShellWarningRow(
+  rawItem: unknown,
+  sessionId: string,
+  seq: number,
+  fallbackOutput?: string,
+): Row | undefined {
+  const item = object(rawItem);
+  if (item.type !== "commandExecution" && item.type !== "CommandExecution") return undefined;
+  const exitCode = typeof item.exitCode === "number" ? item.exitCode
+    : typeof item.exit_code === "number" ? item.exit_code : undefined;
+  const failed = item.status === "failed" || (item.status == null && exitCode !== undefined && exitCode !== 0);
+  if (!failed) return undefined;
+  const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput
+    : typeof item.aggregated_output === "string" ? item.aggregated_output
+    : fallbackOutput ?? "";
+  if (!CREATE_PROCESS_ACCESS_DENIED.test(output)) return undefined;
+  if (!isWindowsAppsShell(item.command)) return undefined;
+  return warning(`${sessionId}:windows-store-shell`, seq, WINDOWS_STORE_SHELL_WARNING);
+}

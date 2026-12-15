@@ -6,6 +6,7 @@ import { object, text } from "./runtimeProtocol";
 import { durationMilliseconds } from "./activity";
 import { commandText } from "./execWrapper";
 import { findingsRow, saidStart } from "./runtimeReview";
+import { windowsStoreShellWarningRow } from "./runtimeWarnings";
 
 export function storedHistoryAvailable(sessionId: string, head: string | null): boolean {
   if (!sessionId || !head) return false;
@@ -102,7 +103,7 @@ function unreadableNotice(sessionId: string, turn: string): ChatMsg {
 function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fromStart: boolean): ChatMsg[] {
   const rows = new Map<string, ChatMsg>();
   let review: Record<string, unknown> | undefined;
-  let turn: string | undefined, started: {turn: string; rows: number} | undefined, unreadable = false, first = fromStart;
+  let turn: string | undefined, started: {turn: string; rows: number} | undefined, unreadable = false, storeShellWarned = false, first = fromStart;
   const add = (projected: ChatMsg[]) => {
     for (const row of projected) {
       row.seq = rows.get(row.id)?.seq ?? rows.size;
@@ -128,6 +129,16 @@ function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fro
       if (!itemTurn || !text(object(payload.item).id)) throw new Error("Stored runtime item identity missing");
       const item = recordedItem(payload.item), said = saidStart(item);
       const projected = projectHistoryItem(item, rows.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+      if (!storeShellWarned) {
+        const storeWarning = windowsStoreShellWarningRow(item, sessionId, rows.size + projected.length);
+        if (storeWarning) {
+          storeShellWarned = true;
+          storeWarning.toolFlowId = itemTurn;
+          const timestamp = payload.started_at_ms ?? payload.completed_at_ms;
+          if (typeof timestamp === "number" && Number.isFinite(timestamp)) storeWarning.timestamp = new Date(timestamp).toISOString();
+          projected.push(storeWarning);
+        }
+      }
       const found = review && said && `${review.id}:findings`;
       if (found && rows.get(found)?.toolFlowId === itemTurn && !findingsRow(review!,0,said)) rows.delete(found);
       review = item;

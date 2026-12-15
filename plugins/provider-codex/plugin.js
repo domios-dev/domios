@@ -2710,6 +2710,242 @@ function completedActivity(value, ts, timestamp2, turnId) {
   return null;
 }
 
+// plugins/provider-codex/src/redact.ts
+var HIDDEN = "[hidden]";
+var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
+var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
+var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
+var RULES = [
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
+  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
+  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
+];
+var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
+function cutAddresses(value) {
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
+    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
+    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
+    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
+  });
+}
+function hideSpokenKeys(value) {
+  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
+}
+function withoutSecrets(value) {
+  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
+}
+
+// plugins/provider-codex/src/runtimeMcp.ts
+var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
+var MAX_SERVERS = 64;
+var RUNTIME_STATUS = {
+  connected: "connected",
+  starting: "pending",
+  notStarted: "pending",
+  authenticationRequired: "needs-auth",
+  failed: "failed",
+  cancelled: "failed",
+  disabled: "disabled"
+};
+function listCall(threadId, stage = {}) {
+  return { method: "mcpServerStatus/list", params: { threadId, limit: MAX_SERVERS, detail: "toolsAndAuthOnly" }, stage: { stage: "mcpList", ...stage } };
+}
+function mcpCall(threadId, value) {
+  const request2 = object2(value);
+  if (request2.action === "status") return listCall(threadId);
+  if (request2.action === "reload") return { method: "config/mcpServer/reload", params: null, stage: { stage: "mcpReload" } };
+  const serverName = text2(request2.serverName);
+  return request2.action === "signIn" && serverName ? { method: "mcpServer/oauth/login", params: { name: serverName, threadId }, stage: { stage: "mcpSignIn", serverName } } : void 0;
+}
+function mcpNextCall(threadId, state, value) {
+  const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
+  return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
+}
+var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?)(?:[/?#]\S*)?$/i;
+function mcpReason(value) {
+  const words = text2(value) ?? "";
+  return oneLine(withoutSecrets(words.length > 4e3 ? words.slice(0, 4e3).replace(/\S*$/, "") : words), 240);
+}
+function serverInfo(value) {
+  const info = object2(value), name = text2(info.name), version = text2(info.version);
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)) return void 0;
+  return { name, ...version && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/.test(version) ? { version } : {} };
+}
+function server(value) {
+  const item = object2(value), name = text2(item.name);
+  if (!name || name !== name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) return void 0;
+  const remote = Boolean(text2(item.httpOrigin) ?? text2(item.httpUrl));
+  const signedOut = remote && item.authStatus === "notLoggedIn";
+  const tools = Object.keys(object2(item.tools)).length;
+  const reported = RUNTIME_STATUS[String(item.runtimeStatus)];
+  const status = reported === "disabled" || reported === "connected" ? reported : signedOut ? "needs-auth" : reported ?? (text2(item.toolsError) ? "failed" : "unknown");
+  const reason = status === "failed" ? mcpReason(item.toolsError) || "Connection failed" : void 0;
+  const info = serverInfo(item.serverInfo);
+  return {
+    name,
+    status,
+    transport: remote ? "http" : "stdio",
+    ...text2(item.pluginId) ? { scope: "plugin" } : {},
+    ...info ? { serverInfo: info } : {},
+    ...status === "connected" || tools ? { toolCount: Math.min(tools, 1024) } : {},
+    ...reason ? { error: reason } : {},
+    canReconnect: false,
+    canToggle: false,
+    ...remote && status === "needs-auth" ? { canSignIn: true } : {}
+  };
+}
+function mcpResult(ctx, threadId, state, value) {
+  const servers = /* @__PURE__ */ new Map();
+  for (const item of list(value.data)) {
+    const entry = server(item);
+    if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
+  }
+  const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
+  const page = url && url.length <= 8192 ? SIGN_IN_PAGE.exec(url) : null;
+  if (target && page && Number(page[1] ?? 0) <= 65535) target.signInUrl = url;
+  return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
+}
+function mcpSignInRow(params, seq) {
+  const name = oneLine(params.name, 128);
+  if (!name) return void 0;
+  const why = mcpReason(params.error);
+  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `One sign-in to ${name} did not finish${why ? `: ${why}` : ""}. If ${name} still needs it, open MCP servers in the tab menu and choose Sign in.` };
+}
+
+// plugins/provider-codex/src/runtimeWarnings.ts
+var HOOK_MOMENTS = {
+  preModelRequest: "before a model request",
+  postModelRequest: "after a model request",
+  preToolUse: "before a tool ran",
+  permissionRequest: "when Codex asked for permission",
+  postToolUse: "after a tool ran",
+  preCompact: "before the chat was compacted",
+  postCompact: "after the chat was compacted",
+  sessionStart: "when the session started",
+  sessionEnd: "when the session ended",
+  userPromptSubmit: "when you sent a message",
+  subagentStart: "when a helper agent started",
+  subagentStop: "when a helper agent finished",
+  stop: "when Codex finished",
+  interrupt: "when Codex was stopped"
+};
+function warning(id, seq, content) {
+  return { id, seq, type: "system", systemSubtype: "runtime_warning", content };
+}
+function configWarningWords(params) {
+  const summary = oneLine(params.summary);
+  const path = oneLine(params.path, 400);
+  const settings = /^invalid configuration/i.test(summary);
+  const rules = /^error parsing rules/i.test(summary);
+  if (!settings && !rules) return void 0;
+  const line = object2(object2(params.range).start).line;
+  const where = path ? `${path}${typeof line === "number" ? `, line ${line}` : ""}` : "";
+  const details = oneLine(params.details, 300);
+  const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
+  return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
+}
+function setupWarningWords(method, params) {
+  if (method === "configWarning") return configWarningWords(params);
+  if (method === "windows/worldWritableWarning") {
+    const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
+    const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
+    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+  }
+  if (method === "deprecationNotice") {
+    const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
+    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+  }
+  const name = oneLine(params.name, 128);
+  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
+  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
+  const why = mcpReason(params.error);
+  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+}
+var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
+function configWarningRow(words, turnId, index, seq) {
+  return warning(`${turnId}:config-warning:${index}`, seq, words);
+}
+function hookWarningRow(params, seq) {
+  const run = object2(params.run);
+  const id = text2(run.id);
+  const refusedMessage = run.status === "blocked" && run.eventName === "userPromptSubmit";
+  if (!id || run.status !== "failed" && run.status !== "stopped" && !refusedMessage) return void 0;
+  const moment = HOOK_MOMENTS[String(run.eventName)];
+  const said = list(run.entries).map(object2).filter((entry) => entry.kind !== "context" && entry.kind !== "warning").map((entry) => oneLine(entry.text, 300)).find(Boolean) || oneLine(run.statusMessage, 300);
+  const what = run.status === "failed" ? `A hook failed${moment ? ` ${moment}` : ""}.` : refusedMessage ? "A hook refused your message, so Codex did not get it." : `A hook stopped Codex${moment ? ` ${moment}` : ""}.`;
+  const source = oneLine(run.sourcePath, 400);
+  return warning(
+    `codex-hook:${text2(params.turnId) ?? "session"}:${id}`,
+    seq,
+    [what, source && `You can change it in ${source}.`, said && `It says: ${said}`].filter(Boolean).join(" ")
+  );
+}
+function signInRow(method, params, turnId, seq) {
+  const provider = oneLine(params.provider, 80) || "the model provider";
+  return warning(`${turnId ?? "thread"}:sign-in-recovery`, seq, method === SIGN_IN_STARTED ? `Your sign-in to ${provider} has expired. Codex is signing in again; if a browser window opens, finish there.` : `Signed in to ${provider} again. Codex is continuing.`);
+}
+var SIGN_IN_STARTED = "modelProvider/authRecoveryStarted";
+var SIGN_IN_COMPLETED = "modelProvider/authRecoveryCompleted";
+var WINDOWS_STORE_SHELL_WARNING = "Codex couldn't start the Microsoft Store version of PowerShell in its Windows sandbox, so this command did not run. Install PowerShell 7 with the installer from Microsoft (MSI), then restart this tab.";
+var CREATE_PROCESS_ACCESS_DENIED = /\bCreateProcessAsUserW failed:\s*5(?:\D|$)/;
+var WINDOWS_APPS_SEGMENT = "\\microsoft\\windowsapps\\";
+function shellExecutablePath(command) {
+  if (Array.isArray(command)) return typeof command[0] === "string" ? command[0].trim() : void 0;
+  if (typeof command !== "string") return void 0;
+  const trimmed = command.trimStart();
+  if (!trimmed) return void 0;
+  const quote = trimmed[0];
+  if (quote === '"' || quote === "'") {
+    let i = 1;
+    while (i < trimmed.length) {
+      if (quote === '"' && trimmed[i] === "\\" && i + 1 < trimmed.length && (trimmed[i + 1] === '"' || trimmed[i + 1] === "\\")) {
+        i += 2;
+        continue;
+      }
+      if (trimmed[i] === quote) {
+        const token = trimmed.slice(0, i + 1);
+        if (quote === '"') {
+          try {
+            const decoded = JSON.parse(token);
+            if (typeof decoded === "string") return decoded;
+          } catch {
+          }
+        }
+        return trimmed.slice(1, i);
+      }
+      i++;
+    }
+    return trimmed.slice(1);
+  }
+  if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(trimmed)) {
+    const exe = /^([^"'|;\r\n]+?\.exe)(?=\s|$)/i.exec(trimmed);
+    if (exe && !/\s[-/]/.test(exe[1])) return exe[1];
+  }
+  return trimmed.split(/\s/, 1)[0];
+}
+function isWindowsAppsShell(command) {
+  const exe = shellExecutablePath(command);
+  return !!exe && exe.replace(/[\\/]+/g, "\\").toLowerCase().includes(WINDOWS_APPS_SEGMENT);
+}
+function windowsStoreShellWarningRow(rawItem, sessionId, seq, fallbackOutput) {
+  const item = object2(rawItem);
+  if (item.type !== "commandExecution" && item.type !== "CommandExecution") return void 0;
+  const exitCode = typeof item.exitCode === "number" ? item.exitCode : typeof item.exit_code === "number" ? item.exit_code : void 0;
+  const failed2 = item.status === "failed" || item.status == null && exitCode !== void 0 && exitCode !== 0;
+  if (!failed2) return void 0;
+  const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : typeof item.aggregated_output === "string" ? item.aggregated_output : fallbackOutput ?? "";
+  if (!CREATE_PROCESS_ACCESS_DENIED.test(output)) return void 0;
+  if (!isWindowsAppsShell(item.command)) return void 0;
+  return warning(`${sessionId}:windows-store-shell`, seq, WINDOWS_STORE_SHELL_WARNING);
+}
+
 // plugins/provider-codex/src/runtimeStoredHistory.ts
 function storedHistoryAvailable(sessionId, head) {
   if (!sessionId || !head) return false;
@@ -2800,7 +3036,7 @@ function unreadableNotice(sessionId, turn) {
 function projectStoredRecords(sessionId, records, fromStart) {
   const rows2 = /* @__PURE__ */ new Map();
   let review;
-  let turn, started, unreadable = false, first = fromStart;
+  let turn, started, unreadable = false, storeShellWarned = false, first = fromStart;
   const add = (projected) => {
     for (const row3 of projected) {
       row3.seq = rows2.get(row3.id)?.seq ?? rows2.size;
@@ -2825,6 +3061,16 @@ function projectStoredRecords(sessionId, records, fromStart) {
       if (!itemTurn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
       const item = recordedItem(payload.item), said = saidStart(item);
       const projected = projectHistoryItem(item, rows2.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+      if (!storeShellWarned) {
+        const storeWarning = windowsStoreShellWarningRow(item, sessionId, rows2.size + projected.length);
+        if (storeWarning) {
+          storeShellWarned = true;
+          storeWarning.toolFlowId = itemTurn;
+          const timestamp2 = payload.started_at_ms ?? payload.completed_at_ms;
+          if (typeof timestamp2 === "number" && Number.isFinite(timestamp2)) storeWarning.timestamp = new Date(timestamp2).toISOString();
+          projected.push(storeWarning);
+        }
+      }
       const found = review && said && `${review.id}:findings`;
       if (found && rows2.get(found)?.toolFlowId === itemTurn && !findingsRow(review, 0, said)) rows2.delete(found);
       review = item;
@@ -3006,6 +3252,7 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
       stage: "items",
       cursor: null,
       nextTurn: next,
+      ...state.storeShellWarned ? { storeShellWarned: true } : {},
       turn: { id: String(turn.id), status: turn.status === "inProgress" ? "inProgress" : "completed", startedAt: typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null }
     };
     const ended = endedTurn(state, turn, activeTurnId);
@@ -3023,18 +3270,26 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   for (let index = offset; index < value.data.length; index++) {
     const record7 = object2(value.data[index]), item = record7.item ?? record7;
     const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId, state.next);
+    const storeWarning = !state.storeShellWarned ? windowsStoreShellWarningRow(item, op.threadId, 0) : void 0;
+    if (storeWarning) {
+      storeWarning.toolFlowId = state.turn.id;
+      const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
+      if (typeof timestamp2 === "number" && Number.isFinite(timestamp2)) storeWarning.timestamp = new Date(timestamp2).toISOString();
+      rows2.push(storeWarning);
+    }
     const nextQuestions = reconcileHistoryQuestions(op.threadId, item, questions);
     const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
     if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
     bytes2 += used;
+    if (storeWarning) state.storeShellWarned = true;
     state.next = saidStart(object2(item)) ?? "";
     items.unshift(...rows2);
     openItems.unshift(...opened);
     questions = nextQuestions;
   }
-  const position = next ? { ...state, cursor: next, offset: 0 } : { pager: 1, thread: op.threadId, stage: state.nextTurn ? "turns" : "goal", cursor: state.nextTurn ?? null };
+  const position = next ? { ...state, cursor: next, offset: 0 } : { pager: 1, thread: op.threadId, stage: state.nextTurn ? "turns" : "goal", cursor: state.nextTurn ?? null, ...state.storeShellWarned ? { storeShellWarned: true } : {} };
   return finish(op, items, openItems, questions, position, state.ended);
 }
 
@@ -4746,115 +5001,6 @@ function retiredModel(models, chosen) {
   return model;
 }
 
-// plugins/provider-codex/src/redact.ts
-var HIDDEN = "[hidden]";
-var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
-var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
-var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
-var RULES = [
-  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
-  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
-  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
-  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
-  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
-  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
-  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
-];
-var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
-function cutAddresses(value) {
-  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
-    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
-    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
-    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
-  });
-}
-function hideSpokenKeys(value) {
-  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
-}
-function withoutSecrets(value) {
-  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
-  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
-}
-
-// plugins/provider-codex/src/runtimeMcp.ts
-var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
-var MAX_SERVERS = 64;
-var RUNTIME_STATUS = {
-  connected: "connected",
-  starting: "pending",
-  notStarted: "pending",
-  authenticationRequired: "needs-auth",
-  failed: "failed",
-  cancelled: "failed",
-  disabled: "disabled"
-};
-function listCall(threadId, stage = {}) {
-  return { method: "mcpServerStatus/list", params: { threadId, limit: MAX_SERVERS, detail: "toolsAndAuthOnly" }, stage: { stage: "mcpList", ...stage } };
-}
-function mcpCall(threadId, value) {
-  const request2 = object2(value);
-  if (request2.action === "status") return listCall(threadId);
-  if (request2.action === "reload") return { method: "config/mcpServer/reload", params: null, stage: { stage: "mcpReload" } };
-  const serverName = text2(request2.serverName);
-  return request2.action === "signIn" && serverName ? { method: "mcpServer/oauth/login", params: { name: serverName, threadId }, stage: { stage: "mcpSignIn", serverName } } : void 0;
-}
-function mcpNextCall(threadId, state, value) {
-  const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
-  return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
-}
-var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?)(?:[/?#]\S*)?$/i;
-function mcpReason(value) {
-  const words = text2(value) ?? "";
-  return oneLine(withoutSecrets(words.length > 4e3 ? words.slice(0, 4e3).replace(/\S*$/, "") : words), 240);
-}
-function serverInfo(value) {
-  const info = object2(value), name = text2(info.name), version = text2(info.version);
-  if (!name || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)) return void 0;
-  return { name, ...version && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/.test(version) ? { version } : {} };
-}
-function server(value) {
-  const item = object2(value), name = text2(item.name);
-  if (!name || name !== name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) return void 0;
-  const remote = Boolean(text2(item.httpOrigin) ?? text2(item.httpUrl));
-  const signedOut = remote && item.authStatus === "notLoggedIn";
-  const tools = Object.keys(object2(item.tools)).length;
-  const reported = RUNTIME_STATUS[String(item.runtimeStatus)];
-  const status = reported === "disabled" || reported === "connected" ? reported : signedOut ? "needs-auth" : reported ?? (text2(item.toolsError) ? "failed" : "unknown");
-  const reason = status === "failed" ? mcpReason(item.toolsError) || "Connection failed" : void 0;
-  const info = serverInfo(item.serverInfo);
-  return {
-    name,
-    status,
-    transport: remote ? "http" : "stdio",
-    ...text2(item.pluginId) ? { scope: "plugin" } : {},
-    ...info ? { serverInfo: info } : {},
-    ...status === "connected" || tools ? { toolCount: Math.min(tools, 1024) } : {},
-    ...reason ? { error: reason } : {},
-    canReconnect: false,
-    canToggle: false,
-    ...remote && status === "needs-auth" ? { canSignIn: true } : {}
-  };
-}
-function mcpResult(ctx, threadId, state, value) {
-  const servers = /* @__PURE__ */ new Map();
-  for (const item of list(value.data)) {
-    const entry = server(item);
-    if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
-  }
-  const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
-  const page = url && url.length <= 8192 ? SIGN_IN_PAGE.exec(url) : null;
-  if (target && page && Number(page[1] ?? 0) <= 65535) target.signInUrl = url;
-  return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
-}
-function mcpSignInRow(params, seq) {
-  const name = oneLine(params.name, 128);
-  if (!name) return void 0;
-  const why = mcpReason(params.error);
-  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `One sign-in to ${name} did not finish${why ? `: ${why}` : ""}. If ${name} still needs it, open MCP servers in the tab menu and choose Sign in.` };
-}
-
 // plugins/provider-codex/src/runtimeErrors.ts
 function statusCode(value) {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -4907,81 +5053,6 @@ function retrySignal(code, status, limits) {
   if (transient || transport && (status == null || status === 408 || status >= 500 && status <= 599)) return { retryableKind: "transient" };
   return {};
 }
-
-// plugins/provider-codex/src/runtimeWarnings.ts
-var HOOK_MOMENTS = {
-  preModelRequest: "before a model request",
-  postModelRequest: "after a model request",
-  preToolUse: "before a tool ran",
-  permissionRequest: "when Codex asked for permission",
-  postToolUse: "after a tool ran",
-  preCompact: "before the chat was compacted",
-  postCompact: "after the chat was compacted",
-  sessionStart: "when the session started",
-  sessionEnd: "when the session ended",
-  userPromptSubmit: "when you sent a message",
-  subagentStart: "when a helper agent started",
-  subagentStop: "when a helper agent finished",
-  stop: "when Codex finished",
-  interrupt: "when Codex was stopped"
-};
-function warning(id, seq, content) {
-  return { id, seq, type: "system", systemSubtype: "runtime_warning", content };
-}
-function configWarningWords(params) {
-  const summary = oneLine(params.summary);
-  const path = oneLine(params.path, 400);
-  const settings = /^invalid configuration/i.test(summary);
-  const rules = /^error parsing rules/i.test(summary);
-  if (!settings && !rules) return void 0;
-  const line = object2(object2(params.range).start).line;
-  const where = path ? `${path}${typeof line === "number" ? `, line ${line}` : ""}` : "";
-  const details = oneLine(params.details, 300);
-  const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
-  return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
-}
-function setupWarningWords(method, params) {
-  if (method === "configWarning") return configWarningWords(params);
-  if (method === "windows/worldWritableWarning") {
-    const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
-    const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
-    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
-  }
-  if (method === "deprecationNotice") {
-    const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
-    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
-  }
-  const name = oneLine(params.name, 128);
-  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
-  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
-  const why = mcpReason(params.error);
-  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
-}
-var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
-function configWarningRow(words, turnId, index, seq) {
-  return warning(`${turnId}:config-warning:${index}`, seq, words);
-}
-function hookWarningRow(params, seq) {
-  const run = object2(params.run);
-  const id = text2(run.id);
-  const refusedMessage = run.status === "blocked" && run.eventName === "userPromptSubmit";
-  if (!id || run.status !== "failed" && run.status !== "stopped" && !refusedMessage) return void 0;
-  const moment = HOOK_MOMENTS[String(run.eventName)];
-  const said = list(run.entries).map(object2).filter((entry) => entry.kind !== "context" && entry.kind !== "warning").map((entry) => oneLine(entry.text, 300)).find(Boolean) || oneLine(run.statusMessage, 300);
-  const what = run.status === "failed" ? `A hook failed${moment ? ` ${moment}` : ""}.` : refusedMessage ? "A hook refused your message, so Codex did not get it." : `A hook stopped Codex${moment ? ` ${moment}` : ""}.`;
-  const source = oneLine(run.sourcePath, 400);
-  return warning(
-    `codex-hook:${text2(params.turnId) ?? "session"}:${id}`,
-    seq,
-    [what, source && `You can change it in ${source}.`, said && `It says: ${said}`].filter(Boolean).join(" ")
-  );
-}
-function signInRow(method, params, turnId, seq) {
-  const provider = oneLine(params.provider, 80) || "the model provider";
-  return warning(`${turnId ?? "thread"}:sign-in-recovery`, seq, method === SIGN_IN_STARTED ? `Your sign-in to ${provider} has expired. Codex is signing in again; if a browser window opens, finish there.` : `Signed in to ${provider} again. Codex is continuing.`);
-}
-var SIGN_IN_STARTED = "modelProvider/authRecoveryStarted";
-var SIGN_IN_COMPLETED = "modelProvider/authRecoveryCompleted";
 
 // plugins/provider-codex/src/runtimeAbandonedTurns.ts
 function pendingCall(state) {
@@ -5782,6 +5853,13 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: row3 });
           if (row3.type === "tool_call" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) events.push({ kind: "turnState", threadId, ...state.activeTurnId ? { turnId: state.activeTurnId } : {}, state: "working", ...{ statusLine: runningCallStatus(state) ?? "" } });
         }
+        if (frame.method === "item/completed" && !state.windowsStoreShellWarned) {
+          const storeWarning = windowsStoreShellWarningRow(rawItem, threadId, state.seq + 1, row3?.toolResult);
+          if (storeWarning) {
+            state.windowsStoreShellWarned = true;
+            events.push({ kind: "chatItem", threadId, item: stamp(state, storeWarning, params) });
+          }
+        }
         if (frame.method === "item/started" || frame.method === "item/completed") {
           const evidence = sendEvidence(ctx, object2(params.item), turnId);
           if (evidence?.kind === "sendEvidence" && !state.evidenced.includes(evidence.sendId)) {
@@ -6263,6 +6341,7 @@ function collectHistoryItems(op, state, turn, entries) {
   const openItems = list(state.openItems);
   let seq = Number(state.seq);
   let questions = list(state.questions);
+  let storeShellWarned = state.storeShellWarned === true;
   let bytes2 = serializedBytes({ items, openItems, questions });
   for (let index = Number(state.offset ?? 0); index < entries.length; index++) {
     const record7 = object2(entries[index]);
@@ -6271,17 +6350,24 @@ function collectHistoryItems(op, state, turn, entries) {
     const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
     const following = object2(entries[index + 1]);
     const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId, saidStart(object2(following.item ?? following)));
+    const storeWarning = !storeShellWarned ? windowsStoreShellWarningRow(rawItem, op.threadId, seq + 1 + rows2.length) : void 0;
+    if (storeWarning) {
+      storeWarning.toolFlowId = String(turn.id);
+      if (typeof timestamp2 === "number" && Number.isFinite(timestamp2)) storeWarning.timestamp = new Date(timestamp2).toISOString();
+      rows2.push(storeWarning);
+    }
     const active = turn.status === "inProgress" && turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
     const opened = active ? rows2.map((item) => ({ turnId: String(turn.id), item })) : [];
     const rowBytes = serializedBytes(rows2) + serializedBytes(opened) + serializedBytes(nextQuestions);
-    if (bytes2 + rowBytes > HISTORY_CHUNK_BYTES && items.length) return { ...state, items, openItems, seq, questions, offset: index };
+    if (bytes2 + rowBytes > HISTORY_CHUNK_BYTES && items.length) return { ...state, items, openItems, seq, questions, storeShellWarned, offset: index };
     bytes2 += rowBytes;
+    if (storeWarning) storeShellWarned = true;
     questions = nextQuestions;
     seq += rows2.length;
     items.push(...rows2);
     openItems.push(...opened);
   }
-  return { ...state, items, openItems, seq, questions, offset: null };
+  return { ...state, items, openItems, seq, questions, storeShellWarned, offset: null };
 }
 function historyItems(op, state, cursor) {
   const turn = object2(list(state.turns)[Number(state.index)]);

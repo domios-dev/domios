@@ -14,7 +14,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
-import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, hookWarningRow, setupWarningWords, signInRow } from "./runtimeWarnings";
+import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, hookWarningRow, setupWarningWords, signInRow, windowsStoreShellWarningRow } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -49,6 +49,7 @@ interface ReduceState {
   reviewModeTurnId?: string;
   reviewInnerTurnId?: string;
   configWarnings?:{words:string[]; shown:number};
+  windowsStoreShellWarned?: boolean;
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
 }
@@ -517,6 +518,13 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         if (row) {
           events.push({kind:"chatItem",threadId,item:row});
           if (row.type === "tool_call" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) events.push({kind:"turnState",threadId,...(state.activeTurnId ? {turnId:state.activeTurnId} : {}),state:"working",...{statusLine:runningCallStatus(state) ?? ""}});
+        }
+        if (frame.method === "item/completed" && !state.windowsStoreShellWarned) {
+          const storeWarning = windowsStoreShellWarningRow(rawItem,threadId,state.seq+1,row?.toolResult);
+          if (storeWarning) {
+            state.windowsStoreShellWarned = true;
+            events.push({kind:"chatItem",threadId,item:stamp(state,storeWarning,params)});
+          }
         }
         if (frame.method === "item/started" || frame.method === "item/completed") {
           const evidence = sendEvidence(ctx,object(params.item),turnId);
