@@ -236,6 +236,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         anchor ? measureRows(el).rows.find(row => row.id === anchor.id) : null), 0, driftRef.current]);
       driftRef.current = 0;
       shiftAnchorRef.current = null;
+      anchorRef.current = null;
       return;
     }
     else {
@@ -304,6 +305,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     // A pinned tail with zero drift derives its mounted slice purely from geometry and clientHeight,
     // avoiding forced spacer/row layout reads on every streamed chunk or scroll-to-bottom write.
     if (followTailRef.current && driftRef.current === 0) {
+      anchorRef.current = null;
       if (!current.active) return;
       const height = el.clientHeight;
       const total = current.transcript.geometry.offset(current.transcript.geometry.count);
