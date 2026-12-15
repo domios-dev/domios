@@ -248,16 +248,30 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
                 .any(|row| row.system_subtype.as_deref() == Some("turn_interrupted")),
             "Interrupted marker must be appended before the re-queued turn starts"
         );
+        // Record m1's TurnState::Idle before SendEvidence in one batch so completions marks m1
+        // ended before SendEvidence wakes drain for m2 (avoiding a mid-turn join into m1).
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
             epoch,
-            vec![AgentRuntimeEvent::SendEvidence {
-                thread_id: server_thread.clone(),
-                send_id: m1_id.clone(),
-                turn_id: m1_id.clone(),
-                item_id: None,
-            }],
+            vec![
+                AgentRuntimeEvent::TurnState {
+                    thread_id: server_thread.clone(),
+                    turn_id: Some(m1_id.clone()),
+                    parent_thread_id: None,
+                    state: RuntimeTurnState::Idle,
+                    detail: None,
+                    status_line: None,
+                    started_at: None,
+                    completed_at: None,
+                },
+                AgentRuntimeEvent::SendEvidence {
+                    thread_id: server_thread.clone(),
+                    send_id: m1_id.clone(),
+                    turn_id: m1_id.clone(),
+                    item_id: None,
+                },
+            ],
             3,
         )
         .await
