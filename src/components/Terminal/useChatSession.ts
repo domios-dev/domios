@@ -1007,6 +1007,7 @@ export function useChatSession({
     prepareMessage: view.prepareMessage,
     setHistoryReading: view.setHistoryReading,
     addOptimistic: view.addOptimistic,
+    captureEchoBoundary: view.captureEchoBoundary,
     updateOptimistic: view.updateOptimistic,
     observeChatSendStatus,
   };

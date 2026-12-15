@@ -300,7 +300,7 @@ function TabSessionChatBody({
     showLatest, revealNewer,
     prepareMessage,
     setHistoryReading,
-    addOptimistic,
+    addOptimistic, captureEchoBoundary,
     updateOptimistic,
     observeChatSendStatus,
   } = useChatSession({
@@ -334,7 +334,7 @@ function TabSessionChatBody({
   }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck, runtime.state?.auth]);
   const retryChatDelivery = useLatestCallback(async (id: string) => {
     if (recoveryBlocksSend()) return;
-    const send = beginChatSendRetry(tabId, id);
+    const send = beginChatSendRetry(tabId, id, { echoBoundary: captureEchoBoundary() });
     if (!send) return;
     const token = send.correlationId ?? send.id;
     const releaseAdmission = holdChatSendAdmission(tabId, token);

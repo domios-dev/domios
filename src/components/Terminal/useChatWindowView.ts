@@ -675,13 +675,16 @@ export function useChatWindowView({
     committedStartRef.current = first ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first)) : null;
   }, [allTimelineItems, anchorKey, followTailRef, showLatest, windowRange.start]);
 
+  const captureEchoBoundary = useLatestCallback(() =>
+    captureSendEchoBoundary(transcript.authority ?? attachedAuthority, transcriptSourceRows(transcript), transcriptCommittedEnd(transcript)),
+  [tabId]);
+
   // The send key is captured here, once, when the composer accepts the send.
   const addOptimistic = useLatestCallback((content: string, sendId?: string, target?: DeliverySend["target"]) => {
     const sentAtMs = Date.now();
     const id = sendId ?? `opt-${sentAtMs}-${Math.floor(Math.random() * 1e6)}`;
     // The bubble's own id doubles as its send-correlation token.
-    addChatSend(tabId, { id, content, sentAtMs, correlationId: id, localAttempt, target,
-      echoBoundary: captureSendEchoBoundary(transcript.authority ?? attachedAuthority, transcriptSourceRows(transcript), transcriptCommittedEnd(transcript)) });
+    addChatSend(tabId, { id, content, sentAtMs, correlationId: id, localAttempt, target, echoBoundary: captureEchoBoundary() });
     return id;
   }, [tabId]);
 
@@ -699,6 +702,7 @@ export function useChatWindowView({
 
   return {
     addOptimistic,
+    captureEchoBoundary,
     compactionFailure: compaction.failure ? `Compaction history could not be saved: ${compaction.failure}` : undefined,
     allMessages,
     documentAttachmentNames,

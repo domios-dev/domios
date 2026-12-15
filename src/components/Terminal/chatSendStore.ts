@@ -631,7 +631,8 @@ export function beginChatSendRetry(
   const next: DeliverySend = {
     ...send,
     retriedAtMs,
-    echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : send.echoBoundary,
+    echo: undefined,
+    echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
     wasHeld: undefined,
     requestFailed: false,
     requestError: undefined,
