@@ -70,6 +70,7 @@ import { useIdleHeldSendReconcile } from "./useIdleHeldSendReconcile";
 import type { TabActivity } from "../../lib/tabActivity";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
+import { isOpenInteractiveRow } from "./chatBodyVisibility";
 import { useChatWindowView } from "./useChatWindowView";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
@@ -104,7 +105,11 @@ function needsRecovery(outcome: TranscriptOutcome): boolean {
   return outcome === "recover_gap";
 }
 
-const MAX_PENDING_LIVE_EVENTS = 64;
+const MAX_IDLE_PENDING_LIVE_EVENTS = 512;
+
+function eventHasOpenInteractiveRow(event: ChatMsgEvent): boolean {
+  return event.messages.some(isOpenInteractiveRow);
+}
 
 function bindingKey(sessionId: string | null, nonce: string | null | undefined): string {
   return `${sessionId ?? ""}|${nonce ?? ""}`;
@@ -207,6 +212,7 @@ export function useChatSession({
   const resumeLifetimeRef = useRef(0);
   const coldRecoveryRef = useRef(false);
   const pendingLiveEventsRef = useRef<ChatMsgEvent[]>([]);
+  const pendingLiveOverflowRef = useRef<TranscriptAuthority | null>(null);
   const snapshotOnNextLiveEventRef = useRef(false);
   const sendStatusInFlightRef = useRef(false);
   const sendStatusQueuedRef = useRef(false);
@@ -299,6 +305,12 @@ export function useChatSession({
     pendingLiveEventsRef.current = pendingLiveEventsRef.current.filter((event) =>
       event.tab_id === tabId && canAdoptTranscriptAuthority(event, currentSession, currentNonce, allowUnboundAuthorityRef.current),
     );
+    if (
+      pendingLiveOverflowRef.current != null
+      && !canAdoptTranscriptAuthority(pendingLiveOverflowRef.current, currentSession, currentNonce, allowUnboundAuthorityRef.current)
+    ) {
+      pendingLiveOverflowRef.current = null;
+    }
     snapshotOnNextLiveEventRef.current = false;
     const authority = readTranscriptWindow(windowKeyRef.current).transcript.authority;
     if (authority != null && (
@@ -556,6 +568,7 @@ export function useChatSession({
   useEffect(() => {
     if (!attachmentActive) {
       pendingLiveEventsRef.current = [];
+      pendingLiveOverflowRef.current = null;
       adoptedBindingsRef.current.clear();
       setListenerReady(false);
       setLoading(false);
@@ -640,10 +653,32 @@ export function useChatSession({
               sourceSessionId: ev.payload.source_session_id,
               sessionBindingNonce: ev.payload.session_binding_nonce,
             };
-            if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching") {
+            if (attachmentStateRef.current === "idle") {
               const queue = pendingLiveEventsRef.current;
-              if (queue.length >= MAX_PENDING_LIVE_EVENTS) queue.splice(0, queue.length - MAX_PENDING_LIVE_EVENTS + 1);
-              queue.push(ev.payload);
+              if (queue.length >= MAX_IDLE_PENDING_LIVE_EVENTS) {
+                const evictIndex = queue.findIndex((queued) => !eventHasOpenInteractiveRow(queued));
+                if (evictIndex >= 0) {
+                  queue.splice(evictIndex, 1);
+                  queue.push(ev.payload);
+                  pendingLiveOverflowRef.current = {
+                    source_session_id: ev.payload.source_session_id,
+                    session_binding_nonce: ev.payload.session_binding_nonce,
+                  };
+                } else if (eventHasOpenInteractiveRow(ev.payload)) {
+                  queue.push(ev.payload);
+                } else {
+                  pendingLiveOverflowRef.current = {
+                    source_session_id: ev.payload.source_session_id,
+                    session_binding_nonce: ev.payload.session_binding_nonce,
+                  };
+                }
+              } else {
+                queue.push(ev.payload);
+              }
+              return;
+            }
+            if (attachmentStateRef.current === "attaching") {
+              pendingLiveEventsRef.current.push(ev.payload);
               return;
             }
             if (needsRecovery(commitLiveEvent(ev.payload))) requestRecoveryAttach(true, "recover_gap");
@@ -702,6 +737,7 @@ export function useChatSession({
       resumeCursorRef.current = null;
       resumeFlightRef.current?.cancelPending();
       pendingLiveEventsRef.current = [];
+      pendingLiveOverflowRef.current = null;
       adoptedBindingsRef.current.clear();
       attachmentStateRef.current = "idle";
       requestedAuthorityRef.current = null;
@@ -827,6 +863,10 @@ export function useChatSession({
         const snapshotState = attachmentStateForSnapshot(res);
         attachmentStateRef.current = snapshotState;
         setAttachmentState(snapshotState);
+        const overflowAuthority = pendingLiveOverflowRef.current;
+        pendingLiveOverflowRef.current = null;
+        const pendingOverflowed = overflowAuthority != null
+          && canAdoptTranscriptAuthority(overflowAuthority, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current);
         if (snapshotState === "awaiting_store") {
           // The store has no transcript yet; the first live event completes the
           // attach. Nothing here waits on elapsed time.
@@ -835,20 +875,20 @@ export function useChatSession({
           const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
             event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
           );
+          let recoverPending = pendingOverflowed;
           if (pending.length > 0) {
-            let recoverPending = false;
             for (const event of pending) {
               if (needsRecovery(commitLiveEvent(event))) recoverPending = true;
             }
             markAttached();
-            if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
           }
+          if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
           return;
         }
         snapshotOnNextLiveEventRef.current = false;
         const snapshotRange = batchRange(res.start_offset, res.offset, res.offset_kind);
         const batchKind = chatStartBatchKind(res.kind);
-        let recover = false;
+        let recover = pendingOverflowed;
         if (batchKind != null && (snapshotRange != null || (res.messages?.length ?? 0) > 0
           || (res.archived_messages?.length ?? 0) > 0)) {
           const snapshotOutcome = reconcileTranscriptWindow(
@@ -876,7 +916,7 @@ export function useChatSession({
             });
           }
           rememberCursor(res, snapshotOutcome);
-          recover = needsRecovery(snapshotOutcome);
+          recover ||= needsRecovery(snapshotOutcome);
         } else {
           rememberCursor(res, "ignored_empty");
         }

@@ -317,11 +317,19 @@ describe("chatRowVisible", () => {
     expect(chatRowVisible(accountNotice, frame1)).toBe(false);
     expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: "idle" })).toBe(false);
 
-    // Brand-new/empty history (awaiting_store / awaiting_session) and failed attach show notices and errors normally.
+    // Brand-new/empty history (awaiting_store / awaiting_session) and failed attach show notices and errors normally,
+    // including brand-new lazy-session chats where firstTurnReady is true.
     for (const settled of ["awaiting_store", "awaiting_session", "failed"] as const) {
       expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: settled })).toBe(true);
       expect(chatRowVisible(accountNotice, { ...frame1, attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(runtimeNotice, { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(accountNotice, { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], attachmentState: settled })).toBe(true);
     }
+    // While initial attach is still running on a brand-new lazy chat, local first-turn sends show immediately and notices wait.
+    const lazyAttaching = { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], undelivered: [] };
+    expect(chatRowVisible(localRow, lazyAttaching)).toBe(true);
+    expect(chatRowVisible(runtimeNotice, lazyAttaching)).toBe(false);
+    expect(chatRowVisible(accountNotice, lazyAttaching)).toBe(false);
 
     // Open interactive prompts and approvals are never held back, even during initial attach or a setup overlay.
     const approvalRow = { id: "app-1", type: "system" as const, systemSubtype: "approval", content: "Allow command?" };

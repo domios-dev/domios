@@ -61,7 +61,7 @@ export function chatRowsPartial(view: ChatBodyView, facts: { snapshotReady: bool
 }
 
 /** Open questions and approval rows wait on the person, so attach gating never hides them. */
-function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
+export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
   if (msg.interactive && msg.interactive.length > 0) return true;
   if (msg.systemSubtype === "approval") return true;
   if (msg.systemSubtype === "action_denied") {
@@ -90,11 +90,11 @@ export function chatRowVisible(
   if (isOpenInteractiveRow(msg)) return true;
   if (facts.setupView.kind !== "none") return isLocalSendRow(msg, facts.undelivered);
   if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
-  if (facts.firstTurnReady) return isLocalSendRow(msg, facts.localFirstTurnSends);
   const initialAttachPending = facts.attachmentState === undefined
     || facts.attachmentState === "idle"
     || facts.attachmentState === "attaching";
-  return initialAttachPending ? isLocalSendRow(msg, facts.undelivered) : true;
+  if (!initialAttachPending) return true;
+  return isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered);
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */

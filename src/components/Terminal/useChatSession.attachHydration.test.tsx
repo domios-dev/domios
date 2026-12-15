@@ -667,11 +667,20 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
     clearTranscriptWindows();
   }
 
-  // Bounded idle buffer retains at most 64 newest live events.
+  // Idle buffer caps at 512 events, never evicting open interactive/approval rows, and triggers cold recovery on overflow.
   const capServer = new FakeChatServer();
   const capSnap = deferred<StartResult>();
+  const recoverySnap = deferred<StartResult>();
   capServer.onListen = (handler) => {
-    for (let index = 1; index <= 70; index += 1) {
+    handler({
+      payload: {
+        tab_id: "tab",
+        messages: [{ id: "approval-1", type: "system", systemSubtype: "approval", content: "Allow command?" }],
+        source_session_id: "sid-cap",
+        session_binding_nonce: "nonce-cap",
+      },
+    });
+    for (let index = 2; index <= 10; index += 1) {
       handler({
         payload: {
           tab_id: "tab",
@@ -681,8 +690,19 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
         },
       });
     }
+    for (let chunk = 1; chunk <= 510; chunk += 1) {
+      handler({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: "idle-stream", type: "assistant", content: `chunk-${chunk}` }],
+          source_session_id: "sid-cap",
+          session_binding_nonce: "nonce-cap",
+        },
+      });
+    }
   };
   capServer.queueStart(async (subscriptionId) => ({ ...await capSnap.promise, subscription_id: subscriptionId }));
+  capServer.queueStart(async (subscriptionId) => ({ ...await recoverySnap.promise, subscription_id: subscriptionId }));
   const capApp = await mount(capServer);
   try {
     await capApp.render("sid-cap", "nonce-cap", true);
@@ -699,13 +719,82 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
     });
     await flush();
     const ids = capApp.messageIds();
-    assert(ids[0] === "base-text", `base text must precede replayed notices (got ${ids[0]})`);
-    assert(ids.length === 65, `idle buffer must cap at 64 events (+1 base text, got ${ids.length})`);
-    assert(ids[1] === "cap-7" && ids[64] === "cap-70", `cap must keep newest 64 events (got ${ids[1]}..${ids[64]})`);
+    assert(
+      ids.join(",") === "base-text,Allow command?,cap-10,chunk-510",
+      `idle 512 cap must preserve approval-1, evict cap-2..cap-9, and keep newest events (got ${ids.join(",")})`,
+    );
+    assert(capServer.starts.length === 2, `idle buffer overflow must trigger recovery chat_start (got ${capServer.starts.length} starts)`);
+    await act(async () => {
+      recoverySnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 2,
+        pending: false,
+        messages: [message("base-text"), message("recovered-text")],
+        source_session_id: "sid-cap",
+        session_binding_nonce: "nonce-cap",
+      });
+    });
+    await flush();
+    assert(capApp.messageIds().includes("recovered-text"), "overflow recovery chat_start must hydrate missed rows");
   } finally {
     await act(async () => capApp.root.unmount());
     await flush();
     capApp.host.remove();
+    clearTranscriptWindows();
+  }
+
+  // Buffering while actively attaching is uncapped so streaming bursts never drop events or trigger spurious eviction.
+  const streamServer = new FakeChatServer();
+  const streamSnap = deferred<StartResult>();
+  streamServer.queueStart(async (subscriptionId) => ({ ...await streamSnap.promise, subscription_id: subscriptionId }));
+  const streamApp = await mount(streamServer);
+  try {
+    await streamApp.render("sid-stream", "nonce-stream", true);
+    assert(streamApp.attachmentState() === "attaching", `expected attaching state, got ${streamApp.attachmentState()}`);
+    assert(streamServer.handler != null, "listener must be attached");
+    await act(async () => {
+      streamServer.handler!({
+        payload: {
+          tab_id: "tab",
+          messages: [{ id: "attach-first", type: "system", systemSubtype: "runtime_warning", content: "early notice" }],
+          source_session_id: "sid-stream",
+          session_binding_nonce: "nonce-stream",
+        },
+      });
+      for (let chunk = 1; chunk <= 550; chunk += 1) {
+        streamServer.handler!({
+          payload: {
+            tab_id: "tab",
+            messages: [{ id: "attach-stream", type: "assistant", content: `part-${chunk}` }],
+            source_session_id: "sid-stream",
+            session_binding_nonce: "nonce-stream",
+          },
+        });
+      }
+    });
+    await act(async () => {
+      streamSnap.resolve({
+        text: "",
+        start_offset: 0,
+        offset: 1,
+        pending: false,
+        messages: [message("stream-base")],
+        source_session_id: "sid-stream",
+        session_binding_nonce: "nonce-stream",
+      });
+    });
+    await flush();
+    const ids = streamApp.messageIds();
+    assert(
+      ids.join(",") === "stream-base,early notice,part-550",
+      `attaching buffer must retain all 551 live events without evicting early non-ranged rows (got ${ids.join(",")})`,
+    );
+    assert(streamServer.starts.length === 1, `attaching burst without gaps must not trigger extra recovery (got ${streamServer.starts.length} starts)`);
+  } finally {
+    await act(async () => streamApp.root.unmount());
+    await flush();
+    streamApp.host.remove();
     clearTranscriptWindows();
   }
 }
