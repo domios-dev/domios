@@ -70,3 +70,8 @@ d0df085c0ad42397752f96e470a99edc1a1bfedd:plugins/provider-claude/tests/usage.tes
 src/components/Terminal/ChatWindowRow.live.test.tsx:generic-api-key:153
 src/components/Terminal/chatTranscriptActivity.test.ts:generic-api-key:244
 plugins/provider-claude/tests/usage.test.ts:generic-api-key:20
+
+# Synthetic alphabet-sequence key in the notice redaction test; never a real credential.
+68261edd9ca57a7f049c1610a88021ec1366d80b:plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
+3eee9088606ba26487c7e49abc527a4a5d8ef7a2:plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
+plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
