@@ -35,6 +35,8 @@ export interface TranscriptSegment {
   pinned?: boolean;
   /** Where the server put live rows that another segment's rows follow, by row id. */
   places?: ReadonlyMap<string, ServerPlace>;
+  /** Count of leading live rows proven from a finished prior turn (an unseen stored user turn arrived after them). */
+  settledBefore?: number;
   /** The rows went back to disk while older history is read; `range` says which page brings them back. */
   shed?: boolean;
   /** First and last row of a shed page, which must be in the page that comes back for it. */
@@ -160,6 +162,8 @@ function storedTwinId(row: NormalizedChatMessage): string | undefined {
 interface ServerPlace {
   order: readonly string[];
   next: number;
+  /** Index in `order` of the nearest earlier row another segment held, or `-1` when none preceded it. */
+  prev: number;
   /** Index in `order` of the nearest later row another segment held; while it is unloaded, so is this place. */
   held: number;
 }
@@ -168,10 +172,12 @@ interface ServerPlace {
 function closerPlace(previous: ServerPlace | undefined, place: ServerPlace | undefined): ServerPlace | undefined {
   if (!previous || !place) return place ?? previous;
   const at = previous.order.indexOf(place.order[place.held], previous.next);
-  return at >= 0 && at <= previous.held ? place : previous;
+  if (at >= 0 && at < previous.held) return place;
+  if (at === previous.held && (place.prev >= 0 || previous.prev < 0)) return place;
+  return previous;
 }
 
-/** Notes for each of `kept` what the server put after it, when that includes a row another segment holds. */
+/** Notes for each of `kept` what the server put around it, when that includes a row another segment holds. */
 function serverPlaces(
   ordered: readonly NormalizedChatMessage[],
   kept: readonly NormalizedChatMessage[],
@@ -179,12 +185,18 @@ function serverPlaces(
   previous?: ReadonlyMap<string, ServerPlace>,
 ): ReadonlyMap<string, ServerPlace> | undefined {
   const order: string[] = [];
+  const startOf = new Map<string, number>();
   const next = new Map<string, number>();
   for (const row of ordered) {
+    startOf.set(row.id, order.length);
     const twin = storedTwinId(row);
     if (twin) order.push(twin);
     order.push(row.id);
     next.set(row.id, order.length);
+  }
+  const prevHeld = new Array<number>(order.length + 1).fill(-1);
+  for (let index = 0; index < order.length; index += 1) {
+    prevHeld[index + 1] = isHeld(order[index]) ? index : prevHeld[index];
   }
   const nextHeld = new Array<number>(order.length + 1).fill(-1);
   for (let index = order.length - 1; index >= 0; index -= 1) {
@@ -193,8 +205,10 @@ function serverPlaces(
   const places = new Map<string, ServerPlace>();
   for (const row of kept) {
     const at = next.get(row.id);
+    const before = startOf.get(row.id);
     const held = at === undefined ? -1 : nextHeld[at];
-    const place = closerPlace(previous?.get(row.id), held < 0 ? undefined : { order, next: at!, held });
+    const prev = before === undefined ? -1 : prevHeld[before];
+    const place = closerPlace(previous?.get(row.id), held < 0 ? undefined : { order, next: at!, prev, held });
     if (place) places.set(row.id, place);
   }
   return places.size > 0 ? places : undefined;
@@ -212,6 +226,16 @@ function isHistoricalDivider(row: NormalizedChatMessage): boolean {
     || row.systemSubtype === "turn_interrupted"
     || row.systemSubtype === "turn_aborted"
   );
+}
+
+/** Finished runtime_warning notices only (stored rows or a later user turn followed them); never current-turn or interactive rows. */
+function isFinishedRuntimeNotice(
+  row: NormalizedChatMessage,
+  segment: TranscriptSegment,
+  index: number,
+): boolean {
+  if (row.type !== "system" || row.systemSubtype !== "runtime_warning") return false;
+  return segment.places?.has(row.id) === true || index < (segment.settledBefore ?? 0);
 }
 
 /** Puts each live row before the nearest loaded row the server ordered after it. */
@@ -241,6 +265,7 @@ function placeLiveRows(
     return Number.POSITIVE_INFINITY;
   };
   const nearest = new Map<readonly string[], number[]>();
+  const prevNearest = new Map<readonly string[], number[]>();
   const slotAfter = (place: ServerPlace | undefined): number => {
     if (!place) return Number.POSITIVE_INFINITY;
     let found = nearest.get(place.order);
@@ -252,6 +277,19 @@ function placeLiveRows(
       nearest.set(place.order, found);
     }
     return found[place.next];
+  };
+  const slotBefore = (place: ServerPlace | undefined): number => {
+    if (!place || place.prev < 0) return 0;
+    let found = prevNearest.get(place.order);
+    if (!found) {
+      found = new Array<number>(place.order.length + 1).fill(0);
+      for (let index = 0; index < place.order.length; index += 1) {
+        const slot = slots.get(place.order[index]);
+        found[index + 1] = slot !== undefined ? slot + 1 : found[index];
+      }
+      prevNearest.set(place.order, found);
+    }
+    return found[place.prev + 1];
   };
   const target = new Map<string, number>();
   for (const segment of live) {
@@ -273,10 +311,16 @@ function placeLiveRows(
       const loaded = slots.get(row.id);
       const copy = (twin ? slots.get(twin) : undefined)
         ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
-      following = loaded ?? copy ?? Math.min(following, slotAfter(segment.places?.get(row.id)));
+      const place = segment.places?.get(row.id);
+      const byPlace = slotAfter(place);
+      following = loaded ?? copy ?? Math.min(following, byPlace);
       if (loaded !== undefined) continue;
-      const dividerSlot = isHistoricalDivider(row) ? slotByTime(row, minSlot[index]) : Number.POSITIVE_INFINITY;
-      const placedAt = Math.min(following, dividerSlot);
+      const lowerBound = Math.max(minSlot[index], slotBefore(place));
+      // Host order beats time whenever host order bracketed this row after a loaded stored row.
+      const canPlaceByTime = (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index))
+        && !(Number.isFinite(byPlace) && lowerBound > 0);
+      const timeSlot = canPlaceByTime ? slotByTime(row, lowerBound) : Number.POSITIVE_INFINITY;
+      const placedAt = Math.min(following, timeSlot);
       if (Number.isFinite(placedAt)) target.set(row.id, placedAt);
     }
   }
@@ -315,7 +359,8 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
     }
   }
   for (const segment of live) {
-    for (const row of segment.rows) {
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      const row = segment.rows[index];
       const twin = storedTwinId(row);
       if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
       const place = segment.places?.get(row.id);
@@ -323,7 +368,9 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
         unplaced.add(row.id);
         continue;
       }
-      if (firstStoredTime !== null && isHistoricalDivider(row)) {
+      // Host order placed a loaded stored row before this row, so it belongs inside the loaded page.
+      if (place && place.prev >= 0 && stored.has(place.order[place.prev])) continue;
+      if (firstStoredTime !== null && (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index))) {
         const at = timestampMs(row.timestamp);
         if (at !== null && at < firstStoredTime) unplaced.add(row.id);
       }
@@ -378,7 +425,11 @@ function withRetentionBound(state: TranscriptState, limit: number, reading = fal
     if (segment.range != null || segment.rows.length <= limit || holdsHistoryGap(segment)) return segment;
     const overflow = segment.rows.length - limit;
     evicted += overflow;
-    return { ...segment, rows: segment.rows.slice(overflow) };
+    const settledBefore = segment.settledBefore != null ? Math.max(0, segment.settledBefore - overflow) : 0;
+    const nextSegment: TranscriptSegment = { ...segment, rows: segment.rows.slice(overflow) };
+    if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
+    else delete nextSegment.settledBefore;
+    return nextSegment;
   });
   let total = kept.reduce((count, segment) => count + segment.rows.length, 0);
   // A detached reader looks at those oldest windows; `trimReadingHistory` bounds them around the view instead.
@@ -461,12 +512,21 @@ function applyUnrangedRows(
   if (targetIncoming.length === 0) return updatedSegments;
   const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
+  const previousSettled = Math.min(
+    merged.length,
+    state.segments.filter(isTarget).reduce((max, segment) => Math.max(max, segment.settledBefore ?? 0), 0),
+  );
   const previous = new Map(state.segments.filter(isTarget).flatMap((segment) => [...(segment.places ?? [])]));
   const places = placement === "oldest" ? undefined
     : serverPlaces(inServerOrder(incoming), merged, (id) => externalIds.has(id), previous);
   return [
     ...updatedSegments.filter((segment) => !isTarget(segment)),
-    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}), ...(places ? { places } : {}) },
+    {
+      kind, range: null, placement, rows: merged,
+      ...(pinned ? { pinned } : {}),
+      ...(places ? { places } : {}),
+      ...(previousSettled > 0 ? { settledBefore: previousSettled } : {}),
+    },
   ];
 }
 
@@ -497,6 +557,7 @@ function trailingAfterCovered(
 function stripUnrangedCovered(
   segments: TranscriptSegment[],
   coveredIds: ReadonlySet<string>,
+  incomingUserIds: ReadonlySet<string>,
 ): TranscriptSegment[] {
   const out: TranscriptSegment[] = [];
   for (const segment of segments) {
@@ -504,9 +565,25 @@ function stripUnrangedCovered(
       out.push(segment);
       continue;
     }
-    const rows = segment.rows.filter((row) => !coveredIds.has(row.id));
+    const priorSettled = segment.settledBefore ?? 0;
+    const segmentIds = new Set(segment.rows.map((row) => row.id));
+    const hasUnseenUserTurn = [...incomingUserIds].some((id) => !segmentIds.has(id));
+    let keptSettled = 0;
+    const rows: NormalizedChatMessage[] = [];
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      const row = segment.rows[index];
+      if (coveredIds.has(row.id)) continue;
+      rows.push(row);
+      if (index < priorSettled) keptSettled += 1;
+    }
+    const settledBefore = hasUnseenUserTurn ? rows.length : keptSettled;
     const places = serverPlaces(segment.rows, rows, (id) => coveredIds.has(id), segment.places);
-    if (rows.length > 0) out.push({ ...segment, rows, ...(places ? { places } : {}) });
+    if (rows.length > 0) {
+      const nextSegment: TranscriptSegment = { ...segment, rows, ...(places ? { places } : {}) };
+      if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
+      else delete nextSegment.settledBefore;
+      out.push(nextSegment);
+    }
   }
   return out;
 }
@@ -534,6 +611,13 @@ function collectUnsupersededLiveTail(
   const liveRows = unrangedLive.length > 0
     ? mergeBatchesById(unrangedLive.map((segment) => segment.rows))
     : [];
+  const settledIds = new Set<string>();
+  for (const segment of unrangedLive) {
+    const count = segment.settledBefore ?? 0;
+    for (let index = 0; index < count && index < segment.rows.length; index += 1) {
+      settledIds.add(segment.rows[index].id);
+    }
+  }
   const hasPinned = unrangedLive.some((segment) => segment.pinned === true);
   const keepsGap = unrangedLive.some(holdsHistoryGap);
   const snapshotOnlyRebase = unrangedLive.length > 0
@@ -553,6 +637,8 @@ function collectUnsupersededLiveTail(
     evicted = rows.length - limit;
     rows = rows.slice(evicted);
   }
+  let settledBefore = 0;
+  while (settledBefore < rows.length && settledIds.has(rows[settledBefore].id)) settledBefore += 1;
   const places = serverPlaces(
     mergeBatchesById([mismatchedRows, liveRows]), rows, (id) => coveredIds.has(id),
     new Map(unrangedLive.flatMap((segment) => [...(segment.places ?? [])])),
@@ -560,7 +646,9 @@ function collectUnsupersededLiveTail(
   return {
     segment: {
       kind: "delta", range: null, rows,
-      ...(hasPinned ? { pinned: true } : {}), ...(places ? { places } : {}),
+      ...(hasPinned ? { pinned: true } : {}),
+      ...(places ? { places } : {}),
+      ...(settledBefore > 0 ? { settledBefore } : {}),
     },
     evicted,
   };
@@ -780,7 +868,8 @@ function reduceDelta(
   const overlaps = end != null && range.start < end;
   const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
   const incomingIds = new Set(incoming.map((row) => row.id));
-  const baseSegments = stripUnrangedCovered(state.segments, incomingIds);
+  const incomingUserIds = new Set(incoming.filter((row) => row.type === "user").map((row) => row.id));
+  const baseSegments = stripUnrangedCovered(state.segments, incomingIds, incomingUserIds);
   const preserved = overlaps ? supersedeRows(baseSegments, incoming) : baseSegments;
   return committed(
     state,

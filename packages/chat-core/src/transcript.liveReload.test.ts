@@ -260,3 +260,94 @@ test("clock-skewed live rows and open approvals on multi-page chats stay visible
   const multiPage = run([snapshot(500, multiPageStored, 700), tail(openApproval, runningTool, oldDivider)]);
   assert.deepEqual(shown(multiPage), ["u-2", "a-2", "live-approval", "live-running-tool"]);
 });
+
+test("finished runtime_warning notices anchor by host order first, then time; current-turn and interactive notices stay visible even with skewed clocks", () => {
+  const ts = (hhmmss: string) => `2026-12-15T${hhmmss}.000Z`;
+  const row = (id: string, type: NormalizedChatMessage["type"], time: string, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage =>
+    ({ id, runtimeSourceItemId: id, type, content: id, timestamp: ts(time), ...extra });
+  const notice = (id: string, time: string): NormalizedChatMessage => ({
+    id, type: "system", systemSubtype: "runtime_warning", content: "Claude had to restart", timestamp: ts(time),
+  });
+  const oldPage = [
+    row("u-0930", "user", "09:30:00"),
+    row("a-0931", "assistant", "09:31:00"),
+    row("u-0945", "user", "09:45:00"),
+    row("a-0946", "assistant", "09:46:00"),
+    row("u-1000", "user", "10:00:00"),
+    row("a-1001", "assistant", "10:01:00"),
+  ];
+  const recentPage = [
+    row("u-1150", "user", "11:50:00"),
+    row("a-1151", "assistant", "11:51:00"),
+    row("u-1210", "user", "12:10:00"),
+    row("a-1211", "assistant", "12:11:00"),
+  ];
+  const n0940 = notice("notice:1:1", "09:40:00");
+  const n0950 = notice("notice:1:2", "09:50:00");
+  // Clock-skewed notice that host order explicitly placed between a-1151 and u-1210.
+  const nHostOrderedSkewed = notice("notice:1:host-skew", "09:35:00");
+  // Current-turn notice with clock 30 minutes behind firstStoredTime (11:50).
+  const nCurrentSkewed = notice("notice:1:current-skew", "11:20:00");
+  // Pending action_denied waiting for approval with skewed clock must never be hidden.
+  const pendingDenied: NormalizedChatMessage = {
+    id: "denied-skew", type: "system", systemSubtype: "action_denied", content: "Blocked",
+    timestamp: ts("11:15:00"), toolInput: { title: "Blocked", subject: "rm", approval: { id: "a1" } },
+  };
+
+  // 1. Paged load: pre-window finished notices hide instead of gathering at slot 0; host-ordered skewed notice
+  //    stays at its host slot (host order beats time); current-turn skewed notice & pending approval stay visible at tail.
+  let paged = run([
+    snapshot(500, recentPage, 700),
+    tail(
+      n0940, n0950,
+      recentPage[0], recentPage[1], nHostOrderedSkewed, recentPage[2], recentPage[3],
+      nCurrentSkewed, pendingDenied,
+    ),
+  ]);
+  assert.deepEqual(shown(paged), [
+    "u-1150", "a-1151", "notice:1:host-skew", "u-1210", "a-1211", "notice:1:current-skew", "denied-skew",
+  ]);
+
+  // 2. Backfilling the older page reveals n0940 and n0950 at their exact turns while keeping host-ordered skewed notice in place.
+  paged = run([older(0, 500, oldPage)], paged);
+  assert.deepEqual(shown(paged), [
+    "u-0930", "a-0931", "notice:1:1",
+    "u-0945", "a-0946", "notice:1:2",
+    "u-1000", "a-1001",
+    "u-1150", "a-1151", "notice:1:host-skew",
+    "u-1210", "a-1211", "notice:1:current-skew", "denied-skew",
+  ]);
+
+  // 3. Notices without ServerPlace stay at the tail during their own turn (even with skewed clock),
+  //    including when a same-turn user row echoes into storage; only notices strictly before a new user turn settle.
+  let liveOnly = run([
+    snapshot(500, recentPage, 700),
+    tail(row("u-1215", "user", "12:15:00", { runtimeSourceItemId: undefined }), nCurrentSkewed),
+  ]);
+  liveOnly = run([{
+    kind: "delta", authority, range: { start: 700, end: 720 }, rows: [
+      row("u-1215", "user", "12:15:00"),
+    ],
+  }], liveOnly);
+  assert.deepEqual(shown(liveOnly), ["u-1150", "a-1151", "u-1210", "a-1211", "u-1215", "notice:1:current-skew"]);
+
+  let full = run([
+    snapshot(0, [...oldPage, ...recentPage], 700),
+    tail(n0940),
+    tail(n0950),
+  ]);
+  full = run([{
+    kind: "delta", authority, range: { start: 700, end: 740 }, rows: [
+      row("u-1215", "user", "12:15:00"),
+      row("a-1216", "assistant", "12:16:00"),
+    ],
+  }], full);
+  assert.deepEqual(shown(full), [
+    "u-0930", "a-0931", "notice:1:1",
+    "u-0945", "a-0946", "notice:1:2",
+    "u-1000", "a-1001",
+    "u-1150", "a-1151",
+    "u-1210", "a-1211",
+    "u-1215", "a-1216",
+  ]);
+});
