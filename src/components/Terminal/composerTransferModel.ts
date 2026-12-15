@@ -1,10 +1,27 @@
 import { authoredCause } from "../../lib/describeError";
 import { attachmentKindForPath } from "@codeterm/chat-core";
 
+export interface DroppedFileEntry {
+  isFile?: boolean;
+  file?: (onSuccess: (file: File) => void, onError?: (error: unknown) => void) => void;
+}
+
+export interface FileTransferItem {
+  kind: string;
+  type: string;
+  getAsFile(): File | null;
+  webkitGetAsEntry?: () => DroppedFileEntry | null;
+}
+
 export interface FileTransfer {
   files?: ArrayLike<File>;
-  items?: ArrayLike<{ kind: string; type: string; getAsFile(): File | null }>;
+  items?: ArrayLike<FileTransferItem>;
   types?: readonly string[];
+}
+
+export interface PendingDropEntry {
+  entry: DroppedFileEntry;
+  type: string;
 }
 
 const IMAGE_UTI_EXTENSIONS = new Map([
@@ -13,7 +30,7 @@ const IMAGE_UTI_EXTENSIONS = new Map([
   ["public.image", ""],
 ]);
 
-function advertisesImage(type: string): boolean {
+export function advertisesImage(type: string): boolean {
   const mime = type.toLowerCase();
   return mime.startsWith("image/") || IMAGE_UTI_EXTENSIONS.has(mime);
 }
@@ -27,7 +44,7 @@ export function acceptsFileDropPreview(data: FileTransfer): boolean {
   return !data.types?.length || Array.from(data.types).includes("text/uri-list");
 }
 
-function droppedFile(item: NonNullable<FileTransfer["items"]>[number]): File | null {
+function droppedFile(item: FileTransferItem): File | null {
   if (item.kind !== "file" && !advertisesImage(item.type)) return null;
   try {
     return item.getAsFile();
@@ -36,11 +53,23 @@ function droppedFile(item: NonNullable<FileTransfer["items"]>[number]): File | n
   }
 }
 
+function droppedEntry(item: FileTransferItem): DroppedFileEntry | null {
+  if (item.kind !== "file" && !advertisesImage(item.type)) return null;
+  try {
+    const entry = item.webkitGetAsEntry?.() ?? null;
+    return entry?.isFile && typeof entry.file === "function" ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
 // files and items describe the same payload; getAsFile() mints a new File per call, so mixing them duplicates pastes.
 export function extractTransferFiles(data: FileTransfer): File[] {
   const listed = Array.from(data.files ?? []);
-  if (listed.length) return listed;
-  return Array.from(data.items ?? [], droppedFile).filter((file): file is File => file !== null);
+  if (listed.length && listed.some(file => file.size > 0)) return listed;
+  const fromItems = Array.from(data.items ?? [], droppedFile).filter((file): file is File => file !== null);
+  if (listed.length) return fromItems.some(file => file.size > 0) ? fromItems : listed;
+  return fromItems;
 }
 
 const PLAIN_TEXT_UTI = /^public\.(?:utf8-)?plain-text$/i;
@@ -55,41 +84,99 @@ export function clipboardFileName(file: File, transferTypes: readonly string[] =
   return textUti || type === "text/plain" ? "Pasted text.txt" : "file.bin";
 }
 
+function isReadableDropFile(file: File, imageTypes: readonly string[]): boolean {
+  return file.size > 0 || (attachmentKindForPath(file.name) !== "image" && !advertisesImage(file.type) && !imageTypes.length);
+}
+
+function normalizeDropFile(file: File, fallbackType: string | undefined): File {
+  const name = imageUploadName(file.name, advertisesImage(file.type) ? file.type : fallbackType ?? file.type);
+  return name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified });
+}
+
+export function fileNeedsImageType(file: File, imageTypes: readonly string[]): boolean {
+  const opaqueOrImage = advertisesImage(file.type)
+    || ((!file.type || file.type === "application/octet-stream") && imageTypes.length > 0);
+  return opaqueOrImage && attachmentKindForPath(file.name) !== "image";
+}
+
 export function planFileDrop(data: FileTransfer) {
-  const rawFiles = extractTransferFiles(data);
   const imageTypes = [
     ...Array.from(data.items ?? [], item => item.type),
     ...Array.from(data.types ?? []),
   ].filter(advertisesImage);
+  const listed = Array.from(data.files ?? []);
+  const pendingEntries: PendingDropEntry[] = [];
+  let rawFiles: File[];
+  if (listed.length && listed.some(file => file.size > 0)) {
+    rawFiles = listed;
+  } else {
+    rawFiles = [];
+    for (const item of Array.from(data.items ?? [])) {
+      const file = droppedFile(item);
+      if (file && isReadableDropFile(file, imageTypes)) {
+        rawFiles.push(file);
+        continue;
+      }
+      // WebKit clears DataTransferItemList once the drop handler returns; capture FileSystemFileEntry synchronously.
+      const entry = droppedEntry(item);
+      if (entry) pendingEntries.push({ entry, type: item.type });
+      else if (file) rawFiles.push(file);
+    }
+    if (!rawFiles.length && !pendingEntries.length && listed.length) rawFiles = listed;
+  }
   const fallbackType = rawFiles.length === 1 ? imageTypes.find(type => imageUploadName("", type) !== "") : undefined;
-  const files = rawFiles.map(file => {
-    const name = imageUploadName(file.name, advertisesImage(file.type) ? file.type : fallbackType ?? file.type);
-    return name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified });
-  }).filter(file => file.size > 0 || (attachmentKindForPath(file.name) !== "image" && !advertisesImage(file.type) && !imageTypes.length));
-  const needsImageType = files.length === 1 && (imageTypes.length > 0 || advertisesImage(files[0].type))
-    && attachmentKindForPath(files[0].name) !== "image";
-  const unreadable = files.length === 0 && (isFileTransfer(data) || Array.from(data.types ?? []).includes("text/uri-list"));
-  const error = unreadable ? unreadableFileDrop() : files.length && files.length < offeredFileCount(data) ? partlyUnreadableDrop() : null;
-  return { preventNavigation: true, files, needsImageType, error };
+  const files = rawFiles.map(file => normalizeDropFile(file, fallbackType))
+    .filter(file => isReadableDropFile(file, imageTypes));
+  const needsImageType = files.length === 1 && fileNeedsImageType(files[0], imageTypes);
+  const offeredCount = offeredFileCount(data);
+  const unreadable = files.length === 0 && pendingEntries.length === 0
+    && (isFileTransfer(data) || Array.from(data.types ?? []).includes("text/uri-list"));
+  const error = pendingEntries.length > 0 ? null
+    : unreadable ? unreadableFileDrop()
+    : files.length && files.length < offeredCount ? partlyUnreadableDrop() : null;
+  return { preventNavigation: true, files, pendingEntries, imageTypes, offeredCount, needsImageType, error };
+}
+
+export async function resolveDroppedEntries(
+  entries: readonly PendingDropEntry[],
+  imageTypes: readonly string[],
+  timeoutMs = 5_000,
+): Promise<File[]> {
+  const resolved = await Promise.all(entries.map(({ entry, type }) => new Promise<File | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    const done = (file: File | null) => { clearTimeout(timer); resolve(file); };
+    try {
+      entry.file?.(file => done(file), () => done(null));
+    } catch {
+      done(null);
+    }
+  }).then(file => {
+    if (!file) return null;
+    const hint = advertisesImage(type) && imageUploadName("", type) !== "" ? type
+      : imageTypes.find(candidate => imageUploadName("", candidate) !== "");
+    const named = normalizeDropFile(file, hint);
+    return isReadableDropFile(named, imageTypes) ? named : null;
+  })));
+  return resolved.filter((file): file is File => file !== null);
 }
 
 function offeredFileCount(data: FileTransfer): number {
-  return data.files?.length || Array.from(data.items ?? []).filter(item => item.kind === "file").length;
+  return data.files?.length || Array.from(data.items ?? []).filter(item => item.kind === "file" || advertisesImage(item.type)).length;
 }
 
-function partlyUnreadableDrop(): string {
-  return authoredCause("Some dropped files could not be read. Use the file picker to attach them.");
+export function partlyUnreadableDrop(): string {
+  return authoredCause("Some dropped files could not be read. Tap + to attach them instead.");
 }
 
 /** A paste that offers a file but yields no bytes must say so instead of doing nothing. */
 export function unreadablePaste(data: FileTransfer): string | null {
   const offered = Array.from(data.items ?? []).some(item => item.kind === "file");
   return offered && !extractTransferFiles(data).length
-    ? authoredCause("The pasted file could not be read. Use the file picker to attach it.") : null;
+    ? authoredCause("The pasted file could not be read. Tap + to attach it instead.") : null;
 }
 
 export function unreadableFileDrop(): string {
-  return authoredCause("This drop contains no readable file. Use the file picker to attach the image.");
+  return authoredCause("This drop didn't include a readable file. Tap + to attach it instead.");
 }
 
 export async function identifyOpaqueImage(file: File): Promise<File | null> {
@@ -100,10 +187,13 @@ export async function identifyOpaqueImage(file: File): Promise<File | null> {
   else if (ascii.startsWith("\x89PNG\r\n\x1a\n")) type = "image/png";
   else if (ascii.startsWith("GIF87a") || ascii.startsWith("GIF89a")) type = "image/gif";
   else if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") type = "image/webp";
+  else if ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00)
+    || (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a)) type = "image/tiff";
+  else if (bytes[0] === 0x42 && bytes[1] === 0x4d) type = "image/bmp";
   else if (ascii.slice(4, 8) === "ftyp") {
     const brand = ascii.slice(8, 12);
     if (["heic", "heix", "hevc", "hevx"].includes(brand)) type = "image/heic";
-    else if (["mif1", "msf1"].includes(brand)) type = "image/heif";
+    else if (["mif1", "msf1", "heis", "heim", "hevm", "hevs", "miaf"].includes(brand)) type = "image/heif";
     else if (["avif", "avis"].includes(brand)) type = "image/avif";
   }
   return type ? new File([file], imageUploadName(file.name, type), { type, lastModified: file.lastModified }) : null;
