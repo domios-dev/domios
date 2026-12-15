@@ -253,3 +253,78 @@ it("calling fill before readOlder can start does not burn the one-shot initial-f
   expect(reads).toEqual([18]);
   expect(view.enrichedMessages.length).toBeGreaterThanOrEqual(20);
 });
+
+it("opening with keyboard up then dismissing it or collapsing rows still fills or shows the load-older button", async () => {
+  let clientHeight = 400;
+  let rowHeight = 36;
+  let notifySentinel: ((near: boolean) => void) | undefined;
+  let view!: ReturnType<typeof useChatWindowView>;
+  const reads: number[] = [];
+  // Page 19: 20 rows (720px > 400px with keyboard up, <= 900px once dismissed).
+  // Pages 18..11: 1 row each (8 MB spent -> 28 rows * 36px = 1008px > 900px, overflowing).
+  const pageAt = (page: number) => page === 19 ? many(20, at => text(`kb-${at}`))
+    : page >= 11 ? [text(`mid-${page}`)] : many(40, at => text(`old-${page}-${at}`));
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 19 * MB, end: 20 * MB }, rows: pageAt(19) });
+  const loadOlderPage = async (before: number) => {
+    const start = before - MB;
+    reads.push(start / MB);
+    const rows = pageAt(start / MB);
+    return commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, false) === "adopted"
+      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null;
+  };
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const userScrolling = useRef(true);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", {
+          configurable: true,
+          get: () => node.querySelectorAll("[data-row]").length * rowHeight,
+        });
+      }
+    };
+    return <div ref={attachLog} role="log">
+      <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+        loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
+        olderMessageLabel={view.olderMessageLabel} sessionKey={KEY} userScrollingRef={userScrolling}
+        onReadUp={view.resumeOlder} onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+        createObserver={callback => ({ observe: () => { notifySentinel = callback; }, disconnect() {} })} />
+      {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+    </div>;
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+  // 1. Opened with keyboard up (720px > 400px): overflows, so 0 extra pages are read.
+  expect(reads).toEqual([]);
+
+  // 2. Keyboard closes (clientHeight 400 -> 900, 720px <= 900px) and sentinel intersects:
+  // unused 8 MB budget fills pages 18..14 (25 * 36px = 900px still short) and page 13 (26 * 36px = 936px > 900px -> overflows!).
+  clientHeight = 900;
+  await act(async () => { notifySentinel?.(true); });
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13]);
+  expect(view.olderResting).toBe(false);
+
+  // 3. Mild shrink (rowHeight 36 -> 33 -> 26 * 33px = 858px <= 900px) spends the remaining 2 MB (pages 12, 11)
+  // and overflows again (28 * 33px = 924px > 900px), leaving olderResting false with the 8 MB budget spent.
+  rowHeight = 33;
+  await act(async () => { notifySentinel?.(false); notifySentinel?.(true); });
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  expect(view.olderResting).toBe(false);
+
+  // 4. A group collapses while the 8 MB budget is already spent (28 * 14px = 392px <= 900px):
+  // sentinel intersection calls loadOlder(true), sees short + exhausted, and immediately exposes the button.
+  rowHeight = 14;
+  await act(async () => { notifySentinel?.(false); notifySentinel?.(true); });
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  expect(view.olderResting).toBe(true);
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]')!;
+  expect(button.parentElement?.className).not.toContain("sr-only");
+});

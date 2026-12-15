@@ -497,12 +497,12 @@ export function useChatWindowView({
     if (!signal || backfillInFlightRef.current) return false;
     const overflow = fill ? measureViewOverflow(scrollRef) : "unknown";
     if (fill) {
-      if (overflow === "overflows") {
-        initialFillRef.current.done = true;
-        return false;
-      }
+      if (overflow === "overflows") return false;
       if (overflow === "short") {
-        if (initialFillBudget().exhausted) return false;
+        if (initialFillBudget().exhausted) {
+          if (canBackfillOlder && backfillNotice == null) setBackfillNotice("resting");
+          return false;
+        }
       } else if (initialFillRef.current.started || initialFillRef.current.done || loaded >= CHAT_INITIAL_FILL_SIZE) {
         return false;
       }
@@ -609,10 +609,7 @@ export function useChatWindowView({
     // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
     if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
     const overflow = measureViewOverflow(scrollRef);
-    if (overflow === "overflows") {
-      initialFillRef.current.done = true;
-      return;
-    }
+    if (overflow === "overflows") return;
     if (overflow === "short") {
       if (initialFillBudget().exhausted) {
         if (backfillNotice == null) setBackfillNotice("resting");
