@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { MessageSquareReply, Network } from "lucide-react";
 import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
@@ -17,9 +18,11 @@ interface Props {
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, focusId?: string, focusKind?: "plan" | "task" | "section") => ResolvedChatPlanRef | null;
   fontScale?: number;
+  statusSlot?: ReactNode;
+  waitingNotice?: ReactNode;
 }
 
-export function InboundMessageCard({ message, sender, model, channel = "tab", expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale }: Props) {
+export function InboundMessageCard({ message, sender, model, channel = "tab", expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, statusSlot, waitingNotice }: Props) {
   const isMesh = channel === "mesh";
   return (
     <InboundActivityCard
@@ -28,6 +31,8 @@ export function InboundMessageCard({ message, sender, model, channel = "tab", ex
       title={`Received from ${formatCommunicationEndpoint(sender)}`}
       summary=""
       subtitle={model}
+      statusSlot={statusSlot}
+      primaryContent={waitingNotice}
       visual={{ glyph: isMesh ? Network : MessageSquareReply, color: isMesh ? "var(--ct-cyan)" : "var(--ct-green)", label: "inbound" }}
       expanded={expanded}
       onToggle={onToggle}

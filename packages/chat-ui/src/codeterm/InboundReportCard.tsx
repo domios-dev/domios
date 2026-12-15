@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { MessageSquareText } from "lucide-react";
 import { InboundActivityCard } from "./InboundActivityCard";
@@ -55,6 +56,8 @@ interface Props {
   taskOutcome?: ReportTaskOutcome | null;
   /** Still waiting in the tab's queue: the report has not reached the agent, so it never claims "sent". */
   queued?: boolean;
+  statusSlot?: ReactNode;
+  waitingNotice?: ReactNode;
 }
 
 function taskObject(task: string | undefined): string {
@@ -63,7 +66,7 @@ function taskObject(task: string | undefined): string {
   return parts[parts.length - 1] || task;
 }
 
-export function InboundReportCard({ message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, taskOutcome, queued }: Props) {
+export function InboundReportCard({ message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, taskOutcome, queued, statusSlot, waitingNotice }: Props) {
   const coordination = parseCoordinationReport(message.content);
   if (coordination) {
     return (
@@ -100,6 +103,8 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
       testId="chat-inbound-report"
       message={message}
       status={failed ? "error" : "success"}
+      statusSlot={statusSlot}
+      primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}
       title={`Report from ${formatCommunicationEndpoint(sender)}`}

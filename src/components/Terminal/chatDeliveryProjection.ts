@@ -31,6 +31,8 @@ const TURN_ENDS_BEFORE_UNECHOED_RELEASE = 2;
 
 function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: number): boolean {
   return Boolean(send.dismissed) || send.echo != null || state === "failed"
+    // A host-settled uncertain verdict (e.g. agent_may_have_read on Stop) will not echo later; return it to send time now.
+    || (state === "uncertain" && Boolean(send.status?.error))
     // A routed send still held (behind the turn, or waiting for a tool boundary or idle) keeps its place at the tail.
     || (Boolean(send.status?.system_send) && state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
     || (state === "delivered" && (send.matchedRow ?? send.status?.matched_row)?.source.record.kind === "structured")
