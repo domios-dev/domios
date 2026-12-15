@@ -15,7 +15,15 @@ models?: Array<ProbeModel>, serviceTier?: RuntimeServiceTierSelection, serviceTi
 /**
  * Name and efforts of a chosen model the provider no longer offers.
  */
-modelInfo?: SerdeModelInfo, model?: string, effort?: string, mode?: string,
+modelInfo?: SerdeModelInfo, model?: string, effort?: string,
+/**
+ * The person chose this model inside the live conversation, not an automatic fallback.
+ */
+chosenModel?: boolean,
+/**
+ * The person chose this effort level inside the live conversation.
+ */
+chosenEffort?: boolean, mode?: string,
 /**
  * While planning: the mode an approved plan returns to.
  */
