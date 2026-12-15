@@ -22,10 +22,13 @@ export function createStartingTurns() {
       return entry;
     },
     stopAll() { for (const entry of pending) entry.stopped = true; },
-    async stopMatching(requestedTurnId, getActive) {
+    markMatching(requestedTurnId) {
       const matching = [...pending].filter((entry) => !requestedTurnId || entry.turnId === requestedTurnId);
-      if (matching.length === 0) return null;
       for (const entry of matching) entry.stopped = true;
+      return matching;
+    },
+    async awaitMarked(matching, getActive) {
+      if (matching.length === 0) return null;
       await Promise.all(matching.map((entry) => entry.finished));
       const promoted = matching.find((entry) => entry.turn && getActive() === entry.turn);
       return promoted ? { turn: promoted.turn } : { turnId: matching[0].turnId };
@@ -34,12 +37,13 @@ export function createStartingTurns() {
 }
 
 /** Tracks the turn's own prompt while Claude has not accepted it yet. */
-export function createOwnPrompt({ uuid, sendId, mark, isAccepted }) {
+export function createOwnPrompt({ uuid, sendId, mark, isAccepted, hasOutput = () => false }) {
   if (!uuid) return null;
   let cancelled = false;
   let withdrawn = false;
   return {
     unreadUuid: () => (!isAccepted() && !cancelled ? uuid : null),
+    isWaitingUnread: () => !isAccepted() && !hasOutput() && !cancelled,
     noteCancelled: (uuids) => {
       if (isAccepted() || cancelled || !uuids.includes(uuid)) return false;
       cancelled = true;
@@ -110,17 +114,29 @@ export async function reportWithdrawn(active, receipt, { env, session, emit, isC
 export async function interruptSessionTurn({ params, getActive, startingTurns, session, cancelIdleTail, stopHost }) {
   const requestedTurnId = typeof params?.turnId === "string" && params.turnId.trim() ? params.turnId.trim() : null;
   let active = getActive();
+  const matchingStarting = startingTurns.markMatching(requestedTurnId);
   if (!active) {
-    const stopped = await startingTurns.stopMatching(requestedTurnId, getActive);
+    const stopped = await startingTurns.awaitMarked(matchingStarting, getActive);
     if (!stopped) {
       if (!hasLiveBackgroundTasks(session)) cancelIdleTail();
       return { interrupted: false };
     }
     if (!stopped.turn) return { interrupted: true, turnId: stopped.turnId };
     active = stopped.turn;
+  } else if (requestedTurnId && active.turnId !== requestedTurnId && matchingStarting.length > 0) {
+    const stopped = await startingTurns.awaitMarked(matchingStarting, getActive);
+    if (!stopped?.turn) return { interrupted: true, turnId: stopped?.turnId ?? requestedTurnId };
+    active = stopped.turn;
   }
   active.stopping ??= stopTurn(active, stopHost(active));
   await active.stopping;
+  if (matchingStarting.length > 0) {
+    const stopped = await startingTurns.awaitMarked(matchingStarting, getActive);
+    if (stopped?.turn && stopped.turn !== active) {
+      stopped.turn.stopping ??= stopTurn(stopped.turn, stopHost(stopped.turn));
+      await stopped.turn.stopping;
+    }
+  }
   return { interrupted: true, turnId: active.turnId };
 }
 
@@ -140,7 +156,7 @@ export async function stopTurn(active, host) {
     await withTimeout(interrupted, host.settleTimeoutMs, "Claude interrupt");
   } catch {
     if (!host.isActive() || host.isClosed()) return;
-    const onlyWaitingForUnread = active.midTurn.waitsForUnread() || Boolean(active.ownPrompt?.unreadUuid());
+    const onlyWaitingForUnread = active.midTurn.waitsForUnread() || Boolean(active.ownPrompt?.isWaitingUnread());
     if (onlyWaitingForUnread && host.keepsQuery() && hasLiveBackgroundTasks(host.session)) {
       // Nothing is running, so closing Claude would only end the background work.
       active.midTurn.abandon();

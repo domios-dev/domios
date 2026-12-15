@@ -278,15 +278,17 @@ export function holdsUserMessage(env, session, uuid) {
 }
 
 /** Where the transcript ends now. Taken before a message is written, its record can only come after this. */
-export async function markTranscript(env, { cwd, sessionId }) {
+export async function markTranscript(env, { cwd, sessionId, persisted = false }) {
   const file = await findTranscript(env, { cwd, sessionId });
-  return file ? { file, offset: (await fs.promises.stat(file)).size } : { file: null, offset: 0 };
+  return file
+    ? { file, offset: (await fs.promises.stat(file)).size, persisted: true }
+    : { file: null, offset: 0, persisted: Boolean(persisted) };
 }
 
 /** The given user messages recorded after `mark`; null when the records there do not settle the question. */
-export async function userMessagesSince(env, { cwd, sessionId }, mark, uuids) {
+export async function userMessagesSince(env, { cwd, sessionId, persisted = false }, mark, uuids) {
   const file = await findTranscript(env, { cwd, sessionId });
-  if (!file) return mark.file ? null : new Set();
+  if (!file) return !mark.file && !mark.persisted && !persisted ? new Set() : null;
   if (mark.file && mark.file !== file) return null;
   const handle = await fs.promises.open(file, "r");
   try {
