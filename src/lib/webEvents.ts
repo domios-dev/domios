@@ -188,7 +188,7 @@ async function checkSilentStream(abort: AbortController, generation: number): Pr
   if (abort.signal.aborted || generation !== streamGeneration) return;
   if (activityRevision !== observedActivity) {
     diagnose("proof-ok");
-    armReceiveDeadline(abort);
+    armReceiveDeadline(abort, remainingReceiveDelayMs(Date.now()));
   } else {
     diagnose(alive ? "channel-replace" : "proof-failed");
     wakeRequested = true;
@@ -196,13 +196,28 @@ async function checkSilentStream(abort: AbortController, generation: number): Pr
   }
 }
 
-function armReceiveDeadline(abort: AbortController): void {
+function remainingReceiveDelayMs(now: number): number {
+  const remaining = lastFrameAt + RECEIVE_TIMEOUT_MS - now;
+  if (remaining > RECEIVE_TIMEOUT_MS) {
+    lastFrameAt = now;
+    return RECEIVE_TIMEOUT_MS;
+  }
+  return Math.max(0, remaining);
+}
+
+function armReceiveDeadline(abort: AbortController, delayMs = RECEIVE_TIMEOUT_MS): void {
   if (receiveDeadline) clearTimeout(receiveDeadline);
   const generation = streamGeneration;
   receiveDeadline = setTimeout(() => {
     receiveDeadline = null;
+    if (abort.signal.aborted || generation !== streamGeneration) return;
+    const remaining = remainingReceiveDelayMs(Date.now());
+    if (remaining > 0) {
+      armReceiveDeadline(abort, remaining);
+      return;
+    }
     void proveSilentStream(abort, generation);
-  }, RECEIVE_TIMEOUT_MS);
+  }, Math.max(0, delayMs));
   (receiveDeadline as unknown as { unref?: () => void }).unref?.();
 }
 
@@ -440,6 +455,7 @@ async function runStream(): Promise<void> {
         },
         onReady() {
           if (abort.signal.aborted || generation !== streamGeneration) return;
+          lastFrameAt = Date.now();
           markConnected("ready");
           armReceiveDeadline(abort);
           signalEventStreamReady();
@@ -450,7 +466,7 @@ async function runStream(): Promise<void> {
           lastFrameAt = Date.now();
           activityRevision += 1;
           markConnected("activity");
-          armReceiveDeadline(abort);
+          if (!receiveDeadline) armReceiveDeadline(abort);
         },
         onEnd(outcome) {
           end = outcome;

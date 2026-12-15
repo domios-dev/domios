@@ -47,6 +47,11 @@ for (const payload of [
 ]) {
   assert.equal(parseSseFrame("data: " + payload)?.data, payload);
 }
+assert.deepEqual(parseSseFrame("data:"), { event: "message", data: "" });
+assert.deepEqual(parseSseFrame("data"), { event: "message", data: "" });
+assert.deepEqual(parseSseFrame("data:7"), { event: "message", data: "7" });
+assert.equal(parseSseFrame("event: ping"), null);
+assert.equal(parseSseFrame(":keepalive"), null);
 
 const work: SseWork = { delimiterBytes: 0, decodedBytes: 0, encodedBytes: 0, structureCodeUnits: 0, structurePasses: 0 };
 const payload = JSON.stringify({ output: "A".repeat(256 * 1024), escaped: '\\"'.repeat(32) });

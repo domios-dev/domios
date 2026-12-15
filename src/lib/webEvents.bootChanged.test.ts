@@ -172,6 +172,69 @@ describe("webEvents boot-changed detail", () => {
     stream.activity();
     settle(false);
     await vi.advanceTimersByTimeAsync(0);
-    expect(stream.signal?.aborted).toBe(false);
+    expect(replacementAborted(stream)).toBe(false);
+  });
+  it("keeps one deadline timer across activity bursts and still detects silence at lastFrameAt + 30s", async () => {
+    vi.mocked(verifyStreamMuxes).mockResolvedValue(false);
+    const stream = latest();
+    stream.ready();
+
+    const setSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      // 50 frames over 20s: zero timer resets during activity.
+      for (let i = 0; i < 50; i++) {
+        await vi.advanceTimersByTimeAsync(400);
+        stream.activity();
+      }
+      expect(setSpy).not.toHaveBeenCalled();
+      expect(clearSpy).not.toHaveBeenCalled();
+      expect(verifyStreamMuxes).not.toHaveBeenCalled();
+
+      // At t = 30s (10s after last frame), timer wakes once and re-arms for the remaining 20s.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(verifyStreamMuxes).not.toHaveBeenCalled();
+      expect(setSpy).toHaveBeenCalledTimes(1);
+
+      // 1ms before lastFrameAt + 30s: still not silent.
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(verifyStreamMuxes).not.toHaveBeenCalled();
+
+      // Exact lastFrameAt + 30s: silence detected and carrier proof runs.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(verifyStreamMuxes).toHaveBeenCalledTimes(1);
+      expect(stream.signal?.aborted).toBe(true);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
+  it("detects silence immediately after a sleeping page jump and on a reconnected stream", async () => {
+    vi.mocked(verifyStreamMuxes).mockResolvedValue(false);
+    const first = latest();
+    first.ready();
+    await vi.advanceTimersByTimeAsync(5_000);
+    first.activity();
+
+    // Simulate OS sleep: wall clock jumps 60s forward before the 30s timer wakes.
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(verifyStreamMuxes).toHaveBeenCalledTimes(1);
+    expect(first.signal?.aborted).toBe(true);
+
+    // Reconnect re-arms cleanly and detects silence after 30s on the replacement stream.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(subscriptions).toHaveLength(2);
+    const second = latest();
+    second.ready();
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(verifyStreamMuxes).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(verifyStreamMuxes).toHaveBeenCalledTimes(2);
+    expect(second.signal?.aborted).toBe(true);
   });
 });
+
+function replacementAborted(stream: Subscription): boolean {
+  return stream.signal?.aborted === true;
+}

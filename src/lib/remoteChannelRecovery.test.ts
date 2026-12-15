@@ -182,6 +182,55 @@ describe("remote channel recovery", () => {
       expect(ctl.signal.aborted).toBe(false);
     }
   });
+
+  it("clock-backed silence deadline avoids per-byte timer churn and still parks at lastActivityAt + timeoutMs", () => {
+    const { recovery } = build();
+    const gen = recovery.beginConnection();
+    const ctl = new AbortController();
+    let now = 1_000;
+    let schedules = 0;
+    let cancels = 0;
+    let nextDelay = -1;
+    let callback: (() => void) | null = null;
+    const scheduler: SilenceDeadlineScheduler = {
+      now: () => now,
+      schedule(cb, ms) {
+        schedules += 1;
+        nextDelay = ms;
+        callback = cb;
+        return schedules;
+      },
+      cancel() {
+        cancels += 1;
+        callback = null;
+      },
+    };
+    const deadline = createSilenceDeadline(recovery, gen, ctl, 30_000, scheduler);
+    deadline.arm();
+    expect(schedules).toBe(1);
+    expect(nextDelay).toBe(30_000);
+
+    // 50 activity ticks over 20s schedule zero additional timers.
+    for (let i = 0; i < 50; i++) {
+      now += 400;
+      deadline.arm();
+    }
+    expect(schedules).toBe(1);
+    expect(cancels).toBe(0);
+
+    // First timer fires at t = 31_000 (10s after last activity at 21_000): re-arms for remaining 20s.
+    now = 31_000;
+    callback!();
+    expect(ctl.signal.aborted).toBe(false);
+    expect(schedules).toBe(2);
+    expect(nextDelay).toBe(20_000);
+
+    // Second timer fires at exact 51_000 (lastActivityAt 21_000 + 30_000): parks and aborts.
+    now = 51_000;
+    callback!();
+    expect(ctl.signal.aborted).toBe(true);
+    expect(recovery.isAwaitingSignal()).toBe(true);
+  });
 });
 
 finish();
