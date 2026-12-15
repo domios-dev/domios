@@ -103,15 +103,48 @@ try {
     assert.ok(pages.flat().every((row) => row.type !== "tool_call" || row.toolPairing === "paired"));
 
     // After a restart only the newest live page is cached; a reload repeats the same attach with a fuller cache.
+    const singlePage = transcriptRows(reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: null, rows: whole as unknown as NormalizedChatMessage[],
+    }).state);
     for (const liveTail of [pages.at(-1)!, pages.slice(-2).flat()]) {
       const opened = openAndPageToTop(file, liveTail, 24 * 1024);
       assert.ok(opened.pages > 2);
       // A result whose call is in an older window is its own row until the chat joins them.
-      assert.deepEqual(rowIds(opened.rows.filter((row) => row.type !== "tool_result")), rowIds(whole));
+      assert.deepEqual(rowIds(opened.rows.filter((row) => row.type !== "tool_result")), rowIds(singlePage));
+      const foldedMarkers = opened.rows.filter((row) => row.systemSubtype === "compact_boundary");
+      assert.deepEqual(
+        foldedMarkers.map((row) => [row.id, row.isCompactSummary, row.collapsed, row.content]),
+        compactions.map((turn, index) => [markers[index].id, true, true, `summary ${turn}`]),
+      );
       const shown = (rows: readonly unknown[]) => reduceToolEvents(rows as NormalizedChatMessage[])
         .flatMap((item) => item.kind === "tool" ? item.event.toolRun?.members ?? [item.event] : [])
         .map((event) => [event.id, event.result, event.status]);
       assert.deepEqual(shown(opened.rows), shown(whole));
+    }
+    if (compactions.length > 0) {
+      // A page boundary landing directly between compact_boundary and compact_summary preserves the summary before and after paging.
+      const rawBytes = fs.readFileSync(file);
+      const summaryId = whole[whole.indexOf(markers[0]) + 1].id;
+      const splitOffset = rawBytes.lastIndexOf(10, rawBytes.indexOf(Buffer.from(summaryId))) + 1;
+      const newerRecords = rawBytes.subarray(splitOffset).toString("utf8").trimEnd().split("\n")
+        .map((line, row) => ({ row, offset: splitOffset, value: JSON.parse(line) }));
+      const olderRecords = rawBytes.subarray(0, splitOffset).toString("utf8").trimEnd().split("\n")
+        .map((line, row) => ({ row, offset: 0, value: JSON.parse(line) }));
+      let splitState = reduceTranscript(createTranscriptState(), {
+        kind: "snapshot", authority, range: { start: splitOffset, end: rawBytes.length },
+        rows: runtimeStoredRecords(SESSION, newerRecords as any) as unknown as NormalizedChatMessage[],
+      }).state;
+      const beforeBackfill = transcriptRows(splitState).find((row) => row.id === summaryId);
+      assert.equal(beforeBackfill?.timelineMarker?.kind, "context_compaction");
+      assert.equal(beforeBackfill?.isCompactSummary, true);
+      assert.equal(beforeBackfill?.content, `summary ${compactions[0]}`);
+      splitState = reduceTranscript(splitState, {
+        kind: "backfill", authority, range: { start: 0, end: splitOffset },
+        rows: runtimeStoredRecords(SESSION, olderRecords as any) as unknown as NormalizedChatMessage[],
+      }).state;
+      const splitRows = transcriptRows(splitState);
+      assert.deepEqual(rowIds(splitRows.filter((row) => row.type !== "tool_result")), rowIds(singlePage));
+      assert.equal(splitRows.find((row) => row.id === markers[0].id)?.content, `summary ${compactions[0]}`);
     }
   }
 

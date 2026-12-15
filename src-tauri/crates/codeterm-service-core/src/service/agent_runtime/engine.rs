@@ -1133,6 +1133,7 @@ async fn start_locked(
     if !session.state.lock().load(context.epoch, &thread_id) {
         return Err(RuntimeFailure::Superseded);
     }
+    binding::clear_restored(svc, tab, &context.binding_nonce, &thread_id);
     crate::startup::boot_timing::mark(tab, None, "runtime_ready");
     let reopen = backfill::Reopen {
         started,
