@@ -10,6 +10,7 @@ import { localInstanceLabel } from "../../lib/localInstanceName";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachinePickerRow, machineRowLabel } from "../shared/MachineRow";
 import { SidebarDisclosure } from "./SidebarDisclosure";
+import { useSidebarVisible } from "./SidebarDrawer";
 import { SortableContext, SortableRow, WS_PREFIX, rectSortingStrategy } from "./sortable";
 import {
   defaultWorkspaceInitials,
@@ -147,23 +148,27 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
   }, [closeEditor, editingId]);
 
   const isGroupExpanded = !showMachineHeader || groupExpanded;
+  const sidebarVisible = useSidebarVisible();
   const machineAriaLabel = showMachineHeader
     ? machineRowLabel({ name: resolvedMachineName, identity: machineIdentity, status: status ?? "online", local: !machinePeerId })
     : undefined;
 
   useLayoutEffect(() => {
-    if (!isGroupExpanded) return;
+    if (!isGroupExpanded || !sidebarVisible) return;
     const host = scrollRef.current;
     if (!host) return;
-    const updateColumns = () => {
-      if (host.clientWidth > 0) setColumns(Math.max(1, Math.floor((host.clientWidth - 16 + CARD_GAP) / (CARD_WIDTH + CARD_GAP))));
+    const updateWidth = (width: number) => {
+      if (width > 0) setColumns(Math.max(1, Math.floor((width - 16 + CARD_GAP) / (CARD_WIDTH + CARD_GAP))));
     };
-    updateColumns();
+    updateWidth(host.clientWidth);
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateColumns);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? host.clientWidth;
+      updateWidth(width);
+    });
     observer.observe(host);
     return () => observer.disconnect();
-  }, [isGroupExpanded]);
+  }, [isGroupExpanded, sidebarVisible]);
 
   const editingWorkspace = workspaces.find((workspace) => workspace.id === editingId) ?? null;
 
