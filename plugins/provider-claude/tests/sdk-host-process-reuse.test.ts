@@ -135,7 +135,7 @@ try {
     await t.mgr.close();
   }
 
-  // 2. Late-arriving / refreshed account metadata and non-deciding env vars do not trigger restart.
+  // 2. Auth, env, and tools reuse rules (M1, M2, M3).
   {
     const baseAuth = {
       billingMode: "subscription",
@@ -160,30 +160,51 @@ try {
     });
     const sameSession = (overrides: Record<string, unknown> = {}) => ({ ...fp(overrides), sessionRef: sharedSession });
     const live = sameSession();
-    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme", entitlement: "verified" } })).ok, true);
-    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { credentialFingerprint: "oauth-token-2" } })).ok, true);
-    assert.equal(compareQueryFingerprints(live, sameSession({ scopedEnv: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true", CODETERM_TASK_ID: "task_2" } })).ok, true);
-
-    // Real account change STILL fails reuse.
     const withEmail = sameSession({ auth: { accountLabel: "alice@example.test" } });
-    assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "bob@example.test" } })).ok, false);
-    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { billingMode: "api" } })).ok, false);
-    assert.equal(compareQueryFingerprints(live, sameSession({ scopedEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } })).ok, false);
+
+    // Late-arriving metadata on same token, same verified subscription account token refresh, and prompt-suggestion env var reuse.
+    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { accountLabel: "alice@example.test", organization: "Acme", entitlement: "verified" } })).ok, true);
+    assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "alice@example.test", credentialFingerprint: "oauth-token-2" } })).ok, true);
+    assert.equal(compareQueryFingerprints(live, sameSession({ scopedEnv: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } })).ok, true);
+
+    // M1: Changed credentialFingerprint without a matching non-empty accountLabel or with unknown billingMode MUST restart.
+    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { credentialFingerprint: "oauth-token-2" } })).reason, "auth");
+    const unknownBilling = sameSession({ auth: { billingMode: "unknown", accountLabel: "alice@example.test" } });
+    assert.equal(compareQueryFingerprints(unknownBilling, sameSession({ auth: { billingMode: "subscription", accountLabel: "alice@example.test", credentialFingerprint: "oauth-token-2" } })).reason, "auth");
+    assert.equal(compareQueryFingerprints(withEmail, sameSession({ auth: { accountLabel: "bob@example.test" } })).reason, "auth");
+    assert.equal(compareQueryFingerprints(live, sameSession({ auth: { billingMode: "api" } })).reason, "auth");
+
+    // M2: Whole scopedEnv is compared (token rotation, proxy, TLS, model, HOME all restart); only prompt suggestion flag is ignored.
+    for (const envDelta of [
+      { CLAUDE_CODE_OAUTH_TOKEN: "tok-2" },
+      { HTTPS_PROXY: "http://proxy.internal:8080" },
+      { NODE_EXTRA_CA_CERTS: "/etc/ssl/corp.pem" },
+      { CLAUDE_CODE_SUBAGENT_MODEL: "haiku" },
+      { HOME: "/tmp/other-home" },
+      { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    ]) {
+      assert.equal(compareQueryFingerprints(live, sameSession({ scopedEnv: envDelta })).reason, "env");
+    }
+
+    // M3: Narrowing tools ([] -> [subset], [a, b] -> [a], adding disallowedTools) is tools_restricted; broadening is deferrable "tools".
     assert.equal(compareQueryFingerprints(live, sameSession({ session: { disallowedTools: ["Bash"] } })).reason, "tools_restricted");
+    assert.equal(compareQueryFingerprints(live, sameSession({ session: { allowedTools: ["Read"] } })).reason, "tools_restricted");
+    const twoTools = sameSession({ session: { allowedTools: ["Read", "Write"] } });
+    assert.equal(compareQueryFingerprints(twoTools, sameSession({ session: { allowedTools: ["Read"] } })).reason, "tools_restricted");
+    assert.equal(compareQueryFingerprints(sameSession({ session: { allowedTools: ["Read"] } }), twoTools).reason, "tools");
+    assert.equal(compareQueryFingerprints(twoTools, live).reason, "tools");
   }
 
-  // 3. Non-urgent changes (systemPrompt, executablePath) defer while background work is alive,
-  //    then restart cleanly once background work ends.
+  // 3. Executable updates defer while background work is alive, then restart cleanly once background work ends.
   {
     const t = await idleWithBackground();
     const secondBin = path.join(tmpDir, process.platform === "win32" ? "claude-next.exe" : "claude-next");
     fs.writeFileSync(secondBin, "#!/bin/sh\n");
     if (process.platform !== "win32") fs.chmodSync(secondBin, 0o755);
 
-    (t.mgr as any).session.systemPrompt = "updated instructions";
     (t.mgr as any).executablePath = secondBin;
     await t.runTurn({ prompt: "still rendering", turnId: "t-defer", sendId: "s-defer", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-    assert.equal(t.queries.length, 1, "non-urgent systemPrompt/executable change defers while background work runs");
+    assert.equal(t.queries.length, 1, "executable update defers while background work runs");
     assert.equal(t.live.closed, false);
     assert.deepEqual(t.events.filter((e) => e.method === "session/notice"), []);
 
@@ -192,6 +213,26 @@ try {
     await t.runTurn({ prompt: "after render", turnId: "t-after", sendId: "s-after", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     assert.equal(t.queries.length, 2, "deferred restart happens once background work ends");
     assert.deepEqual(t.events.filter((e) => e.method === "session/notice"), [], "no lost-work notice once background work ended");
+    await t.mgr.close();
+  }
+
+  // 3b. M3: systemPrompt changes and [] -> [subset] tool narrowing NEVER defer behind background work.
+  {
+    const t = await idleWithBackground();
+    (t.mgr as any).session.systemPrompt = "updated instructions";
+    await t.runTurn({ prompt: "new role", turnId: "t-sys", sendId: "s-sys", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    assert.equal(t.queries.length, 2, "system_prompt change never defers");
+    const notice = t.events.find((e) => e.method === "session/notice");
+    assert.match(notice?.params.message || "", /the session instructions changed/i);
+    await t.mgr.close();
+  }
+  {
+    const t = await idleWithBackground();
+    (t.mgr as any).session.allowedTools = ["Read"];
+    await t.runTurn({ prompt: "narrow tools", turnId: "t-narrow", sendId: "s-narrow", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    assert.equal(t.queries.length, 2, "allowedTools [] -> [Read] never defers");
+    const notice = t.events.find((e) => e.method === "session/notice");
+    assert.match(notice?.params.message || "", /tool permissions were tightened/i);
     await t.mgr.close();
   }
 
@@ -222,7 +263,8 @@ try {
     await t.mgr.close();
   }
 
-  // 5. Idle automatic compaction refuses while background work is alive; typed /compact uses the running process.
+  // 5. M4: Both idle and typed /compact refuse while background work is alive (closing nothing);
+  //    once background work ends, typed /compact runs as a standalone compaction query as before.
   {
     const t = await idleWithBackground();
     await assert.rejects(
@@ -230,22 +272,29 @@ try {
       (error: any) => error.rpcCode === RPC_ERROR.BACKPRESSURE,
       "automatic idle compaction must not run while background work is alive",
     );
+    await assert.rejects(
+      t.mgr.handle("session/compact", { typed: true, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN }),
+      (error: any) => error.rpcCode === RPC_ERROR.BACKPRESSURE
+        && /Compacting now would stop Claude's background work/i.test(error.message),
+      "typed /compact must refuse cleanly before closing anything while background work is alive",
+    );
     assert.equal(t.queries.length, 1);
-    assert.equal(t.live.closed, false);
+    assert.equal(t.live.closed, false, "refused /compact leaves running process and background work untouched");
+    assert.deepEqual(t.events.filter((e) => e.method === "session/notice"), []);
 
-    // Typed /compact runs through the running process without killing background work.
-    const compactReceived = t.nextUser();
+    // After background work ends, typed /compact runs as before.
+    t.live.emit({ type: "system", subtype: "task_notification", task_id: "render-1", status: "completed", summary: "done" });
+    await tick();
     const compactPromise = t.mgr.handle("session/compact", { typed: true, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-    const compactMsg: any = await compactReceived;
-    assert.equal(compactMsg.message.content[0].text, "/compact");
-    t.live.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-live-1", compact_metadata: { trigger: "manual", pre_tokens: 50000 } });
-    t.live.emit({ type: "user", isCompactSummary: true, message: { role: "user", content: "Compact summary" } });
-    t.live.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: compactMsg.uuid, user_message_uuids: [compactMsg.uuid] });
+    await tick();
+    const compactQuery = t.queries.at(-1);
+    assert.equal(t.queries.length, 2, "standalone compaction runs once background work has ended");
+    compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-idle-1", compact_metadata: { trigger: "manual", pre_tokens: 50000 } });
+    compactQuery.emit({ type: "user", isCompactSummary: true, message: { role: "user", content: "Compact summary" } });
+    compactQuery.emit({ type: "result", subtype: "success", is_error: false });
+    compactQuery.end();
     const compacted = await compactPromise;
     assert.equal(compacted.compacted, true);
-    assert.equal(t.queries.length, 1, "typed /compact reuses running process");
-    assert.equal(t.live.closed, false, "background work stays alive across typed /compact");
-    assert.deepEqual(t.events.filter((e) => e.method === "session/notice"), []);
     await t.mgr.close();
   }
 
