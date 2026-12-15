@@ -38,15 +38,29 @@ pub(super) fn refresh(svc: &ServiceContext, session: &Arc<engine::Session>) {
 
 /// Another account can have other models, so the running agent is asked again.
 pub(super) fn refresh_models(svc: &ServiceContext, session: &Arc<engine::Session>) {
+    let supported = svc
+        .agent_registry
+        .with_provider(&session.provider, |provider| {
+            provider
+                .agent_runtime()
+                .is_some_and(|capability| !capability.service_tiers.is_empty())
+        })
+        .unwrap_or(false);
+    if !supported {
+        return;
+    }
     let epoch = session.context.lock().epoch;
     let owner = svc.clone();
     let session = session.clone();
     let task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
         Box::pin(async move {
             let wait = super::controls::GATE_WAIT;
-            let Ok(Ok(_permit)) = tokio::time::timeout(wait, session.gate.acquire()).await else {
+            let Ok(Ok(permit)) = tokio::time::timeout(wait, session.gate.acquire()).await else {
                 return;
             };
+            // Release the gate before the RPC so a background model refresh never blocks
+            // account choices, rechecks, sends, or Stop.
+            drop(permit);
             if engine::validate_binding(&owner, &session).is_err()
                 || session.context.lock().epoch != epoch
             {
@@ -119,5 +133,100 @@ mod tests {
         assert!(!models_may_differ(&SignedOut, &SignedIn, true, false));
         assert!(!models_may_differ(&SignedIn, &SignedOut, true, true));
         assert!(!models_may_differ(&SignedOut, &Unknown, true, true));
+    }
+
+    #[tokio::test]
+    async fn refresh_models_does_not_hold_session_gate_while_service_tiers_rpc_is_in_flight() {
+        use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+        use crate::service::test_fixture::ServiceFixture;
+        use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+        use serde_json::{json, Value};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        const PROVIDER: &str = "refresh-models-tiers-fixture";
+        let source = engine::sync_fixture::RUNTIME_FIXTURE_SOURCE
+            .replace(
+                "initialize:'fixture/initialize'",
+                "control:'fixture/control',initialize:'fixture/initialize'",
+            )
+            .replace(
+                "if (op.kind === 'initialize')",
+                "if (op.kind === 'control') return {kind:'complete',result:{kind:'done'},events:[]}; if (op.kind === 'initialize')",
+            );
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let nonce = uuid::Uuid::new_v4().to_string();
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.agent_type = Some(PROVIDER.into());
+            tab.agent_session_id = Some("own-thread".into());
+            tab.session_binding_nonce = Some(nonce.clone());
+            tab.reported_session_binding_nonce = Some(nonce);
+            tab.cwd = Some(
+                crate::test_support::fixture_manifest_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            tab.backing = TabBacking::ChatBackend {
+                plugin_id: PROVIDER.into(),
+                session_id: "own-thread".into(),
+            };
+        }
+        let fixture = ServiceFixture::new(mux);
+        let manifest = json!({
+            "id": PROVIDER,
+            "version": "1.0.0",
+            "displayName": "Refresh Models Fixture",
+            "capabilities": {
+                "agentProvider": true,
+                "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": true },
+                "agentRuntime": {
+                    "runtime": "stdio-jsonrpc",
+                    "storedHistory": false,
+                    "serviceTiers": [{ "id": "priority", "name": "Fast", "description": "" }],
+                    "command": { "binary": "fixture-cli", "args": [] },
+                    "requestMethods": {
+                        "control": ["fixture/control"],
+                        "initialize": ["fixture/initialize"],
+                        "openThread": ["fixture/open"],
+                        "resumeThread": ["fixture/resume"],
+                        "readHistory": ["fixture/history"],
+                        "submitTurn": ["fixture/submit"]
+                    },
+                    "notificationMethods": []
+                }
+            },
+            "permissions": { "subprocess": { "allow": ["fixture-cli"] } }
+        });
+        let manifest = PluginManifest::from_json_str(&manifest.to_string()).unwrap();
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(JsProvider::new(
+                manifest,
+                Arc::new(PluginVm::from_source(PROVIDER, source).unwrap()),
+            )));
+        let (peer, _cleanup) = engine::sync_fixture::attach_runtime_peer(&fixture, &tab_id);
+        let mut peer = BufReader::new(peer);
+        let session = engine::for_tab(&tab_id).unwrap();
+
+        refresh_models(&fixture.service, &session);
+
+        let mut line = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "fixture/control");
+        assert_eq!(request["params"]["action"], "serviceTiers");
+
+        // While serviceTiers is still in flight, session.gate must stay free for account checks/sends.
+        assert!(session.gate.try_acquire().is_ok());
+
+        let frame = json!({ "jsonrpc": "2.0", "id": request["id"], "result": {} });
+        peer.get_mut()
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
     }
 }

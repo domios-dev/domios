@@ -77,7 +77,7 @@ pub(super) fn validate_scope(
 
 /// Whether another machine without full access listens.
 pub(super) fn limited(caller: Option<&CallerIdentity>) -> bool {
-    matches!(caller, Some(CallerIdentity::Peer { access_level, .. }) if !allows_full_dispatch(access_level))
+    caller.is_some_and(crate::auth::is_limited_caller)
 }
 
 /// The event as this listener may see it: a limited peer never learns whose account a tab uses.
