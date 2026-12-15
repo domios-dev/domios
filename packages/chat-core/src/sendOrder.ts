@@ -136,8 +136,9 @@ function claimPrecedesWindow(
   if (window == null || send.matchedRow == null || authority?.sourceSessionId == null
     || send.matchedRow.source.source_session_id !== authority.sourceSessionId) return false;
   const record = send.matchedRow.source.record;
-  if (typeof window !== "number" && record.kind === "jsonl"
-    && window.byteStart != null && record.record_start < window.byteStart) return true;
+  if (typeof window !== "number" && record.kind === "jsonl" && window.byteStart != null) {
+    return record.record_start < window.byteStart;
+  }
   const boundary = send.echoBoundary?.sourceSessionId === authority.sourceSessionId ? send.echoBoundary : undefined;
   return sendPrecedesWindow(send, boundary, rows, window);
 }
@@ -148,8 +149,12 @@ function sendPrecedesWindow(
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow,
 ): boolean {
-  if (typeof window === "number") return send.sentAtMs < window;
-  if (window.startMs != null) return send.sentAtMs < window.startMs;
+  if (boundary?.lastRowId != null && rows.some(row => row.id === boundary.lastRowId)) return false;
+  if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
+    && boundary.endOffset >= window.byteStart) return false;
+  const at = send.echo?.timestampMs ?? send.sentAtMs;
+  if (typeof window === "number") return at < window;
+  if (window.startMs != null) return at < window.startMs;
   return window.untimed === true
     && (boundary?.lastRowId == null || !rows.some(row => row.id === boundary.lastRowId));
 }
@@ -224,9 +229,12 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
+      if (!send.unconfirmed && claimPrecedesWindow(send, authority, rows, windowStart)) {
+        outside.add(send.id);
+        continue;
+      }
       if (!users.some(candidate => outsideClaimedRecordSpace(rows[candidate], send.matchedRow!))) {
-        if (claimPrecedesWindow(send, authority, rows, windowStart)) outside.add(send.id);
-        else if (!send.echo) pending.push(send);
+        if (!send.echo) pending.push(send);
         continue;
       }
     }
@@ -263,6 +271,7 @@ export function reconcileSends(
     const index = users.find((candidate) => appendedRow(send.id, candidate) !== false && isRecordedEcho(echo, rows[candidate]));
     if (index == null) {
       if (send.unconfirmed) open.push(send);
+      else if (windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart)) outside.add(send.id);
       continue;
     }
     recorded.add(index);

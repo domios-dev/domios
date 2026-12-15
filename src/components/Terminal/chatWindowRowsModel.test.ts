@@ -116,9 +116,15 @@ const duplicateDividers = chatWindowRows([
   { msg: { id: "ans-2", type: "assistant", content: "second answer" } },
   { msg: interruptedDivider("turn-interrupted:t2") },
   { msg: interruptedDivider("cli-uuid-3", "turn_interrupted", "tool use") },
+  { msg: { id: "u3", type: "user", content: "third question" } },
+  { msg: interruptedDivider("cli-uuid-4", "turn_interrupted", "tool use") },
+  { msg: interruptedDivider("turn-interrupted:t3") },
+  { msg: { id: "u4", type: "user", content: "fourth question" } },
+  { msg: interruptedDivider("cli-uuid-5", "turn_interrupted", "tool use") },
+  { msg: interruptedDivider("cli-uuid-6", "turn_interrupted", "other reason") },
 ]);
 assert.deepEqual(
   duplicateDividers.map(({ msg }) => msg.id),
-  ["ans-1", "turn-interrupted:t1", "u2", "ans-2", "turn-interrupted:t2", "cli-uuid-3"],
-  "neighbouring identical interrupted dividers collapse to one while distinct turns and distinct reasons stay",
+  ["ans-1", "turn-interrupted:t1", "u2", "ans-2", "cli-uuid-3", "u3", "cli-uuid-4", "u4", "cli-uuid-5", "cli-uuid-6"],
+  "adjacent bare and reasoned interrupted dividers collapse to the reasoned one in either order, while separate turns and distinct reasons stay",
 );

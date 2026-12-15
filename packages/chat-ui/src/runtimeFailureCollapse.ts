@@ -243,26 +243,32 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
   return collapseAdjacentInterruptedDividers(result);
 }
 
-/** Adjacent identical Interrupted dividers (live host marker + stored CLI records) render as one. */
+/** Adjacent Interrupted dividers of one Stop (live host marker + stored CLI records) render as one, keeping any reason. */
 function collapseAdjacentInterruptedDividers<T extends RuntimeFailureRowSource>(rows: readonly T[]): T[] {
-  let previousLabel: string | null = null;
+  let prev: { label: string; reason?: string } | null = null;
   let duplicate = false;
   for (const row of rows) {
-    const label = resolveTurnInterruptedMarker(row.msg)?.label ?? null;
-    if (label != null && label === previousLabel) {
+    const marker = resolveTurnInterruptedMarker(row.msg);
+    if (marker && prev && (marker.label === prev.label || !marker.reason || !prev.reason)) {
       duplicate = true;
       break;
     }
-    previousLabel = label;
+    prev = marker ? { label: marker.label, reason: marker.reason } : null;
   }
   if (!duplicate) return rows as T[];
   const result: T[] = [];
-  previousLabel = null;
+  prev = null;
   for (const row of rows) {
-    const label = resolveTurnInterruptedMarker(row.msg)?.label ?? null;
-    if (label != null && label === previousLabel) continue;
+    const marker = resolveTurnInterruptedMarker(row.msg);
+    if (marker && prev && (marker.label === prev.label || !marker.reason || !prev.reason)) {
+      if (!prev.reason && marker.reason) {
+        result[result.length - 1] = row;
+        prev = { label: marker.label, reason: marker.reason };
+      }
+      continue;
+    }
     result.push(row);
-    previousLabel = label;
+    prev = marker ? { label: marker.label, reason: marker.reason } : null;
   }
   return result;
 }

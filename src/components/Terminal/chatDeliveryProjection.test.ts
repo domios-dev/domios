@@ -497,3 +497,119 @@ test("remote mesh tab send merges with peer echo into one row once raw-tab statu
   assert.deepEqual(duringReply.entries.map(({ msg }) => msg.id), [priorAssistant.id, localSend.id, assistantReply.id]);
   assert.equal(duringReply.entries[1]?.msg.sourceMessageId, peerEcho.id);
 });
+
+test("an unsettled written mid-turn send does not trail below a later finished turn and matches reload order", () => {
+  const authority = { sourceSessionId: "codex-session", sessionBindingNonce: "launch" };
+  const base = send.sentAtMs;
+  const row = (id: string, type: NormalizedChatMessage["type"], offset: number, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage => ({
+    id, type, content: id, sourceSessionId: authority.sourceSessionId, timestamp: String(base + offset), ...extra,
+  });
+  const m3: DeliverySend = {
+    id: "q3-m3", correlationId: "tok-m3", content: "QUEUED_Q3_M3", sentAtMs: base + 30,
+    status: {
+      tab_id: "tab", send_id: "tx-m3", correlationId: "tok-m3", state: "written", sequence: 3,
+      ledger_id: "ledger", retained_from: 1, error: null,
+    },
+  };
+  const liveMemory = memory();
+  const project = (sends: DeliverySend[], rows: NormalizedChatMessage[], turnRunning: boolean, mem: ReturnType<typeof memory>) => {
+    const queued = queuedDeliveryIds(sends, turnRunning, mem);
+    const projectedSends = deliveryProjectionSends(sends, null, queued);
+    const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    return projectTranscript(transcript, projectedSends, "source").rows.map(item => item.id);
+  };
+
+  // Turn 1 running: M1 and M2 steer in, M3 stays written without a final state.
+  const duringTurn1 = [row("base-turn", "user", 0), row("m1", "user", 10), row("m2", "user", 20)];
+  assert.deepEqual(project([m3], duringTurn1, true, liveMemory), ["base-turn", "m1", "m2", "q3-m3"]);
+
+  // Stop ends Turn 1 (turnEnds = 1).
+  const afterStop = [...duringTurn1, row("interrupted", "system", 40, { systemSubtype: "turn_interrupted", content: "" })];
+  project([m3], afterStop, false, liveMemory);
+
+  // Later turn AFTER_Q3_OK runs and finishes (turnEnds = 2).
+  const withAfter = [...afterStop, row("after-q3", "user", 100), row("after-q3-reply", "assistant", 110)];
+  project([m3], withAfter, true, liveMemory);
+  const liveAfterLaterTurn = project([m3], withAfter, false, liveMemory);
+  const expectedOrder = ["base-turn", "m1", "m2", "q3-m3", "interrupted", "after-q3", "after-q3-reply"];
+  assert.deepEqual(liveAfterLaterTurn, expectedOrder, "unsettled written send must not hang below the later finished turn");
+
+  // Reload order must match live order identically.
+  const reloadedOrder = project([{ ...m3, restored: true }], withAfter, false, memory());
+  assert.deepEqual(reloadedOrder, expectedOrder);
+
+  // Starting yet another turn must not re-pin the already released unsettled send to the tail.
+  assert.deepEqual(project([m3], withAfter, true, liveMemory), expectedOrder);
+});
+
+test("phone resuming a day later does not pin yesterday's queued/delivered send below today's running tool", () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const yesterday = send.sentAtMs;
+  const today = yesterday + dayMs;
+  const authority = { sourceSessionId: "claude-s1", sessionBindingNonce: "launch-1" };
+  const yesterdayRow: NormalizedChatMessage = {
+    id: "y-assistant", type: "assistant", content: "yesterday work",
+    sourceSessionId: authority.sourceSessionId, timestamp: String(yesterday - 1_000),
+  };
+  const todayRows: NormalizedChatMessage[] = [
+    { id: "t-user", type: "user", content: "today prompt", sourceSessionId: authority.sourceSessionId, timestamp: String(today) },
+    { id: "t-reply", type: "assistant", content: "today reply", sourceSessionId: authority.sourceSessionId, timestamp: String(today + 1_000) },
+    { id: "t-running", type: "tool_call", content: "", toolName: "Bash", toolStatus: "running",
+      sourceSessionId: authority.sourceSessionId, timestamp: String(today + 2_000) },
+  ];
+  const yesterdaySend: DeliverySend = {
+    id: "y-send", correlationId: "y-tok", content: "sent yesterday from phone", sentAtMs: yesterday,
+    echoBoundary: { ...authority, lastRowId: yesterdayRow.id, endOffset: 1_000 },
+    status: {
+      tab_id: "tab", send_id: "tx-y", correlationId: "y-tok", state: "written", sequence: 1,
+      ledger_id: "ledger", retained_from: 1, error: null,
+    },
+  };
+  const failedYesterday: DeliverySend = {
+    id: "y-failed", correlationId: "y-fail-tok", content: "truly not sent yesterday", sentAtMs: yesterday + 500,
+    echoBoundary: { ...authority, lastRowId: yesterdayRow.id, endOffset: 1_200 },
+    status: {
+      tab_id: "tab", send_id: "tx-yf", correlationId: "y-fail-tok", state: "failed", sequence: 2,
+      ledger_id: "ledger", retained_from: 1, error: "launch_degraded_before_write",
+    },
+  };
+
+  // Day 1: phone sends yesterdaySend while Claude is working, entering memory.queued and memory.pending.
+  const phoneMemory = memory();
+  const render = (sends: DeliverySend[], rows: NormalizedChatMessage[], range: { start: number; end: number } | null, nowMs: number) => {
+    const queued = queuedDeliveryIds(sends, true, phoneMemory, nowMs, undefined, rows);
+    const projectedSends = deliveryProjectionSends(sends, null, queued, phoneMemory.deliveredAt);
+    const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range, rows }).state;
+    const projection = projectTranscript(transcript, projectedSends, "source");
+    const entries = stableDeliveryEntries(projection.rows.map(entry), projectedSends, projection.echoes, phoneMemory, projection.outside);
+    return { queued, projection, ids: entries.map(({ msg }) => msg.id) };
+  };
+  const day1 = render([yesterdaySend], [yesterdayRow], { start: 0, end: 1_000 }, yesterday + 100);
+  assert.equal(day1.queued.has("y-send"), true);
+  assert.deepEqual(day1.ids, ["y-assistant", "y-send"]);
+
+  // Day 2 (phone wakes from sleep without full reload, zero turnEnds observed):
+  // delivered status arrived while phone slept; loaded page holds only today's rows (byteStart > 0).
+  const deliveredYesterday: DeliverySend = {
+    ...yesterdaySend,
+    status: { ...yesterdaySend.status!, state: "delivered", sequence: 1 },
+  };
+  const wokePaged = render([deliveredYesterday, failedYesterday], todayRows, { start: 500_000, end: 520_000 }, today + 5_000);
+  assert.equal(wokePaged.queued.has("y-send"), false, "yesterday's send must leave memory.queued once its boundary left the loaded window");
+  assert.equal(wokePaged.ids.includes("y-send"), false, "delivered send from yesterday's unloaded page must not appear at today's tail");
+  assert.deepEqual(wokePaged.ids, ["y-failed", "t-user", "t-reply", "t-running"], "truly unsent send stays visible at its time, never below today's running tool");
+
+  // Also when windowStart is null (e.g. unranged/compacted without byte cursor): released at its own send time yesterday, never stamped with today's deliveredAt or pinned below t-running.
+  const phoneMemory2 = memory();
+  queuedDeliveryIds([yesterdaySend], true, phoneMemory2, yesterday + 100, undefined, [yesterdayRow]);
+  const queuedDay2 = queuedDeliveryIds([deliveredYesterday], true, phoneMemory2, today + 5_000, undefined, todayRows);
+  assert.equal(queuedDay2.has("y-send"), false);
+  assert.equal(phoneMemory2.deliveredAt.has("y-send"), false, "stale wait release must not stamp today's clock as deliveredAt");
+  const unpagedSends = deliveryProjectionSends([deliveredYesterday], null, queuedDay2, phoneMemory2.deliveredAt);
+  const unpagedTranscript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: todayRows }).state;
+  assert.deepEqual(
+    projectTranscript(unpagedTranscript, unpagedSends, "source").rows.map(r => r.id),
+    ["y-send", "t-user", "t-reply", "t-running"],
+    "without an unloaded cursor it sits at its own chronological time, never below today's running tool",
+  );
+});
