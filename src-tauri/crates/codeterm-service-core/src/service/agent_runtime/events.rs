@@ -163,6 +163,7 @@ pub struct RuntimeMaps {
     epoch: u64,
     restore_binding: Option<RestoreBinding>,
     current_turns: HashMap<String, String>,
+    turn_openers: HashMap<(String, String), String>,
     reconciliation_misses: HashSet<(String, String)>,
     items: Vec<StoredItem>,
     terminal_outputs: VecDeque<(String, String, Arc<TerminalOutput>)>,
@@ -388,6 +389,40 @@ impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn forget_input_claim(&mut self, send_id: &str) {
         self.take_evidence(send_id);
         self.routed_inputs.remove(send_id);
+    }
+
+    pub(in crate::service::agent_runtime) fn remember_turn_opener(
+        &mut self,
+        epoch: u64,
+        thread: &str,
+        turn: &str,
+        send_id: &str,
+    ) {
+        if self.epoch < epoch {
+            self.reset(epoch);
+        }
+        if self.epoch == epoch {
+            if self.turn_openers.len() >= 64 {
+                self.turn_openers.clear();
+            }
+            self.turn_openers
+                .insert((thread.into(), turn.into()), send_id.into());
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn turn_opener(
+        &self,
+        epoch: u64,
+        thread: &str,
+        turn: &str,
+    ) -> Option<String> {
+        (self.epoch == epoch)
+            .then(|| {
+                self.turn_openers
+                    .get(&(thread.to_owned(), turn.to_owned()))
+                    .cloned()
+            })
+            .flatten()
     }
 }
 

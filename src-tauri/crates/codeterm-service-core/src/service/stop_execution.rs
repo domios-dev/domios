@@ -179,7 +179,7 @@ pub async fn stop_agent_turn_typed(
             tokio::task::spawn_blocking(move || match svc.stop_decision(&runtime_tab) {
                 StopDecision::NoAgent => Ok(serde_json::json!({"ok": true, "stopped": false})),
                 StopDecision::NotWorking(status)
-                    if !super::agent_runtime::controls::before_first_turn_pending(
+                    if !super::agent_runtime::controls::runtime_stop_pending(
                         &svc,
                         &runtime_tab,
                     ) =>
