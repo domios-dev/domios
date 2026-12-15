@@ -78,10 +78,17 @@ test("distinct compactions remain distinct even without intervening messages", (
   assert.equal(reduceToolEvents(projected).length, 3);
 });
 
-test("a paged window cannot move a historical marker into an unrelated older page", () => {
-  const history = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "other" });
+test("a paged window cannot move a historical marker into an unrelated older or newer page", () => {
+  const history = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "other", at: start.at + 1000 });
   const old: NormalizedChatMessage[] = [{ id: "old", type: "assistant", content: "old", timestamp: String(start.at - 10000) }];
   assert.deepEqual(projectCompactionRows(old, history), old);
+  const newer: NormalizedChatMessage[] = [{ id: "newer", type: "assistant", content: "newer", timestamp: String(start.at + 60_000) }];
+  assert.deepEqual(projectCompactionRows(newer, history), newer);
+  const withProvider = reconcileCompactionRows(history, [
+    rows[0],
+    { id: "provider-old", type: "system", content: "", timelineMarker: { kind: "context_compaction" }, timestamp: String(start.at + 500) },
+  ], start.at + 500);
+  assert.deepEqual(projectCompactionRows(newer, withProvider), newer);
 });
 
 test("reconciled provider compaction keeps /compact before the marker and preserves its expandable summary", () => {

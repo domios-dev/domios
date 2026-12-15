@@ -126,7 +126,7 @@ import { useStopSettlement, type StopReceipt } from "./useStopSettlement";
 import { useTabChoiceHost } from "./useTabChoiceHost";
 import { useTabAppEmbedHost } from "./useTabAppEmbedHost";
 import { ChatMessageRow } from "./ChatMessageRow";
-import { awaitsTranscriptEcho, deliveryPresentation, undeliveredSends } from "./chatDeliveryModel";
+import { awaitsTranscriptEcho, isWaitingSend, undeliveredSends } from "./chatDeliveryModel";
 import { beginChatSendRetry, failChatSendRequest, setChatSendDraft, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
 import { composerSendFeedback } from "./composerQueueModel";
 import { ComposerQueueTray } from "./ComposerQueueTray";
@@ -215,7 +215,6 @@ function TabSessionChatBody({
     sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue,
   ), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);
   const remoteChat = useRemoteChatNotice(tabId, tab, deliverySends, remoteConnection);
-  const queuedSendCount = useMemo(() => deliverySends.filter((send) => !send.dismissed && deliveryPresentation(send) === "queued").length, [deliverySends]);
   const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const tabLock = useTabLock(tab);
   const closedChatReadOnly = isClosedChatReadOnly(tab);
@@ -245,6 +244,7 @@ function TabSessionChatBody({
   const runtime = useAgentRuntimeState(tabId, tab?.session_binding_nonce ?? null, tab?.agent_runtime_state, tab?.agent_runtime_questions, liveRuntimePrompt(tab)?.request_id, Boolean(tab?.frozen));
   const currentPtyId = tab?.pty_id ?? null;
   const agentActivity = useTabActivity(tabId);
+  const queuedSendCount = useMemo(() => deliverySends.filter((send) => isWaitingSend(send, hostStatuses, agentActivity.kind)).length, [deliverySends, hostStatuses, agentActivity.kind]);
   const sessionBindingSurface = useSessionBindingSurface(tabId, agentSessionId);
   const chatBacking = tab?.backing?.kind === "chat_backend" ? tab.backing : null;
   const effectiveChatBackend = chatBackend || chatBacking !== null;

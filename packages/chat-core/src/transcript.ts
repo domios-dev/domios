@@ -214,11 +214,22 @@ function placeLiveRows(
   const held = segmentRowIds(segments.filter(segment => !isLiveSegment(segment)));
   const slots = new Map<string, number>();
   const results = new Map<string, number>();
+  const heldTimed: Array<{ slot: number; at: number }> = [];
   rows.forEach((row, slot) => {
     if (!held.has(row.id)) return;
     slots.set(row.id, slot);
     if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
+    const at = timestampMs(row.timestamp);
+    if (at !== null) heldTimed.push({ slot, at });
   });
+  const slotByTime = (row: NormalizedChatMessage, floor: number): number => {
+    const at = timestampMs(row.timestamp);
+    if (at === null) return Number.POSITIVE_INFINITY;
+    for (const entry of heldTimed) {
+      if (entry.slot >= floor && entry.at > at) return entry.slot;
+    }
+    return Number.POSITIVE_INFINITY;
+  };
   const nearest = new Map<readonly string[], number[]>();
   const slotAfter = (place: ServerPlace | undefined): number => {
     if (!place) return Number.POSITIVE_INFINITY;
@@ -234,6 +245,17 @@ function placeLiveRows(
   };
   const target = new Map<string, number>();
   for (const segment of live) {
+    const minSlot = new Array<number>(segment.rows.length).fill(0);
+    let floor = 0;
+    for (let index = 0; index < segment.rows.length; index += 1) {
+      minSlot[index] = floor;
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      const anchor = slots.get(row.id)
+        ?? (twin ? slots.get(twin) : undefined)
+        ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
+      if (anchor !== undefined && anchor + 1 > floor) floor = anchor + 1;
+    }
     let following = Number.POSITIVE_INFINITY;
     for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
       const row = segment.rows[index];
@@ -241,8 +263,12 @@ function placeLiveRows(
       const loaded = slots.get(row.id);
       const copy = (twin ? slots.get(twin) : undefined)
         ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
-      following = loaded ?? copy ?? Math.min(following, slotAfter(segment.places?.get(row.id)));
-      if (loaded === undefined && Number.isFinite(following)) target.set(row.id, following);
+      const byPlace = slotAfter(segment.places?.get(row.id));
+      const candidate = Number.isFinite(byPlace) ? byPlace : slotByTime(row, minSlot[index]);
+      following = loaded ?? copy ?? Math.min(following, candidate);
+      if (loaded === undefined && Number.isFinite(following) && following >= minSlot[index]) {
+        target.set(row.id, following);
+      }
     }
   }
   if (target.size === 0) return rows;
@@ -266,16 +292,46 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
   const unplaced = new Set<string>();
   const cursor = transcriptBackfillCursor(state);
   const unloaded = cursor != null ? cursor > 0 || state.segments.some((segment) => segment.shed) : state.evictedOlder > 0;
-  const live = state.segments.filter((segment) => isLiveSegment(segment) && segment.places);
+  const live = state.segments.filter(isLiveSegment);
   if (!unloaded || live.length === 0) return unplaced;
   const loaded = segmentRowIds(state.segments);
-  const stored = segmentRowIds(state.segments.filter((segment) => !isLiveSegment(segment)));
-  for (const segment of live) {
+  const storedSegments = state.segments.filter((segment) => !isLiveSegment(segment));
+  const stored = segmentRowIds(storedSegments);
+  let firstStoredTime: number | null = null;
+  for (const segment of storedSegments) {
+    if (segment.placement === "oldest") continue;
     for (const row of segment.rows) {
-      const place = segment.places!.get(row.id);
-      if (!place || loaded.has(place.order[place.held]) || stored.has(row.id)) continue;
+      const at = timestampMs(row.timestamp);
+      if (at !== null && (firstStoredTime === null || at < firstStoredTime)) firstStoredTime = at;
+    }
+  }
+  for (const segment of live) {
+    let laterUnplaced = false;
+    for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
+      const row = segment.rows[index];
       const twin = storedTwinId(row);
-      if (!twin || !stored.has(twin)) unplaced.add(row.id);
+      if (stored.has(row.id) || (twin != null && stored.has(twin))) {
+        laterUnplaced = false;
+        continue;
+      }
+      const place = segment.places?.get(row.id);
+      if (place) {
+        if (!loaded.has(place.order[place.held])) {
+          unplaced.add(row.id);
+          laterUnplaced = true;
+        } else {
+          laterUnplaced = false;
+        }
+        continue;
+      }
+      if (firstStoredTime === null) continue;
+      const at = timestampMs(row.timestamp);
+      if ((at !== null && at < firstStoredTime) || (at === null && laterUnplaced)) {
+        unplaced.add(row.id);
+        laterUnplaced = true;
+      } else if (at !== null) {
+        laterUnplaced = false;
+      }
     }
   }
   return unplaced;

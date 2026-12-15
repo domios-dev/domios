@@ -497,3 +497,47 @@ test("remote mesh tab send merges with peer echo into one row once raw-tab statu
   assert.deepEqual(duringReply.entries.map(({ msg }) => msg.id), [priorAssistant.id, localSend.id, assistantReply.id]);
   assert.equal(duringReply.entries[1]?.msg.sourceMessageId, peerEcho.id);
 });
+
+test("an unsettled written mid-turn send does not trail below a later finished turn and matches reload order", () => {
+  const authority = { sourceSessionId: "codex-session", sessionBindingNonce: "launch" };
+  const base = send.sentAtMs;
+  const row = (id: string, type: NormalizedChatMessage["type"], offset: number, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage => ({
+    id, type, content: id, sourceSessionId: authority.sourceSessionId, timestamp: String(base + offset), ...extra,
+  });
+  const m3: DeliverySend = {
+    id: "q3-m3", correlationId: "tok-m3", content: "QUEUED_Q3_M3", sentAtMs: base + 30,
+    status: {
+      tab_id: "tab", send_id: "tx-m3", correlationId: "tok-m3", state: "written", sequence: 3,
+      ledger_id: "ledger", retained_from: 1, error: null,
+    },
+  };
+  const liveMemory = memory();
+  const project = (sends: DeliverySend[], rows: NormalizedChatMessage[], turnRunning: boolean, mem: ReturnType<typeof memory>) => {
+    const queued = queuedDeliveryIds(sends, turnRunning, mem);
+    const projectedSends = deliveryProjectionSends(sends, null, queued);
+    const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    return projectTranscript(transcript, projectedSends, "source").rows.map(item => item.id);
+  };
+
+  // Turn 1 running: M1 and M2 steer in, M3 stays written without a final state.
+  const duringTurn1 = [row("base-turn", "user", 0), row("m1", "user", 10), row("m2", "user", 20)];
+  assert.deepEqual(project([m3], duringTurn1, true, liveMemory), ["base-turn", "m1", "m2", "q3-m3"]);
+
+  // Stop ends Turn 1 (turnEnds = 1).
+  const afterStop = [...duringTurn1, row("interrupted", "system", 40, { systemSubtype: "turn_interrupted", content: "" })];
+  project([m3], afterStop, false, liveMemory);
+
+  // Later turn AFTER_Q3_OK runs and finishes (turnEnds = 2).
+  const withAfter = [...afterStop, row("after-q3", "user", 100), row("after-q3-reply", "assistant", 110)];
+  project([m3], withAfter, true, liveMemory);
+  const liveAfterLaterTurn = project([m3], withAfter, false, liveMemory);
+  const expectedOrder = ["base-turn", "m1", "m2", "q3-m3", "interrupted", "after-q3", "after-q3-reply"];
+  assert.deepEqual(liveAfterLaterTurn, expectedOrder, "unsettled written send must not hang below the later finished turn");
+
+  // Reload order must match live order identically.
+  const reloadedOrder = project([{ ...m3, restored: true }], withAfter, false, memory());
+  assert.deepEqual(reloadedOrder, expectedOrder);
+
+  // Starting yet another turn must not re-pin the already released unsettled send to the tail.
+  assert.deepEqual(project([m3], withAfter, true, liveMemory), expectedOrder);
+});

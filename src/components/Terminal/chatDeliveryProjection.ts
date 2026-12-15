@@ -1,5 +1,5 @@
 import { normalizeChatText, pendingSendPosition, timestampMs, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
-import { ACTIVE_TURN_HOLD, deliveryState, hostRowOfOtherSend, sendForRow, sendMatchesRow, waitsOnHost, type DeliverySend, type DeliveryState, type HostSendLedger } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, QUEUED_IN_TURN, deliveryState, hostRowOfOtherSend, sendForRow, sendMatchesRow, waitsOnHost, type DeliverySend, type DeliveryState, type HostSendLedger } from "./chatDeliveryModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 export interface DeliveryProjectionMemory {
@@ -11,6 +11,8 @@ export interface DeliveryProjectionMemory {
   turnRunning: boolean;
   /** Sends whose wait behind a turn ended; they keep their send-time slot. */
   released: Set<string>;
+  /** Attempt timestamp (`retriedAtMs ?? sentAtMs`) that was released, so only a new retry or host hold re-queues it. */
+  releasedAttempt: Map<string, number>;
   /** Sends delivered after waiting at the tail: when they were delivered, so they stay where the agent took them
    *  instead of jumping back to their send time above the work that ran while they waited. */
   deliveredAt: Map<string, number>;
@@ -20,7 +22,7 @@ export interface DeliveryProjectionMemory {
 }
 
 export function createDeliveryProjectionMemory(key: string): DeliveryProjectionMemory {
-  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), deliveredAt: new Map(), pending: new Map(), stabilized: new Map() };
+  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), releasedAttempt: new Map(), deliveredAt: new Map(), pending: new Map(), stabilized: new Map() };
 }
 
 // The turn it queued behind ends first; queued input is submitted then, so only a
@@ -32,7 +34,7 @@ function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: numbe
     // A routed send still held (behind the turn, or waiting for a tool boundary or idle) keeps its place at the tail.
     || (Boolean(send.status?.system_send) && state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
     || (state === "delivered" && (send.matchedRow ?? send.status?.matched_row)?.source.record.kind === "structured")
-    || ((state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
+    || ((state === "sending" || state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
 }
 
 /** Sends drawn after the running turn's output. Only input the host still holds, or that this window
@@ -44,28 +46,34 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   memory.turnRunning = turnRunning;
   for (const id of memory.queued) if (!current.has(id)) memory.queued.delete(id);
   for (const id of memory.turnEnds.keys()) if (!memory.queued.has(id)) memory.turnEnds.delete(id);
-  for (const id of memory.released) if (!current.has(id)) memory.released.delete(id);
+  for (const id of memory.released) if (!current.has(id)) { memory.released.delete(id); memory.releasedAttempt.delete(id); }
   for (const id of memory.deliveredAt.keys()) if (!current.has(id)) memory.deliveredAt.delete(id);
   for (const send of sends) {
     const state = deliveryState(send);
+    const attempt = send.retriedAtMs ?? send.sentAtMs;
     if (memory.released.has(send.id)) {
-      if (state === "sending" || state === "queued") {
+      const retried = memory.releasedAttempt.get(send.id) !== attempt;
+      if (state === "queued" || (state === "sending" && retried)) {
         memory.released.delete(send.id);
+        memory.releasedAttempt.delete(send.id);
         memory.deliveredAt.delete(send.id);
         memory.seen.delete(send.id);
       } else continue;
     }
     const waiting = waitsOnHost(send, ledger);
+    const waitingInTurn = send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN
+      && (ledger === undefined || ledger.get(send.status.send_id)?.state === "written");
     const systemSend = Boolean(send.status?.system_send);
-    if (waiting || (!systemSend && !send.restored && !memory.seen.has(send.id) && state === "sending" && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
+    if (waiting || waitingInTurn || (!systemSend && !send.restored && !memory.seen.has(send.id) && state === "sending" && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
     // Not a release: the ledger may still be loading and vouch for this hold on its next read.
     if (state === "queued" && !waiting) memory.queued.delete(send.id);
     if (!memory.queued.has(send.id)) continue;
-    const turnEnds = (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
+    const turnEnds = waiting ? 0 : (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
     if (tailWaitEnded(send, state, turnEnds)) {
       memory.queued.delete(send.id);
       memory.turnEnds.delete(send.id);
       memory.released.add(send.id);
+      memory.releasedAttempt.set(send.id, attempt);
       if (state === "delivered") memory.deliveredAt.set(send.id, nowMs);
     } else memory.turnEnds.set(send.id, turnEnds);
   }

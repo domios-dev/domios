@@ -147,3 +147,78 @@ test("a row without a time or a sequence keeps its place in one snapshot", () =>
       ["send-1", "reply-1", "interrupted-1", "send-2", "reply-2"]);
   }
 });
+
+test("old live compaction and interrupted dividers keep their place as a later turn grows row by row and across paging", () => {
+  const ts = (hhmmss: string) => `2026-12-15T${hhmmss}.000Z`;
+  const row = (id: string, type: NormalizedChatMessage["type"], time: string, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage =>
+    ({ id, runtimeSourceItemId: id, type, content: id, timestamp: ts(time), ...extra });
+  const compact0940 = row("live-compact-0940", "system", "09:40:58", {
+    runtimeSourceItemId: undefined, systemSubtype: "compact_boundary", timelineMarker: { kind: "context_compaction" }, content: "Context compacted",
+  });
+  const interrupted0948 = row("live-int-tool-0948", "system", "09:48:35", {
+    runtimeSourceItemId: undefined, systemSubtype: "turn_interrupted", content: "", toolInput: { reason: "tool use" },
+  });
+  const oldPage = [
+    row("u-0930", "user", "09:30:00"),
+    row("a-0931", "assistant", "09:31:00"),
+    row("u-0945", "user", "09:45:00"),
+    row("a-0946", "assistant", "09:46:00"),
+    row("u-1000", "user", "10:00:00"),
+    row("a-1001", "assistant", "10:01:00"),
+  ];
+  const recentPage = [
+    row("u-1150", "user", "11:50:00"),
+    row("a-1151", "assistant", "11:51:00"),
+    row("u-1210", "user", "12:10:00"),
+    row("a-1211", "assistant", "12:11:00"),
+  ];
+  const checkPinnedInHistory = (ids: string[]) => {
+    assert.equal(ids.indexOf("live-compact-0940"), ids.indexOf("a-0931") + 1, `compact drifted in ${ids.join(",")}`);
+    assert.equal(ids.indexOf("live-int-tool-0948"), ids.indexOf("a-0946") + 1, `interrupted drifted in ${ids.join(",")}`);
+  };
+
+  // Full session loaded: live dividers without stored IDs or ServerPlace stay at 09:40 and 09:48 at every live step.
+  let state = run([snapshot(0, [...oldPage, ...recentPage], 200), tail(compact0940, interrupted0948)]);
+  checkPinnedInHistory(shown(state));
+
+  // Step 1: pending user message at 12:14.
+  const pending1214: ChatSend = {
+    id: "send-1214", content: "ok", sentAtMs: Date.parse(ts("12:14:00")), flowAtMs: Date.parse(ts("12:14:00")),
+  };
+  let ids = shown(state, [pending1214]);
+  checkPinnedInHistory(ids);
+  assert.equal(ids.at(-1), "send-1214");
+
+  // Step 2: user message lands in ranged stored window.
+  state = run([{ kind: "delta", authority, range: { start: 200, end: 220 }, rows: [row("u-1214", "user", "12:14:00")] }], state);
+  ids = shown(state);
+  checkPinnedInHistory(ids);
+  assert.equal(ids.at(-1), "u-1214");
+
+  // Step 3: thinking row lands in ranged stored window (must NOT push old dividers below message/thinking).
+  state = run([{ kind: "delta", authority, range: { start: 220, end: 240 }, rows: [row("think-1214", "thinking", "12:14:01")] }], state);
+  ids = shown(state);
+  checkPinnedInHistory(ids);
+  assert.deepEqual(ids.slice(-2), ["u-1214", "think-1214"]);
+
+  // Step 4: tool row arrives live at 12:14:05.
+  state = run([tail(row("tool-1214", "tool_call", "12:14:05", { runtimeSourceItemId: undefined, toolId: "t1", toolName: "Read" }))], state);
+  ids = shown(state);
+  checkPinnedInHistory(ids);
+  assert.deepEqual(ids.slice(-3), ["u-1214", "think-1214", "tool-1214"]);
+
+  // Step 5: second message arrives at 12:15:00.
+  state = run([{ kind: "delta", authority, range: { start: 240, end: 260 }, rows: [row("u-1215", "user", "12:15:00")] }], state);
+  ids = shown(state);
+  checkPinnedInHistory(ids);
+  assert.deepEqual(ids.slice(-4), ["u-1214", "think-1214", "tool-1214", "u-1215"]);
+
+  // Unloaded older page (cursor > 0): 09:40/09:48 dividers stay hidden until scrolled back, then land in place.
+  let paged = run([snapshot(500, recentPage, 700), tail(compact0940, interrupted0948)]);
+  assert.deepEqual(shown(paged), ["u-1150", "a-1151", "u-1210", "a-1211"]);
+  paged = run([older(0, 500, oldPage)], paged);
+  checkPinnedInHistory(shown(paged));
+  paged = run([tail(row("u-1216", "user", "12:16:00", { runtimeSourceItemId: undefined }))], paged);
+  checkPinnedInHistory(shown(paged));
+  assert.equal(shown(paged).at(-1), "u-1216");
+});
