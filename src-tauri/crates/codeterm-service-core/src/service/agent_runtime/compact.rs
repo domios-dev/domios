@@ -302,7 +302,8 @@ async fn operate_with_source(
             "The agent is working. Stop it or wait, then compact.",
         )
     })?;
-    engine::validate_binding(svc, &session).map_err(|error| CompactRefusal::plain(error.to_string()))?;
+    engine::validate_binding(svc, &session)
+        .map_err(|error| CompactRefusal::plain(error.to_string()))?;
     let context = session.context.lock().clone();
     if !session
         .thread_loaded

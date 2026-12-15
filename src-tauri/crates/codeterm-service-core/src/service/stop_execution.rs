@@ -107,10 +107,7 @@ async fn stop_chatbackend_turn(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopTabError {
     NotFound(String),
-    Refused {
-        code: &'static str,
-        message: String,
-    },
+    Refused { code: &'static str, message: String },
     Internal(String),
 }
 
@@ -221,8 +218,9 @@ pub async fn stop_agent_turn_typed(
             });
         // The detached interrupt keeps owning the provider's cancel grace; only the caller stops waiting.
         return match tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, stop).await {
-            Ok(joined) => joined
-                .map_err(|error| StopTabError::Internal(format!("Runtime stop operation failed: {error}")))?,
+            Ok(joined) => joined.map_err(|error| {
+                StopTabError::Internal(format!("Runtime stop operation failed: {error}"))
+            })?,
             Err(_) => {
                 log::info!(
                     "[tab-stop] outcome tab={} stopped=false reason=interrupt_unconfirmed route=runtime",
@@ -393,7 +391,9 @@ pub async fn stop_agent_turn_typed(
                     &crate::service::messenger::HumanKeys::new(key.as_bytes()),
                 ) {
                     log::warn!("[tab-stop] write_failed tab={} error={}", tab_id, error);
-                    return Err(StopTabError::NotFound("Tab not found or has no PTY".to_string()));
+                    return Err(StopTabError::NotFound(
+                        "Tab not found or has no PTY".to_string(),
+                    ));
                 }
             }
             StopSequenceStep::ScreenChange => {
@@ -512,7 +512,9 @@ mod tests {
             }
         );
         assert_eq!(
-            map_runtime_stop_error(RuntimeFailure::Refused("No active turn to interrupt".into())),
+            map_runtime_stop_error(RuntimeFailure::Refused(
+                "No active turn to interrupt".into()
+            )),
             StopTabError::Refused {
                 code: "stop_refused",
                 message: "There is nothing running to stop.".into(),
@@ -522,7 +524,9 @@ mod tests {
             map_runtime_stop_error(RuntimeFailure::Superseded),
             StopTabError::Refused {
                 code: "stop_superseded",
-                message: "The session restarted while stopping. Check the chat before trying again.".into(),
+                message:
+                    "The session restarted while stopping. Check the chat before trying again."
+                        .into(),
             }
         );
     }

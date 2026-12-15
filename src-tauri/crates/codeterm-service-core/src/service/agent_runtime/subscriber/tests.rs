@@ -313,7 +313,9 @@ fn cached_assistant_emit_has_no_live_diagnostic_provenance() {
 fn requested_stop_never_unloads_as_error_even_with_nonzero_exit_or_early_eof() {
     let eof_during_stop = observed_exit(None, Some(RuntimeFailure::PipeEof), true);
     assert!(!unexpected_exit(eof_during_stop.as_ref()));
-    assert!(eof_during_stop.as_ref().is_some_and(RuntimeFailure::is_requested_stop));
+    assert!(eof_during_stop
+        .as_ref()
+        .is_some_and(RuntimeFailure::is_requested_stop));
 
     let crash_before_stop = observed_exit(
         Some(RuntimeFailure::ProcessExited {
@@ -370,8 +372,13 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
             };
             s.session.context.lock().epoch = epoch;
             s.session.context.lock().thread_id = None;
-            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
-                Some(BootStage::AgentLaunching);
+            s.fixture
+                .service
+                .mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .boot_stage = Some(BootStage::AgentLaunching);
 
             let reason = RuntimeFailure::Refused("account policy refused".into());
             let run_unload = || {
@@ -381,16 +388,31 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
                 }
             };
             if finish_failure_first {
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
                 run_unload();
             } else {
                 run_unload();
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
             }
 
             let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();
             let published = target.agent_runtime_state.expect("published runtime state");
-            assert_eq!(published["state"], "degraded", "order={finish_failure_first}");
+            assert_eq!(
+                published["state"], "degraded",
+                "order={finish_failure_first}"
+            );
             assert_eq!(
                 published["failureCode"],
                 serde_json::json!(RuntimeFailureCode::RuntimeStartUnbound),
@@ -416,8 +438,13 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
             let epoch = s.session.state.lock().begin();
             s.session.context.lock().epoch = epoch;
             s.session.recovery.set_exhausted_for_test(3, 3);
-            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
-                Some(BootStage::AgentLaunching);
+            s.fixture
+                .service
+                .mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .boot_stage = Some(BootStage::AgentLaunching);
 
             let reason = RuntimeFailure::Deadline;
             let run_unload = || {
@@ -427,16 +454,31 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
                 }
             };
             if finish_failure_first {
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
                 run_unload();
             } else {
                 run_unload();
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
             }
 
             let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();
             let published = target.agent_runtime_state.expect("published runtime state");
-            assert_eq!(published["state"], "degraded", "order={finish_failure_first}");
+            assert_eq!(
+                published["state"], "degraded",
+                "order={finish_failure_first}"
+            );
             assert_eq!(
                 published["failureCode"],
                 serde_json::json!(RuntimeFailureCode::Deadline),
@@ -461,8 +503,13 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
             let tab = s.session.context.lock().tab_id.clone();
             let epoch = s.session.state.lock().begin();
             s.session.context.lock().epoch = epoch;
-            s.fixture.service.mux.write().get_tab_mut(&tab).unwrap().boot_stage =
-                Some(BootStage::AgentLaunching);
+            s.fixture
+                .service
+                .mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .boot_stage = Some(BootStage::AgentLaunching);
 
             let reason = RuntimeFailure::SignInRequired;
             let run_unload = || {
@@ -472,11 +519,23 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
                 }
             };
             if finish_failure_first {
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
                 run_unload();
             } else {
                 run_unload();
-                engine::recovery::finish_failure(&s.fixture.service, &tab, &s.session, epoch, &reason);
+                engine::recovery::finish_failure(
+                    &s.fixture.service,
+                    &tab,
+                    &s.session,
+                    epoch,
+                    &reason,
+                );
             }
 
             let target = s.fixture.service.mux.read().get_tab(&tab).unwrap().clone();

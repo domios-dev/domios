@@ -194,7 +194,11 @@ async fn live_sdk_background_shell_blocks_sleep_clear_auto_actions_and_respects_
         "{}",
         sleep_err.message()
     );
-    assert!(!sleep_err.message().contains(&tab), "{}", sleep_err.message());
+    assert!(
+        !sleep_err.message().contains(&tab),
+        "{}",
+        sleep_err.message()
+    );
 
     // 2. Idle compaction / require_idle refuses with tab_busy_background_work.
     let idle_err = tab_sleep::require_idle(svc, &tab).unwrap_err();
@@ -241,7 +245,10 @@ async fn live_sdk_background_shell_blocks_sleep_clear_auto_actions_and_respects_
 
     // 6. Domios app update (require_idle = true) refuses; require_idle = false allows.
     let update_err = svc.require_update_ready(None, true).unwrap_err();
-    assert!(update_err.contains("Background work is running"), "{update_err}");
+    assert!(
+        update_err.contains("Background work is running"),
+        "{update_err}"
+    );
     assert!(svc.require_update_ready(None, false).is_ok());
 
     // 7. Close warning prompts once for a user tab.
@@ -272,7 +279,10 @@ async fn live_sdk_background_shell_blocks_sleep_clear_auto_actions_and_respects_
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
     assert_eq!(svc.cloud_peer_busy_snapshot(0).running_background_jobs, 0);
     assert!(!svc.provider_busy("runtime-subscriber-fixture"));
-    assert_eq!(clear::refusal(svc, &tab, Some(&s.session), Some("thread")), None);
+    assert_eq!(
+        clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
+        None
+    );
     assert!(svc.require_update_ready(None, true).is_ok());
     assert!(svc.sleep_tab_async(&tab).await.unwrap().frozen);
 }
@@ -300,7 +310,12 @@ async fn live_sdk_background_subagent_blocks_sleep_and_clears_on_stop_or_unknown
         .unwrap();
 
     // Parent turn end must not falsely settle the backgrounded subagent row as interrupted.
-    let cached = s.session.cache.lock().get("agent:a6dac22c76cbf0804").cloned();
+    let cached = s
+        .session
+        .cache
+        .lock()
+        .get("agent:a6dac22c76cbf0804")
+        .cloned();
     assert_eq!(
         cached.and_then(|row| row.tool_status).as_deref(),
         Some("running")
@@ -508,7 +523,8 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
     }
     let (records, _, incomplete, _) =
         crate::service::background_work_watch::read_file(&jsonl, 0, |value| {
-            let is_boundary = value.get("type").and_then(serde_json::Value::as_str) == Some("system")
+            let is_boundary = value.get("type").and_then(serde_json::Value::as_str)
+                == Some("system")
                 && value.get("subtype").and_then(serde_json::Value::as_str)
                     == Some("compact_boundary");
             is_boundary.then(|| crate::agent::chat_types::RichMessage {

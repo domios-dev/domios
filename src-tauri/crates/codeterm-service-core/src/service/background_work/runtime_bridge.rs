@@ -152,12 +152,7 @@ fn extract_runtime_update(
         {
             return None;
         }
-        if !authority_matches(
-            input,
-            "agent_binding_nonce",
-            "agent_runtime_epoch",
-            context,
-        ) {
+        if !authority_matches(input, "agent_binding_nonce", "agent_runtime_epoch", context) {
             return None;
         }
         if let Some(parent) = str_field(input, "agent_parent_thread_id") {
@@ -172,7 +167,8 @@ fn extract_runtime_update(
         let status = parse_status(str_field(input, "agent_state")?)?;
         let mut alias_ids = Vec::new();
         for key in ["agent_id", "agent_call_id"] {
-            if let Some(alias) = str_field(input, key).filter(|alias| valid_id(alias) && *alias != id)
+            if let Some(alias) =
+                str_field(input, key).filter(|alias| valid_id(alias) && *alias != id)
             {
                 if !alias_ids.iter().any(|existing| existing == alias) {
                     alias_ids.push(alias.to_owned());
@@ -397,8 +393,7 @@ pub fn active_labels_for_tab(tab: &Tab) -> Vec<String> {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|id| !id.is_empty());
-            if process_id
-                .is_some_and(|id| tab.provider_signals.background.running.contains_key(id))
+            if process_id.is_some_and(|id| tab.provider_signals.background.running.contains_key(id))
             {
                 continue;
             }

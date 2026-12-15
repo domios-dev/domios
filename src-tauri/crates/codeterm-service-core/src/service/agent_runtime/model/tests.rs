@@ -1035,7 +1035,10 @@ fn requested_exit_unloads_cleanly_without_failure_code_or_reason() {
         let epoch = state.begin();
         assert!(state.load(epoch, "own"));
         assert!(state.unload(epoch, &requested_stop));
-        assert!(matches!(state.phase, RuntimePhase::Unloaded { reason: None }));
+        assert!(matches!(
+            state.phase,
+            RuntimePhase::Unloaded { reason: None }
+        ));
         let snapshot = state.snapshot();
         assert_eq!(snapshot.state, "unloaded");
         assert_eq!(snapshot.reason, None);

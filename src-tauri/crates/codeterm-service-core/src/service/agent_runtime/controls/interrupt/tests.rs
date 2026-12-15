@@ -830,10 +830,7 @@ fn control_turn_id_is_tracked_for_interrupt_addressing_while_completion_waits_fo
     let target = InterruptTarget::capture(&ctx).unwrap();
     assert_eq!(target.turns.len(), 1);
     assert_eq!(target.turns[0].turn_id, "outer");
-    assert_eq!(
-        target.turns[0].control_turn_id.as_deref(),
-        Some("inner")
-    );
+    assert_eq!(target.turns[0].control_turn_id.as_deref(), Some("inner"));
     assert_eq!(
         target.state(&ctx, &RuntimePhase::Ready, |_, turn| turn == "inner"),
         CompletionState::Waiting

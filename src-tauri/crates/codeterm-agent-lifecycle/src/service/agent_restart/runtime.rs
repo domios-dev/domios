@@ -365,11 +365,15 @@ impl RuntimeRestartExt for ServiceContext {
         let supports_clear = {
             let mux = self.mux.read();
             let Some(tab) = mux.get_tab(tab_id) else {
-                return Err(AgentRestartError::NotFound(format!("Tab {tab_id} not found")).to_string());
+                return Err(
+                    AgentRestartError::NotFound(format!("Tab {tab_id} not found")).to_string(),
+                );
             };
             tab.agent_type.as_deref().is_some_and(|provider| {
-                restart_route(agent_runtime::engine::requested(self, provider), &tab.backing)
-                    == RestartRoute::Runtime
+                restart_route(
+                    agent_runtime::engine::requested(self, provider),
+                    &tab.backing,
+                ) == RestartRoute::Runtime
                     && self
                         .agent_registry
                         .with_provider(provider, |p| {

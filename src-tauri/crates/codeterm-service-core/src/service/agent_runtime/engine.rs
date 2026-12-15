@@ -405,7 +405,8 @@ async fn ensure_scoped(
         let session = sessions
             .entry(tab.into())
             .or_insert_with(|| {
-                let state = retirement::initial_state(tab, &nonce, thread.clone(), saved_state.as_ref());
+                let state =
+                    retirement::initial_state(tab, &nonce, thread.clone(), saved_state.as_ref());
                 Arc::new(Session {
                     capacity_retry: Mutex::new(Default::default()),
                     recovery: Default::default(),

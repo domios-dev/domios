@@ -153,7 +153,8 @@ impl RuntimeFailure {
         matches!(
             self,
             Self::ProcessExited {
-                requested: true, ..
+                requested: true,
+                ..
             } | Self::StoppedByPerson
         )
     }

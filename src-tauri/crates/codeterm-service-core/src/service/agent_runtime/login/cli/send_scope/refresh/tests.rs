@@ -730,7 +730,10 @@ async fn work_from_a_limited_peer_first_reads_an_account_nobody_has_read_yet() {
             result.expect(mode);
         } else {
             let err = result.unwrap_err();
-            assert!(err.contains(super::super::UNCONFIRMED_PAID), "{mode}: {err}");
+            assert!(
+                err.contains(super::super::UNCONFIRMED_PAID),
+                "{mode}: {err}"
+            );
         }
         assert_no_write(&mut peer);
     }

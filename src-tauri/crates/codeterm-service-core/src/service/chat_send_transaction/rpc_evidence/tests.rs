@@ -644,7 +644,11 @@ fn restored_unknown_records_do_not_block_updates_or_recovery_and_stay_unconfirme
     assert!(!ledger.has_unsettled_update_input("tab-a"));
     assert!(!ledger.runtime_write_unsettled("tab-a", Some("thread-a")));
     assert!(!ledger.runtime_write_unsettled("tab-a", Some("other-thread")));
-    for id in [record.send_id.as_str(), "restored-receipt", "retired-delivery"] {
+    for id in [
+        record.send_id.as_str(),
+        "restored-receipt",
+        "retired-delivery",
+    ] {
         assert_eq!(ledger.status(id).unwrap().state, ChatSendState::Unknown);
         assert!(ledger.user_payload_may_have_been_written(id));
     }
@@ -745,10 +749,15 @@ fn pty_unknown_with_submit_recovery_or_live_binding_blocks_until_pty_ends_withou
     assert!(!store.claim(&record, Some("session-pty")).unwrap());
 
     // Even without live_binding or owned authority, an active submit recovery claim alone blocks.
-    let unbound = ledger.try_start("tab-pty-claim", "unbound pty payload", None).unwrap();
+    let unbound = ledger
+        .try_start("tab-pty-claim", "unbound pty payload", None)
+        .unwrap();
     assert_eq!(
         ledger
-            .finish(&unbound.send_id, Err("submit_unconfirmed: key recovery".into()))
+            .finish(
+                &unbound.send_id,
+                Err("submit_unconfirmed: key recovery".into())
+            )
             .unwrap()
             .state,
         ChatSendState::Unknown

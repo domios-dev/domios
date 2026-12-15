@@ -5,11 +5,9 @@ pub const WORKING: &str = "The agent is working. Stop it or wait, then clear.";
 pub const BACKGROUND_WORK: &str = "Background work is running. Stop it or wait, then clear.";
 pub const QUESTION: &str = "Answer the question first, then clear.";
 pub const MESSAGE: &str = "A message is still being sent. Wait for it, then clear.";
-pub const MOVED: &str =
-    "This chat already shows another conversation. Look at it, then try again.";
+pub const MOVED: &str = "This chat already shows another conversation. Look at it, then try again.";
 pub const TASK_BOUND: &str = "This chat works on a task and needs its history. Open a new chat.";
-pub const UNSUPPORTED: &str =
-    "This agent can't clear its context here. Open a new chat instead.";
+pub const UNSUPPORTED: &str = "This agent can't clear its context here. Open a new chat instead.";
 pub const EXTRA_INPUT: &str = "/clear takes no text after it";
 
 pub fn refusal_code(reason: &str) -> Option<&'static str> {

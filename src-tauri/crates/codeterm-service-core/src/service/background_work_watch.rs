@@ -148,9 +148,7 @@ pub(crate) fn ensure(svc: &ServiceContext, tab: &str) {
                                 &records,
                                 initialized && !incomplete,
                             );
-                            super::provider_signals::apply(
-                                &svc, &tab, &session, &nonce, &records,
-                            );
+                            super::provider_signals::apply(&svc, &tab, &session, &nonce, &records);
                             if !incomplete {
                                 super::agent_runtime::capacity_retry::transcript::observe(
                                     &svc, &tab, &session, &nonce, &records,

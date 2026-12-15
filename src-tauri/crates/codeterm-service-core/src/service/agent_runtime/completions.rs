@@ -24,9 +24,7 @@ impl Completions {
         self.turns
             .iter()
             .any(|(known_thread, _)| known_thread == thread)
-            || self
-                .transcript_count(thread)
-                .is_some_and(|count| count > 0)
+            || self.transcript_count(thread).is_some_and(|count| count > 0)
     }
     pub fn latest_is(&self, thread: &str, turn: &str) -> bool {
         self.turns

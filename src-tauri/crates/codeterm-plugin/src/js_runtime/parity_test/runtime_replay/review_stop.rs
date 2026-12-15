@@ -77,9 +77,7 @@ async fn review_stop_addresses_inner_turn_only_while_active_and_never_kills_next
         "at least one runtime provider must declare review/start"
     );
     for provider in providers {
-        let cap = provider
-            .agent_runtime()
-            .expect("review runtime capability");
+        let cap = provider.agent_runtime().expect("review runtime capability");
         let mut ctx = review_context(None);
         let mut state = Value::Null;
         let interrupt = RuntimeOperation::Interrupt {
@@ -151,7 +149,10 @@ async fn review_stop_addresses_inner_turn_only_while_active_and_never_kills_next
         apply_control_events(&mut ctx, &reduced.events);
         assert_eq!(ctx.active_turn_id.as_deref(), Some("r"));
         assert_eq!(ctx.active_turns[0].turn_id, "r");
-        assert_eq!(ctx.active_turns[0].control_turn_id.as_deref(), Some("r-sub"));
+        assert_eq!(
+            ctx.active_turns[0].control_turn_id.as_deref(),
+            Some("r-sub")
+        );
 
         let during_plan = provider
             .runtime_plan(&ctx, &interrupt)
