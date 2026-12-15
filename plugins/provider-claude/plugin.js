@@ -724,8 +724,8 @@ function withQueuedPrompt(entry) {
 }
 function splitMergedUserBlocks(raw, baseId, parts) {
   if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
-  const ids = [baseId];
-  const seen = /* @__PURE__ */ new Set([baseId]);
+  const ids = [];
+  const seen = /* @__PURE__ */ new Set();
   for (const candidate of raw.mergedSendUuids) {
     if (typeof candidate !== "string") continue;
     const trimmed = candidate.trim();
@@ -733,6 +733,7 @@ function splitMergedUserBlocks(raw, baseId, parts) {
     seen.add(trimmed);
     ids.push(trimmed);
   }
+  if (baseId && !seen.has(baseId)) ids.push(baseId);
   if (ids.length <= 1) return null;
   const textCount = parts.reduce((count5, part) => count5 + (part.kind === "text" ? 1 : 0), 0);
   if (textCount !== ids.length) return null;

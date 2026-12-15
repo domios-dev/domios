@@ -50,7 +50,8 @@ export function withQueuedPrompt(entry) {
   };
 }
 
-/** Every user message uuid represented by one stored or streamed user record, primary first. */
+/** Every user message uuid represented by one stored or streamed user record, in arrival order.
+ *  Claude CLI keeps earlier merged sends in `mergedSendUuids` and places the last send's uuid on `record.uuid`. */
 export function userMessageUuids(record) {
   const out = [];
   const seen = new Set();
@@ -61,18 +62,18 @@ export function userMessageUuids(record) {
     seen.add(trimmed);
     out.push(trimmed);
   };
-  add(record?.uuid);
   if (Array.isArray(record?.mergedSendUuids)) {
     for (const id of record.mergedSendUuids) add(id);
   }
+  add(record?.uuid);
   return out;
 }
 
 /** Splits a CLI-merged user record (`mergedSendUuids`) back into one row per original send when blocks align 1:1. */
 export function splitMergedUserBlocks(raw, baseId, parts) {
   if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
-  const ids = [baseId];
-  const seen = new Set([baseId]);
+  const ids = [];
+  const seen = new Set();
   for (const candidate of raw.mergedSendUuids) {
     if (typeof candidate !== "string") continue;
     const trimmed = candidate.trim();
@@ -80,6 +81,7 @@ export function splitMergedUserBlocks(raw, baseId, parts) {
     seen.add(trimmed);
     ids.push(trimmed);
   }
+  if (baseId && !seen.has(baseId)) ids.push(baseId);
   if (ids.length <= 1) return null;
   const textCount = parts.reduce((count, part) => count + (part.kind === "text" ? 1 : 0), 0);
   if (textCount !== ids.length) return null;
