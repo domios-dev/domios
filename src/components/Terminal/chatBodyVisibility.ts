@@ -71,9 +71,10 @@ export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
   return false;
 }
 
-/** Rows allowed to paint in the log: while the first transcript attach is still actively in flight
- *  (`idle`/`attaching` with no snapshot or held window), only active local send bubbles and open
- *  interactive prompts may paint — never notices ahead of the conversation texts. */
+/** Rows allowed to paint in the log before a snapshot or held window lands:
+ *  open interactive prompts always paint, current-attempt local sends paint
+ *  immediately, and notices paint once initial attach settles (`awaiting_store`,
+ *  `awaiting_session`, `failed`) — never stale prior-attempt sends. */
 export function chatRowVisible(
   msg: NormalizedChatMessage,
   facts: {
@@ -90,11 +91,11 @@ export function chatRowVisible(
   if (isOpenInteractiveRow(msg)) return true;
   if (facts.setupView.kind !== "none") return isLocalSendRow(msg, facts.undelivered);
   if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
+  if (isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered)) return true;
   const initialAttachPending = facts.attachmentState === undefined
     || facts.attachmentState === "idle"
     || facts.attachmentState === "attaching";
-  if (!initialAttachPending) return true;
-  return isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered);
+  return !initialAttachPending && (msg.type === "system" || msg.type === "status");
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */

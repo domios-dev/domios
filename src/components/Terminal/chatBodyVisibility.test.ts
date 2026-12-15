@@ -296,9 +296,13 @@ describe("chatRowsPartial", () => {
 describe("chatRowVisible", () => {
   const none: ChatBodyView = { kind: "none" };
   const undeliveredSend = { id: "local-1", correlationId: "tok-1", content: "hello", sentAtMs: 1_000 };
+  const priorAttemptSend = { id: "prior-1", correlationId: "tok-prior", content: "stale-prior-send", sentAtMs: 500,
+    localAttempt: { ptyId: "prior-pty", bindingNonce: "prior-nonce" } };
   const localRow = sendRow(undeliveredSend);
+  const priorAttemptRow = sendRow(priorAttemptSend);
   const runtimeNotice = { id: "notice:1:1", type: "system" as const, systemSubtype: "runtime_warning", content: "Claude had to restart" };
   const accountNotice = { id: "account-notice:1", type: "system" as const, systemSubtype: "account_transition", content: "Switched account", timestamp: "900" };
+  const statusNotice = { id: "status:1", type: "status" as const, systemSubtype: "turn_stop_reason", content: "Stopped", timestamp: "910" };
   const textRow = { id: "a-1", type: "assistant" as const, content: "reply", timestamp: "950" };
 
   it("hides notices only while initial attach is actively running, never on settled empty/failed chats or open prompts", () => {
@@ -313,17 +317,29 @@ describe("chatRowVisible", () => {
       undelivered: [undeliveredSend],
     };
     expect(chatRowVisible(localRow, frame1)).toBe(true);
+    expect(chatRowVisible(priorAttemptRow, frame1)).toBe(false);
     expect(chatRowVisible(runtimeNotice, frame1)).toBe(false);
     expect(chatRowVisible(accountNotice, frame1)).toBe(false);
+    expect(chatRowVisible(statusNotice, frame1)).toBe(false);
     expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: "idle" })).toBe(false);
 
     // Brand-new/empty history (awaiting_store / awaiting_session) and failed attach show notices and errors normally,
-    // including brand-new lazy-session chats where firstTurnReady is true.
+    // including brand-new lazy-session chats where firstTurnReady is true, while keeping prior-attempt cached sends hidden.
     for (const settled of ["awaiting_store", "awaiting_session", "failed"] as const) {
       expect(chatRowVisible(runtimeNotice, { ...frame1, attachmentState: settled })).toBe(true);
       expect(chatRowVisible(accountNotice, { ...frame1, attachmentState: settled })).toBe(true);
-      expect(chatRowVisible(runtimeNotice, { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], attachmentState: settled })).toBe(true);
-      expect(chatRowVisible(accountNotice, { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(statusNotice, { ...frame1, attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(localRow, { ...frame1, attachmentState: settled })).toBe(true);
+      expect(chatRowVisible(priorAttemptRow, { ...frame1, attachmentState: settled })).toBe(false);
+      expect(chatRowVisible(textRow, { ...frame1, attachmentState: settled })).toBe(false);
+
+      const settledLazy = { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], undelivered: [], attachmentState: settled };
+      expect(chatRowVisible(runtimeNotice, settledLazy)).toBe(true);
+      expect(chatRowVisible(accountNotice, settledLazy)).toBe(true);
+      expect(chatRowVisible(statusNotice, settledLazy)).toBe(true);
+      expect(chatRowVisible(localRow, settledLazy)).toBe(true);
+      expect(chatRowVisible(priorAttemptRow, settledLazy)).toBe(false);
+      expect(chatRowVisible(textRow, settledLazy)).toBe(false);
     }
     // While initial attach is still running on a brand-new lazy chat, local first-turn sends show immediately and notices wait.
     const lazyAttaching = { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], undelivered: [] };
