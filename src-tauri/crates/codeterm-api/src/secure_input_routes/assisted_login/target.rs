@@ -306,6 +306,8 @@ pub(in crate::secure_input_routes) async fn initiate_assisted_login(
             target_profile: actual_profile,
             awaiting_owner_start: false,
             owner_start_methods: None,
+            allow_agent_access_toggle: false,
+            agent_usable: None,
             created_at_ms: now,
             expires_at_ms: now,
         }));

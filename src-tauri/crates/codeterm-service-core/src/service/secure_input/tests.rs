@@ -459,6 +459,7 @@ fn debug_formatting_scrubbing_and_json_zeroize_never_expose_secret_bytes() {
         kind: SecureInputKind::Token,
         expires_at_ms: 9_999_999,
         value: SecretString::from(raw_secret),
+        allow_agent_access: false,
     };
     let debug = format!("{payload:?}");
     assert!(!debug.contains(trimmed));
@@ -542,6 +543,7 @@ async fn plugin_input_one_shot_delivers_once_blocks_replay_and_never_leaks_opaqu
         kind: SecureInputKind::Password,
         expires_at_ms: 9_999_999,
         value: SecretString::from(opaque),
+        allow_agent_access: false,
     };
     assert!(!format!("{payload:?}").contains(opaque));
 
@@ -569,6 +571,7 @@ async fn plugin_input_one_shot_delivers_once_blocks_replay_and_never_leaks_opaqu
         kind: SecureInputKind::Password,
         expires_at_ms: 9_999_999,
         value: SecretString::from(opaque),
+        allow_agent_access: false,
     };
     let replay =
         deliver_to_consumer(&fixture.service, "inst-local", false, replay_payload, 1_001).await;
@@ -653,6 +656,7 @@ async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secret
             kind: SecureInputKind::Key,
             expires_at_ms: 9_999_999,
             value: SecretString::from("OPAQUE-NO-GRANT-11"),
+            allow_agent_access: false,
         },
         1_000,
     )
@@ -696,6 +700,7 @@ async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secret
             kind: SecureInputKind::Key,
             expires_at_ms: 9_999_999,
             value: SecretString::from(opaque),
+            allow_agent_access: false,
         },
         1_000,
     )
@@ -772,6 +777,7 @@ async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend
             kind: SecureInputKind::Token,
             expires_at_ms: 9_999_999,
             value: SecretString::from("  555555555:secure-card-token  "),
+            allow_agent_access: false,
         },
         1_000,
     )
@@ -814,6 +820,7 @@ async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend
             kind: SecureInputKind::Token,
             expires_at_ms: 9_999_999,
             value: SecretString::from("555555555:second-token"),
+            allow_agent_access: false,
         },
         1_000,
     )
@@ -834,6 +841,7 @@ async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend
             kind: SecureInputKind::Token,
             expires_at_ms: 9_999_999,
             value: SecretString::from("555555555:rotated-token"),
+            allow_agent_access: false,
         },
         1_000,
     )

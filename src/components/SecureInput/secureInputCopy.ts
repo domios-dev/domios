@@ -93,7 +93,16 @@ export function secureInputMeta(request: SecureInputRequestView): SecureInputMet
   return { text, warn };
 }
 
-export function secureInputAssurance(request: SecureInputRequestView): string {
+export function secureInputAssurance(
+  request: SecureInputRequestView,
+  allowAgentAccess?: boolean,
+): string {
+  if (request.consumer.type === "vault_slot" && request.allowAgentAccessToggle) {
+    const where = request.isRemote ? request.targetMachineName : "this computer";
+    return allowAgentAccess !== false
+      ? `Saved directly to Secrets without going through chat. Agents on ${where} can use it.`
+      : "Saved directly to Secrets. Protected — agents cannot use it.";
+  }
   const plugin = pluginName(request);
   if (!plugin) return "The agent never sees it.";
   const where = request.isRemote ? `${plugin} on ${request.targetMachineName}` : plugin;
@@ -105,6 +114,9 @@ export function secureInputActionLabel(request: SecureInputRequestView): "Save" 
 }
 
 export function secureInputProgressLabel(request: SecureInputRequestView): string {
+  if (request.consumer.type === "vault_slot") {
+    return "Saving… This can take up to 15 seconds.";
+  }
   return secureInputSaves(request) ? "Saving…" : "Sending…";
 }
 
@@ -123,6 +135,20 @@ function sendTarget(request: SecureInputRequestView): string {
 }
 
 export function secureInputDeliveredLabel(request: SecureInputRequestView): string {
+  if (request.consumer.type === "vault_slot") {
+    const name = request.consumer.name;
+    const where = request.isRemote ? request.targetMachineName : "this computer";
+    if (request.agentUsable === true) {
+      return `Saved as ${name}. Agents on ${where} can use it.`;
+    }
+    if (request.agentUsable === false) {
+      const note = request.reasonDetail?.trim();
+      return note
+        ? `Saved as ${name}. Protected — agents cannot use it. ${note}`
+        : `Saved as ${name}. Protected — agents cannot use it.`;
+    }
+    return `Saved to Secrets as ${name}.`;
+  }
   if (secureInputSaves(request)) {
     const vault = savedVaultName(request);
     return vault ? `Saved to Secrets as ${vault}.` : "Saved to Secrets.";

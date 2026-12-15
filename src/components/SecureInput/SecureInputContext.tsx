@@ -34,6 +34,7 @@ export interface SecureInputContextValue {
     requestId: string,
     value: string,
     expectedInstallationId: string,
+    allowAgentAccess?: boolean,
   ) => Promise<SecureInputRequestView>;
   refuse: (requestId: string) => Promise<void>;
   refreshBrowserAction: (requestId: string) => Promise<SecureInputRequestView | null>;
@@ -128,12 +129,19 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const submit = useCallback(
-    async (requestId: string, value: string, expectedInstallationId: string) => {
+    async (
+      requestId: string,
+      value: string,
+      expectedInstallationId: string,
+      allowAgentAccess?: boolean,
+    ) => {
       const updated =
         await selectedDaemonTransport.localJson<SecureInputRequestView>(
           "POST",
           `/api/secure-input/requests/${encodeURIComponent(requestId)}/submit`,
-          { value, expectedInstallationId },
+          allowAgentAccess === undefined
+            ? { value, expectedInstallationId }
+            : { value, expectedInstallationId, allowAgentAccess },
         );
       setRequests((prev) =>
         prev.map((item) => (item.requestId === requestId ? updated : item)),
