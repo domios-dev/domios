@@ -481,6 +481,82 @@ test("working turn with 3 queued messages where q1 starts after Stop: 2nd interr
   await t.mgr.close();
 });
 
+// 9. M1: A persisted session whose transcript is missing on disk must never falsely claim user/withdrawn.
+test("persisted session with missing transcript does not emit user/withdrawn", async () => {
+  const { markTranscript, userMessagesSince } = await import("../sdk-host/transcriptWindow.mjs");
+  const missingEnv = { CLAUDE_CONFIG_DIR: path.join(tmpDir, "missing-config-dir") };
+  const persistedSession = { cwd: tmpDir, sessionId: SID, persisted: true };
+  const mark = await markTranscript(missingEnv, persistedSession);
+  assert.equal(mark.file, null);
+  assert.equal(mark.persisted, true);
+  assert.equal(await userMessagesSince(missingEnv, persistedSession, mark, ["u-missing"]), null);
+
+  const unpersistedSession = { cwd: tmpDir, sessionId: SID, persisted: false };
+  const freshMark = await markTranscript(missingEnv, unpersistedSession);
+  assert.equal(freshMark.persisted, false);
+  assert.deepEqual(await userMessagesSince(missingEnv, unpersistedSession, freshMark, ["u-fresh"]), new Set());
+});
+
+// 10. M2: A CLI turn becoming active while t2 is in startingTurns must not hide t2 from Stop.
+test("stop while a CLI turn is active also stops a turn still in startingTurns", async () => {
+  const t = await liveTurn({ interruptSettleTimeoutMs: 5_000 });
+  await t.acceptUser();
+  t.live.emit({ type: "system", subtype: "task_started", task_id: "bg3", tool_use_id: "toolu_bg3", task_type: "local_agent", description: "bg", is_backgrounded: true });
+  await tick();
+  t.ownResult();
+  assert.equal((await t.turn).value.status, "completed");
+
+  let releaseSetModel!: () => void;
+  t.live.query.setModel = () => new Promise<void>((resolve) => { releaseSetModel = resolve; });
+  t.live.query.applyFlagSettings = async () => {};
+  t.live.query.setPermissionMode = async () => ({ mode: "default" });
+
+  // Start t2 (pauses in reuseWithSettings -> startingTurns), then a background task opens a CLI turn.
+  const turn2 = settle(t.mgr.handle("turn/start", {
+    prompt: "must not run after Stop",
+    turnId: "t2",
+    sendId: "s2",
+    model: "claude-sonnet-4-6",
+    hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+  }));
+  await tick();
+  t.live.emit({ type: "system", subtype: "task_notification", task_id: "bg3", status: "completed", summary: "done" });
+  t.live.emit({ type: "system", subtype: "status", status: "requesting" });
+  await tick();
+  assert.match((t.mgr as any).activeTurn?.turnId ?? "", /^cli-/, "CLI turn became active while t2 was starting");
+
+  t.live.onInterrupt = async () => {
+    t.live.emit({ type: "result", subtype: "error_during_execution", is_error: true, origin: { kind: "task-notification" } });
+  };
+  const stopping = t.mgr.handle("turn/interrupt", { threadId: SID });
+  await tick();
+  releaseSetModel();
+
+  const intRes: any = await stopping;
+  assert.equal(intRes.interrupted, true);
+  assert.equal((await turn2).value.status, "interrupted");
+  assert.equal(t.written.length, 1, "t2 must never be written after Stop");
+  assert.deepEqual(
+    t.events.filter((e) => e.method === "user/withdrawn").map((e) => [e.params.turnId, e.params.sendId]),
+    [["t2", "s2"]],
+  );
+  await t.mgr.close();
+});
+
+// 11. S1: Streaming output without user echo + background task + interrupt timeout must close the hung query.
+test("hung turn that streamed substantive output without user echo still closes on Stop timeout", async () => {
+  const t = await liveTurn({ interruptSettleTimeoutMs: 25 });
+  t.live.emit({ type: "system", subtype: "task_started", task_id: "bg4", tool_use_id: "toolu_bg4", task_type: "local_agent", description: "bg", is_backgrounded: true });
+  t.live.emit({ type: "assistant", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "already streaming" }] } });
+  await tick();
+  t.live.onInterrupt = async () => undefined;
+
+  await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+  await t.turn;
+  assert.equal(t.live.closed, true, "hung streaming query must close even with live background tasks");
+  await t.mgr.close();
+});
+
 let failed = 0;
 for (const [name, run] of cases) {
   let timer: any;

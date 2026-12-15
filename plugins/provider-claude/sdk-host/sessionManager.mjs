@@ -851,7 +851,8 @@ export class ClaudeSdkSessionManager {
     const { midTurn } = turn;
     const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments, midTurn, cliStarted });
     turn.ownPrompt = cliStarted ? null : createOwnPrompt({
-      uuid: expectedUserUuid, sendId, mark: promptMark, isAccepted: () => streamState.sawUserAccepted,
+      uuid: expectedUserUuid, sendId, mark: promptMark,
+      isAccepted: () => streamState.sawUserAccepted, hasOutput: () => streamState.sawSubstantiveOutput,
     });
     turn.toolsById = streamState.toolsById;
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
