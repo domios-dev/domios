@@ -35,7 +35,9 @@ export interface TranscriptSegment {
   pinned?: boolean;
   /** Where the server put live rows that another segment's rows follow, by row id. */
   places?: ReadonlyMap<string, ServerPlace>;
-  /** Count of leading live rows proven from a finished prior turn (an unseen stored user turn arrived after them). */
+  /** Count of leading live rows after which one unseen stored user turn landed (still current turn). */
+  turnStartedBefore?: number;
+  /** Count of leading live rows proven from a finished prior turn (a later stored user turn landed after their turn). */
   settledBefore?: number;
   /** The rows went back to disk while older history is read; `range` says which page brings them back. */
   shed?: boolean;
@@ -228,14 +230,15 @@ function isHistoricalDivider(row: NormalizedChatMessage): boolean {
   );
 }
 
-/** Finished runtime_warning notices only (stored rows or a later user turn followed them); never current-turn or interactive rows. */
+/** Finished runtime_warning notices only (a later stored user turn followed their turn); never current-turn or interactive rows. */
 function isFinishedRuntimeNotice(
   row: NormalizedChatMessage,
   segment: TranscriptSegment,
   index: number,
+  placePrecedesFinishedTurn: boolean,
 ): boolean {
   if (row.type !== "system" || row.systemSubtype !== "runtime_warning") return false;
-  return segment.places?.has(row.id) === true || index < (segment.settledBefore ?? 0);
+  return placePrecedesFinishedTurn || index < (segment.settledBefore ?? 0);
 }
 
 /** Puts each live row before the nearest loaded row the server ordered after it. */
@@ -249,9 +252,11 @@ function placeLiveRows(
   const slots = new Map<string, number>();
   const results = new Map<string, number>();
   const heldTimed: Array<{ slot: number; at: number }> = [];
+  let lastStoredUserSlot = -1;
   rows.forEach((row, slot) => {
     if (!held.has(row.id)) return;
     slots.set(row.id, slot);
+    if (row.type === "user") lastStoredUserSlot = slot;
     if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
     const at = timestampMs(row.timestamp);
     if (at !== null) heldTimed.push({ slot, at });
@@ -315,10 +320,12 @@ function placeLiveRows(
       const byPlace = slotAfter(place);
       following = loaded ?? copy ?? Math.min(following, byPlace);
       if (loaded !== undefined) continue;
-      const lowerBound = Math.max(minSlot[index], slotBefore(place));
-      // Host order beats time whenever host order bracketed this row after a loaded stored row.
-      const canPlaceByTime = (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index))
-        && !(Number.isFinite(byPlace) && lowerBound > 0);
+      const hostBefore = slotBefore(place);
+      const lowerBound = Math.max(minSlot[index], hostBefore);
+      const placeFinished = Number.isFinite(byPlace) && byPlace < lastStoredUserSlot;
+      // Never disable time placement for dividers; for finished notices, host bracketing beats time.
+      const canPlaceByTime = isHistoricalDivider(row)
+        || (isFinishedRuntimeNotice(row, segment, index, placeFinished) && !(Number.isFinite(byPlace) && hostBefore > 0));
       const timeSlot = canPlaceByTime ? slotByTime(row, lowerBound) : Number.POSITIVE_INFINITY;
       const placedAt = Math.min(following, timeSlot);
       if (Number.isFinite(placedAt)) target.set(row.id, placedAt);
@@ -348,12 +355,18 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
   const live = state.segments.filter(isLiveSegment);
   if (!unloaded || live.length === 0) return unplaced;
   const loaded = segmentRowIds(state.segments);
-  const storedSegments = state.segments.filter((segment) => !isLiveSegment(segment));
+  const storedSegments = orderedSegments(state.segments.filter((segment) => !isLiveSegment(segment)));
   const stored = segmentRowIds(storedSegments);
+  const storedOrdinal = new Map<string, number>();
+  let lastStoredUserOrd = -1;
+  let ord = 0;
   let firstStoredTime: number | null = null;
   for (const segment of storedSegments) {
     if (segment.placement === "oldest") continue;
     for (const row of segment.rows) {
+      storedOrdinal.set(row.id, ord);
+      if (row.type === "user") lastStoredUserOrd = ord;
+      ord += 1;
       const at = timestampMs(row.timestamp);
       if (at !== null && (firstStoredTime === null || at < firstStoredTime)) firstStoredTime = at;
     }
@@ -370,7 +383,9 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
       }
       // Host order placed a loaded stored row before this row, so it belongs inside the loaded page.
       if (place && place.prev >= 0 && stored.has(place.order[place.prev])) continue;
-      if (firstStoredTime !== null && (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index))) {
+      const heldOrd = place ? storedOrdinal.get(place.order[place.held]) : undefined;
+      const placeFinished = heldOrd !== undefined && heldOrd < lastStoredUserOrd;
+      if (firstStoredTime !== null && (isHistoricalDivider(row) || isFinishedRuntimeNotice(row, segment, index, placeFinished))) {
         const at = timestampMs(row.timestamp);
         if (at !== null && at < firstStoredTime) unplaced.add(row.id);
       }
@@ -425,8 +440,11 @@ function withRetentionBound(state: TranscriptState, limit: number, reading = fal
     if (segment.range != null || segment.rows.length <= limit || holdsHistoryGap(segment)) return segment;
     const overflow = segment.rows.length - limit;
     evicted += overflow;
+    const turnStartedBefore = segment.turnStartedBefore != null ? Math.max(0, segment.turnStartedBefore - overflow) : 0;
     const settledBefore = segment.settledBefore != null ? Math.max(0, segment.settledBefore - overflow) : 0;
     const nextSegment: TranscriptSegment = { ...segment, rows: segment.rows.slice(overflow) };
+    if (turnStartedBefore > 0) nextSegment.turnStartedBefore = turnStartedBefore;
+    else delete nextSegment.turnStartedBefore;
     if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
     else delete nextSegment.settledBefore;
     return nextSegment;
@@ -512,6 +530,10 @@ function applyUnrangedRows(
   if (targetIncoming.length === 0) return updatedSegments;
   const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
+  const previousTurnStarted = Math.min(
+    merged.length,
+    state.segments.filter(isTarget).reduce((max, segment) => Math.max(max, segment.turnStartedBefore ?? 0), 0),
+  );
   const previousSettled = Math.min(
     merged.length,
     state.segments.filter(isTarget).reduce((max, segment) => Math.max(max, segment.settledBefore ?? 0), 0),
@@ -525,6 +547,7 @@ function applyUnrangedRows(
       kind, range: null, placement, rows: merged,
       ...(pinned ? { pinned } : {}),
       ...(places ? { places } : {}),
+      ...(previousTurnStarted > 0 ? { turnStartedBefore: previousTurnStarted } : {}),
       ...(previousSettled > 0 ? { settledBefore: previousSettled } : {}),
     },
   ];
@@ -566,20 +589,30 @@ function stripUnrangedCovered(
       continue;
     }
     const priorSettled = segment.settledBefore ?? 0;
+    const priorStarted = Math.max(priorSettled, segment.turnStartedBefore ?? 0);
     const segmentIds = new Set(segment.rows.map((row) => row.id));
-    const hasUnseenUserTurn = [...incomingUserIds].some((id) => !segmentIds.has(id));
+    let unseenUserCount = 0;
+    for (const id of incomingUserIds) {
+      if (!segmentIds.has(id)) unseenUserCount += 1;
+    }
     let keptSettled = 0;
+    let keptStarted = 0;
     const rows: NormalizedChatMessage[] = [];
     for (let index = 0; index < segment.rows.length; index += 1) {
       const row = segment.rows[index];
       if (coveredIds.has(row.id)) continue;
       rows.push(row);
       if (index < priorSettled) keptSettled += 1;
+      if (index < priorStarted) keptStarted += 1;
     }
-    const settledBefore = hasUnseenUserTurn ? rows.length : keptSettled;
+    // The first unseen user row starts this turn; a later user turn settles prior turns' notices.
+    const settledBefore = unseenUserCount >= 2 ? rows.length : unseenUserCount === 1 ? keptStarted : keptSettled;
+    const turnStartedBefore = unseenUserCount >= 1 ? rows.length : keptStarted;
     const places = serverPlaces(segment.rows, rows, (id) => coveredIds.has(id), segment.places);
     if (rows.length > 0) {
       const nextSegment: TranscriptSegment = { ...segment, rows, ...(places ? { places } : {}) };
+      if (turnStartedBefore > 0) nextSegment.turnStartedBefore = turnStartedBefore;
+      else delete nextSegment.turnStartedBefore;
       if (settledBefore > 0) nextSegment.settledBefore = settledBefore;
       else delete nextSegment.settledBefore;
       out.push(nextSegment);
@@ -612,10 +645,15 @@ function collectUnsupersededLiveTail(
     ? mergeBatchesById(unrangedLive.map((segment) => segment.rows))
     : [];
   const settledIds = new Set<string>();
+  const startedIds = new Set<string>();
   for (const segment of unrangedLive) {
-    const count = segment.settledBefore ?? 0;
-    for (let index = 0; index < count && index < segment.rows.length; index += 1) {
+    const settled = segment.settledBefore ?? 0;
+    const started = Math.max(settled, segment.turnStartedBefore ?? 0);
+    for (let index = 0; index < settled && index < segment.rows.length; index += 1) {
       settledIds.add(segment.rows[index].id);
+    }
+    for (let index = 0; index < started && index < segment.rows.length; index += 1) {
+      startedIds.add(segment.rows[index].id);
     }
   }
   const hasPinned = unrangedLive.some((segment) => segment.pinned === true);
@@ -639,6 +677,8 @@ function collectUnsupersededLiveTail(
   }
   let settledBefore = 0;
   while (settledBefore < rows.length && settledIds.has(rows[settledBefore].id)) settledBefore += 1;
+  let turnStartedBefore = settledBefore;
+  while (turnStartedBefore < rows.length && startedIds.has(rows[turnStartedBefore].id)) turnStartedBefore += 1;
   const places = serverPlaces(
     mergeBatchesById([mismatchedRows, liveRows]), rows, (id) => coveredIds.has(id),
     new Map(unrangedLive.flatMap((segment) => [...(segment.places ?? [])])),
@@ -648,6 +688,7 @@ function collectUnsupersededLiveTail(
       kind: "delta", range: null, rows,
       ...(hasPinned ? { pinned: true } : {}),
       ...(places ? { places } : {}),
+      ...(turnStartedBefore > 0 ? { turnStartedBefore } : {}),
       ...(settledBefore > 0 ? { settledBefore } : {}),
     },
     evicted,
