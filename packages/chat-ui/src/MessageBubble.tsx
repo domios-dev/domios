@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
+import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
 import type {
@@ -156,7 +156,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const deferredSource = useDeferredValue(source);
   const renderedText = deferredSource.authority === sourceIdentity && message.content.startsWith(deferredSource.text) ? deferredSource.text : message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
-  useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
   const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
@@ -172,6 +171,45 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
+  const onContentLayoutRef = useRef(onContentLayout);
+  onContentLayoutRef.current = onContentLayout;
+  const didMountLayoutRef = useRef(false);
+  const displayedText = message.type === "assistant" ? renderedText : message.content;
+  const hasContinueAction = Boolean(onContinueTurn);
+  useLayoutEffect(() => {
+    if (!didMountLayoutRef.current) {
+      didMountLayoutRef.current = true;
+      return;
+    }
+    onContentLayoutRef.current?.();
+  }, [
+    sourceIdentity,
+    displayedText,
+    streaming,
+    item,
+    expanded,
+    dsScope.trusted,
+    dsScope.cancelled,
+    message.type,
+    message.systemSubtype,
+    message.parsePending,
+    message.attachments,
+    message.segments,
+    message.interactive,
+    message.thinking,
+    message.repeatCount,
+    message.imageData,
+    message.toolResult,
+    message.toolInput,
+    origin?.kind,
+    userFooter,
+    noticeStatus,
+    noticeFooter,
+    userProgress,
+    queued,
+    fontScale,
+    hasContinueAction,
+  ]);
 
   const renderedContent = useMemo(() => {
     if (message.type === "assistant") {
