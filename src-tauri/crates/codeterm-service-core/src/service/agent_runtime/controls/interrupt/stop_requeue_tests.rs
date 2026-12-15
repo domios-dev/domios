@@ -134,12 +134,31 @@ async fn publish_working(
     .unwrap();
 }
 
+const WAIT_BOUND: Duration = Duration::from_secs(5);
+
+async fn wait_5s<F: std::future::Future>(label: &str, fut: F) -> F::Output {
+    tokio::time::timeout(WAIT_BOUND, fut)
+        .await
+        .unwrap_or_else(|_| panic!("timed out after 5s waiting for: {label}"))
+}
+
+async fn read_json_5s(peer: &mut BufReader<tokio::io::DuplexStream>, label: &str) -> Value {
+    let mut line = String::new();
+    let bytes = wait_5s(label, peer.read_line(&mut line))
+        .await
+        .unwrap_or_else(|error| panic!("read failed while waiting for {label}: {error}"));
+    assert!(bytes > 0, "peer EOF while waiting for {label}");
+    serde_json::from_str(&line)
+        .unwrap_or_else(|error| panic!("invalid JSON for {label}: {error} (line={line:?})"))
+}
+
 /// Rule 1 + Rule 6: 1 or several waiting person messages proven unread on Stop are delivered right
 /// away in FIFO order, each once, keeping the same send_id/correlationId, below Marker::Interrupted.
 #[test]
 fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interrupted() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     enable_queued_mid_turn(&session);
     let (thread, epoch) = {
@@ -148,35 +167,31 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
     };
 
     let m0 = admit_send(&fixture.service, &tab, 1, "corr-0", "base turn");
-    let m1 = admit_send(&fixture.service, &tab, 2, "corr-1", "first follow-up");
-    let m2 = admit_send(&fixture.service, &tab, 3, "corr-2", "second follow-up");
 
     let (base_running_tx, base_running_rx) = tokio::sync::oneshot::channel::<()>();
+    let (followups_tx, followups_rx) = tokio::sync::oneshot::channel::<(String, String)>();
     let (waiting_queued_tx, waiting_queued_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
-    let (m0_id, m1_id, m2_id) = (m0.send_id.clone(), m1.send_id.clone(), m2.send_id.clone());
+    let m0_id = m0.send_id.clone();
 
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        let mut line = String::new();
 
         // 1. Base turn opens with m0.
-        peer.read_line(&mut line).await.unwrap();
-        let req0: Value = serde_json::from_str(&line).unwrap();
+        let req0 = read_json_5s(&mut peer, "m0 base submit").await;
         assert_eq!(req0["method"], "fixture/submit");
         assert_eq!(req0["params"]["sendId"], m0_id);
         assert_eq!(req0["params"]["joined"], false);
         publish_working(&server_svc, &server_session, epoch, &server_thread, &m0_id).await;
         base_running_tx.send(()).unwrap();
+        let (m1_id, m2_id) = wait_5s("admitted m1/m2 ids", followups_rx).await.unwrap();
 
         // 2. m1 and m2 join the running turn via mid-turn queued submits.
         let mut seen_joined = Vec::new();
-        for _ in 0..2 {
-            line.clear();
-            peer.read_line(&mut line).await.unwrap();
-            let req: Value = serde_json::from_str(&line).unwrap();
+        for idx in 1..=2 {
+            let req = read_json_5s(&mut peer, &format!("mid-turn submit #{idx}")).await;
             assert_eq!(req["method"], "fixture/submit");
             assert_eq!(req["params"]["joined"], true);
             seen_joined.push(req["params"]["sendId"].as_str().unwrap().to_owned());
@@ -190,9 +205,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
         waiting_queued_tx.send(()).unwrap();
 
         // 3. Stop sends fixture/cancel; runtime proves m1 and m2 unread, then ends base turn.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let cancel: Value = serde_json::from_str(&line).unwrap();
+        let cancel = read_json_5s(&mut peer, "fixture/cancel for m0").await;
         assert_eq!(cancel["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
@@ -221,9 +234,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
             .unwrap();
 
         // 4. After Stop, m1 opens the next turn (below Marker::Interrupted), then m2 follows.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let next1: Value = serde_json::from_str(&line).unwrap();
+        let next1 = read_json_5s(&mut peer, "re-queued m1 next turn submit").await;
         assert_eq!(next1["method"], "fixture/submit");
         assert_eq!(next1["params"]["sendId"], m1_id);
         assert_eq!(next1["params"]["text"], "first follow-up");
@@ -257,9 +268,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
             .await
             .unwrap();
 
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let next2: Value = serde_json::from_str(&line).unwrap();
+        let next2 = read_json_5s(&mut peer, "re-queued m2 next turn submit").await;
         assert_eq!(next2["method"], "fixture/submit");
         assert_eq!(next2["params"]["sendId"], m2_id);
         assert_eq!(next2["params"]["text"], "second follow-up");
@@ -286,16 +295,22 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
         peer
     });
 
-    // Wake drain for m0; once base turn is Working, wake again so m1 & m2 join mid-turn.
+    // Wake drain for m0; once base turn is Working, admit m1 & m2 so they join mid-turn.
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(base_running_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("base turn Working", base_running_rx)).unwrap();
+    let m1 = admit_send(&fixture.service, &tab, 2, "corr-1", "first follow-up");
+    let m2 = admit_send(&fixture.service, &tab, 3, "corr-2", "second follow-up");
+    followups_tx
+        .send((m1.send_id.clone(), m2.send_id.clone()))
+        .unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(waiting_queued_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("m1 and m2 joined mid-turn", waiting_queued_rx))
+        .unwrap();
 
     // Acquiring session.gate guarantees user_delivery finished mark_rpc_queued_by_agent and finish_handoff for m2.
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("session.gate after m2 join", async {
         let _gate = session.gate.acquire().await.unwrap();
-    });
+    }));
     assert_eq!(
         fixture
             .service
@@ -305,14 +320,14 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
         Some(RPC_QUEUED_IN_TURN.into())
     );
 
-    let stop = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop = crate::async_runtime::block_on(wait_5s(
+        "stop_agent_turn on m0",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop["stopped"], json!(true));
 
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
+    let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
     let s1 = fixture
         .service
         .chat_send_ledger
@@ -342,6 +357,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
 fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     enable_queued_mid_turn(&session);
     let (thread, epoch) = {
@@ -350,32 +366,29 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
     };
 
     let m0 = admit_send(&fixture.service, &tab, 1, "r2-0", "base");
-    let m_read = admit_send(&fixture.service, &tab, 2, "r2-read", "already read");
-    let m_uncertain = admit_send(&fixture.service, &tab, 3, "r2-unc", "unproven");
 
     let (base_running_tx, base_running_rx) = tokio::sync::oneshot::channel::<()>();
+    let (followups_tx, followups_rx) = tokio::sync::oneshot::channel::<(String, String)>();
     let (joined_done_tx, joined_done_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
-    let (m0_id, m_read_id, m_unc_id) = (
-        m0.send_id.clone(),
-        m_read.send_id.clone(),
-        m_uncertain.send_id.clone(),
-    );
+    let m0_id = m0.send_id.clone();
 
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let req0: Value = serde_json::from_str(&line).unwrap();
+        let req0 = read_json_5s(&mut peer, "m0 base submit").await;
         publish_working(&server_svc, &server_session, epoch, &server_thread, &m0_id).await;
         base_running_tx.send(()).unwrap();
+        let (m_read_id, m_unc_id) = wait_5s("admitted m_read/m_unc ids", followups_rx)
+            .await
+            .unwrap();
 
-        for expected in [&m_read_id, &m_unc_id] {
-            line.clear();
-            peer.read_line(&mut line).await.unwrap();
-            let req: Value = serde_json::from_str(&line).unwrap();
+        for (label, expected) in [
+            ("m_read mid-turn", &m_read_id),
+            ("m_unc mid-turn", &m_unc_id),
+        ] {
+            let req = read_json_5s(&mut peer, label).await;
             assert_eq!(req["params"]["sendId"], expected.as_str());
             let reply = json!({"id": req["id"], "result": {"queued": true}});
             peer.get_mut()
@@ -400,12 +413,8 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
         .unwrap();
         joined_done_tx.send(()).unwrap();
 
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel = read_json_5s(&mut peer, "fixture/cancel for m0").await;
+        assert_eq!(cancel["method"], "fixture/cancel");
         // Even a bogus late SendWithdrawn for an already-Sent message must not re-queue it.
         super::super::super::subscriber::publish_events(
             &server_svc,
@@ -429,20 +438,25 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
     });
 
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(base_running_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("base turn Working", base_running_rx)).unwrap();
+    let m_read = admit_send(&fixture.service, &tab, 2, "r2-read", "already read");
+    let m_uncertain = admit_send(&fixture.service, &tab, 3, "r2-unc", "unproven");
+    followups_tx
+        .send((m_read.send_id.clone(), m_uncertain.send_id.clone()))
+        .unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(joined_done_rx).unwrap();
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("m_read and m_unc joined", joined_done_rx)).unwrap();
+    crate::async_runtime::block_on(wait_5s("session.gate after m_unc join", async {
         let _gate = session.gate.acquire().await.unwrap();
-    });
+    }));
 
-    let stop = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop = crate::async_runtime::block_on(wait_5s(
+        "stop_agent_turn on m0",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop["stopped"], json!(true));
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
+    let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
     assert_eq!(
         fixture
@@ -454,7 +468,7 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
         ChatSendState::Sent
     );
     let mut changes = session.control_changes.subscribe();
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("m_uncertain turn_requests settlement", async {
         while session
             .turn_requests
             .lock()
@@ -462,7 +476,7 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
         {
             changes.changed().await.unwrap();
         }
-    });
+    }));
     let unc_status = fixture
         .service
         .chat_send_ledger
@@ -495,6 +509,7 @@ fn uncertain_and_delivered_mid_turn_sends_are_never_requeued_on_stop() {
 fn turn_starter_withdrawn_on_stop_stays_failed_withdrawn_unread() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     enable_queued_mid_turn(&session);
     let (thread, epoch) = {
@@ -511,19 +526,13 @@ fn turn_starter_withdrawn_on_stop_stays_failed_withdrawn_unread() {
 
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let req0: Value = serde_json::from_str(&line).unwrap();
+        let req0 = read_json_5s(&mut peer, "m0 base submit").await;
         assert_eq!(req0["params"]["sendId"], m0_id);
         publish_working(&server_svc, &server_session, epoch, &server_thread, &m0_id).await;
         started_tx.send(()).unwrap();
 
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel = read_json_5s(&mut peer, "fixture/cancel for m0").await;
+        assert_eq!(cancel["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -546,15 +555,15 @@ fn turn_starter_withdrawn_on_stop_stays_failed_withdrawn_unread() {
     });
 
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(started_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("m0 Working", started_rx)).unwrap();
 
-    let stop = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop = crate::async_runtime::block_on(wait_5s(
+        "stop_agent_turn on m0",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop["stopped"], json!(true));
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
+    let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
     let status = fixture
         .service
@@ -585,6 +594,7 @@ fn turn_starter_withdrawn_on_stop_stays_failed_withdrawn_unread() {
 fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     enable_queued_mid_turn(&session);
     let (thread, epoch) = {
@@ -593,35 +603,27 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
     };
 
     let m0 = admit_send(&fixture.service, &tab, 1, "r4-0", "base");
-    let m_dismissed = admit_send(&fixture.service, &tab, 2, "r4-del", "delete me");
-    let m1 = admit_send(&fixture.service, &tab, 3, "r4-1", "requeued first");
-    let m2 = admit_send(&fixture.service, &tab, 4, "r4-2", "requeued second");
 
     let (base_running_tx, base_running_rx) = tokio::sync::oneshot::channel::<()>();
+    let (followups_tx, followups_rx) = tokio::sync::oneshot::channel::<(String, String, String)>();
     let (all_joined_tx, all_joined_rx) = tokio::sync::oneshot::channel::<()>();
     let (m1_started_tx, m1_started_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
-    let (m0_id, md_id, m1_id, m2_id) = (
-        m0.send_id.clone(),
-        m_dismissed.send_id.clone(),
-        m1.send_id.clone(),
-        m2.send_id.clone(),
-    );
+    let m0_id = m0.send_id.clone();
 
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let req0: Value = serde_json::from_str(&line).unwrap();
+        let req0 = read_json_5s(&mut peer, "m0 base submit").await;
         publish_working(&server_svc, &server_session, epoch, &server_thread, &m0_id).await;
         base_running_tx.send(()).unwrap();
+        let (md_id, m1_id, m2_id) = wait_5s("admitted follow-up ids", followups_rx)
+            .await
+            .unwrap();
 
-        for _ in 0..3 {
-            line.clear();
-            peer.read_line(&mut line).await.unwrap();
-            let req: Value = serde_json::from_str(&line).unwrap();
+        for idx in 1..=3 {
+            let req = read_json_5s(&mut peer, &format!("mid-turn submit #{idx}")).await;
             assert_eq!(req["params"]["joined"], true);
             let reply = json!({"id": req["id"], "result": {"queued": true}});
             peer.get_mut()
@@ -632,12 +634,8 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
         all_joined_tx.send(()).unwrap();
 
         // Stop #1: withdraw m_dismissed, m1, m2. Only m1 and m2 are eligible; m_dismissed is skipped.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel1 = read_json_5s(&mut peer, "fixture/cancel #1").await;
+        assert_eq!(cancel1["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -670,19 +668,13 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
             .unwrap();
 
         // m1 starts as the next turn (not yet Working, so m2 deterministically waits behind it).
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let req1: Value = serde_json::from_str(&line).unwrap();
+        let req1 = read_json_5s(&mut peer, "re-queued m1 start submit").await;
         assert_eq!(req1["params"]["sendId"], m1_id);
         m1_started_tx.send(()).unwrap();
 
         // Stop #2 while m1 is starting/running: withdraws m1 and m2 for good, no third submit.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel2 = read_json_5s(&mut peer, "fixture/cancel #2").await;
+        assert_eq!(cancel2["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -705,12 +697,22 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
     });
 
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(base_running_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("base turn Working", base_running_rx)).unwrap();
+    let m_dismissed = admit_send(&fixture.service, &tab, 2, "r4-del", "delete me");
+    let m1 = admit_send(&fixture.service, &tab, 3, "r4-1", "requeued first");
+    let m2 = admit_send(&fixture.service, &tab, 4, "r4-2", "requeued second");
+    followups_tx
+        .send((
+            m_dismissed.send_id.clone(),
+            m1.send_id.clone(),
+            m2.send_id.clone(),
+        ))
+        .unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(all_joined_rx).unwrap();
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("all three follow-ups joined", all_joined_rx)).unwrap();
+    crate::async_runtime::block_on(wait_5s("session.gate after m2 join", async {
         let _gate = session.gate.acquire().await.unwrap();
-    });
+    }));
 
     // Dismiss m_dismissed BEFORE Stop #1.
     fixture
@@ -732,22 +734,22 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
         )
         .unwrap();
 
-    let stop1 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop1 = crate::async_runtime::block_on(wait_5s(
+        "stop #1",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop1["stopped"], json!(true));
 
-    crate::async_runtime::block_on(m1_started_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("m1 started after stop #1", m1_started_rx)).unwrap();
 
-    let stop2 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop2 = crate::async_runtime::block_on(wait_5s(
+        "stop #2",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop2["stopped"], json!(true));
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
+    let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
     for id in [&m_dismissed.send_id, &m1.send_id, &m2.send_id] {
         let status = fixture.service.chat_send_ledger.status(id).unwrap();
@@ -777,6 +779,7 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
 fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_second_stop() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
+    fixture.service.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
     enable_queued_mid_turn(&session);
     let (thread, epoch) = {
@@ -785,37 +788,26 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
     };
 
     let m0 = admit_send(&fixture.service, &tab, 1, "r5-0", "base turn");
-    let env_text = "<domios from=\"tab\" label=\"Worker\">worker report</domios>";
-    let env1 = admit_send(
-        &fixture.service,
-        &tab,
-        2,
-        "runtime-envelope:worker-report-1",
-        env_text,
-    );
-    assert!(!env1.is_person_message());
 
     let (base_running_tx, base_running_rx) = tokio::sync::oneshot::channel::<()>();
+    let (env_id_tx, env_id_rx) = tokio::sync::oneshot::channel::<String>();
     let (env_joined_tx, env_joined_rx) = tokio::sync::oneshot::channel::<()>();
     let (p2_working_tx, p2_working_rx) = tokio::sync::oneshot::channel::<()>();
     let (p2_and_env_tx, p2_and_env_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
     let server_thread = thread.clone();
-    let (m0_id, env_id) = (m0.send_id.clone(), env1.send_id.clone());
+    let m0_id = m0.send_id.clone();
 
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let req0: Value = serde_json::from_str(&line).unwrap();
+        let req0 = read_json_5s(&mut peer, "m0 base submit").await;
         publish_working(&server_svc, &server_session, epoch, &server_thread, &m0_id).await;
         base_running_tx.send(()).unwrap();
+        let env_id = wait_5s("admitted env1 id", env_id_rx).await.unwrap();
 
         // Worker report joins mid-turn.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let req_env: Value = serde_json::from_str(&line).unwrap();
+        let req_env = read_json_5s(&mut peer, "env1 mid-turn submit").await;
         assert_eq!(req_env["params"]["sendId"], env_id);
         assert_eq!(req_env["params"]["joined"], true);
         let reply_env = json!({"id": req_env["id"], "result": {"queued": true}});
@@ -826,12 +818,8 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
         env_joined_tx.send(()).unwrap();
 
         // Stop #1 withdraws env1 -> held_after_stop, NO turn started for env1.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel1 = read_json_5s(&mut peer, "fixture/cancel #1").await;
+        assert_eq!(cancel1["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -852,9 +840,7 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
             .unwrap();
 
         // Next submit must be the person's next message (p2), NOT env1 alone.
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let req_p2: Value = serde_json::from_str(&line).unwrap();
+        let req_p2 = read_json_5s(&mut peer, "p2 person next submit").await;
         assert_eq!(req_p2["params"]["text"], "person next");
         assert_eq!(req_p2["params"]["joined"], false);
         let p2_id = req_p2["params"]["sendId"].as_str().unwrap().to_owned();
@@ -862,9 +848,7 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
         p2_working_tx.send(()).unwrap();
 
         // Now env1 is released and joins p2's turn!
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let req_env2: Value = serde_json::from_str(&line).unwrap();
+        let req_env2 = read_json_5s(&mut peer, "env1 released mid-turn submit").await;
         assert_eq!(req_env2["params"]["sendId"], env_id);
         assert_eq!(req_env2["params"]["joined"], true);
         let reply_env2 = json!({"id": req_env2["id"], "result": {"queued": true}});
@@ -875,12 +859,8 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
         p2_and_env_tx.send(()).unwrap();
 
         // Stop #2 withdraws env1 again -> must return to hold, NEVER Failed!
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "fixture/cancel"
-        );
+        let cancel2 = read_json_5s(&mut peer, "fixture/cancel #2").await;
+        assert_eq!(cancel2["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,
@@ -903,16 +883,26 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
     });
 
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(base_running_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("base turn Working", base_running_rx)).unwrap();
+    let env_text = "<domios from=\"tab\" label=\"Worker\">worker report</domios>";
+    let env1 = admit_send(
+        &fixture.service,
+        &tab,
+        2,
+        "runtime-envelope:worker-report-1",
+        env_text,
+    );
+    assert!(!env1.is_person_message());
+    env_id_tx.send(env1.send_id.clone()).unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(env_joined_rx).unwrap();
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("env1 joined mid-turn", env_joined_rx)).unwrap();
+    crate::async_runtime::block_on(wait_5s("session.gate after env1 join", async {
         let _gate = session.gate.acquire().await.unwrap();
-    });
+    }));
 
-    let stop1 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop1 = crate::async_runtime::block_on(wait_5s(
+        "stop #1",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop1["stopped"], json!(true));
@@ -937,20 +927,20 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
     // Person sends a new message -> releases env1 right after p2!
     let _p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(p2_working_rx).unwrap();
+    crate::async_runtime::block_on(wait_5s("p2 Working", p2_working_rx)).unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
-    crate::async_runtime::block_on(p2_and_env_rx).unwrap();
-    crate::async_runtime::block_on(async {
+    crate::async_runtime::block_on(wait_5s("env1 joined p2 turn", p2_and_env_rx)).unwrap();
+    crate::async_runtime::block_on(wait_5s("session.gate after env1 rejoin", async {
         let _gate = session.gate.acquire().await.unwrap();
-    });
+    }));
 
-    let stop2 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
-        fixture.service.clone(),
-        tab.clone(),
+    let stop2 = crate::async_runtime::block_on(wait_5s(
+        "stop #2",
+        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
     ))
     .unwrap();
     assert_eq!(stop2["stopped"], json!(true));
-    let _peer = crate::async_runtime::block_on(server).unwrap();
+    let _peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
     // After Stop #2, env1 returned to held_after_stop and did NOT become Failed.
     let queued_after = store.queued(&tab).unwrap();
@@ -1029,7 +1019,7 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
     // Stop proved m_requeued unread -> moved to Queued + requeued_after_stop before crash.
     assert!(matches!(
         store1
-            .requeue_withdrawn("tab", &m_requeued.send_id)
+            .commit_withdrawn_requeue("tab", &m_requeued.send_id, "launch")
             .unwrap(),
         WithdrawnRequeue::PersonNextTurn(_)
     ));
@@ -1037,8 +1027,11 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
     // Simulated daemon restart: reopen store from disk into a fresh ledger.
     let store2 = UserSendStore::open(dir.path()).unwrap();
     let ledger = ChatSendLedger::default();
+    for receipt in store2.receipts("tab").unwrap() {
+        ledger.restore_user_receipt(&receipt);
+    }
     let records = store2.records("tab").unwrap();
-    assert_eq!(records.len(), 2);
+    assert_eq!(records.len(), 1);
     for record in &records {
         ledger.restore_user_record(record);
     }
@@ -1060,11 +1053,7 @@ fn restart_between_stop_and_delivery_preserves_requeued_send_without_doubling() 
         Some(RPC_SENDING_AFTER_STOP)
     );
 
-    let restored_uncertain = records
-        .iter()
-        .find(|record| record.send_id == m_uncertain.send_id)
-        .unwrap();
-    assert_eq!(restored_uncertain.state, UserSendState::Uncertain);
+    // Prior-epoch Uncertain record was retired into a receipt at load and never replays.
     let s_uncertain = ledger.status(&m_uncertain.send_id).unwrap();
     assert_eq!(s_uncertain.state, ChatSendState::Unknown);
 }

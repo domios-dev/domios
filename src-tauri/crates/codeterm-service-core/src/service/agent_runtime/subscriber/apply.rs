@@ -42,34 +42,33 @@ async fn settle_withdrawn(
     if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
         return;
     }
-    let requeue = if joined_input
-        && svc.chat_send_ledger.can_requeue_rpc_send(
-            &context.tab_id,
-            thread_id,
-            &context.binding_nonce,
-            send_id,
-        ) {
+    let prepared = if joined_input {
         let store = svc.pending_delivery_payloads.user_sends.clone();
         let tab = context.tab_id.clone();
         let send = send_id.to_owned();
-        match tokio::task::spawn_blocking(move || store.requeue_withdrawn(&tab, &send)).await {
+        let nonce = context.binding_nonce.clone();
+        match tokio::task::spawn_blocking(move || {
+            store.prepare_withdrawn_requeue(&tab, &send, &nonce)
+        })
+        .await
+        {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(reason)) => {
                 log::warn!(
-                    "[runtime-send] tab={} send_id={send_id} requeue after stop failed: {reason}",
+                    "[runtime-send] tab={} send_id={send_id} prepare requeue after stop failed: {reason}",
                     context.tab_id
                 );
                 WithdrawnRequeue::NotRequeued
             }
             Err(reason) => {
-                log::error!("[runtime-send] requeue task failed: {reason}");
+                log::error!("[runtime-send] prepare requeue task failed: {reason}");
                 WithdrawnRequeue::NotRequeued
             }
         }
     } else {
         WithdrawnRequeue::NotRequeued
     };
-    let requeued = match requeue {
+    let candidate = match prepared {
         WithdrawnRequeue::PersonNextTurn(record) => Some((
             record.authority,
             crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP,
@@ -80,40 +79,70 @@ async fn settle_withdrawn(
         }
         WithdrawnRequeue::NotRequeued => None,
     };
-    if let Some((authority, pending_reason, label)) = requeued {
-        let Some(status) = svc.chat_send_ledger.requeue_withdrawn_rpc_send(
+    if let Some((authority, pending_reason, label)) = candidate {
+        // Transition the ledger BEFORE exposing Queued on disk so drain can never claim a send
+        // whose old rpc_by_id handoff is still registered.
+        if let Some((status, rollback)) = svc.chat_send_ledger.requeue_withdrawn_rpc_send(
             &context.tab_id,
             thread_id,
             &context.binding_nonce,
             send_id,
             authority,
             pending_reason,
-        ) else {
-            let (owner, send) = (svc.clone(), send_id.to_owned());
-            let _ = tokio::task::spawn_blocking(move || {
-                super::super::inbound::persist_outcome(&owner, &send);
-            })
-            .await;
-            return;
-        };
-        session
-            .context
-            .lock()
-            .claimed_sends
-            .retain(|claim| claim.send_id != send_id);
-        session.maps.lock().forget_input_claim(send_id);
-        let written_id = events::RuntimeMaps::written_input_id(thread_id, send_id);
-        super::super::transcript::withdraw(session, &written_id);
-        svc.ui.emit(
-            "chat-send-status",
-            serde_json::to_value(status).unwrap_or_default(),
-        );
-        log::info!(
-            "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread; {label}",
-            context.tab_id
-        );
-        session.control_changes.send_replace(());
-        return;
+        ) {
+            let binding_still_live = engine::validate_binding(svc, session).is_ok()
+                && session.context.lock().binding_nonce == context.binding_nonce;
+            let committed = if binding_still_live {
+                let store = svc.pending_delivery_payloads.user_sends.clone();
+                let tab = context.tab_id.clone();
+                let send = send_id.to_owned();
+                let nonce = context.binding_nonce.clone();
+                match tokio::task::spawn_blocking(move || {
+                    store.commit_withdrawn_requeue(&tab, &send, &nonce)
+                })
+                .await
+                {
+                    Ok(Ok(WithdrawnRequeue::NotRequeued)) => false,
+                    Ok(Ok(_)) => true,
+                    Ok(Err(reason)) => {
+                        log::warn!(
+                            "[runtime-send] tab={} send_id={send_id} commit requeue after stop failed: {reason}",
+                            context.tab_id
+                        );
+                        false
+                    }
+                    Err(reason) => {
+                        log::error!("[runtime-send] commit requeue task failed: {reason}");
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            if committed {
+                super::super::turn_requests::joined::retire_withdrawn(session, send_id);
+                session
+                    .context
+                    .lock()
+                    .claimed_sends
+                    .retain(|claim| claim.send_id != send_id);
+                session.maps.lock().forget_input_claim(send_id);
+                let written_id = events::RuntimeMaps::written_input_id(thread_id, send_id);
+                super::super::transcript::withdraw(session, &written_id);
+                svc.chat_send_ledger.wake_requeued_owner(&context.tab_id);
+                svc.ui.emit(
+                    "chat-send-status",
+                    serde_json::to_value(status).unwrap_or_default(),
+                );
+                log::info!(
+                    "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread; {label}",
+                    context.tab_id
+                );
+                session.control_changes.send_replace(());
+                return;
+            }
+            svc.chat_send_ledger.rollback_requeued_rpc_send(rollback);
+        }
     }
     let Some(status) = svc.chat_send_ledger.withdraw_rpc_send(
         &context.tab_id,
@@ -429,7 +458,7 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
-        apply(svc, session, epoch, at, runtime, live);
+        apply(svc, session, epoch, at, runtime, live, &evidence);
         if let Some(stall) = stall {
             super::super::parent_push::dispatch(svc, session, stall);
         }
@@ -532,6 +561,7 @@ fn apply(
     at: u64,
     event: RuntimeEvent,
     live: bool,
+    evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
     let context = session.context.lock().clone();
     if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
@@ -855,10 +885,11 @@ fn apply(
                         let unproven: Vec<String> = thread_claims
                             .into_iter()
                             .filter(|send_id| {
-                                svc.chat_send_ledger.status(send_id).is_some_and(|status| {
-                                    status.state
-                                        == crate::service::chat_send_transaction::ChatSendState::Written
-                                })
+                                !evidence.iter().any(|(id, _)| id == send_id)
+                                    && svc.chat_send_ledger.status(send_id).is_some_and(|status| {
+                                        status.state
+                                            == crate::service::chat_send_transaction::ChatSendState::Written
+                                    })
                             })
                             .collect();
                         if !unproven.is_empty() {

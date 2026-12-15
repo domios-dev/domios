@@ -46,6 +46,35 @@ impl UserSendStore {
                 crate::service::chat_send_transaction::valid_source_row(&claim.matched_row.source)
             });
             validate_index(&index, &tab.tab_id)?;
+            let mut retired_prior_uncertain = false;
+            let mut leases = index
+                .records
+                .iter()
+                .filter(|item| item.state == UserSendState::BodyLease)
+                .count();
+            let mut kept_records = Vec::with_capacity(index.records.len());
+            for mut record in index.records.drain(..) {
+                if record.state == UserSendState::Uncertain && record.owner_epoch != self.epoch {
+                    continuity::retain_receipt(
+                        &mut index,
+                        &record,
+                        continuity::ReceiptState::Uncertain,
+                    );
+                    if record.body_digest.is_some() && leases < MAX_BODY_LEASES {
+                        record.state = UserSendState::BodyLease;
+                        leases += 1;
+                        kept_records.push(record);
+                    }
+                    retired_prior_uncertain = true;
+                } else {
+                    kept_records.push(record);
+                }
+            }
+            index.records = kept_records;
+            if retired_prior_uncertain {
+                validate_index(&index, &tab.tab_id)?;
+                self.persist(tab, &index)?;
+            }
             let sequence_base = index.next_sequence;
             tab.unsettled
                 .store(unsettled_count(&index), Ordering::Release);
