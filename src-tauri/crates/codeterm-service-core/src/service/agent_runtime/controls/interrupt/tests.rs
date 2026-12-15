@@ -862,7 +862,7 @@ fn stop_releases_session_gate_before_transcript_persist() {
     module.exports = {
       runtimePlan(ctx, op) {
         if (op.kind === 'interrupt') {
-          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
+          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId},target:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
         }
         return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
       },
@@ -1030,7 +1030,7 @@ fn delayed_persist_after_stop_does_not_overwrite_newer_rows_on_disk() {
     module.exports = {
       runtimePlan(ctx, op) {
         if (op.kind === 'interrupt') {
-          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
+          return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId,turnId:op.activeTurnId},target:{threadId:op.threadId,turnId:op.activeTurnId}}},state:null};
         }
         return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
       },

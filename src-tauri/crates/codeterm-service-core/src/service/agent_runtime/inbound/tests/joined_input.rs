@@ -181,7 +181,7 @@ fn a_stopped_turn_keeps_its_unread_message_unconfirmed_and_sends_only_the_unwrit
     });
     let status = svc.chat_send_ledger.status(&unread.send_id).unwrap();
     assert_eq!(status.state, ChatSendState::Unknown);
-    assert!(status.error.unwrap().starts_with(RPC_KEPT_BY_AGENT));
+    assert!(status.error.unwrap().starts_with(RPC_MAY_HAVE_READ));
 
     let next = agent.read();
     assert_eq!(
