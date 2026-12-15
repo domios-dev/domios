@@ -89,8 +89,10 @@ export function queuedDeliveryIds(
     if (state === "queued" && !waiting) memory.queued.delete(send.id);
     if (!memory.queued.has(send.id)) continue;
     const turnEnds = waiting ? 0 : (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
-    const staleWait = !waiting && (state === "sending" || state === "uncertain" || state === "delivered")
-      && (turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE || boundaryLeftWindow(send, committedRows));
+    const staleWait = !waiting && (
+      ((state === "sending" || state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE)
+      || (!waitingInTurn && (state === "delivered" || state === "uncertain") && boundaryLeftWindow(send, committedRows))
+    );
     if (tailWaitEnded(send, state, turnEnds) || staleWait) {
       memory.queued.delete(send.id);
       memory.turnEnds.delete(send.id);

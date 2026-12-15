@@ -116,7 +116,7 @@ test("a chat error shows an app-authored cause as its detail while a raw transpo
     createChatErrorNotice("t", { upsertToast: vi.fn(), dismissToast: () => {}, report }).show(error);
     return report.mock.lastCall![0] as { title: string; detail: string; raw: string };
   };
-  const cause = "This drop contains no readable file. Use the file picker to attach the image.";
+  const cause = "This drop didn't include a readable file. Tap + to attach it instead.";
   const drop = publish(planFileDrop({ types: ["text/uri-list"] }).error!);
   expect(drop).toMatchObject({ detail: cause, raw: "" });
   const raw = "/api/tabs/t/send → HTTP 502: upstream connection reset";
