@@ -136,3 +136,48 @@ test("the highlight clears when iOS ends a drag without dragleave or drop on the
     await act(async () => root.unmount()); host.remove();
   }
 });
+
+test("an iOS drop whose getAsFile is null resolves asynchronously via webkitGetAsEntry", async () => {
+  fixture.web = true;
+  const upload = vi.fn<(files: File[]) => Promise<void>>(async () => {});
+  const showError = vi.fn();
+  function Surface() {
+    const { handlers } = useWebFileDrop(() => {}, showError, upload);
+    return <div {...handlers}><textarea aria-label="Composer" /></div>;
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Surface />));
+    const field = host.querySelector("textarea")!;
+    const photo = new File(["late-bytes"], "IMG_99.heic", { type: "image/heic" });
+    let captured = false;
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: {
+        types: ["public.heic"],
+        files: [],
+        items: [{
+          kind: "file",
+          type: "public.heic",
+          getAsFile: () => null,
+          webkitGetAsEntry: () => {
+            captured = true;
+            return { isFile: true, file: (ok: (f: File) => void) => queueMicrotask(() => ok(photo)) };
+          },
+        }],
+      },
+    });
+    await act(async () => {
+      field.dispatchEvent(drop);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(captured).toBe(true);
+    expect(showError).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload.mock.calls[0]?.[0]).toEqual([expect.objectContaining({ name: "IMG_99.heic", size: photo.size })]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

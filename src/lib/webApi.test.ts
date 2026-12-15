@@ -176,6 +176,33 @@ describe("browser attachment upload transport", () => {
     page.dispatchEvent(new Event("pagehide"));
     await rejected;
   });
+
+  it("retries one transient upload failure after wake/background reconnect without duplicating on pagehide", async () => {
+    const page = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("window", Object.assign(page, {
+      location: { origin: "https://phone" },
+      localStorage: { getItem: () => "tok" },
+      sessionStorage: { getItem: () => null },
+      CustomEvent,
+    }));
+    vi.stubGlobal("document", doc);
+    configureDaemonTransport({ origin: "https://phone", token: "tok" });
+    let attempts = 0;
+    vi.stubGlobal("fetch", muxMockFetch(async (_url: string, init: RequestInit) => {
+      attempts += 1;
+      const field = (init.body as FormData).get("file") as File;
+      expect(await field.text()).toBe("photo-bytes");
+      if (attempts === 1) throw new TypeError("Load failed");
+      return new Response(JSON.stringify({ path: "/uploads/photo.jpg", size: 11 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+    const uploaded = await webUpload(new Blob(["photo-bytes"], { type: "image/jpeg" }), "IMG_1.jpg");
+    expect(attempts).toBe(2);
+    expect(uploaded).toEqual({ path: "/uploads/photo.jpg", size: 11 });
+  });
 });
 
 finish();

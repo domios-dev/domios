@@ -1,4 +1,5 @@
 import { TransportError } from "../../lib/transportClient";
+import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
 import { MAX_TEMP_FILE_DECODED_BYTES } from "../../../generated/config/attachmentLimits";
 
 export interface UploadFailure {
@@ -10,6 +11,7 @@ export interface UploadFailure {
 export function classifyUploadFailure(error: unknown): UploadFailure {
   const raw = error instanceof Error ? error.message : String(error);
   let message = raw;
+  const muxTransient = error instanceof OutcomeUnknown || error instanceof RetryableMuxError;
   if (error instanceof TransportError) {
     try {
       const body: unknown = JSON.parse(error.body);
@@ -21,7 +23,13 @@ export function classifyUploadFailure(error: unknown): UploadFailure {
     } catch { message = "The attachment could not be uploaded."; }
   }
   const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
-  const interrupted = error instanceof TypeError || (error instanceof Error && ["AbortError", "NotReadableError", "TimeoutError"].includes(error.name));
+  const interrupted = muxTransient || error instanceof TypeError
+    || (error instanceof Error && ["AbortError", "NotReadableError", "TimeoutError"].includes(error.name));
+  if (muxTransient || error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) {
+    message = "The connection was interrupted while uploading. Try again.";
+  } else if (error instanceof Error && error.name === "NotReadableError") {
+    message = "The browser could not read this file. Try attaching it again.";
+  }
   const multipart = status === 400 && /multipart\/form-data/i.test(raw);
   return { message, status: typeof status === "number" ? status : undefined, retryable: interrupted || multipart || status === 408 || status === 429 || (typeof status === "number" && status >= 500) };
 }

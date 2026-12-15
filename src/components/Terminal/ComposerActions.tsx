@@ -101,9 +101,10 @@ export function ComposerActions({
         onChange={(e) => {
           const files = e.target.files;
           if (!files || files.length === 0) return;
-          void (uploadFiles ?? uploads.addFiles)(Array.from(files)).finally(() => {
-            if (fileRef.current) fileRef.current.value = "";
-          });
+          const selected = Array.from(files);
+          // Clear synchronously so re-selecting the same photo after a failed or slow attempt still fires onChange.
+          e.currentTarget.value = "";
+          void (uploadFiles ?? uploads.addFiles)(selected);
         }}
       />}
       {uploads.status}

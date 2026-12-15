@@ -5,7 +5,7 @@ import { invoke } from "../../lib/bridge";
 import { IS_WEB } from "../../lib/webApi";
 import type { InlineAttachment } from "./useComposerCapsules";
 import { storeBlob } from "./voice/audio";
-import { acceptsFileDropPreview, identifyOpaqueImage, isFileTransfer, planFileDrop, unreadableFileDrop } from "./composerTransferModel";
+import { acceptsFileDropPreview, fileNeedsImageType, identifyOpaqueImage, isFileTransfer, partlyUnreadableDrop, planFileDrop, resolveDroppedEntries, unreadableFileDrop } from "./composerTransferModel";
 
 export async function storeBrowserFiles(
   files: Iterable<File>,
@@ -95,18 +95,29 @@ export function useWebFileDrop(
       }
       e.preventDefault();
       e.stopPropagation();
-      const { files, needsImageType, error } = planFileDrop(e.dataTransfer);
+      const { files, pendingEntries, imageTypes, offeredCount, error } = planFileDrop(e.dataTransfer);
       if (error) onError(error);
-      if (!files.length) return;
+      if (!files.length && !pendingEntries.length) return;
       const attach = async () => {
-        if (needsImageType) {
-          const image = await identifyOpaqueImage(files[0]);
-          if (!image) { onError(unreadableFileDrop()); return; }
-          files[0] = image;
+        const resolved = pendingEntries.length ? await resolveDroppedEntries(pendingEntries, imageTypes) : [];
+        const combined = [...files, ...resolved];
+        const ready: File[] = [];
+        for (const file of combined) {
+          if (fileNeedsImageType(file, imageTypes)) {
+            const image = await identifyOpaqueImage(file);
+            if (image) ready.push(image);
+          } else {
+            ready.push(file);
+          }
         }
-        await (uploadFiles ? uploadFiles(files) : storeBrowserFiles(files, onAttach, onError));
+        if (!ready.length) {
+          if (!error) onError(unreadableFileDrop());
+          return;
+        }
+        if (!error && ready.length < offeredCount) onError(partlyUnreadableDrop());
+        await (uploadFiles ? uploadFiles(ready) : storeBrowserFiles(ready, onAttach, onError));
       };
-      void attach().catch(error => onError(error instanceof Error ? error.message : String(error)));
+      void attach().catch(err => onError(err instanceof Error ? err.message : String(err)));
     },
   };
   return { dragOver: dragOver && IS_WEB, handlers };

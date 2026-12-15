@@ -83,3 +83,21 @@ it("while the agent works, a typed message swaps Stop for Send; an empty compose
     expect(host.querySelector('[data-testid="agent-stop"]')).not.toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it("clears the file picker value synchronously before a slow or failed upload finishes", async () => {
+  upload.mockReset();
+  let finish!: (path: string) => void;
+  upload.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ComposerActions onAttach={() => {}} onError={() => {}} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText><textarea /></ComposerActions>));
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    let currentValue = "C:\\fakepath\\IMG_1.HEIC";
+    Object.defineProperty(input, "value", { configurable: true, get: () => currentValue, set: (v: string) => { currentValue = v; } });
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["photo"], "IMG_1.HEIC", { type: "image/heic" })] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(currentValue).toBe("");
+    await act(async () => { finish("/uploads/IMG_1.HEIC"); });
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
