@@ -557,3 +557,135 @@ async fn start_failure_after_process_is_up_preserves_cause_code_and_retry_in_bot
         }
     }
 }
+
+#[test]
+fn delayed_exit_journal_write_does_not_clobber_restarted_epoch_login_and_prompt() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    crate::async_runtime::block_on(async {
+        let scene = super::fixtures::scene();
+        let svc = scene.fixture.service.clone();
+        let session = scene.session.clone();
+        let tab = session.context.lock().tab_id.clone();
+        let old_process = session.process.lock().clone().unwrap();
+        {
+            let mut mux = svc.mux.write();
+            mux.get_tab_mut(&tab)
+                .unwrap()
+                .provider_signals
+                .background
+                .running
+                .insert("bg-1".into(), "running".into());
+        }
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let locker_journal = svc.lifecycle_journal.clone();
+        let locker = std::thread::spawn(move || {
+            locker_journal.with_writer_held_for_test(|| {
+                locked_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            });
+        });
+        locked_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("lifecycle journal writer lock must be acquired");
+
+        let mut changes = session.control_changes.subscribe();
+        let sub = super::start(
+            svc.clone(),
+            session.provider.clone(),
+            session.clone(),
+            old_process.clone(),
+        );
+        old_process.stop();
+        drop(scene.peer);
+
+        // invalidate_runtime_session fires control_changes right before teardown drops session.gate
+        // and enters the blocked append_minted journal write.
+        tokio::time::timeout(Duration::from_secs(5), changes.changed())
+            .await
+            .expect("timed out waiting for old subscriber teardown signal")
+            .unwrap();
+        let gate = tokio::time::timeout(Duration::from_secs(5), session.gate.acquire())
+            .await
+            .expect("session.gate must be released before blocking exit journal write")
+            .unwrap();
+        assert!(
+            !sub.is_finished(),
+            "old subscriber must still be blocked on the held journal write"
+        );
+        assert!(
+            !session.thread_loaded.load(Ordering::Acquire),
+            "old epoch teardown must finish before releasing session.gate"
+        );
+
+        // Mount epoch 2 under session.gate with an active login and an open prompt.
+        let (new_host, _new_peer) = tokio::io::duplex(4096);
+        let (read, write) = tokio::io::split(new_host);
+        let new_process = Arc::new(Process::for_test(super::super::rpc::Client::attach(
+            read, write,
+        )));
+        let epoch2 = {
+            let mut state = session.state.lock();
+            let epoch2 = state.begin();
+            state.load(epoch2, "thread");
+            epoch2
+        };
+        session.context.lock().epoch = epoch2;
+        session.thread_loaded.store(true, Ordering::Release);
+        session.process.lock().replace(new_process);
+        session.login.lock().login = Some(RuntimeLoginState {
+            instructions: None,
+            code_input: None,
+            status: RuntimeLoginStatus::Pending,
+            method: Some(RuntimeLoginMethod::ApiKey),
+            login_id: Some("epoch2-login".into()),
+            url: None,
+            user_code: None,
+            expires_at_ms: None,
+            error: None,
+        });
+        let prompt_id = RpcId::String("epoch2-prompt".into());
+        session.prompts.lock().insert(
+            prompt_id.clone(),
+            engine::OutstandingRequest {
+                request: PendingRuntimeRequest {
+                    request_id: prompt_id.clone(),
+                    method: "fixture/prompt".into(),
+                    params: json!({}),
+                },
+                prompt: None,
+                permission: None,
+                outlives_turn: false,
+            },
+        );
+        drop(gate);
+
+        let _ = release_tx.send(());
+        locker.join().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), sub)
+            .await
+            .expect("old subscriber must finish once the journal write is released")
+            .unwrap();
+
+        assert_eq!(session.context.lock().epoch, epoch2);
+        assert!(matches!(session.state.lock().phase, RuntimePhase::Ready));
+        assert!(session.thread_loaded.load(Ordering::Acquire));
+        assert_eq!(
+            session
+                .login
+                .lock()
+                .login
+                .as_ref()
+                .and_then(|login| login.login_id.as_deref()),
+            Some("epoch2-login"),
+            "old subscriber resuming after journal write must not clear epoch 2 login"
+        );
+        assert!(
+            session.prompts.lock().contains_key(&prompt_id),
+            "old subscriber resuming after journal write must not clear epoch 2 prompt"
+        );
+    });
+}
