@@ -28,6 +28,7 @@ import { liveModels, retiredModel } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
 import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
 import { isReviewTurn, REVIEW_COMMAND, reviewTarget, saidStart } from "./runtimeReview";
+import { windowsStoreShellWarningRow } from "./runtimeWarnings";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
@@ -444,6 +445,7 @@ function collectHistoryItems(op: Extract<Operation,{kind:"readHistory"}>, state:
   const openItems = list(state.openItems) as OpenItem[];
   let seq = Number(state.seq);
   let questions = list(state.questions) as RuntimeHistoryQuestion[];
+  let storeShellWarned = state.storeShellWarned === true;
   let bytes = serializedBytes({items,openItems,questions});
   for (let index = Number(state.offset ?? 0); index < entries.length; index++) {
     const record = object(entries[index]); const rawItem = historyItem(record.item ?? record);
@@ -451,18 +453,25 @@ function collectHistoryItems(op: Extract<Operation,{kind:"readHistory"}>, state:
     const timestamp = record.startedAtMs ?? record.completedAtMs;
     const following = object(entries[index+1]);
     const rows = projectHistoryItem(rawItem,seq+1,String(turn.id),timestamp,op.threadId,saidStart(object(following.item ?? following)));
+    const storeWarning = !storeShellWarned ? windowsStoreShellWarningRow(rawItem,op.threadId,seq+1+rows.length) : undefined;
+    if (storeWarning) {
+      storeWarning.toolFlowId = String(turn.id);
+      if (typeof timestamp === "number" && Number.isFinite(timestamp)) storeWarning.timestamp = new Date(timestamp).toISOString();
+      rows.push(storeWarning);
+    }
     const active = turn.status === "inProgress" && turn.startedAt != null && record.completedAtMs == null
       && !["completed","failed","interrupted","declined"].includes(String(object(rawItem).status));
     const opened = active ? rows.map(item=>({turnId:String(turn.id),item})) : [];
     const rowBytes = serializedBytes(rows) + serializedBytes(opened) + serializedBytes(nextQuestions);
-    if (bytes + rowBytes > HISTORY_CHUNK_BYTES && items.length) return {...state,items,openItems,seq,questions,offset:index};
+    if (bytes + rowBytes > HISTORY_CHUNK_BYTES && items.length) return {...state,items,openItems,seq,questions,storeShellWarned,offset:index};
     bytes += rowBytes;
+    if (storeWarning) storeShellWarned = true;
     questions = nextQuestions;
     seq += rows.length;
     items.push(...rows);
     openItems.push(...opened);
   }
-  return {...state,items,openItems,seq,questions,offset:null};
+  return {...state,items,openItems,seq,questions,storeShellWarned,offset:null};
 }
 function historyItems(op: Extract<Operation,{kind:"readHistory"}>, state: Record<string,unknown>, cursor?: string): RuntimeStep {
   const turn = object(list(state.turns)[Number(state.index)]);

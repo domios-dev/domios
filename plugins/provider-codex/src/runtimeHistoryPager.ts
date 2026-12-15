@@ -6,6 +6,7 @@ import { projectHistoryItem } from "./runtimeStoredHistory";
 import { reconcileHistoryQuestions } from "./runtimeQuestions";
 import { object, text } from "./runtimeProtocol";
 import { saidStart } from "./runtimeReview";
+import { windowsStoreShellWarningRow } from "./runtimeWarnings";
 
 type Read = Extract<Operation,{kind:"readHistory"}>;
 interface Position {
@@ -21,6 +22,7 @@ interface Position {
   /** How the message after the next older item starts. */
   next?: string;
   confirm?: boolean;
+  storeShellWarned?: boolean;
 }
 interface EndedTurn { id:string; detail?:RuntimeTurnDetail }
 const PREFIX = "history:";
@@ -96,6 +98,7 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
     if (!value.data.length) return finish(op,[],[],[], next ? {...state,cursor:next} : {...state,stage:"goal",cursor:null});
     if (!text(turn.id) || String(turn.id).length > 4096) failure("History turn identity missing or oversized");
     const position:Position = {pager:1,thread:op.threadId,stage:"items",cursor:null,nextTurn:next,
+      ...(state.storeShellWarned ? {storeShellWarned:true} : {}),
       turn:{id:String(turn.id),status:turn.status === "inProgress" ? "inProgress" : "completed",startedAt:typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null}};
     const ended = endedTurn(state,turn,activeTurnId);
     if (ended) return {kind:"continue",plan:{action:{kind:"request",call:{method:"thread/read",params:{threadId:op.threadId,includeTurns:false}}},
@@ -110,6 +113,13 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
   for (let index=offset; index<value.data.length; index++) {
     const record = object(value.data[index]), item = record.item ?? record;
     const rows = projectHistoryItem(item,0,state.turn!.id,record.startedAtMs ?? record.completedAtMs,op.threadId,state.next);
+    const storeWarning = !state.storeShellWarned ? windowsStoreShellWarningRow(item,op.threadId,0) : undefined;
+    if (storeWarning) {
+      storeWarning.toolFlowId = state.turn!.id;
+      const timestamp = record.startedAtMs ?? record.completedAtMs;
+      if (typeof timestamp === "number" && Number.isFinite(timestamp)) storeWarning.timestamp = new Date(timestamp).toISOString();
+      rows.push(storeWarning);
+    }
     const nextQuestions = reconcileHistoryQuestions(op.threadId,item,questions);
     const active = state.turn!.status === "inProgress" && state.turn!.startedAt != null && record.completedAtMs == null
       && !["completed","failed","interrupted","declined"].includes(String(object(item).status));
@@ -117,10 +127,11 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
     const used = serializedBytes({rows,opened,questions:nextQuestions});
     if (bytes+used>HISTORY_CHUNK_BYTES && index>offset) return finish(op,items,openItems,questions,{...state,offset:index},state.ended);
     bytes += used;
+    if (storeWarning) state.storeShellWarned = true;
     state.next = saidStart(object(item)) ?? "";
     items.unshift(...rows);openItems.unshift(...opened);questions=nextQuestions;
   }
   const position:Position = next ? {...state,cursor:next,offset:0}
-    : {pager:1,thread:op.threadId,stage:state.nextTurn ? "turns" : "goal",cursor:state.nextTurn ?? null};
+    : {pager:1,thread:op.threadId,stage:state.nextTurn ? "turns" : "goal",cursor:state.nextTurn ?? null,...(state.storeShellWarned ? {storeShellWarned:true} : {})};
   return finish(op,items,openItems,questions,position,state.ended);
 }
