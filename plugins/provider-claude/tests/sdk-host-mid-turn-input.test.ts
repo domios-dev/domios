@@ -334,7 +334,7 @@ try {
     await t.mgr.close();
   }
 
-  // 13. Steered mid-turn messages merged by the CLI into one user frame with mergedSendUuids each emit user/delivered with their own itemId.
+  // 13. Steered mid-turn messages merged by the CLI (last uuid on record.uuid, earlier uuids in mergedSendUuids) emit user/delivered in arrival order.
   {
     const t = await runningTurn();
     await Promise.all([t.steer("m2"), t.steer("m3")]);
@@ -343,8 +343,8 @@ try {
     t.emit({
       type: "user",
       isReplay: true,
-      uuid: m2.uuid,
-      mergedSendUuids: [m3.uuid],
+      uuid: m3.uuid,
+      mergedSendUuids: [m2.uuid],
       parent_tool_use_id: null,
       message: {
         role: "user",

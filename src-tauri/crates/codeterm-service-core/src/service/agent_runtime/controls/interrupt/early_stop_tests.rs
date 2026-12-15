@@ -23,7 +23,7 @@ module.exports = {
   },
   runtimeResponse(ctx, op, state, reply) {
     if (reply.kind === 'error') {
-      return {kind: 'refused', reason: {code: 'provider_refused', message: reply.error.message}};
+      return {kind: 'refused', reason: {code: 'provider_refused', message: reply.error.message}, beforeAcceptance: false};
     }
     if (op.kind === 'initialize') return {kind: 'complete', result: {kind: 'initialized'}};
     if (op.kind === 'resumeThread') return {kind: 'complete', result: {kind: 'threadLoaded', threadId: op.threadId, settings: op.settings}};

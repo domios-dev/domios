@@ -253,15 +253,16 @@ try {
     assert.equal(rows[2].content.length, large.length);
     assert.equal(rows[4].type, "system");
   }
-  // Merged mid-turn user sends (mergedSendUuids) split into separate user rows in order across both history readers and transcript presence checks.
+  // Merged mid-turn user sends (Claude CLI keeps the last send's uuid on record.uuid and earlier sends in mergedSendUuids,
+  // while message.content stays in chronological order) split into separate user rows in arrival order across both readers and reload.
   {
     const mergedRecord = {
       type: "user",
-      uuid: "u-m2",
-      mergedSendUuids: ["u-m3"],
+      uuid: "u-m3",
+      mergedSendUuids: ["u-m2"],
       parentUuid: "a-m1",
       sessionId: SESSION,
-      timestamp: "2026-12-15T12:41:41.000Z",
+      timestamp: "2026-12-15T13:52:16.218Z",
       message: {
         role: "user",
         content: [
@@ -270,25 +271,62 @@ try {
         ],
       },
     };
+    const mergedThree = {
+      type: "user",
+      uuid: "u-m6",
+      mergedSendUuids: ["u-m4", "u-m5"],
+      parentUuid: "a-m2",
+      sessionId: SESSION,
+      timestamp: "2026-12-15T13:52:20.000Z",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "fourth\n" },
+          { type: "text", text: "fifth\n" },
+          { type: "text", text: "sixth" },
+        ],
+      },
+    };
     const file = store([
       user("u-m1", null, "Reply with only AUTO_Q3_M1_ANS."),
       answer("a-m1", "u-m1"),
       mergedRecord,
-      answer("a-m2", "u-m2"),
+      answer("a-m2", "u-m3"),
+      mergedThree,
+      answer("a-m3", "u-m6"),
     ]);
     const fromHost = (await hostPages()).flat();
     const fromStored = storedWindow(file, fs.statSync(file).size, 256 * 1024).rows;
+    const expectedUsers = [
+      ["u-m1", "Reply with only AUTO_Q3_M1_ANS."],
+      ["u-m2", "Reply with only AUTO_Q3_M2_ANS."],
+      ["u-m3", "Reply with only AUTO_Q3_M3_ANS."],
+      ["u-m4", "fourth"],
+      ["u-m5", "fifth"],
+      ["u-m6", "sixth"],
+    ];
     for (const rows of [fromHost, fromStored]) {
       const users = rows.filter((row) => row.type === "user");
       assert.deepEqual(
         users.map((row) => [row.id, row.content]),
-        [
-          ["u-m1", "Reply with only AUTO_Q3_M1_ANS."],
-          ["u-m2", "Reply with only AUTO_Q3_M2_ANS."],
-          ["u-m3", "Reply with only AUTO_Q3_M3_ANS."],
-        ],
+        expectedUsers,
       );
     }
+    // Reload attaches stored snapshot then overlays live cache rows; M2 stays above M3.
+    const liveOverlay: NormalizedChatMessage[] = [
+      { id: "u-m2", seq: 5, type: "user", content: "Reply with only AUTO_Q3_M2_ANS." },
+      { id: "u-m3", seq: 6, type: "user", content: "Reply with only AUTO_Q3_M3_ANS." },
+    ];
+    let reloaded = reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: { start: 0, end: fs.statSync(file).size }, rows: fromStored,
+    }).state;
+    reloaded = reduceTranscript(reloaded, {
+      kind: "delta", authority, range: null, rows: liveOverlay,
+    }).state;
+    assert.deepEqual(
+      transcriptRows(reloaded).filter((row) => row.type === "user").map((row) => [row.id, row.content]),
+      expectedUsers,
+    );
     assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "u-m2"), true);
     assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "u-m3"), true);
     const emptyMark = { file: null, offset: 0, persisted: false };
