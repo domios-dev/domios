@@ -227,7 +227,11 @@ then sync them here. Never hand-edit the bundled snapshot.
    [upgrade restore](../../../evals/upgrade-restore/README.md), with isolated named instances,
    their documented commands, passing evidence contracts and real startup/restore results.
    Source fixtures or capture/import alone do not replace these gates.
-   When the diff selects **J5 Neighbors**, release clearance additionally requires the
+   **J5 Neighbors** is required only when Neighbors' own behavior changed. Shared chat or
+   provider changes do not select it. If the diff selects it only through mechanical edits
+   (renames, signature or import updates, tests), skip it under this owner rule: pass the rule
+   as `--waiver`, and record J5 as not run in the release PR, never as a pass.
+   When Neighbors' behavior changed, release clearance additionally requires the
    [J5 two-peer journey](../../../evals/core-journeys/NEIGHBORS.md) on both Windows
    (BLACKSTAR named QA peers) and macOS (qualified named QA peers on air/eight).
    Each platform must prove `read_only`, `folder` and `full`: a fresh question,
