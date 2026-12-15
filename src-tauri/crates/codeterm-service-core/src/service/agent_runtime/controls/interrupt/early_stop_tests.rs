@@ -975,10 +975,16 @@ fn stop_refused_before_turn_started_waits_for_working_and_interrupts_once() {
         .unwrap();
     });
 
-    let result = crate::async_runtime::block_on(tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
-    ))
+    let result = crate::async_runtime::block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::service::stop_execution::stop_agent_turn_typed(
+                fixture.service.clone(),
+                tab.clone(),
+            ),
+        )
+        .await
+    })
     .unwrap()
     .unwrap();
     assert_eq!(result["stopped"], json!(true));
@@ -1057,10 +1063,16 @@ fn stop_refused_after_turn_started_returns_stop_refused_without_retry() {
         publish_working(&fixture.service, &session, epoch, thread, "started-turn-1").await;
     });
 
-    let err = crate::async_runtime::block_on(tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
-    ))
+    let err = crate::async_runtime::block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::service::stop_execution::stop_agent_turn_typed(
+                fixture.service.clone(),
+                tab.clone(),
+            ),
+        )
+        .await
+    })
     .unwrap()
     .unwrap_err();
     assert!(matches!(
@@ -1148,10 +1160,16 @@ fn stop_refused_before_turn_started_settles_if_turn_completes_idle() {
         .unwrap();
     });
 
-    let result = crate::async_runtime::block_on(tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::service::stop_execution::stop_agent_turn_typed(fixture.service.clone(), tab.clone()),
-    ))
+    let result = crate::async_runtime::block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::service::stop_execution::stop_agent_turn_typed(
+                fixture.service.clone(),
+                tab.clone(),
+            ),
+        )
+        .await
+    })
     .unwrap()
     .unwrap();
     assert_eq!(result["stopped"], json!(true));
