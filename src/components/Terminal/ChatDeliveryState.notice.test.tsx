@@ -213,6 +213,9 @@ test("waiting message copy and Stop button tooltip promise Stop sends it only fo
   await act(async () => root.render(<ChatDeliveryState state="queued" queuedBehindTurn pendingReason="held_active_turn" />));
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Waiting for this turn to finish — Stop sends it now");
 
+  await act(async () => root.render(<ChatDeliveryState state="queued" queuedBehindTurn pendingReason="held_active_turn" systemSend />));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Queued until the current turn ends");
+
   await act(async () => root.render(<ChatDeliveryState state="written" queuedBehindTurn pendingReason="queued_in_turn" />));
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Waiting for this turn to finish — Stop sends it now");
 

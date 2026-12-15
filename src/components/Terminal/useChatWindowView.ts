@@ -164,9 +164,9 @@ export function useChatWindowView({
   const deliveryMemory = useRef<DeliveryProjectionMemory>(createDeliveryProjectionMemory(windowKey));
   if (deliveryMemory.current.key !== windowKey) deliveryMemory.current = createDeliveryProjectionMemory(windowKey);
   const liveSends = useMemo(() => {
-    const queued = queuedDeliveryIds(sends, queueSendsBehindTurn, deliveryMemory.current, undefined, hostStatuses);
+    const queued = queuedDeliveryIds(sends, queueSendsBehindTurn, deliveryMemory.current, undefined, hostStatuses, committedRows);
     return deliveryProjectionSends(sends, resetCutoffMs, queued, deliveryMemory.current.deliveredAt, hostStatuses);
-  }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey, hostStatuses]);
+  }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey, hostStatuses, committedRows]);
   const projection = useMemo(() => projectTranscript(transcript, liveSends, transcriptOrder), [transcript, liveSends, transcriptOrder]);
   const compactDismissals = useMemo(() => hydration === "ready"
     ? readChatSendDismissalMarkers(tabId, projection.rows)

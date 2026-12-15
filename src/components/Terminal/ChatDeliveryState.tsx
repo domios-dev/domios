@@ -81,8 +81,8 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   </div>;
 }
 
-export function ChatDeliveryState({ state, error, pendingReason, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
-  state: DeliveryState; error?: string | null; pendingReason?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
+export function ChatDeliveryState({ state, error, pendingReason, systemSend = false, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
+  state: DeliveryState; error?: string | null; pendingReason?: string | null; systemSend?: boolean; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
 }) {
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
@@ -99,7 +99,7 @@ export function ChatDeliveryState({ state, error, pendingReason, onRetry, onRemo
     ? sanitizeFailureReason(trimmedError, agentName) || "Message was not sent; the failure reason is unavailable." : null;
   const waitingLabel = state === "queued" && pendingReason === SENDING_AFTER_STOP
     ? SENDING_AFTER_STOP_LABEL
-    : ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
+    : !systemSend && ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
       || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
       ? QUEUED_BEHIND_TURN_STOP_SENDS
       : state === "queued" && queuedBehindTurn

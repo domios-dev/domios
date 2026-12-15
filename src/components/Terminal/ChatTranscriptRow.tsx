@@ -219,7 +219,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
+              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
               {waitsForLargeChat && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>}
               {!waitsForLargeChat && (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend.status?.pending_reason === "stopped_by_person")) && (
@@ -231,7 +231,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
               </div>
             </> : undefined}
             noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
+              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
             item={item.kind === "tool" ? item : undefined}

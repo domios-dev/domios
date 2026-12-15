@@ -541,3 +541,119 @@ test("an unsettled written mid-turn send does not trail below a later finished t
   // Starting yet another turn must not re-pin the already released unsettled send to the tail.
   assert.deepEqual(project([m3], withAfter, true, liveMemory), expectedOrder);
 });
+
+test("phone resuming a day later does not pin yesterday's queued/delivered send below today's running tool", () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const yesterday = send.sentAtMs;
+  const today = yesterday + dayMs;
+  const authority = { sourceSessionId: "claude-s1", sessionBindingNonce: "launch-1" };
+  const yesterdayRow: NormalizedChatMessage = {
+    id: "y-assistant", type: "assistant", content: "yesterday work",
+    sourceSessionId: authority.sourceSessionId, timestamp: String(yesterday - 1_000),
+  };
+  const todayRows: NormalizedChatMessage[] = [
+    { id: "t-user", type: "user", content: "today prompt", sourceSessionId: authority.sourceSessionId, timestamp: String(today) },
+    { id: "t-reply", type: "assistant", content: "today reply", sourceSessionId: authority.sourceSessionId, timestamp: String(today + 1_000) },
+    { id: "t-running", type: "tool_call", content: "", toolName: "Bash", toolStatus: "running",
+      sourceSessionId: authority.sourceSessionId, timestamp: String(today + 2_000) },
+  ];
+  const yesterdaySend: DeliverySend = {
+    id: "y-send", correlationId: "y-tok", content: "sent yesterday from phone", sentAtMs: yesterday,
+    echoBoundary: { ...authority, lastRowId: yesterdayRow.id, endOffset: 1_000 },
+    status: {
+      tab_id: "tab", send_id: "tx-y", correlationId: "y-tok", state: "written", sequence: 1,
+      ledger_id: "ledger", retained_from: 1, error: null,
+    },
+  };
+  const failedYesterday: DeliverySend = {
+    id: "y-failed", correlationId: "y-fail-tok", content: "truly not sent yesterday", sentAtMs: yesterday + 500,
+    echoBoundary: { ...authority, lastRowId: yesterdayRow.id, endOffset: 1_200 },
+    status: {
+      tab_id: "tab", send_id: "tx-yf", correlationId: "y-fail-tok", state: "failed", sequence: 2,
+      ledger_id: "ledger", retained_from: 1, error: "launch_degraded_before_write",
+    },
+  };
+
+  // Day 1: phone sends yesterdaySend while Claude is working, entering memory.queued and memory.pending.
+  const phoneMemory = memory();
+  const render = (sends: DeliverySend[], rows: NormalizedChatMessage[], range: { start: number; end: number } | null, nowMs: number) => {
+    const queued = queuedDeliveryIds(sends, true, phoneMemory, nowMs, undefined, rows);
+    const projectedSends = deliveryProjectionSends(sends, null, queued, phoneMemory.deliveredAt);
+    const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range, rows }).state;
+    const projection = projectTranscript(transcript, projectedSends, "source");
+    const entries = stableDeliveryEntries(projection.rows.map(entry), projectedSends, projection.echoes, phoneMemory, projection.outside);
+    return { queued, projection, ids: entries.map(({ msg }) => msg.id) };
+  };
+  const day1 = render([yesterdaySend], [yesterdayRow], { start: 0, end: 1_000 }, yesterday + 100);
+  assert.equal(day1.queued.has("y-send"), true);
+  assert.deepEqual(day1.ids, ["y-assistant", "y-send"]);
+
+  // Day 2 (phone wakes from sleep without full reload, zero turnEnds observed):
+  // delivered status arrived while phone slept; loaded page holds only today's rows (byteStart > 0).
+  const deliveredYesterday: DeliverySend = {
+    ...yesterdaySend,
+    status: { ...yesterdaySend.status!, state: "delivered", sequence: 1 },
+  };
+  const wokePaged = render([deliveredYesterday, failedYesterday], todayRows, { start: 500_000, end: 520_000 }, today + 5_000);
+  assert.equal(wokePaged.queued.has("y-send"), false, "yesterday's send must leave memory.queued once its boundary left the loaded window");
+  assert.equal(wokePaged.ids.includes("y-send"), false, "delivered send from yesterday's unloaded page must not appear at today's tail");
+  assert.deepEqual(wokePaged.ids, ["y-failed", "t-user", "t-reply", "t-running"], "truly unsent send stays visible at its time, never below today's running tool");
+
+  // Also when windowStart is null (e.g. unranged/compacted without byte cursor): released at its own send time yesterday, never stamped with today's deliveredAt or pinned below t-running.
+  const phoneMemory2 = memory();
+  queuedDeliveryIds([yesterdaySend], true, phoneMemory2, yesterday + 100, undefined, [yesterdayRow]);
+  const queuedDay2 = queuedDeliveryIds([deliveredYesterday], true, phoneMemory2, today + 5_000, undefined, todayRows);
+  assert.equal(queuedDay2.has("y-send"), false);
+  assert.equal(phoneMemory2.deliveredAt.has("y-send"), false, "stale wait release must not stamp today's clock as deliveredAt");
+  const unpagedSends = deliveryProjectionSends([deliveredYesterday], null, queuedDay2, phoneMemory2.deliveredAt);
+  const unpagedTranscript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: todayRows }).state;
+  assert.deepEqual(
+    projectTranscript(unpagedTranscript, unpagedSends, "source").rows.map(r => r.id),
+    ["y-send", "t-user", "t-reply", "t-running"],
+    "without an unloaded cursor it sits at its own chronological time, never below today's running tool",
+  );
+
+  // Live sending / queued_in_turn during a long running turn whose boundary row was shed or folded stays pinned at the tail.
+  const longTurnMemory = memory();
+  const liveQueuedInTurn: DeliverySend = {
+    id: "live-qit", correlationId: "live-qit", content: "waiting mid-turn", sentAtMs: today + 100,
+    echoBoundary: { ...authority, lastRowId: "shed-tool-row", endOffset: 500_000 },
+    status: {
+      tab_id: "tab", send_id: "tx-qit", correlationId: "live-qit", state: "written", sequence: 3,
+      ledger_id: "ledger", retained_from: 1, error: null, pending_reason: "queued_in_turn",
+    },
+  };
+  const liveSending: DeliverySend = {
+    id: "live-sending", correlationId: "live-sending", content: "in-flight send", sentAtMs: today + 200,
+    echoBoundary: { ...authority, lastRowId: "shed-tool-row", endOffset: 500_000 },
+    status: {
+      tab_id: "tab", send_id: "tx-sending", correlationId: "live-sending", state: "written", sequence: 4,
+      ledger_id: "ledger", retained_from: 1, error: null,
+    },
+  };
+  const longLedger = new Map([["tx-qit", liveQueuedInTurn.status!], ["tx-sending", liveSending.status!]]);
+  const duringLongTurn = queuedDeliveryIds([liveQueuedInTurn, liveSending], true, longTurnMemory, today + 5_000, longLedger, todayRows);
+  assert.equal(duringLongTurn.has("live-qit"), true, "queued_in_turn must stay at the tail when lastRowId is shed during a running turn");
+  assert.equal(duringLongTurn.has("live-sending"), true, "live sending must stay at the tail when lastRowId is shed during a running turn");
+
+  // Compaction folds compact_summary into compact_boundary, replacing lastRowId during a running turn: sending/queued_in_turn stays at the tail.
+  const compactMemory = memory();
+  const compactSummaryRow: NormalizedChatMessage = {
+    id: "cmp-summary-1", type: "system", systemSubtype: "compact_summary", content: "summary",
+    sourceSessionId: authority.sourceSessionId, timestamp: String(today + 1_000),
+  };
+  const foldedBoundaryRows: NormalizedChatMessage[] = [
+    { id: "cmp-boundary-1", type: "system", systemSubtype: "compact_boundary", timelineMarker: { kind: "context_compaction" },
+      content: "summary", isCompactSummary: true, sourceSessionId: authority.sourceSessionId, timestamp: String(today + 1_100) },
+    todayRows[2],
+  ];
+  const afterCompactSummary: DeliverySend = {
+    ...liveQueuedInTurn, id: "live-cmp-qit", correlationId: "live-cmp-qit",
+    echoBoundary: { ...authority, lastRowId: compactSummaryRow.id, endOffset: 500_000 },
+    status: { ...liveQueuedInTurn.status!, send_id: "tx-cmp-qit", correlationId: "live-cmp-qit" },
+  };
+  const compactLedger = new Map([["tx-cmp-qit", afterCompactSummary.status!]]);
+  queuedDeliveryIds([afterCompactSummary], true, compactMemory, today + 1_050, compactLedger, [compactSummaryRow]);
+  const afterFold = queuedDeliveryIds([afterCompactSummary], true, compactMemory, today + 1_200, compactLedger, foldedBoundaryRows);
+  assert.equal(afterFold.has("live-cmp-qit"), true, "compaction folding lastRowId must not evict live waiting send from the tail");
+});

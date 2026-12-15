@@ -37,10 +37,30 @@ function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: numbe
     || ((state === "sending" || state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
 }
 
+/** True when the session's loaded window has moved past the row this send waited behind (e.g. phone resumed a day later). */
+function boundaryLeftWindow(send: DeliverySend, committedRows?: readonly NormalizedChatMessage[]): boolean {
+  const boundary = send.echoBoundary;
+  if (!boundary?.lastRowId || !committedRows?.length) return false;
+  let hasOwnSessionRow = false;
+  for (const row of committedRows) {
+    if (row.sourceSessionId !== boundary.sourceSessionId || row.inheritedFromSessionId != null) continue;
+    hasOwnSessionRow = true;
+    if (row.id === boundary.lastRowId || row.sourceMessageId === boundary.lastRowId) return false;
+  }
+  return hasOwnSessionRow;
+}
+
 /** Sends drawn after the running turn's output. Only input the host still holds, or that this window
  *  sent and is still in flight, joins, so a reload never pins an old send to the tail; one that fails, or stays
  *  unconfirmed after the turn that should have taken it, moves once to its send time and stays there. */
-export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory, nowMs = Date.now(), ledger?: HostSendLedger): ReadonlySet<string> {
+export function queuedDeliveryIds(
+  sends: readonly DeliverySend[],
+  turnRunning: boolean,
+  memory: DeliveryProjectionMemory,
+  nowMs = Date.now(),
+  ledger?: HostSendLedger,
+  committedRows?: readonly NormalizedChatMessage[],
+): ReadonlySet<string> {
   const current = new Set(sends.map(send => send.id));
   const turnEnded = memory.turnRunning && !turnRunning;
   memory.turnRunning = turnRunning;
@@ -69,12 +89,16 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
     if (state === "queued" && !waiting) memory.queued.delete(send.id);
     if (!memory.queued.has(send.id)) continue;
     const turnEnds = waiting ? 0 : (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
-    if (tailWaitEnded(send, state, turnEnds)) {
+    const staleWait = !waiting && (
+      ((state === "sending" || state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE)
+      || (!waitingInTurn && (state === "delivered" || state === "uncertain") && boundaryLeftWindow(send, committedRows))
+    );
+    if (tailWaitEnded(send, state, turnEnds) || staleWait) {
       memory.queued.delete(send.id);
       memory.turnEnds.delete(send.id);
       memory.released.add(send.id);
       memory.releasedAttempt.set(send.id, attempt);
-      if (state === "delivered") memory.deliveredAt.set(send.id, nowMs);
+      if (state === "delivered" && !staleWait) memory.deliveredAt.set(send.id, nowMs);
     } else memory.turnEnds.set(send.id, turnEnds);
   }
   memory.seen = current;
