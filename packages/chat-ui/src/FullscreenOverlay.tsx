@@ -14,20 +14,28 @@ export function useFullscreenViewer() {
 export function useFullscreenKeyboard(open: boolean, ref: RefObject<HTMLDivElement | null>, close: () => void, returnFocusRef?: RefObject<HTMLElement | null>, dialogRef?: RefObject<HTMLDialogElement | null>) {
   const closeRef = useRef(close);
   closeRef.current = close;
-  // Promote <dialog> to the Top Layer before paint so ancestor CSS containment never clips the first frame.
+  const openerRef = useRef<HTMLElement | null>(null);
+  // Capture the opener BEFORE showModal() moves focus inside the <dialog>, and promote to the Top Layer before paint.
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      openerRef.current = null;
+      return;
+    }
     const dialog = dialogRef?.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
+    if (!openerRef.current) {
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      openerRef.current = active && active !== document.body
+        ? active
+        : returnFocusRef?.current?.querySelector<HTMLElement>("button") ?? returnFocusRef?.current ?? null;
+    }
+    if (dialog?.isConnected && !dialog.open) dialog.showModal();
     return () => {
-      if (dialog.open) dialog.close();
+      if (dialog?.open) dialog.close();
     };
-  }, [open, dialogRef]);
+  }, [open, ref, returnFocusRef, dialogRef]);
   useEffect(() => {
     if (!open) return;
-    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const opener = active && active !== document.body ? active : returnFocusRef?.current?.querySelector<HTMLElement>("button") ?? returnFocusRef?.current ?? null;
+    const opener = openerRef.current;
     const dialog = dialogRef?.current;
     if (fullscreenDepth === 0) previousBodyOverflow = document.body.style.overflow;
     fullscreenDepth += 1;
