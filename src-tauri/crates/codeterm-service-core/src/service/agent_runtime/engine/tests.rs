@@ -145,6 +145,7 @@ fn bind_commit_emits_one_ready_event_with_booting_and_session_bound() {
     let id = state.create_tab(&workspace).unwrap();
     let tab = state.get_tab_mut(&id).unwrap();
     tab.agent_booting = true;
+    tab.restored_from_snapshot = true;
     tab.session_binding_nonce = Some("nonce".into());
     let mut events = Vec::new();
     commit_runtime_binding(tab, "nonce", "thread", true, |bound| {
@@ -156,6 +157,7 @@ fn bind_commit_emits_one_ready_event_with_booting_and_session_bound() {
         ));
     })
     .unwrap();
+    assert!(!tab.restored_from_snapshot);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["stage"], "agent_ready");
     assert_eq!(events[0]["agent_booting"], false);
@@ -166,9 +168,11 @@ fn bind_commit_emits_one_ready_event_with_booting_and_session_bound() {
     );
     assert_eq!(tab.agent_session_id.as_deref(), Some("thread"));
     let mut rejected_events = 0;
+    tab.restored_from_snapshot = true;
     assert!(
         commit_runtime_binding(tab, "stale", "thread", true, |_| rejected_events += 1).is_err()
     );
+    assert!(tab.restored_from_snapshot);
     assert_eq!(rejected_events, 0);
 }
 

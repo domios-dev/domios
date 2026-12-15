@@ -142,6 +142,7 @@ pub(super) fn commit_runtime_binding(
             .get_or_insert_with(|| serde_json::json!({}));
         config["unusedThreadId"] = Value::String(thread.into());
     }
+    tab.restored_from_snapshot = false;
     tab.agent_booting = false;
     crate::service::boot_stage::apply_boot_stage(
         tab,

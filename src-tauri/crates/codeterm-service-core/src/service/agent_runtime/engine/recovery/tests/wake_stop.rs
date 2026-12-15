@@ -109,6 +109,8 @@ fn stop_during_wake_allows_new_envelope_telegram_and_cron_and_ignores_duplicate_
         matches!(delivered, Delivery::ChatBackend { .. }),
         "{delivered:?}"
     );
+    assert!(!svc.mux.read().get_tab(&tab).unwrap().restored_from_snapshot);
+    assert!(crate::service::agent_runtime::user_delivery::ready_session(svc, &tab).is_some());
     assert_eq!(attempts.load(Ordering::Acquire), 2);
     {
         let sent = submitted.lock();

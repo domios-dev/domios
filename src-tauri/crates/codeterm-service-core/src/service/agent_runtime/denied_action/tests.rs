@@ -106,7 +106,10 @@ async fn two_windows_reach_the_agent_once_with_the_hosts_own_description() {
         if accepted {
             assert!(first.is_ok(), "{first:?}");
         } else {
-            assert_eq!(first, Err("opaque".into()));
+            assert_eq!(
+                first,
+                Err(RuntimeFailure::Refused("opaque".into()).to_string())
+            );
         }
     }
     assert_eq!(
