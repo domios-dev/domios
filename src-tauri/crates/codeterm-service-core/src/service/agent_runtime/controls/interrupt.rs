@@ -613,7 +613,8 @@ fn interrupt_pressed(
             }
         }
         let ended = interrupted.is_ok() || (background && process.terminated());
-        let marker_appended = if had_turn && ended && session.context.lock().epoch == target.epoch {
+        let persist_interrupted = had_turn && ended && session.context.lock().epoch == target.epoch;
+        if persist_interrupted {
             let root = target
                 .turns
                 .iter()
@@ -622,15 +623,14 @@ fn interrupt_pressed(
                 turn: root.map(|turn| turn.turn_id.as_str()),
             };
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            super::super::chat_markers::append(svc, &session, marker, at)
-        } else {
-            false
-        };
+            // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
+            super::super::chat_markers::append(svc, &session, marker, at);
+        }
         drop(permit);
         if had_turn && ended {
             svc.wake_user_owner_on_state_change(tab);
         }
-        if marker_appended {
+        if persist_interrupted {
             super::super::transcript::persist(&session).await;
         }
         let outcome = if had_turn {
