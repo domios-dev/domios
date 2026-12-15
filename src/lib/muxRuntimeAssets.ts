@@ -19,13 +19,13 @@ type WireRuntimeControls = RuntimeSettings & {
   serviceTierAvailabilityRef?: string;
 };
 
-type WireAgentRuntimeState = AgentRuntimeState & {
+export type WireAgentRuntimeState = AgentRuntimeState & {
   iconRef?: string;
   authenticationRef?: string;
   controls?: WireRuntimeControls;
 };
 
-type WireAgentRuntimeConfig = NonNullable<Tab["agent_runtime_config"]> & {
+export type WireAgentRuntimeConfig = NonNullable<Tab["agent_runtime_config"]> & {
   serviceTierAvailabilityRef?: string;
 };
 
@@ -66,7 +66,7 @@ function hydrateControls(
   return next;
 }
 
-function hydrateRuntimeState(
+export function hydrateRuntimeState(
   state: WireAgentRuntimeState,
   assets: SnapshotRuntimeAssets,
 ): AgentRuntimeState {
@@ -97,7 +97,7 @@ function hydrateRuntimeState(
   return next;
 }
 
-function hydrateRuntimeConfig(
+export function hydrateRuntimeConfig(
   config: WireAgentRuntimeConfig,
   assets: SnapshotRuntimeAssets,
 ): NonNullable<Tab["agent_runtime_config"]> {
