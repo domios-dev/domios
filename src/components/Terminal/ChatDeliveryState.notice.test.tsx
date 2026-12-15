@@ -236,6 +236,26 @@ test("held inbound tab card replaces the checkmark with delivery status and show
   ));
   assert.ok(host.querySelector('[data-testid="toolcard-status"][aria-label="success"]'), "delivered inbound card restores the checkmark");
   assert.ok(!host.textContent?.includes("Waiting. Send a message or press Restart to start the agent."));
+
+  // Coordination report parked under stopped_by_person also replaces the checkmark and shows waiting copy while collapsed.
+  const coordMsg: NormalizedChatMessage = {
+    id: "held-coord-1",
+    type: "user",
+    content: 'task: pl-1/task-1\n{"kind":"worker_ack","plan_id":"pl-1","task_id":"task-1","tab_id":"work0001","attempt_id":"att-1","state":"in_progress"}',
+  };
+  await act(async () => root.render(
+    <MessageBubble
+      message={coordMsg}
+      origin={{ kind: "tab", title: "Worker", tabIdShort: "work0001", report: true }}
+      queued
+      noticeStatus={<ChatDeliveryState inline state="queued" pendingReason="stopped_by_person" systemSend />}
+      noticeFooter={waitingLine}
+    />,
+  ));
+  assert.ok(host.querySelector('[data-testid="chat-coordination-report"]'), "renders as a coordination report card");
+  assert.ok(!host.querySelector('[data-testid="toolcard-status"][aria-label="success"]'), "parked coordination report must not show a checkmark");
+  assert.ok(host.querySelector('[role="status"][data-state="queued"]'), "parked coordination report shows queued delivery status");
+  assert.ok(host.textContent?.includes("Waiting. Send a message or press Restart to start the agent."), "parked coordination report shows waiting copy while collapsed");
   await act(async () => root.unmount());
 });
 

@@ -14,10 +14,6 @@ function isTurnStart(row: NormalizedChatMessage): boolean {
   return row.type === "user" || row.type === "local_command";
 }
 
-function isInterruptedDivider(row: NormalizedChatMessage): boolean {
-  return row.type === "system" && (row.systemSubtype === "turn_interrupted" || row.systemSubtype === "turn_aborted");
-}
-
 function boundaryFloor(committed: readonly NormalizedChatMessage[], send: ChatSend): number {
   const lastRowId = send.echoBoundary?.lastRowId;
   if (!lastRowId) return 0;
@@ -47,7 +43,7 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
     return time != null && time > flowAtMs;
   });
   if (index >= 0) {
-    if (send.afterTurn && !isInterruptedDivider(committed[index])) {
+    if (send.afterTurn) {
       while (index < committed.length && !isTurnStart(committed[index])) index += 1;
     }
     return index;

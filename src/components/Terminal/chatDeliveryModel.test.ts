@@ -994,35 +994,3 @@ test("held agent message parked after Stop (stopped_by_person) transitions from 
   assert.equal(resumed.status?.state, "written");
   assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: "stopped_by_person" }), resumed);
 });
-
-test("turn-starting message withdrawn unread on Stop stays above its own Interrupted divider before and after reload", () => {
-  const authority = { sourceSessionId: "s-claude", sessionBindingNonce: "launch-1" };
-  const at = 1_800_000_000_000;
-  const tab = "tab-divanchor";
-  const withdrawn: DeliverySend = applyDeliveryStatus(
-    { id: "div-long-1", correlationId: "div-long-1", content: "DIV_LONG_1", sentAtMs: at + 100 },
-    { tab_id: tab, send_id: "tx-div-1", correlationId: "div-long-1", state: "failed", sequence: 1, ledger_id: "ledger", retained_from: 1, error: "withdrawn_unread" },
-  );
-  const project = (rows: NormalizedChatMessage[], sendItem: DeliverySend) => {
-    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
-    return projectTranscript(state, deliveryProjectionSends([sendItem]), "source").rows.map(r => r.id);
-  };
-
-  // Case 1: first turn in the chat stopped before Claude read it.
-  const firstTurnRows: NormalizedChatMessage[] = [
-    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", sourceSessionId: "s-claude", timestamp: String(at + 200) },
-    { id: "div-after-1", type: "user", content: "DIV_AFTER_1", sourceSessionId: "s-claude", timestamp: String(at + 1000) },
-  ];
-  assert.deepEqual(project(firstTurnRows, withdrawn), ["div-long-1", "int-1", "div-after-1"]);
-  const reloaded = { ...decodeChatSend(encodeChatSend(tab, withdrawn))!, restored: true };
-  assert.deepEqual(project(firstTurnRows, reloaded), ["div-long-1", "int-1", "div-after-1"]);
-
-  // Case 2: turn-starting message after an earlier finished turn.
-  const laterTurnRows: NormalizedChatMessage[] = [
-    { id: "u0", type: "user", content: "earlier", sourceSessionId: "s-claude", timestamp: String(at - 500) },
-    { id: "ans0", type: "assistant", content: "done", sourceSessionId: "s-claude", timestamp: String(at - 400) },
-    ...firstTurnRows,
-  ];
-  assert.deepEqual(project(laterTurnRows, withdrawn), ["u0", "ans0", "div-long-1", "int-1", "div-after-1"]);
-  assert.deepEqual(project(laterTurnRows, reloaded), ["u0", "ans0", "div-long-1", "int-1", "div-after-1"]);
-});

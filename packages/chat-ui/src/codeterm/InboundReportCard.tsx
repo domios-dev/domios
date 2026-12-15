@@ -79,6 +79,8 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
         onFocusTab={onFocusTab}
         onOpenPlan={onOpenPlan}
         resolvePlanRef={resolvePlanRef}
+        statusSlot={statusSlot}
+        waitingNotice={waitingNotice}
       />
     );
   }
