@@ -111,6 +111,14 @@ pub(super) fn written_pending(session: &Session, context: &RuntimeContext) -> bo
     })
 }
 
+pub(super) fn is_joined_input(session: &Session, send: &str) -> bool {
+    session
+        .turn_requests
+        .lock()
+        .get(send)
+        .is_some_and(|pending| pending.input_only)
+}
+
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
     if let Some(accepted) = late::evidence(session, send, thread, turn) {
         return accepted;

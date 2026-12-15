@@ -386,6 +386,12 @@ async fn settle_at_turn_end(
             pending.send_id
         );
         refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
+    } else if session.prompts_cancelled.load(Ordering::Acquire) {
+        emit(
+            svc,
+            svc.chat_send_ledger
+                .note_rpc_turn_ended_unproven(&pending.send_id, true),
+        );
     } else if pending.link.accepted_after().is_some() && !*pending.cancelled.borrow() {
         // A live agent keeps the prompt it took in and may read it in its next turn.
         emit(
@@ -409,7 +415,14 @@ async fn persist(svc: &ServiceContext, send_id: &str) {
 }
 
 pub(super) fn release(svc: &ServiceContext, session: &Arc<Session>, pending: &PendingTurn) {
-    session.turn_requests.lock().remove(&pending.send_id);
+    let mut requests = session.turn_requests.lock();
+    if requests
+        .get(&pending.send_id)
+        .is_some_and(|current| current.order == pending.order)
+    {
+        requests.remove(&pending.send_id);
+    }
+    drop(requests);
     session.control_changes.send_replace(());
     crate::service::provider_accounts::runtime_boundary(svc, session);
     svc.wake_user_owner_on_state_change(&pending.context.tab_id);

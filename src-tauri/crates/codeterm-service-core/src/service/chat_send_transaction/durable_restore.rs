@@ -139,6 +139,12 @@ impl ChatSendLedger {
             if let Some(status) = state.by_id.get_mut(&record.send_id) {
                 status.state = ChatSendState::Unknown;
             }
+        } else if let Some(status) = state.by_id.get_mut(&record.send_id) {
+            if record.held_after_stop {
+                status.pending_reason = Some("stopped_by_person".into());
+            } else if record.requeued_after_stop {
+                status.pending_reason = Some(super::RPC_SENDING_AFTER_STOP.into());
+            }
         }
     }
 
