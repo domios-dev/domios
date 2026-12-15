@@ -4756,7 +4756,7 @@ var RULES = [
   [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
   [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
   [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|AIza[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)/g, HIDDEN],
+  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
   // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
   [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
   [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],

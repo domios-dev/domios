@@ -261,7 +261,7 @@ fn mcp_sign_in_links_are_https_or_local() {
         "file:///etc/passwd",
         "http://signin.example/a",
         "http://localhost.example/a",
-        "http://localhost@signin.example/a",
+        "http://localhost@signin.example.com/a",
         "http://localhost:x/a",
         "http://localhost:/a",
         "http://localhost:65536/a",

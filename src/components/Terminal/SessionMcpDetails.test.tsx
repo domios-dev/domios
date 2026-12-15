@@ -11,7 +11,7 @@ import { mcpSignInHost } from "./mcpModel";
 it("offers only https pages and pages on this computer", () => {
   expect(["https://signin.example/a", "http://localhost:3000/a", "http://127.0.0.1/a", "http://[::1]:80/a"].map(mcpSignInHost))
     .toEqual(["signin.example", "localhost:3000", "127.0.0.1", "[::1]"]);
-  for (const url of [undefined, "file:///etc", "http://signin.example/a", "http://localhost@signin.example/a"]) expect(mcpSignInHost(url)).toBeNull();
+  for (const url of [undefined, "file:///etc", "http://signin.example/a", "http://localhost@signin.example.com/a"]) expect(mcpSignInHost(url)).toBeNull();
 });
 
 it("signs in through the link dock, refreshes on return and reloads the settings", async () => {
