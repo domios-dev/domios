@@ -399,20 +399,30 @@ fn protected_secret_forbidden(
     state: &AppState,
     name: &str,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    let message = if is_always_owner_only_vault_slot(name) {
-        "This secret is reserved for Domios and cannot be read by agents.".to_string()
+    let (reason, message) = if is_always_owner_only_vault_slot(name) {
+        (
+            "reserved_slot",
+            "This secret is reserved for Domios and cannot be read by agents.".to_string(),
+        )
     } else if let Some(load_err) = state.svc.secure_input().protected_slots_load_error() {
-        format!(
-            "All vault secrets are protected from agents because the protected-secrets list could not be loaded ({load_err}). Repair or remove that file and restart Domios."
+        (
+            "protected_list_unreadable",
+            format!(
+                "All vault secrets are protected from agents because the protected-secrets list could not be loaded ({load_err}). Repair or remove that file and restart Domios."
+            ),
         )
     } else {
-        "This secret is protected from agents. To let agents on this computer use it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry.".to_string()
+        (
+            "owner_protected",
+            "This secret is protected from agents. To let agents on this computer use it, open Settings > Secrets and turn on \"Agents on this computer can use this key\" for this entry.".to_string(),
+        )
     };
     (
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({
             "error": {
                 "kind": "forbidden",
+                "reason": reason,
                 "message": message,
             }
         })),
