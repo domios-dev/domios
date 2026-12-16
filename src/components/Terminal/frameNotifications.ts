@@ -85,7 +85,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     postPaintPending = false;
     postPaintSeq++;
     if (keys.length === 0) return;
-    const gen = generation;
+    const gen = ++generation;
     const start = measureDutyCycle ? now() : 0;
     for (const key of keys) notify(key);
     if (measureDutyCycle) {
@@ -217,6 +217,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       schedule();
     },
     immediate(key: string) {
+      generation++;
       if (holdWhenHidden && isHidden()) {
         cancelScheduled();
         yieldInputFrame = false;
@@ -227,15 +228,18 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       notify(key);
     },
     pause() {
+      generation++;
       cancelScheduled();
       yieldInputFrame = false;
     },
     flush(key: string) {
+      generation++;
       if (!pending.has(key)) return;
       remove(key);
       notify(key);
     },
     flushAll() {
+      generation++;
       cancelScheduled();
       yieldInputFrame = false;
       deliverAll(false);

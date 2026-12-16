@@ -226,6 +226,35 @@ assert.equal(events.length, 4);
   clock = 1120;
   for (const [id, entry] of [...timers.entries()]) if (entry.at <= clock) { timers.delete(id); entry.cb(); }
   assert.equal(f.size, 1);
+
+  // An intervening immediate() (e.g. snapshot re-attach or urgent row) invalidates stale post-frame
+  // cooldown callbacks from an earlier paced frame so unrelated recovery time is never charged as cooldown.
+  const staleAfterFrame: Array<() => void> = [];
+  const staleF = new Map<number, () => void>();
+  const staleTimers = new Map<number, { at: number; cb: () => void }>();
+  let staleClock = 2000;
+  let staleFId = 0;
+  let staleTId = 0;
+  const isolated = frameNotifications(() => {}, {
+    request(cb) { staleF.set(++staleFId, cb); return staleFId; },
+    cancel(id) { staleF.delete(id); },
+    setTimer(cb, delay) { staleTimers.set(++staleTId, { at: staleClock + delay, cb }); return staleTId; },
+    clearTimer(id) { staleTimers.delete(id); },
+    scheduleMicrotask(cb) { cb(); },
+    scheduleAfterFrame(cb) { staleAfterFrame.push(cb); },
+    now: () => staleClock,
+  });
+  isolated.enqueue("chat-recovery");
+  for (const cb of [...staleF.values()]) { staleF.clear(); cb(); } // 0ms commit at t=2000
+  staleClock = 2030; // 30ms later a snapshot re-attach commits immediately
+  isolated.immediate("chat-recovery");
+  staleClock = 2035; // stale after-frame callback from t=2000 fires now
+  while (staleAfterFrame.length) staleAfterFrame.shift()!();
+  // Next paced prose append at t=2036 must schedule rAF directly, NOT a 35ms cooldown timer.
+  staleClock = 2036;
+  isolated.enqueue("chat-recovery");
+  assert.equal(staleTimers.size, 0);
+  assert.equal(staleF.size, 1);
 }
 
 // Held key at 30 Hz (every 33 ms, including on a 30 fps throttled phone) and fast typing

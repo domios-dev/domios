@@ -258,6 +258,7 @@ it("reports read only up to the newest message from them that is visible", async
     observe(target: HTMLElement) {
       this.callback([{ target, isIntersecting: visible.has(target.dataset.messageId ?? "") } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
     }
+    unobserve() {}
     disconnect() {}
   }
   vi.stubGlobal("IntersectionObserver", SeenObserver);

@@ -30,10 +30,13 @@ export function observeElementVisibility(
   observer.observe(element);
   return () => {
     listeners.delete(element);
-    observer.unobserve(element);
-    if (listeners.size === 0 && sharedObserver) {
-      sharedObserver.disconnect();
-      sharedObserver = null;
+    try {
+      observer.unobserve?.(element);
+    } finally {
+      if (listeners.size === 0 && sharedObserver === observer) {
+        sharedObserver.disconnect?.();
+        sharedObserver = null;
+      }
     }
   };
 }
