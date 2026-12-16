@@ -128,12 +128,12 @@ import { useTabChoiceHost } from "./useTabChoiceHost";
 import { useTabAppEmbedHost } from "./useTabAppEmbedHost";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { awaitsTranscriptEcho, isWaitingSend, undeliveredSends } from "./chatDeliveryModel";
-import { beginChatSendRetry, failChatSendRequest, setChatSendDraft, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
+import { useChatSendSnapshot } from "./chatSendStore";
+import { useChatSendRetry } from "./useChatSendRetry";
 import { composerSendFeedback } from "./composerQueueModel";
 import { ComposerQueueTray } from "./ComposerQueueTray";
 import { ChatAttachmentDropOverlay } from "./ChatAttachmentDropOverlay";
-import { deleteTrackedChatMessage, holdChatSendAdmission, sendTrackedChatMessage } from "./chatSendStatus";
-import { prepareChatDelivery } from "./chatDeliveryPreparation";
+import { deleteTrackedChatMessage } from "./chatSendStatus";
 import { useDsTasksExpander } from "./dsTasks/useDsTasksExpander";
 import { MessageSelectionBar } from "./MessageSelectionBar";
 import { useChatMessageSelection } from "./useChatMessageSelection";
@@ -199,7 +199,7 @@ function TabSessionChatBody({
 
   const touchMode = useTouchOptimizedUi();
   const transientChat = useContext(TransientTabChatContext);
-  const { sends: deliverySends, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
+  const { sends: deliverySends, hydration: sendHydration, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
   const { expand: expandDeliveryTasks, plansSink: deliveryPlansSink } = useDsTasksExpander(tabId);
   const tabBlockHost = useTabChatBlockHost(tabId);
   const lastStopAtRef = useRef(0);
@@ -334,35 +334,6 @@ function TabSessionChatBody({
     if (staleRecheck) composerErrorNotice.dismiss();
     else if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
   }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck, runtime.state?.auth]);
-  const retryChatDelivery = useLatestCallback(async (id: string) => {
-    if (recoveryBlocksSend()) return;
-    const send = beginChatSendRetry(tabId, id, { echoBoundary: captureEchoBoundary() });
-    if (!send) return;
-    const token = send.correlationId ?? send.id;
-    const releaseAdmission = holdChatSendAdmission(tabId, token);
-    const voiceRetry = Boolean(send.draft?.recordedVoiceAttachments.length);
-    if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: true });
-    let content = send.content;
-    try {
-      content = await prepareChatDelivery(tabId, send, expandDeliveryTasks);
-      if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
-      updateChatSendContent(tabId, id, content);
-    } catch (error) {
-      releaseAdmission();
-      if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
-      failChatSendRequest(tabId, id, error);
-      return;
-    }
-    try {
-      if (!recoveryBlocksSend()) observeChatSendStatus(await sendTrackedChatMessage(tabId, token, content, send.target));
-      else failChatSendRequest(tabId, id, new Error("Recovered chat is read-only"));
-    } catch {
-      void invoke<import("./chatSendStatus").ChatSendStatus[]>("chat_send_status", { tabId })
-        .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
-    } finally {
-      releaseAdmission();
-    }
-  }, [tabId]);
   const documentInventory = useMemo(() => createDocumentInventory(), [tabId, agentSessionId, tab?.session_binding_nonce]);
   useEffect(() => {
     chatChangesStore.bind(tabId, JSON.stringify([agentSessionId, tab?.session_binding_nonce]));
@@ -400,6 +371,18 @@ function TabSessionChatBody({
   const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" ? recheckBinding.key : undefined;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
+  const currentRecipient = useMemo(
+    () => tab?.agent_type
+      ? { provider_id: tab.agent_type, session_id: agentSessionId ?? null, binding_nonce: tab.session_binding_nonce ?? null }
+      : undefined,
+    [tab?.agent_type, agentSessionId, tab?.session_binding_nonce],
+  );
+  const autoResendEnabled = !readOnly && !closedChatReadOnly && !runtimeFailed && !signInState
+    && !authBlockedState && !accessRecovery && !showRemoteState && !remoteChat.blocked && sendHydration === "ready";
+  const retryChatDelivery = useChatSendRetry({
+    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, currentRecipient,
+    recoveryBlocksSend, captureEchoBoundary, expandDeliveryTasks, observeChatSendStatus,
+  });
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
   const chatChannelLoading = !firstTurnReady && !tabLock.locked && attachmentState !== "failed" && !runtimeFailed && (loading || recovering);
   const chatLoading = !showRemoteState && !remoteChatReconnecting && chatChannelLoading;
@@ -1112,6 +1095,7 @@ function TabSessionChatBody({
           asks={asks}
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
+          autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           runtimeStoppedQuietly={runtime.state?.state === "unloaded" && !runtime.state.reason?.trim()}
           agentActive={agentActivity.active}

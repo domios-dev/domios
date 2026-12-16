@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
-import { applyDeliveryStatus, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
@@ -564,10 +564,23 @@ async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
   else notifyIfLoadedSnapshotChanged(status.tab_id);
 }
 
-export function failChatSendRequest(tabId: string, id: string, reason?: unknown): void {
+export function failChatSendRequest(
+  tabId: string,
+  id: string,
+  reason?: unknown,
+  options?: { autoResendable?: boolean },
+): void {
   const current = readChatSends(tabId);
   const next = current.map((send) => (send.id === id || send.correlationId === id) && deliveryState(send) !== "delivered"
-    ? { ...send, requestFailed: true, requestUncertain: false, admissionSettled: true, requestError: chatSendFailureReason(reason ?? send.requestError) } : send);
+    ? {
+        ...send,
+        requestFailed: true,
+        requestUncertain: false,
+        admissionSettled: true,
+        autoResendable: options?.autoResendable,
+        requestError: chatSendFailureReason(reason ?? send.requestError),
+      }
+    : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
@@ -638,21 +651,26 @@ export function reconcileDeliveryStatuses(
 export function beginChatSendRetry(
   tabId: string,
   id: string,
-  options?: { retriedAtMs?: number; echoBoundary?: DeliverySend["echoBoundary"] },
+  options?: { retriedAtMs?: number; echoBoundary?: DeliverySend["echoBoundary"]; automatic?: boolean; target?: DeliverySend["target"] },
 ): DeliverySend | undefined {
   const current = readChatSends(tabId);
   const send = current.find((item) => item.id === id);
-  if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
+  if (!send || deleting.has(deletionKey(tabId, id))) return;
+  if (options?.automatic ? !canAutoResend(send) : !canRetryChatSend(send)) return;
   // Named after the failed attempt: every window that retries it asks with one token, and the host accepts a token once.
   const correlationId = `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
   const retriedAtMs = Math.max(send.sentAtMs, send.retriedAtMs ?? 0, options?.retriedAtMs ?? nowMs());
   const retiredSendIds = send.status
     ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
     : send.retiredSendIds;
+  const autoResendCount = options?.automatic ? (send.autoResendCount ?? 0) + 1 : send.autoResendCount;
   const next: DeliverySend = {
     ...send,
     retriedAtMs,
     settledAtMs: undefined,
+    autoResendable: undefined,
+    ...(autoResendCount ? { autoResendCount } : {}),
+    ...(options && "target" in options ? { target: options.target } : {}),
     echo: undefined,
     echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
     wasHeld: undefined,

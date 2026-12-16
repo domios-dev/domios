@@ -239,7 +239,9 @@ export async function sendTrackedChatMessage(
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
     } else if (!peer && isProvenZeroWriteRefusal(error)) {
-      failChatSendRequest(tabId, messageId, formatProvenZeroWriteRefusal(error));
+      failChatSendRequest(tabId, messageId, formatProvenZeroWriteRefusal(error), {
+        autoResendable: isTransientZeroWriteRefusal(error),
+      });
     } else if (peer) {
       const state = remoteChatState(undefined, parsedFailure)!;
       recordRemoteChatSendFailure(tabId, messageId, { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state });
@@ -327,6 +329,27 @@ export function isProvenZeroWriteRefusal(error: unknown): boolean {
     }
     if (typeof err.detail === "string" && /duplicate reservation|admission_unknown:/i.test(err.detail)) return false;
     return true;
+  } catch {
+    return false;
+  }
+}
+
+const TRANSIENT_ZERO_WRITE_REFUSAL_CODES = new Set([
+  "tab_busy_refused",
+  "pty_unavailable",
+]);
+
+/** True only when a proven zero-write refusal has a transient code safe for automatic resend. */
+export function isTransientZeroWriteRefusal(error: unknown): boolean {
+  if (!isProvenZeroWriteRefusal(error)) return false;
+  const raw = refusalBodyText(error);
+  if (isProvenPrewriteAuthRefusal(raw) || parseMissingFolderFailure(error)) return false;
+  if (raw.includes("runtime_rejected_before_write:") || raw.includes("expired_not_delivered:")) return false;
+  const start = raw.indexOf("{");
+  if (start < 0) return false;
+  try {
+    const parsed = JSON.parse(raw.slice(start)) as { error?: { code?: unknown } };
+    return typeof parsed.error?.code === "string" && TRANSIENT_ZERO_WRITE_REFUSAL_CODES.has(parsed.error.code);
   } catch {
     return false;
   }
