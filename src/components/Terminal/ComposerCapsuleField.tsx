@@ -16,6 +16,7 @@ import {
 
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
+import { ComposerDrawBubble, useFreshImageBubble } from "./ComposerDrawBubble";
 import { ImageMarkupDialog } from "./ImageMarkupDialog";
 import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
@@ -89,6 +90,16 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
   const [drawing, setDrawing] = useState<ComposerCapsule | null>(null);
 
   useComposerMirror(textareaRef, mirrorRef, active);
+
+  const freshBubble = useFreshImageBubble({
+    tabId,
+    value,
+    registry,
+    active,
+    enabled: Boolean(onReplacePath),
+    suppressed: Boolean(hover || drawing),
+    mirrorRef,
+  });
 
   const track = (event: MouseEvent<HTMLDivElement>) => {
     if (!active || cardRef.current?.contains(event.target as Node)) return;
@@ -172,6 +183,17 @@ export function ComposerCapsuleField({ tabId, value, registry, active, textareaR
           </LocalArtifactScope>
           </div>
         </AnchoredPopover>
+      )}
+      {onReplacePath && (
+        <ComposerDrawBubble
+          tabId={tabId}
+          offer={freshBubble.offer}
+          fieldRef={fieldRef}
+          onDraw={(capsule) => setDrawing(capsule)}
+          onDismiss={freshBubble.dismiss}
+          onPause={freshBubble.pause}
+          onResume={freshBubble.resume}
+        />
       )}
     </div>
     {drawing && onReplacePath && (

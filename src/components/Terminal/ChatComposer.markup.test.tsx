@@ -1,7 +1,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { configureLocalArtifactLoader } from "@codeterm/chat-ui";
+import {
+  configureImageEditor,
+  configureLocalArtifactLoader,
+  ImageFullscreen,
+  LocalArtifactBlock,
+  LocalArtifactScope,
+} from "@codeterm/chat-ui";
+import { AttachmentStrip } from "../../../packages/chat-ui/src/AttachmentStrip";
 import { parseAttachmentMarkers } from "@codeterm/chat-core";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
 import { DraftStorageFixture } from "../../test/draftStorage.testdata";
@@ -11,6 +18,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { capsuleSpans } from "./composerCapsules";
 import { ChatComposer } from "./ChatComposer";
+import { closeImageEditor, getImageEditorRequest, openImageEditor } from "./imageEditorStore";
 
 const storage = vi.hoisted(() => ({ files: new Map<string, Blob>(), gate: undefined as Promise<void> | undefined }));
 vi.mock("./voice/audio", async (original) => ({
@@ -28,6 +36,8 @@ afterEach(() => {
   __setInvokeForTest(null);
   __setListenForTest(null);
   configureLocalArtifactLoader(null);
+  configureImageEditor(null);
+  closeImageEditor();
   storage.files.clear();
   storage.gate = undefined;
   window.localStorage?.clear?.();
@@ -198,4 +208,65 @@ it("cleans hidden characters from pasted text and says so until the draft is sen
     expect(await [...storage.files.values()][0].text()).toBe("long line\n".repeat(60));
     expect(notice()).toContain("1");
   } finally { await view.dispose(); }
+});
+
+it("shows a fresh Draw bubble above a newly attached image and dismisses on typing", async () => {
+  const view = await mount("fresh-bubble");
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+    await view.pick(new File(["original"], "shot.png", { type: "image/png" }));
+    const bubble = document.querySelector('[data-testid="composer-draw-bubble"]');
+    expect(bubble).not.toBeNull();
+    expect(bubble?.querySelector('[aria-label="Draw on image1"]')).not.toBeNull();
+    expect(bubble?.querySelector('[aria-label="Dismiss draw offer"]')).not.toBeNull();
+
+    // Typing in the composer dismisses the bubble immediately.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(view.editor, `${view.editor.value}hi`);
+      view.editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+  } finally { await view.dispose(); }
+});
+
+it("opens the shared image editor from Overpaint on gallery, user strip, and fullscreen viewer", async () => {
+  configureImageEditor((target) => openImageEditor(target));
+  configureLocalArtifactLoader(async (path) => ({
+    path, name: "render.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+  }) as never);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const anchorRef = { current: host };
+  try {
+    await act(async () => root.render(
+      <LocalArtifactScope tabId="tab-overpaint">
+        <LocalArtifactBlock directive={{ kind: "image", path: "/tmp/render.png" }} renderMarkdown={(s) => s} />
+        <AttachmentStrip
+          captioned={false}
+          files={[]}
+          images={[{ id: "att-1", path: "/tmp/user.png", mimeType: "image/png", data: "AA==" }]}
+        />
+        <ImageFullscreen
+          image={{ name: "viewer.png", src: "data:image/png;base64,AA==", path: "/tmp/viewer.png" }}
+          anchorRef={anchorRef}
+          onClose={() => {}}
+        />
+      </LocalArtifactScope>,
+    ));
+
+    await click(control("Overpaint render.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/render.png", label: "render.png", tabId: "tab-overpaint" });
+
+    await click(control("Overpaint user.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/user.png", label: "user.png", tabId: "tab-overpaint" });
+
+    await click(control("Overpaint viewer.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/viewer.png", label: "viewer.png", tabId: "tab-overpaint" });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });

@@ -183,6 +183,8 @@ export { ChatDaySeparator } from "./ChatDaySeparator";
 export { chatLocalDay, chatDaySeparators, messageTimeLabels, showChatTimeGutter, chatHorizontalInsets } from "./chatTimeModel";
 export { isUndatedTranscriptRow, messageRowTime } from "./messageRowTime";
 export { ImageFullscreen, type FullscreenImage } from "./ImageFullscreen";
+export { configureImageEditor, isImageEditorAvailable, openChatImageEditor, type ChatImageEditorOpener, type ChatImageEditorTarget } from "./imageEditor";
+export { useLocalImage, type LocalImage } from "./localImage";
 
 export { CanvasToolbar, type CanvasToolbarProps } from "./CanvasToolbar";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";

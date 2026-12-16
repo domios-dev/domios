@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { FolderOpen, Image as ImageIcon, ImageOff, Link2, RefreshCw } from "lucide-react";
 import { attachmentPathName, type LocalArtifactDirective } from "@codeterm/chat-core";
-import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
+import { copyPlainText } from "./ChatCardMenu";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { ImageFullscreen, revealLocalFile, REVEAL_UNAVAILABLE } from "./ImageFullscreen";
+import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { localArtifactOpeningAvailable, type LocalPreviewFile } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { useLocalImageGallery } from "./useLocalImageGallery";
@@ -15,14 +17,6 @@ const ROW_HEIGHT = 160;
 const SINGLE_MAX_HEIGHT = 320;
 const PLACEHOLDER = "flex h-40 w-52 flex-col items-center justify-center gap-1.5 px-4 text-center text-[11px] leading-snug";
 const FRAME_STYLE: CSSProperties = { borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)", color: "var(--ct-muted-fg)" };
-const MENU_TRIGGER_WRAP =
-  "ct-image-tile__menu absolute right-1.5 top-1.5 inline-flex items-center justify-center rounded-full border opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 has-[.is-shown]:opacity-100 has-[[aria-expanded='true']]:opacity-100 [@media(hover:none)]:opacity-100";
-const MENU_TRIGGER_STYLE: CSSProperties = {
-  borderColor: "color-mix(in srgb, var(--ct-border) 82%, transparent)",
-  background: "color-mix(in srgb, var(--ct-surface) 84%, transparent)",
-  color: "var(--ct-fg)",
-  backdropFilter: "blur(10px)",
-};
 // A caption never widens its tile: it takes the picture's width and truncates.
 const FIT_TILE = "w-0 min-w-full";
 
@@ -55,7 +49,20 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
       )}
       <div className="flex flex-wrap items-start gap-2">
         {images.map((image, index) => {
-          const menuItems: ChatCardMenuItem[] = [
+          const canOverpaint = isImageEditorAvailable() && !image.error && Boolean(image.path || image.src);
+          const triggerOverpaint = canOverpaint
+            ? () => { openChatImageEditor({ path: image.path, src: image.src, label: image.name, tabId }); }
+            : undefined;
+          const menuItems: ChatCardMenuItem[] = [];
+          if (triggerOverpaint) {
+            menuItems.push({
+              label: "Overpaint",
+              ariaLabel: `Overpaint ${image.name}`,
+              icon: <OverpaintGlyph size={14} />,
+              onSelect: triggerOverpaint,
+            });
+          }
+          menuItems.push(
             {
               label: "Reveal in file manager",
               ariaLabel: `Reveal ${image.name}`,
@@ -72,7 +79,7 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
               icon: <RefreshCw size={14} aria-hidden />,
               onSelect: () => retry(index),
             },
-          ];
+          );
           if (image.path) {
             const path = image.path;
             menuItems.push({
@@ -106,9 +113,12 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
                   )}
                 </button>
                 {!image.pending && (
-                  <div className={MENU_TRIGGER_WRAP} style={MENU_TRIGGER_STYLE}>
-                    <ChatCardMenu label={`Actions for ${image.name}`} items={menuItems} fallback />
-                  </div>
+                  <OverpaintTileActions
+                    label={image.name}
+                    menuItems={menuItems}
+                    onOverpaint={triggerOverpaint}
+                    iconOnly={!single}
+                  />
                 )}
               </div>
               <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
