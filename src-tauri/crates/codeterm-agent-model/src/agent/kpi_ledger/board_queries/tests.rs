@@ -52,12 +52,18 @@ fn board_queries_group_tokens_and_bound_the_range() {
 fn board_queries_use_covering_indexes() {
     let root = tempfile::tempdir().unwrap();
     let ledger = KpiLedger::open(root.path()).unwrap();
+    let mut dropped = Vec::new();
+    while let Some(name) = ledger.drop_next_dead_index().unwrap() {
+        dropped.push(name);
+    }
+    assert_eq!(dropped, KpiLedger::DEAD_INDEXES);
+    assert_eq!(ledger.drop_next_dead_index().unwrap(), None);
+
+    // Reopening at user_version 7 must never recreate the dropped indexes.
+    drop(ledger);
+    let ledger = KpiLedger::open(root.path()).unwrap();
     let conn = ledger.conn.lock();
-    for removed in [
-        "idx_kpi_events_plan",
-        "idx_kpi_events_kind",
-        "idx_kpi_model_totals",
-    ] {
+    for removed in KpiLedger::DEAD_INDEXES {
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
@@ -67,7 +73,7 @@ fn board_queries_use_covering_indexes() {
             .unwrap();
         assert_eq!(
             count, 0,
-            "redundant index {removed} should be dropped in v8"
+            "redundant index {removed} should remain dropped at user_version 7"
         );
     }
     for (sql, expected) in [

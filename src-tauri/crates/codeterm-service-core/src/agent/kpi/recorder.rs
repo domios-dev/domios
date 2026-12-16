@@ -12,8 +12,12 @@ use crate::agent::kpi_ledger::{KpiEventInput, KpiEventKind, KpiLedger, UsageRebu
 
 type RebuildReply = SyncSender<Result<UsageRebuildOutcome, String>>;
 
-const PRUNE_BATCH_SIZE: usize = 10_000;
-const MAX_PRUNE_BATCHES_PER_PASS: usize = 10;
+const MAINTENANCE_INITIAL_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+const MAINTENANCE_READ_QUIET_SECS: u64 = 15;
+const MAINTENANCE_QUIET_ATTEMPTS: usize = 4;
+const PRUNE_BATCH_SIZE: usize = 1_000;
+const MAX_PRUNE_BATCHES_PER_PASS: usize = 200;
+const PRUNE_BATCH_YIELD: std::time::Duration = std::time::Duration::from_millis(10);
 
 enum KpiCommand {
     Event(KpiEventInput),
@@ -26,10 +30,145 @@ enum KpiCommand {
         attribution: Box<KpiAttribution>,
     },
     RebuildUsage(RebuildReply),
-    PruneUnread {
-        now_secs: u64,
-    },
     Drain(SyncSender<()>),
+}
+
+struct MaintenanceTask {
+    stop: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MaintenanceTask {
+    fn spawn(ledger: Arc<KpiLedger>) -> Option<Self> {
+        let stop = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+        let worker_stop = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("kpi-maintenance".into())
+            .spawn(move || {
+                let _ = codeterm_util::thread_priority::lower_current("kpi-maintenance");
+                run_maintenance(
+                    ledger,
+                    worker_stop,
+                    MAINTENANCE_INITIAL_DELAY,
+                    MAINTENANCE_READ_QUIET_SECS,
+                    PRUNE_BATCH_YIELD,
+                    super::attribution::now_epoch_secs,
+                );
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for MaintenanceTask {
+    fn drop(&mut self) {
+        let (stopped, wake) = &*self.stop;
+        *stopped.lock() = true;
+        wake.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn wait_for_stop_or_timeout(
+    stop: &(parking_lot::Mutex<bool>, parking_lot::Condvar),
+    duration: std::time::Duration,
+) -> bool {
+    let (stopped, wake) = stop;
+    let mut guard = stopped.lock();
+    if *guard {
+        return true;
+    }
+    if duration.is_zero() {
+        return false;
+    }
+    let _ = wake.wait_for(&mut guard, duration);
+    *guard
+}
+
+fn wait_for_read_quiet(
+    ledger: &KpiLedger,
+    stop: &(parking_lot::Mutex<bool>, parking_lot::Condvar),
+    quiet_secs: u64,
+    now_fn: &impl Fn() -> u64,
+) -> Option<bool> {
+    if quiet_secs == 0 {
+        return Some(!*stop.0.lock());
+    }
+    for _ in 0..MAINTENANCE_QUIET_ATTEMPTS {
+        let now = now_fn();
+        let last_read = ledger.last_read_at();
+        let elapsed = now.saturating_sub(last_read);
+        if last_read == 0 || elapsed >= quiet_secs {
+            return Some(!*stop.0.lock());
+        }
+        let wait = std::time::Duration::from_secs(quiet_secs - elapsed);
+        if wait_for_stop_or_timeout(stop, wait) {
+            return None;
+        }
+    }
+    Some(false)
+}
+
+fn run_maintenance(
+    ledger: Arc<KpiLedger>,
+    stop: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+    initial_delay: std::time::Duration,
+    read_quiet_secs: u64,
+    batch_yield: std::time::Duration,
+    now_fn: impl Fn() -> u64,
+) {
+    if wait_for_stop_or_timeout(&stop, initial_delay) {
+        return;
+    }
+    for _ in 0..KpiLedger::DEAD_INDEXES.len() {
+        match wait_for_read_quiet(&ledger, &stop, read_quiet_secs, &now_fn) {
+            Some(true) => {}
+            Some(false) | None => return,
+        }
+        match ledger.drop_next_dead_index() {
+            Ok(Some(name)) => {
+                log::debug!("[kpi] dropped superseded index {name}");
+            }
+            Ok(None) => break,
+            Err(error) => {
+                log::warn!("[kpi] dead index cleanup failed: {error}");
+                break;
+            }
+        }
+        if wait_for_stop_or_timeout(&stop, batch_yield) {
+            return;
+        }
+    }
+    let now_secs = now_fn();
+    let mut total_pruned = 0u64;
+    for _ in 0..MAX_PRUNE_BATCHES_PER_PASS {
+        if *stop.0.lock() {
+            break;
+        }
+        match ledger.prune_unread_events(now_secs, PRUNE_BATCH_SIZE) {
+            Ok(deleted) => {
+                total_pruned += deleted;
+                if deleted < PRUNE_BATCH_SIZE as u64 {
+                    break;
+                }
+            }
+            Err(error) => {
+                log::warn!("[kpi] retention prune failed: {error}");
+                break;
+            }
+        }
+        if wait_for_stop_or_timeout(&stop, batch_yield) {
+            return;
+        }
+    }
+    if total_pruned > 0 {
+        log::debug!("[kpi] pruned {total_pruned} unread unattributed coordination events");
+    }
 }
 
 /// Receives the distinct plan ids of one committed batch; unattributed rows add none.
@@ -42,6 +181,7 @@ struct RecorderInner {
     /// Read side for callers that project ledger aggregates; writes stay on the thread.
     ledger: Arc<KpiLedger>,
     providers: Arc<OnceLock<Arc<crate::agent::registry::AgentRegistry>>>,
+    maintenance: parking_lot::Mutex<Option<MaintenanceTask>>,
 }
 
 impl RecorderInner {
@@ -54,6 +194,7 @@ impl RecorderInner {
 
 impl Drop for RecorderInner {
     fn drop(&mut self) {
+        drop(self.maintenance.get_mut().take());
         drop(self.tx.take());
         if let Some(worker) = self.worker.take() {
             if worker.join().is_err() {
@@ -89,7 +230,7 @@ impl KpiRecorder {
         match KpiLedger::open(data_dir) {
             Ok(ledger) => {
                 let recorder = Self::with_ledger(Arc::new(ledger));
-                recorder.schedule_prune_unread(super::attribution::now_epoch_secs());
+                recorder.start_background_maintenance();
                 recorder
             }
             Err(e) => {
@@ -180,29 +321,6 @@ impl KpiRecorder {
                                 }
                                 let _ = reply.send(outcome);
                             }
-                            KpiCommand::PruneUnread { now_secs } => {
-                                flush(&ledger, &mut pending, &mut committed);
-                                let mut total_pruned = 0u64;
-                                for _ in 0..MAX_PRUNE_BATCHES_PER_PASS {
-                                    match ledger.prune_unread_events(now_secs, PRUNE_BATCH_SIZE) {
-                                        Ok(deleted) => {
-                                            total_pruned += deleted;
-                                            if deleted < PRUNE_BATCH_SIZE as u64 {
-                                                break;
-                                            }
-                                        }
-                                        Err(error) => {
-                                            log::warn!("[kpi] retention prune failed: {error}");
-                                            break;
-                                        }
-                                    }
-                                }
-                                if total_pruned > 0 {
-                                    log::debug!(
-                                        "[kpi] pruned {total_pruned} unread unattributed coordination events"
-                                    );
-                                }
-                            }
                             KpiCommand::Drain(ack) => {
                                 flush(&ledger, &mut pending, &mut committed);
                                 committed.notify(&listener);
@@ -222,6 +340,7 @@ impl KpiRecorder {
                 on_commit,
                 ledger: reader,
                 providers,
+                maintenance: parking_lot::Mutex::new(None),
             })),
             open_error: None,
         }
@@ -234,9 +353,12 @@ impl KpiRecorder {
         }
     }
 
-    fn schedule_prune_unread(&self, now_secs: u64) {
+    fn start_background_maintenance(&self) {
         if let Some(inner) = &self.inner {
-            let _ = inner.tx().send(KpiCommand::PruneUnread { now_secs });
+            let mut slot = inner.maintenance.lock();
+            if slot.is_none() {
+                *slot = MaintenanceTask::spawn(Arc::clone(&inner.ledger));
+            }
         }
     }
 
@@ -480,3 +602,6 @@ fn ingest_into_ledger(
         }
     }
 }
+
+#[cfg(test)]
+mod maintenance_tests;

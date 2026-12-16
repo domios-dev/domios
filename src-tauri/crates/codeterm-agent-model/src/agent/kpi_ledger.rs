@@ -19,7 +19,7 @@ pub use board_queries::DailyTokenUsage;
 
 pub use usage_rows::{CumulativeUsage, RebuiltResponse, UsageCursorState, UsageRebuildOutcome};
 
-const CURRENT_KPI_SCHEMA_VERSION: u32 = 8;
+const CURRENT_KPI_SCHEMA_VERSION: u32 = 7;
 
 const EVENT_COLUMNS: &str = r#"
     schema_version, plan_id, task_id, tab_id, role, provider, model,
@@ -206,6 +206,7 @@ pub struct KpiLedger {
     /// Bumped only when `token_usage` rows change, so non-token writes keep the
     /// provider/model spend cache warm.
     token_usage_generation: AtomicU64,
+    last_read_at: AtomicU64,
     analytics_cache: Mutex<analytics::AggregateCache>,
     provider_model_cache: Mutex<ProviderModelCache>,
 }
@@ -229,6 +230,7 @@ impl KpiLedger {
             conn: Mutex::new(conn),
             generation: AtomicU64::new(0),
             token_usage_generation: AtomicU64::new(0),
+            last_read_at: AtomicU64::new(0),
             analytics_cache: Mutex::default(),
             provider_model_cache: Mutex::default(),
         })
@@ -289,10 +291,6 @@ impl KpiLedger {
                 6 => {
                     Self::add_v7_hot_read_indexes_and_rollup(conn)?;
                     version = 7;
-                }
-                7 => {
-                    Self::add_v8_compact_indexes(conn)?;
-                    version = 8;
                 }
                 CURRENT_KPI_SCHEMA_VERSION => return Ok(()),
                 _ if version > CURRENT_KPI_SCHEMA_VERSION => {
@@ -552,38 +550,6 @@ impl KpiLedger {
         )
     }
 
-    /// Drops indexes superseded by newer covering indexes or the v7 model rollup, and
-    /// scopes the wide covering indexes to the rows their queries read.
-    fn add_v8_compact_indexes(conn: &Connection) -> rusqlite::Result<()> {
-        conn.execute_batch(
-            r#"
-            BEGIN IMMEDIATE;
-
-            DROP INDEX IF EXISTS idx_kpi_events_plan;
-            DROP INDEX IF EXISTS idx_kpi_events_kind;
-            DROP INDEX IF EXISTS idx_kpi_model_totals;
-
-            DROP INDEX IF EXISTS idx_kpi_plan_totals;
-            CREATE INDEX IF NOT EXISTS idx_kpi_plan_totals
-                ON kpi_events(plan_id, kind, bytes, input_tokens, uncached_input_tokens, output_tokens)
-                WHERE plan_id IS NOT NULL;
-
-            DROP INDEX IF EXISTS idx_kpi_token_days;
-            CREATE INDEX IF NOT EXISTS idx_kpi_token_days
-                ON kpi_events(kind, ts / 86400, plan_id, provider, model, ts, input_tokens, uncached_input_tokens, output_tokens)
-                WHERE kind = 'token_usage';
-
-            DROP INDEX IF EXISTS idx_kpi_tab_output_tokens;
-            CREATE INDEX IF NOT EXISTS idx_kpi_tab_output_tokens
-                ON kpi_events(tab_id, kind, output_tokens)
-                WHERE kind = 'token_usage';
-
-            PRAGMA user_version = 8;
-            COMMIT;
-            "#,
-        )
-    }
-
     fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
         conn.query_row("PRAGMA user_version", [], |r| {
             let version = r.get::<_, i64>(0)?;
@@ -600,10 +566,51 @@ impl KpiLedger {
         self.token_usage_generation.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Redundant/superseded indexes kept out of schema migrations so `user_version`
+    /// stays at 7 (1.24.7 compatible) and first start never stalls on DDL.
+    pub const DEAD_INDEXES: [&'static str; 3] = [
+        "idx_kpi_events_plan",
+        "idx_kpi_events_kind",
+        "idx_kpi_model_totals",
+    ];
+
     /// Unattributed non-metric coordination events (`plan_id IS NULL` and not
     /// `token_usage` / `tab_created`) older than 31 days are not read by analytics,
     /// team spend, Mission Control, curator, or model rollups.
     pub const UNREAD_COORDINATION_RETENTION_SECS: u64 = 31 * 86_400;
+
+    pub(crate) fn note_read(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.last_read_at.store(now, Ordering::Relaxed);
+    }
+
+    pub fn last_read_at(&self) -> u64 {
+        self.last_read_at.load(Ordering::Relaxed)
+    }
+
+    /// Drops at most one superseded index per call, releasing the DB lock immediately
+    /// after so background maintenance stays interruptible and never blocks startup.
+    pub fn drop_next_dead_index(&self) -> Result<Option<&'static str>, String> {
+        let conn = self.conn.lock();
+        for name in Self::DEAD_INDEXES {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    params![name],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("kpi ledger check dead index {name}: {e}"))?;
+            if exists > 0 {
+                conn.execute(&format!("DROP INDEX IF EXISTS {name}"), [])
+                    .map_err(|e| format!("kpi ledger drop dead index {name}: {e}"))?;
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
 
     pub fn prune_unread_events(&self, now_secs: u64, batch_limit: usize) -> Result<u64, String> {
         let cutoff = now_secs.saturating_sub(Self::UNREAD_COORDINATION_RETENTION_SECS);
@@ -710,6 +717,7 @@ impl KpiLedger {
     }
 
     pub fn output_tokens_for_tab(&self, tab_id: &str) -> Result<Option<u64>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let mut stmt = conn
             .prepare_cached(
@@ -841,6 +849,7 @@ impl KpiLedger {
     pub fn aggregate_token_usage_by_provider_model(
         &self,
     ) -> Result<Vec<ProviderModelUsage>, String> {
+        self.note_read();
         let generation = self.token_usage_generation.load(Ordering::SeqCst);
         if let Some((cached_gen, rows)) = self.provider_model_cache.lock().entry.as_ref() {
             if *cached_gen == generation {
@@ -891,6 +900,7 @@ impl KpiLedger {
     }
 
     pub fn aggregate_for_plan(&self, plan_id: &str) -> Result<Option<PlanAggregate>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN input_tokens IS NULL THEN bytes END), 0),
