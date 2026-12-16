@@ -3,6 +3,7 @@ use crate::agent::test_provider::MockProvider;
 use crate::multiplexer::{state::MultiplexerState, types::AgentRole};
 use crate::service::{
     agent_pad::AgentPad,
+    delivery_error::{DeliveryError, SendOrigin},
     message_gateway::DeliveryClass,
     messenger::{MessageEnvelope, Messenger},
     test_fixture::ServiceFixture,
@@ -108,11 +109,32 @@ fn explicit_send_refuses_pre_write_counting_domios_envelope_with_attach_advice()
             None,
         )
         .expect_err("explicit send over provider limit must be refused before writing");
-    assert!(err.starts_with("tab_busy_refused:"), "unexpected error: {err}");
+    assert!(
+        err.starts_with(PAYLOAD_TOO_LARGE_PREFIX),
+        "expected payload_too_large prefix, got: {err}"
+    );
+    assert!(
+        !err.starts_with("tab_busy_refused:"),
+        "size refusal must never masquerade as tab_busy_refused: {err}"
+    );
     assert!(err.contains("--attach <path>"), "missing attach advice: {err}");
     assert!(
         AgentPad::open(fixture.temp.path(), &recipient).is_err(),
         "refused explicit send must not spill into recipient pad"
+    );
+
+    let delivery_error = DeliveryError::from_opaque(&recipient, err);
+    assert_eq!(delivery_error.code(), "payload_too_large");
+    assert_eq!(delivery_error.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(!delivery_error.bytes_written());
+    assert!(delivery_error.surfaces_as_failure(SendOrigin::User));
+    assert!(delivery_error.surfaces_as_failure(SendOrigin::Programmatic));
+    assert_eq!(delivery_error.to_json()["error"]["code"], "payload_too_large");
+    assert_eq!(delivery_error.to_json()["error"]["delivery_state"], "refused");
+    assert!(!delivery_error.to_string().contains("refused delivery"));
+    assert!(
+        crate::service::agent_runtime::transport::rejected_before_write(&delivery_error),
+        "runtime send ledger must treat payload_too_large as permanent pre-write refusal"
     );
 }
 
@@ -166,5 +188,9 @@ fn delayed_send_refuses_when_framed_reminder_exceeds_provider_limit() {
         None,
     ))
     .expect_err("oversized delayed message must be refused before enqueueing");
+    assert!(
+        err.starts_with(PAYLOAD_TOO_LARGE_PREFIX),
+        "expected payload_too_large prefix, got: {err}"
+    );
     assert!(err.contains("--attach <path>"), "unexpected error: {err}");
 }

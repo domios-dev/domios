@@ -352,13 +352,10 @@ impl super::ServiceContext {
         if let Some(limit) = explicit_limit {
             let bytes = self.delivered_routed_bytes(target, &envelope, body);
             if bytes > limit {
-                return Err(format!(
-                    "tab_busy_refused: {}",
-                    super::message_limit::format_message_limit_refusal(
-                        bytes,
-                        limit,
-                        super::message_limit::MessageLimitAdvice::CliSend,
-                    )
+                return Err(super::message_limit::format_message_limit_error(
+                    bytes,
+                    limit,
+                    super::message_limit::MessageLimitAdvice::CliSend,
                 ));
             }
         }
@@ -385,13 +382,10 @@ impl super::ServiceContext {
         if let Some(limit) = explicit_limit {
             let bytes = self.delivered_routed_bytes(target, &envelope, &final_body);
             if bytes > limit {
-                return Err(format!(
-                    "tab_busy_refused: {}",
-                    super::message_limit::format_message_limit_refusal(
-                        bytes,
-                        limit,
-                        super::message_limit::MessageLimitAdvice::CliSend,
-                    )
+                return Err(super::message_limit::format_message_limit_error(
+                    bytes,
+                    limit,
+                    super::message_limit::MessageLimitAdvice::CliSend,
                 ));
             }
         }
@@ -428,7 +422,10 @@ pub(crate) fn classify(target: &str, err: String) -> DeliveryError {
         DeliveryError::ReadOnly {
             target: target.to_string(),
         }
-    } else if err.starts_with("tab_busy_refused:") || err.starts_with("concierge_read_only:") {
+    } else if err.starts_with("tab_busy_refused:")
+        || err.starts_with("concierge_read_only:")
+        || err.starts_with(super::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
+    {
         DeliveryError::BusyRefused { detail: err }
     } else if low.contains("not found")
         || low.contains("Tab missing")

@@ -21,6 +21,7 @@ pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
         error,
         DeliveryError::TabBusyRefused { detail, .. }
             if detail.starts_with(REJECTED_BEFORE_WRITE)
+                || detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
                 || detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE)
                 || detail == super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
     )
@@ -414,13 +415,10 @@ pub(crate) async fn submit_loaded(
         if input.text.len() > limit {
             return Err(DeliveryError::TabBusyRefused {
                 tab: tab.into(),
-                detail: format!(
-                    "{REJECTED_BEFORE_WRITE}: {}",
-                    crate::service::message_limit::format_message_limit_refusal(
-                        input.text.len(),
-                        limit,
-                        crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
-                    )
+                detail: crate::service::message_limit::format_message_limit_error(
+                    input.text.len(),
+                    limit,
+                    crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
                 ),
             });
         }

@@ -1,5 +1,7 @@
 use super::{messenger::MessageEnvelope, ServiceContext};
 
+pub const PAYLOAD_TOO_LARGE_PREFIX: &str = "payload_too_large:";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageLimitAdvice {
     AttachAsFile,
@@ -19,6 +21,17 @@ pub fn format_message_limit_refusal(
             "This message is too long for this agent ({bytes} bytes, limit {limit} bytes). Write the text to a file and share it with --attach <path>, or send a shorter message naming the file path."
         ),
     }
+}
+
+pub fn format_message_limit_error(
+    bytes: usize,
+    limit: usize,
+    advice: MessageLimitAdvice,
+) -> String {
+    format!(
+        "{PAYLOAD_TOO_LARGE_PREFIX} {}",
+        format_message_limit_refusal(bytes, limit, advice)
+    )
 }
 
 fn min_positive(a: Option<usize>, b: Option<usize>) -> Option<usize> {
@@ -64,7 +77,7 @@ impl ServiceContext {
     ) -> Result<(), String> {
         if let Some(limit) = self.tab_max_message_bytes(tab_id) {
             if bytes > limit {
-                return Err(format_message_limit_refusal(bytes, limit, advice));
+                return Err(format_message_limit_error(bytes, limit, advice));
             }
         }
         Ok(())
