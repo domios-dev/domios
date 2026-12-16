@@ -29,6 +29,7 @@ lives in `git log` with no aggregated narrative.
 - The MCP servers menu of a Claude chat shows a short reason when a server failed.
 - Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, and any tab whose start is refused settles immediately with a plain-language recovery notice.
 - The `@` menu in the message field scrolls in one clean list with a single active row highlight.
+- Links open everywhere: clicking links in chats, HTML cards, pages, apps and plugin views opens them directly on desktop and web without leaving the current view.
 
 ## [1.24.7]
 
