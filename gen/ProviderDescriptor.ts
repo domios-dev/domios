@@ -134,6 +134,10 @@ supports_watcher: boolean,
  */
 paste_limit_bytes?: number,
 /**
+ * Maximum UTF-8 byte length accepted in a single prompt message, when declared.
+ */
+max_message_bytes?: number,
+/**
  * Trust status of the bundle backing this provider. `system` =
  * shipped by CodeTerm, hash matched the build-time table, or was
  * installed from the official codeterm-core system channel.

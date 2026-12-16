@@ -38,4 +38,8 @@ infrastructureProcesses?: Array<RuntimeInfrastructureProcess>, goals?: RuntimeGo
 /**
  * Error codes a turn-scoped submit returns only before its prompt reaches the agent.
  */
-unwrittenRefusalCodes?: Array<number>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
+unwrittenRefusalCodes?: Array<number>,
+/**
+ * Maximum UTF-8 byte length accepted in a single prompt message; overridden by a launch profile's own limit.
+ */
+maxMessageBytes?: number, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
