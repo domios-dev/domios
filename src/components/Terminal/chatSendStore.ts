@@ -695,6 +695,8 @@ export function beginChatSendRetry(
     echo: undefined,
     echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
     wasHeld: undefined,
+    startedTurn: undefined,
+    startedAfterStop: undefined,
     requestFailed: false,
     requestError: undefined,
     requestUncertain: false,

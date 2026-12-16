@@ -994,3 +994,70 @@ test("held agent message parked after Stop (stopped_by_person) transitions from 
   assert.equal(resumed.status?.state, "written");
   assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: "stopped_by_person" }), resumed);
 });
+
+test("unread turn-starter stays above its own Interrupted divider and separates two Stops live and after reload", async () => {
+  const { collapseRuntimeFailureRows } = await import("@codeterm/chat-ui");
+  const at = 1_800_000_000_000;
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  const makeStatus = (
+    tab: string, sendId: string, correlationId: string, state: ChatSendStatus["state"],
+    sequence: number, pendingReason?: string, error: string | null = null,
+  ): ChatSendStatus => ({
+    tab_id: tab, send_id: sendId, correlationId, state, pending_reason: pendingReason, error,
+    ledger_id: "ledger", sequence, retained_from: 1,
+  });
+  const projectAndCollapse = (sends: readonly DeliverySend[], rows: readonly NormalizedChatMessage[]) => {
+    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [...rows] }).state;
+    const projected = projectTranscript(state, deliveryProjectionSends(sends), "source").rows;
+    return collapseRuntimeFailureRows(projected.map(msg => ({ msg }))).map(entry => entry.msg.id);
+  };
+
+  // (a) Idle turn-starter withdrawn unread stands above its own Interrupted divider, live and after reload.
+  const tabIdle = "turn-starter-above-interrupt";
+  forgetChatSendsInMemory();
+  addChatSend(tabIdle, {
+    id: "m-starter", correlationId: "tok-starter", content: "start turn", sentAtMs: at + 500,
+    echoBoundary: { ...authority, lastRowId: "ans-1" },
+  });
+  observeDeliveryStatus(makeStatus(tabIdle, "tx-starter", "tok-starter", "written", 1));
+  observeDeliveryStatus(makeStatus(tabIdle, "tx-starter", "tok-starter", "failed", 2, undefined, "withdrawn_unread"));
+  const idleRows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "hi", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "hello", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 600), sourceSessionId: "s1" },
+  ];
+  const idleSends = readChatSends(tabIdle);
+  assert.deepEqual(projectAndCollapse(idleSends, idleRows), ["u1", "ans-1", "m-starter", "int-1"]);
+  const idleReloaded = idleSends.map((s, i) => decodeChatSend(encodeChatSend(tabIdle, s, i, i))!);
+  assert.deepEqual(projectAndCollapse(idleReloaded, idleRows), ["u1", "ans-1", "m-starter", "int-1"]);
+
+  // (b) Queued during Turn 1 -> Stop #1 (sending_after_stop) -> starts Turn 2 (written) -> Stop #2 (withdrawn_unread):
+  // sits between int-1 and int-2 so the two Interrupted dividers do NOT merge above it.
+  const tabTwoStops = "two-stops-divider-order";
+  forgetChatSendsInMemory();
+  addChatSend(tabTwoStops, {
+    id: "m-promoted", correlationId: "tok-p", content: "second turn", sentAtMs: at + 200,
+    echoBoundary: { ...authority, lastRowId: "think-1" },
+  });
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "written", 1, "queued_in_turn"));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "held", 2, "sending_after_stop"));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "written", 3));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "failed", 4, undefined, "withdrawn_unread"));
+  const twoStopRows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "first", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "think-1", type: "thinking", content: "thinking", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "partial", timestamp: String(at + 400), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 500), sourceSessionId: "s1" },
+    { id: "int-2", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 700), sourceSessionId: "s1" },
+  ];
+  const twoStopSends = readChatSends(tabTwoStops);
+  assert.deepEqual(
+    projectAndCollapse(twoStopSends, twoStopRows),
+    ["u1", "think-1", "ans-1", "int-1", "m-promoted", "int-2"],
+  );
+  const twoStopReloaded = twoStopSends.map((s, i) => decodeChatSend(encodeChatSend(tabTwoStops, s, i, i))!);
+  assert.deepEqual(
+    projectAndCollapse(twoStopReloaded, twoStopRows),
+    ["u1", "think-1", "ans-1", "int-1", "m-promoted", "int-2"],
+  );
+});

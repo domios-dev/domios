@@ -268,6 +268,7 @@ pub(super) fn publish(
             kind: "system".into(),
             system_subtype: Some(subtype.into()),
             content,
+            timestamp: chrono::DateTime::from_timestamp_millis(at as i64).map(|t| t.to_rfc3339()),
             tool_input: Some(serde_json::json!({"model":model})),
             ..Default::default()
         },

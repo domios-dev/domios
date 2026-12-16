@@ -31,6 +31,9 @@ export interface SendEcho {
   timestampMs: number | null;
 }
 
+/** Proven unread by Stop: queued sends stay after the stopped turn, while turn-starters stay above their own Interrupted divider. */
+export type AfterTurnPlacement = boolean | "before_interrupt" | "between_interrupts";
+
 /** A send the host accepted; `sentAtMs` bounds matching to its source echo. */
 export interface ChatSend {
   id: string;
@@ -51,7 +54,7 @@ export interface ChatSend {
   /** Held by the host until the running turn ends, so it waits after every committed row. */
   held?: boolean;
   /** Proven unread by Stop, so it stays after the stopped turn rather than splitting it. */
-  afterTurn?: boolean;
+  afterTurn?: AfterTurnPlacement;
   /** Host row ids of failed attempts retired by retry or withdrawal; never echoes or turn starts. */
   retiredSendIds?: readonly string[];
   segments?: MessageSegment[];
