@@ -7,6 +7,18 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.8]
+
+### Highlights
+
+- On phones, typing, switching chats, opening images and scrolling stay much more responsive while agents are working.
+- Open pages now receive live text only for the chats you currently have open, cutting live traffic by about 75% when four agents are writing at once.
+
+### Fixed
+
+- Opening a long chat now loads only what fits on screen instead of pulling in a large chunk of older history up front.
+- Closing a full-screen view returns focus to where you were before opening it.
+
 ## [1.24.7]
 
 This release includes the changes from 1.24.5 and 1.24.6, which were withdrawn before public release.
