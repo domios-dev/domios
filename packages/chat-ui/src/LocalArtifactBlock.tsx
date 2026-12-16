@@ -14,6 +14,7 @@ import { TableDocumentView } from "./blocks/TableDocumentView";
 import { isExcelExtension, isTabularExtension, parseTableDocument } from "./blocks/tableParser";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
+import { LinkifiedText } from "./MarkdownLink";
 import {
   loadLocalArtifact,
   openLocalArtifact,
@@ -45,7 +46,7 @@ function shownFile(current: LoadState, file: LocalPreviewFile | null): LoadState
 
 function DocumentText({ path, text }: { path: string; text: string }) {
   const language = knownLanguageFromPath(path);
-  if (language === "text") return <pre className="whitespace-pre-wrap break-words">{text}</pre>;
+  if (language === "text") return <pre className="whitespace-pre-wrap break-words"><LinkifiedText text={text} /></pre>;
   return <CodeBlock text={text} language={language} maxHeight="none" wrapLines />;
 }
 

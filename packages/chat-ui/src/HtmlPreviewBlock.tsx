@@ -11,6 +11,7 @@ export const HTML_PREVIEW_MIN_HEIGHT = 80;
 export const HTML_PREVIEW_MAX_HEIGHT = 720;
 export const HTML_PREVIEW_LENGTH_LIMIT = 200_000;
 export const HTML_PREVIEW_MESSAGE_SOURCE = "ct-html-preview";
+export const HTML_PREVIEW_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 const HTML_PREVIEW_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const HTML_TAILWIND_RUNTIME = typeof __CODETERM_HTML_TAILWIND_RUNTIME__ === "string"
   ? __CODETERM_HTML_TAILWIND_RUNTIME__
@@ -30,11 +31,19 @@ const HTML_PREVIEW_CSP = [
 
 const HEIGHT_REPORTER = `<script>(function(){
 var post=function(){var d=document;var b=d.body;var r=d.documentElement;var h=Math.max(r?r.scrollHeight:0,b?b.scrollHeight:0,b?Math.ceil(b.getBoundingClientRect().height):0);if(h>0){parent.postMessage({source:${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)},height:h},'*')}};
+var localFileExt=/\\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
+var safeExternal=function(raw){var v=(raw||'').trim();if(!v)return null;if(/^(?:https?:\\/\\/[^\\s]+|mailto:[^\\s]+|tel:[^\\s]+)$/i.test(v))return v;if(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(?::\\d{1,5})?(?:[/?#][^\\s]*)?$/i.test(v)&&(v.toLowerCase().indexOf('www.')===0||v.indexOf('/')!==-1||!localFileExt.test(v)))return 'https://'+v;return null};
+var prepLink=function(a){var raw=(a.getAttribute('href')||'').trim();if(!raw)return false;if(raw.charAt(0)==='#'){a.removeAttribute('target');return true}var next=safeExternal(raw);if(!next)return false;if(next!==raw)a.setAttribute('href',next);a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');return true};
+var onLink=function(event){if(event.type==='auxclick'&&event.button!==1)return;var t=event.target;var a=t&&t.closest?t.closest('a[href]'):null;if(!a)return;if(!prepLink(a)){event.preventDefault();event.stopPropagation()}};
+document.addEventListener('click',onLink,true);
+document.addEventListener('auxclick',onLink,true);
+var scanLinks=function(){var all=document.querySelectorAll('a[href]');for(var i=0;i<all.length;i+=1)prepLink(all[i])};
 document.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();parent.postMessage({source:'ct-html-preview',action:'close'},'*')}});
 window.addEventListener('message',function(event){var d=event.data;if(event.source===parent&&d&&d.source==='ct-html-preview'&&typeof d.zoom==='number'&&d.zoom>0&&d.zoom<=1){document.documentElement.style.zoom=d.zoom===1?'':String(d.zoom)}});
-window.addEventListener('load',post);
-document.addEventListener('DOMContentLoaded',post);
+window.addEventListener('load',function(){scanLinks();post()});
+document.addEventListener('DOMContentLoaded',function(){scanLinks();post()});
 if(window.ResizeObserver){var ro=new ResizeObserver(post);if(document.documentElement)ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}
+scanLinks();
 post();
 if(window.requestAnimationFrame){requestAnimationFrame(post)}
 })();<\/script>`;
@@ -69,6 +78,10 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
   let removed = 0;
   const safeEmbeddedMedia = /^(?:data:(?:image\/(?!svg\+xml)|audio\/|video\/)|blob:)/i;
   const safeCssFragment = /^#[A-Za-z0-9_.:-]+$/;
+  const safeAnchorHref = /^(?:https?:\/\/[^\s]+|mailto:[^\s]+|tel:[^\s]+)$/i;
+  const bareAnchorDomain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i;
+  const localFileExt = /\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
+  const safeAnchorFragment = /^#[A-Za-z0-9_.:-]*$/;
   const styleTargets: Array<
     | { kind: "style"; node: Element }
     | { kind: "attr"; element: Element; name: string; value: string }
@@ -85,9 +98,32 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
     styleTargets.push({ kind: "style", node: style });
   });
   parsed.querySelectorAll("*").forEach((element) => {
+    let safeExternalHref: string | null = null;
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
-      if (name.startsWith("on") || ["href", "xlink:href", "srcdoc", "srcset", "action", "formaction", "ping", "target", "download"].includes(name)) {
+      if (name === "href") {
+        if (element.tagName === "A") {
+          const val = attribute.value.trim();
+          if (safeAnchorFragment.test(val)) {
+            element.setAttribute("href", val);
+            return;
+          }
+          if (safeAnchorHref.test(val)) {
+            safeExternalHref = val;
+            element.setAttribute("href", val);
+            return;
+          }
+          if (bareAnchorDomain.test(val) && (val.toLowerCase().startsWith("www.") || val.includes("/") || !localFileExt.test(val))) {
+            safeExternalHref = `https://${val}`;
+            element.setAttribute("href", safeExternalHref);
+            return;
+          }
+        }
+        element.removeAttribute(attribute.name);
+        removed += 1;
+        return;
+      }
+      if (name.startsWith("on") || ["xlink:href", "srcdoc", "srcset", "action", "formaction", "ping", "target", "download"].includes(name)) {
         element.removeAttribute(attribute.name);
         removed += 1;
         return;
@@ -101,6 +137,10 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
         styleTargets.push({ kind: "attr", element, name: attribute.name, value: attribute.value });
       }
     });
+    if (safeExternalHref) {
+      element.setAttribute("target", "_blank");
+      element.setAttribute("rel", "noopener noreferrer");
+    }
   });
   // Anonymous callbacks keep `sanitizeLocalHtml.toString()` free of bundler `__name` helpers inside `CODETERM_HTML_RUNTIME`.
   styleTargets.forEach((entry) => {
@@ -261,7 +301,7 @@ function PreviewFrame({
   );
 }
 
-/** The one ds-html sandbox: scripts only, an opaque origin, and the CSP carried by `doc`. */
+/** The one ds-html sandbox: opaque origin, CSP in `doc`, and popup-capable external links. */
 export function SandboxedHtmlFrame({ ref, doc, title, testId, className, style }: {
   ref?: React.Ref<HTMLIFrameElement>;
   doc: string;
@@ -270,7 +310,7 @@ export function SandboxedHtmlFrame({ ref, doc, title, testId, className, style }
   className?: string;
   style?: React.CSSProperties;
 }) {
-  return <iframe ref={ref} title={title} data-testid={testId} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={doc} className={className} style={style} />;
+  return <iframe ref={ref} title={title} data-testid={testId} sandbox={HTML_PREVIEW_SANDBOX} referrerPolicy="no-referrer" srcDoc={doc} className={className} style={style} />;
 }
 
 type HtmlPreviewProps = ({ text: string; filePath?: never } | { filePath: string; text?: never }) & {

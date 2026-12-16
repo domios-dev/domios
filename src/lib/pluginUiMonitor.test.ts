@@ -55,4 +55,40 @@ describe("plugin document runtime reporting", () => {
       expect(send).toHaveBeenLastCalledWith({ __ctUiState: { status: "ready", reason: undefined } }, "*");
     });
   });
+
+  it("forces external anchors in plugin frames to open in a new tab while keeping #section in-frame and blocking javascript:", async () => {
+    await fixture(async (win) => {
+      win.document.getElementById("ct-root")!.innerHTML = [
+        '<a id="ext" href="https://example.com/plugin">External</a>',
+        '<a id="bare" href="example.com/docs">Bare</a>',
+        '<a id="sec" href="#section-1" target="_blank">Section</a>',
+        '<a id="js" href="javascript:alert(1)">Bad</a>',
+      ].join("");
+      const ext = win.document.getElementById("ext")!;
+      const bare = win.document.getElementById("bare")!;
+      const sec = win.document.getElementById("sec")!;
+      const js = win.document.getElementById("js")!;
+
+      const extEv = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+      ext.dispatchEvent(extEv);
+      expect(extEv.defaultPrevented).toBe(false);
+      expect(ext.getAttribute("target")).toBe("_blank");
+      expect(ext.getAttribute("rel")).toBe("noopener noreferrer");
+
+      const bareEv = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+      bare.dispatchEvent(bareEv);
+      expect(bareEv.defaultPrevented).toBe(false);
+      expect(bare.getAttribute("href")).toBe("https://example.com/docs");
+      expect(bare.getAttribute("target")).toBe("_blank");
+
+      const secEv = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+      sec.dispatchEvent(secEv);
+      expect(secEv.defaultPrevented).toBe(false);
+      expect(sec.getAttribute("target")).toBeNull();
+
+      const jsEv = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+      js.dispatchEvent(jsEv);
+      expect(jsEv.defaultPrevented).toBe(true);
+    });
+  });
 });
