@@ -161,6 +161,7 @@ pub(crate) fn build(
                         path: path.clone(),
                         directory: Some(event.topology),
                         replaced: event.topology,
+                        created: event.topology,
                     })
                     .collect();
                 let _ = native.send(Command::Event(event, changes));

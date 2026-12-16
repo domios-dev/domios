@@ -614,3 +614,66 @@ fn startup_perf_slow_old_unavailable_install_never_removes_newer_watch() {
     assert_eq!(new_calls.load(Ordering::SeqCst), 1);
     assert_eq!(old_calls.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn json_timestamp_only_cache_rewrites_trigger_zero_input_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("models_cache.json");
+    let write_cache = |fetched_at: &str, models: &[&str]| {
+        let body = serde_json::json!({
+            "fetched_at": fetched_at,
+            "etag": "W/\"same\"",
+            "client_version": "0.178.0",
+            "models": models,
+        });
+        std::fs::write(&cache, serde_json::to_vec(&body).unwrap()).unwrap();
+    };
+    write_cache("2026-12-16T10:00:00Z", &["model-a", "model-b"]);
+    let targets = vec![cache.clone()];
+    let mut stamps = input_stamps(&targets);
+    let event = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(cache.clone());
+
+    let mut accepted = 0usize;
+    for second in 1..=5 {
+        write_cache(
+            &format!("2026-12-16T10:00:0{second}Z"),
+            &["model-a", "model-b"],
+        );
+        if accept_input_event(&event, &targets, &mut stamps) {
+            accepted += 1;
+        }
+    }
+    assert_eq!(
+        accepted, 0,
+        "timestamp-only JSON cache rewrites must not trigger catalogue invalidation"
+    );
+
+    write_cache("2026-12-16T10:01:00Z", &["model-a", "model-b", "model-c"]);
+    assert!(
+        accept_input_event(&event, &targets, &mut stamps),
+        "a real model list change must still trigger refresh"
+    );
+}
+
+#[test]
+fn input_event_debounce_collapses_rapid_burst_into_one_dispatch() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dispatches = Arc::new(AtomicUsize::new(0));
+    let seen = dispatches.clone();
+    let worker = std::thread::spawn(move || {
+        drive_input_events(
+            rx,
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(200),
+            move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+    });
+    for _ in 0..10 {
+        tx.send(()).unwrap();
+    }
+    drop(tx);
+    worker.join().unwrap();
+    assert_eq!(dispatches.load(Ordering::SeqCst), 1);
+}

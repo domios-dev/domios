@@ -646,7 +646,12 @@ fn fixture_owner_drains_normal_and_reduction_then_freezes_stale_requests_and_sto
         .unwrap();
     assert_eq!(started_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
     let completion = worker
-        .submit_snapshot_ordered(test_snapshot(2), SaveIntent::AuthorizedReduction, true)
+        .submit_snapshot_ordered(
+            test_snapshot(2),
+            SaveIntent::AuthorizedReduction,
+            true,
+            false,
+        )
         .unwrap()
         .unwrap();
     let (response, imported) = mpsc::channel();

@@ -588,3 +588,95 @@ fn output_tokens_for_tab_and_provider_model_rollup_cache_stay_exact() {
 
     cleanup(&db);
 }
+
+#[test]
+fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+    let now = 1_800_000_000u64;
+    let old_ts = now - KpiLedger::UNREAD_COORDINATION_RETENTION_SECS - 3_600;
+    let recent_ts = now - 5 * 86_400;
+
+    let mut old_unattributed_send = event(KpiEventKind::Send, None, "tab-old-send", 120);
+    old_unattributed_send.timestamp = old_ts;
+    let mut old_unattributed_report = event(KpiEventKind::Report, None, "tab-old-rep", 80);
+    old_unattributed_report.timestamp = old_ts;
+    let mut recent_unattributed_send = event(KpiEventKind::Send, None, "tab-recent-send", 90);
+    recent_unattributed_send.timestamp = recent_ts;
+    let mut old_plan_send = event(KpiEventKind::Send, Some("pl_keep"), "tab-plan-send", 200);
+    old_plan_send.timestamp = old_ts;
+    let old_token_usage = KpiEventInput {
+        plan_id: None,
+        task_id: None,
+        tab_id: "tab-tok".into(),
+        role: None,
+        provider: "prov-a".into(),
+        model: Some("model-x".into()),
+        timestamp: old_ts,
+        kind: KpiEventKind::TokenUsage,
+        bytes: 150,
+        tokens: Some(TokenCounts {
+            input: 100,
+            uncached_input: 40,
+            output: 50,
+        }),
+        dedup_key: Some("resp-old-1".into()),
+        workspace_id: None,
+        tab_kind: None,
+    };
+    let old_tab_created = KpiEventInput {
+        plan_id: None,
+        task_id: None,
+        tab_id: "tab-created".into(),
+        role: None,
+        provider: String::new(),
+        model: None,
+        timestamp: old_ts,
+        kind: KpiEventKind::TabCreated,
+        bytes: 0,
+        tokens: None,
+        dedup_key: None,
+        workspace_id: Some("ws-1".into()),
+        tab_kind: Some(TabCreatedKind::Agent),
+    };
+
+    ledger
+        .insert_many(&[
+            old_unattributed_send,
+            old_unattributed_report,
+            recent_unattributed_send,
+            old_plan_send,
+            old_token_usage,
+            old_tab_created,
+        ])
+        .unwrap();
+
+    let deleted = ledger.prune_unread_events(now, 100).unwrap();
+    assert_eq!(deleted, 2);
+    assert_eq!(ledger.prune_unread_events(now, 100).unwrap(), 0);
+
+    let remaining = ledger.list_all().unwrap();
+    let remaining_tabs: Vec<&str> = remaining.iter().map(|row| row.tab_id.as_str()).collect();
+    assert_eq!(
+        remaining_tabs,
+        vec!["tab-plan-send", "tab-tok", "tab-created", "tab-recent-send"]
+    );
+    assert_eq!(
+        ledger
+            .aggregate_for_plan("pl_keep")
+            .unwrap()
+            .unwrap()
+            .total_bytes,
+        200
+    );
+    assert_eq!(ledger.output_tokens_for_tab("tab-tok").unwrap(), Some(50));
+    assert_eq!(
+        ledger
+            .aggregate_token_usage_by_provider_model()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    cleanup(&db);
+}
