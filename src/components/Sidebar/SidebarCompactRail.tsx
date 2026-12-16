@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { observeElementVisibility } from "../shared/elementVisibilityObserver";
 import type { Tab, TabStatus } from "../../lib/types";
 import { idleBackgroundLabel, tabActivity } from "../../lib/tabActivity";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
@@ -81,9 +82,31 @@ function RailTab({ tab, observed, status, attention, active, touchMode, hidden, 
   >
     {machine ? <RemoteTabIcon machine={machine}>{icon}{mark}</RemoteTabIcon> : <>{icon}{mark}</>}
     {(activityKind === "working" || backgroundActive) && !attention?.showMark && (
-      <span className="ct-compact-rail__status" data-background-work={backgroundActive ? "true" : undefined} aria-hidden="true" />
+      <CompactRailStatusDot working={activityKind === "working" && !backgroundActive} backgroundActive={backgroundActive} />
     )}
   </button>;
+}
+
+function CompactRailStatusDot({ working, backgroundActive }: { working: boolean; backgroundActive: boolean }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [onScreen, setOnScreen] = useState(true);
+  useEffect(() => {
+    const node = ref.current;
+    if (!working || !node) {
+      setOnScreen(true);
+      return;
+    }
+    return observeElementVisibility(node, setOnScreen);
+  }, [working]);
+  return (
+    <span
+      ref={ref}
+      className="ct-compact-rail__status"
+      data-background-work={backgroundActive ? "true" : undefined}
+      data-motion={working && !onScreen ? "paused" : undefined}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function SidebarCompactRail({ groups, tabStatuses, onActivate, attentionByTab = {}, touchMode = false }: Props) {

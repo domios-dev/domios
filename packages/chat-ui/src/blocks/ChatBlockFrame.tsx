@@ -1,7 +1,8 @@
 import { ExpandableReader } from "../ExpandableReader";
 import React, { useId, useRef, useState } from "react";
-import { ChevronRight, Loader2, MessageSquarePlus, Pin } from "lucide-react";
+import { ChevronRight, MessageSquarePlus, Pin } from "lucide-react";
 import { ChatCardMenu } from "../ChatCardMenu";
+import { MotionSpinner } from "../motion/MotionSpinner";
 import { useChatBlockHost, observeBlockInteraction, type ChatCardMenuItem } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
 
@@ -149,7 +150,7 @@ export function ChatBlockFrame({
                   aria-busy={isRunning || undefined}
                   onClick={() => onAction(action)}
                 >
-                  {isRunning && <Loader2 size={12} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+                  {isRunning && <MotionSpinner size={12} />}
                   {isRunning ? action.busyLabel ?? action.label : action.label}
                 </BlockButton>
               );

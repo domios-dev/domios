@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { MotionInlineDots } from "./motion/MotionInlineDots";
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   readChatRowMeasurementHint,
@@ -194,14 +195,7 @@ export function CollapsibleMessageBody({
         >
           {view.showStreamingIndicator && (
             <span className="ct-collapsible-message__status" role="status" aria-live="polite">
-              <span
-                className="activity-dots ct-phase-dots activity-dots--small activity-dots--accent activity-dots--streaming activity-dots--active ct-collapsible-message__dots"
-                aria-hidden="true"
-              >
-                <i />
-                <i />
-                <i />
-              </span>
+              <MotionInlineDots className="activity-dots ct-phase-dots activity-dots--small activity-dots--accent activity-dots--streaming activity-dots--active ct-collapsible-message__dots" />
               <span>Generating…</span>
               {view.streamingDetail && (
                 <span className="ct-collapsible-message__length">{view.streamingDetail}</span>

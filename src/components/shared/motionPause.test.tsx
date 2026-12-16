@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
+import { ThoughtLine } from "../../../packages/chat-ui/src/toolcard/ThoughtLine";
 import { ActivityDots } from "./ActivityDots";
 import { BusyBrand } from "./BusyBrand";
 import { SidebarDrawer } from "../Sidebar/SidebarDrawer";
@@ -177,5 +181,84 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     expect(observers[0].disconnected).toBe(true);
 
     act(() => { root.unmount(); });
+  });
+
+  it("shares the viewport observer with MotionSpinner and ThoughtLine streaming dots", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+
+    act(() => {
+      root.render(
+        <div>
+          <ActivityDots active data-testid="shared-dots" />
+          <MotionSpinner size={12} data-testid="shared-spinner" />
+          <ThoughtLine text="Checking files" streaming />
+        </div>,
+      );
+    });
+
+    expect(observers).toHaveLength(1);
+    expect(observers[0].observed.size).toBe(3);
+
+    const spinner = host.querySelector<HTMLElement>('[data-testid="shared-spinner"]')!;
+    const thoughtDots = host.querySelector<HTMLElement>(".ct-thought-caption .activity-dots")!;
+    expect(spinner.classList.contains("ct-motion-spinner")).toBe(true);
+    expect(spinner.dataset.motion).toBeUndefined();
+    expect(thoughtDots.dataset.motion).toBeUndefined();
+
+    act(() => {
+      observers[0].callback(
+        [
+          { target: spinner, isIntersecting: false },
+          { target: thoughtDots, isIntersecting: false },
+        ] as unknown as IntersectionObserverEntry[],
+        observers[0] as unknown as IntersectionObserver,
+      );
+    });
+    expect(spinner.dataset.motion).toBe("paused");
+    expect(thoughtDots.dataset.motion).toBe("paused");
+
+    act(() => { root.unmount(); });
+    expect(observers[0].disconnected).toBe(true);
+  });
+
+  it("locks all shared APNG sprites to the 83ms tick with static still-frame companions and zero infinite CSS animations in Part 1 sheets", () => {
+    const assetsDir = path.resolve(process.cwd(), "packages/chat-ui/src/motion/assets");
+    for (const base of ["dots-3", "dots-2", "dots-1", "spinner", "brand-breathe"]) {
+      const anim = fs.readFileSync(path.join(assetsDir, `${base}.png`));
+      const still = fs.readFileSync(path.join(assetsDir, `${base}-still.png`));
+      expect(anim.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(still.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(still.includes(Buffer.from("acTL"))).toBe(false);
+
+      // Parse fcTL chunks and confirm every frame delay is an integer multiple of 83ms.
+      let offset = 8;
+      let fctlCount = 0;
+      while (offset + 8 <= anim.length) {
+        const len = anim.readUInt32BE(offset);
+        const type = anim.subarray(offset + 4, offset + 8).toString("ascii");
+        if (type === "fcTL") {
+          fctlCount++;
+          const delayNum = anim.readUInt16BE(offset + 8 + 20);
+          const delayDen = anim.readUInt16BE(offset + 8 + 22);
+          expect(delayDen).toBe(1000);
+          expect(delayNum % 83).toBe(0);
+          expect(delayNum).toBeGreaterThanOrEqual(83);
+        }
+        offset += 12 + len;
+      }
+      expect(fctlCount).toBeGreaterThan(1);
+    }
+
+    for (const rel of [
+      "src/styles/agent-state.css",
+      "src/components/Sidebar/sidebarPanel.css",
+      "packages/chat-ui/src/toolcard/thoughtLine.css",
+      "packages/chat-ui/src/motion/motionSprites.css",
+    ]) {
+      const css = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+      expect(css, `${rel} must not contain CSS infinite animations`).not.toMatch(/\binfinite\b/);
+    }
   });
 });

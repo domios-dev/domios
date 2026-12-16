@@ -2,6 +2,7 @@
 @layer theme, base, components, utilities;
 @import "./tokens.css";
 @import "../../packages/chat-ui/src/blocks/firstRunChoice.css";
+@import "../../packages/chat-ui/src/motion/motionSprites.css";
 @import "./primitives.css";
 @import "./syntax-highlight.css";
 @import "tailwindcss" source(none);

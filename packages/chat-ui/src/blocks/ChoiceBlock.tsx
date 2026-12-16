@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Box, Check, Clapperboard, CodeXml, Loader2, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
+import { Box, Check, Clapperboard, CodeXml, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
+import { MotionSpinner } from "../motion/MotionSpinner";
 import { ChatBlockFrame, type ChatBlockStatus } from "./ChatBlockFrame";
 import { useChatBlockHost, useChatBlockMessageId, observeBlockInteraction } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
@@ -112,7 +113,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                   style={{ height: "auto", minHeight: 28, paddingBlock: 4, whiteSpace: "normal" }}
                 >
                   {isPicked && (outcome.kind === "sending"
-                    ? <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
+                    ? <MotionSpinner size={12} />
                     : <Check size={12} aria-hidden="true" className="shrink-0" style={{ color: "var(--ct-accent)" }} />)}
                   <span className="min-w-0 break-words">{label}</span>
                 </button>

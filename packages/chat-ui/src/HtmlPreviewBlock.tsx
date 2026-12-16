@@ -5,6 +5,7 @@ import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { loadHtmlFile } from "./htmlFileLoader";
+import { MotionSpinner } from "./motion/MotionSpinner";
 
 export const HTML_PREVIEW_MIN_HEIGHT = 80;
 export const HTML_PREVIEW_MAX_HEIGHT = 720;
@@ -379,7 +380,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
           style={{ color: "var(--ct-muted-fg)" }}
           title={filePath}
         >
-          <RefreshCw size={12} className={fileSource.status === "loading" ? "animate-spin" : ""} />
+          {fileSource.status === "loading" ? <MotionSpinner size={12} /> : <RefreshCw size={12} />}
           <span>Reload</span>
         </button>
       )}

@@ -1,0 +1,60 @@
+/* Shared 12 fps (83ms tick) 3x-retina APNG motion sprites.
+ * Rendered via CSS mask-image + background-color: currentColor so every indicator
+ * inherits theme/accent colors automatically while keeping WebView2 GPU under 3%
+ * and main-thread style/JS cost at 0%.
+ * Regenerate assets with: node scripts/generate-motion-sprites.mjs */
+
+:root {
+  --ct-motion-dots-3: url("./assets/dots-3.png");
+  --ct-motion-dots-3-still: url("./assets/dots-3-still.png");
+  --ct-motion-dots-2: url("./assets/dots-2.png");
+  --ct-motion-dots-2-still: url("./assets/dots-2-still.png");
+  --ct-motion-dots-1: url("./assets/dots-1.png");
+  --ct-motion-dots-1-still: url("./assets/dots-1-still.png");
+  --ct-motion-spinner: url("./assets/spinner.png");
+  --ct-motion-spinner-still: url("./assets/spinner-still.png");
+  --ct-motion-brand: url("./assets/brand-breathe.png");
+  --ct-motion-brand-still: url("./assets/brand-breathe-still.png");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ct-motion-dots-3: var(--ct-motion-dots-3-still);
+    --ct-motion-dots-2: var(--ct-motion-dots-2-still);
+    --ct-motion-dots-1: var(--ct-motion-dots-1-still);
+    --ct-motion-spinner: var(--ct-motion-spinner-still);
+    --ct-motion-brand: var(--ct-motion-brand-still);
+  }
+}
+
+/* Swapping inherited custom properties on any paused root (minimized document,
+ * closed drawer, scrolled-out indicator) replaces every descendant APNG with its
+ * static frame in O(1) without touching CSS animation play state. */
+[data-motion="paused"] {
+  --ct-motion-dots-3: var(--ct-motion-dots-3-still);
+  --ct-motion-dots-2: var(--ct-motion-dots-2-still);
+  --ct-motion-dots-1: var(--ct-motion-dots-1-still);
+  --ct-motion-spinner: var(--ct-motion-spinner-still);
+  --ct-motion-brand: var(--ct-motion-brand-still);
+}
+
+.ct-motion-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+  background-color: currentColor;
+  -webkit-mask-image: var(--ct-motion-spinner);
+  mask-image: var(--ct-motion-spinner);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  contain: strict;
+}
+
+.ct-motion-spinner[data-active="false"] {
+  -webkit-mask-image: var(--ct-motion-spinner-still);
+  mask-image: var(--ct-motion-spinner-still);
+}

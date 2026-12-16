@@ -14,6 +14,7 @@ import { toolEventVisual, toolOutcomeVisual, toolVisualForOutcome } from "./tool
 import { effectiveToolStatus, intentionalStopKind, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { rawToolPayload } from "./toolParsing";
 import { AttachmentStrip } from "../AttachmentStrip";
+import { MotionSpinner } from "../motion/MotionSpinner";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
 interface ToolCardFrameProps {
@@ -122,8 +123,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         ? "running"
         : status;
   const statusIcon = <span data-testid={statusTestId} role="status" className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center" aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
-    <StatusGlyph aria-hidden="true" size={status === "pending" ? 12 : 14} className={status === "pending" ? "motion-safe:animate-spin motion-reduce:hidden" : undefined} />
-    {status === "pending" && <span aria-hidden="true" className="hidden motion-reduce:inline">…</span>}
+    {status === "pending"
+      ? <MotionSpinner size={12} />
+      : <StatusGlyph aria-hidden="true" size={14} />}
   </span>;
   const quiet = !error && !open && variant !== "codeterm";
   const label = title === undefined ? visual.label : title;
