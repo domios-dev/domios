@@ -210,9 +210,13 @@ fn registry_and_manifest_validate_max_message_bytes_declarations() {
     assert!(!valid_registry_defaults(&zero_default));
 
     let valid_profile = json!({"binary":"fixture-agent","args":[],"maxMessageBytes":180000});
-    assert!(crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&valid_profile)).is_ok());
+    assert!(
+        crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&valid_profile)).is_ok()
+    );
     let zero_profile = json!({"binary":"fixture-agent","args":[],"maxMessageBytes":0});
-    assert!(crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&zero_profile)).is_err());
+    assert!(
+        crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&zero_profile)).is_err()
+    );
 }
 
 #[test]
