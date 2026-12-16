@@ -97,7 +97,7 @@ export function dispatchAppShortcut(
 ): AppShortcutAction | null {
   const action = resolveAppShortcut(event, bindings, mac);
   if (!action) return null;
-  if (shortcutYieldsToTarget(action, appShortcutBinding(action, bindings), event.target, mac)) return null;
+  if (shortcutYieldsToTarget(action, appShortcutBinding(action, bindings, mac), event.target, mac)) return null;
   if (handlers[action]() === false) return null;
   event.preventDefault();
   event.stopPropagation();

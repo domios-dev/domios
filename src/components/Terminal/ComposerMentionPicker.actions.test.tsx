@@ -4,7 +4,13 @@ import { createRoot } from "react-dom/client";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 import { ComposerMentionPicker } from "./ComposerMentionPicker";
+import { useComposerActionEvents } from "./useComposerActionEvents";
 import { composerActions, DICTATION_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
+import {
+  deliverScreenshotToComposer,
+  DICTATION_TOGGLE_EVENT,
+  type DictationToggleDetail,
+} from "../../lib/screenshot/screenshotCapability";
 import { KeybindGroup } from "../Settings/KeybindGroup";
 import { REMOVABLE_APP_SHORTCUTS } from "../../lib/appShortcuts";
 import { defaultConfig } from "../../hooks/useConfig";
@@ -130,6 +136,57 @@ describe("ComposerMentionPicker action rows and KeybindGroup", () => {
       });
       const display = host.querySelector('[data-testid="settings-keybinding-display"][data-keybinding-key="screenshot"]');
       expect(display?.textContent).toBe("Not set");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("reports dictation chord handling truthfully and queues screenshots received while liveLocked", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const started = vi.fn();
+    const attached: string[] = [];
+    const refocused = vi.fn();
+
+    function Harness({ liveLocked }: { liveLocked: boolean }) {
+      useComposerActionEvents({
+        tabId: "tab-1",
+        isActive: true,
+        replacement: false,
+        liveLocked,
+        dictationActive: () => false,
+        startDictation: () => started(),
+        stopDictation: () => {},
+        dictationUnavailable: null,
+        flagError: () => {},
+        onAttachBlob: () => {},
+        onAttachPath: (path) => { attached.push(path); },
+        onRefocus: () => refocused(),
+      });
+      return null;
+    }
+
+    try {
+      // Unhandled when locked; screenshot arriving while locked is held, not lost.
+      await act(async () => { root.render(<Harness liveLocked />); });
+      const lockedDetail: DictationToggleDetail = { tabId: "tab-1", handled: false };
+      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail: lockedDetail }));
+      expect(lockedDetail.handled).toBe(false);
+      expect(started).not.toHaveBeenCalled();
+
+      deliverScreenshotToComposer({ tabId: "tab-1", path: "/tmp/codeterm-chat/held.png" });
+      expect(attached).toEqual([]);
+
+      // Unlocking flushes the queued screenshot and lets the dictation chord report handled.
+      await act(async () => { root.render(<Harness liveLocked={false} />); });
+      expect(attached).toEqual(["/tmp/codeterm-chat/held.png"]);
+
+      const freeDetail: DictationToggleDetail = { tabId: "tab-1", handled: false };
+      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail: freeDetail }));
+      expect(freeDetail.handled).toBe(true);
+      expect(started).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => root.unmount());
       host.remove();

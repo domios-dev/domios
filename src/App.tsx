@@ -789,12 +789,11 @@ function AppInner() {
     dictation: () => {
       const tabId = focusedTabId();
       if (!tabId) return false;
-      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail: { tabId } }));
+      const detail = { tabId, handled: false };
+      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail }));
+      return detail.handled;
     },
-    screenshot: () => {
-      if (!isScreenshotAvailable()) return false;
-      requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" });
-    },
+    screenshot: () => { if (!isScreenshotAvailable()) return false; requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" }); },
     toggle_sidebar: toggleSidebar,
   }, locked);
 

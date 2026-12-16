@@ -4,6 +4,11 @@ export const DICTATION_TOGGLE_EVENT = "codeterm-toggle-dictation";
 export const SCREENSHOT_REQUEST_EVENT = "codeterm-screenshot-request";
 export const SCREENSHOT_ATTACH_EVENT = "codeterm-screenshot-attach";
 
+export interface DictationToggleDetail {
+  tabId: string;
+  handled: boolean;
+}
+
 export interface ScreenshotRequestDetail {
   tabId?: string | null;
   source: "mention" | "shortcut" | "global_hotkey";

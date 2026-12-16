@@ -578,7 +578,7 @@ export function SettingsPanel({
                     config={localConfig}
                     onUpdate={saveDraft}
                     removable={REMOVABLE_APP_SHORTCUTS}
-                    notices={{ screenshot: screenshotHotkeyNotice }}
+                    notices={{ screenshot: remoteTarget ? null : screenshotHotkeyNotice }}
                   />
                 </SettingsCard>
               </SettingsPage>
