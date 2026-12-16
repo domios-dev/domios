@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, ExternalLink, Loader2, Lock, X } from "lucide-react";
+import { Check, ExternalLink, Lock, X } from "lucide-react";
 import { BlockButton } from "@codeterm/chat-ui";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { nativeBridge } from "../../lib/nativeBridge";
 import {
   canRetrySecureInput,
@@ -631,7 +632,7 @@ export function SecureInputRequestCard({
           )
         ) : (
           <p role="status" className="mt-2 flex h-7 items-center gap-1.5 text-xs" style={MUTED}>
-            <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+            <MotionSpinner size={13} />
             {secureInputProgressLabel(settled)}
           </p>
         )}

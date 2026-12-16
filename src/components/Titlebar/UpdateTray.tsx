@@ -1,7 +1,8 @@
 import { createNoticePublisher } from "../../lib/notices";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { ArrowDownToLine, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowDownToLine, CircleAlert } from "lucide-react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { useUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useUpdate, type UpdatePhase } from "../../hooks/useUpdate";
 import { useMultiplexer } from "../../store/multiplexer/context";
@@ -105,7 +106,7 @@ export function UpdateTray() {
       className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${triggerTone} hover:brightness-110`}>
       {downloadPercent !== null ? <DownloadProgress value={downloadPercent} />
         : failed ? <CircleAlert size={15} aria-hidden="true" />
-          : active ? <LoaderCircle size={15} aria-hidden="true" className="motion-safe:animate-spin" />
+          : active ? <MotionSpinner size={15} />
             : <ArrowDownToLine size={15} aria-hidden="true" />}
     </button>
     <AnchoredPopover open={open} anchor={trigger} placement="bottom-end" onClose={app.blocking ? undefined : close}>

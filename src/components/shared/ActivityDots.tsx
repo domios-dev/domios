@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type AnimationEvent as ReactAnimationEvent, type HTMLAttributes } from "react";
 import { observeElementVisibility } from "./elementVisibilityObserver";
 
+const COOLDOWN_SETTLE_MS = 450;
+
 export type ActivityDotsSize = "micro" | "small" | "medium";
 export type ActivityDotsTone = "accent" | "thinking" | "muted" | "on-accent";
 export type ActivityDotsRhythm = "work" | "thinking" | "streaming" | "compacting";
@@ -39,7 +41,13 @@ export function ActivityDots({
     setPresentationState(active ? "reactivated" : "cooling");
   }, [active]);
 
-  const animating = active || presentationState === "cooling";
+  useEffect(() => {
+    if (active || presentationState !== "cooling") return;
+    const timer = window.setTimeout(() => setPresentationState("still"), COOLDOWN_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, presentationState]);
+
+  const animating = active;
   useEffect(() => {
     const node = rootRef.current;
     if (!animating || !node) {

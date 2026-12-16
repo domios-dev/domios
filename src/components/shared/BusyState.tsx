@@ -2,6 +2,7 @@ import { TabLoadingIndicator } from "./TabLoadingIndicator";
 import type { TabActivity } from "../../lib/tabActivity";
 
 import React from "react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { ActivityDots, type ActivityDotsSize } from "./ActivityDots";
 import { BusyBrand } from "./BusyBrand";
 import { type BusyLabelKey, busyLabel } from "./busyStateLabels";
@@ -73,5 +74,8 @@ export interface BusySpinnerProps {
 /** Spins a control's own icon while its action runs, such as Refresh. Anything else that waits shows the dots
  *  (BusyState, a Button's `loading`) or, for a whole area, Loader; never a separate spinner. */
 export function BusySpinner({ spinning = true, size = 14, className, style, icon: Icon }: BusySpinnerProps) {
-  return <Icon size={size} className={`${spinning ? "animate-spin ct-busy-spinner" : ""} ${className ?? ""}`.trim()} style={style} />;
+  if (spinning) {
+    return <MotionSpinner size={size} className={className ? `ct-busy-spinner ${className}` : "ct-busy-spinner"} style={style} />;
+  }
+  return <Icon size={size} className={className} style={style} />;
 }

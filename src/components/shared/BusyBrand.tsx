@@ -7,7 +7,8 @@ export interface BusyBrandProps {
   active?: boolean;
 }
 
-/** Breathing brand mark for restoring/busy headers; pauses automatically when scrolled out of view. */
+/** Breathing brand mark for restoring/busy headers; uses the shared 12 fps APNG mask
+ *  while active and swaps to the static frame when scrolled out of view or inactive. */
 export function BusyBrand({ size = 16, active = true }: BusyBrandProps) {
   const ref = useRef<HTMLSpanElement | null>(null);
   const [onScreen, setOnScreen] = useState(true);
@@ -28,8 +29,13 @@ export function BusyBrand({ size = 16, active = true }: BusyBrandProps) {
       aria-hidden="true"
       data-active={active ? "true" : undefined}
       data-motion={active && !onScreen ? "paused" : undefined}
+      style={{ width: size, height: size }}
     >
-      <BrandMark size={size} />
+      {active ? (
+        <span className="ct-busy-brand__sprite" style={{ width: size, height: size }} />
+      ) : (
+        <BrandMark size={size} />
+      )}
     </span>
   );
 }

@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { CheckCircle2, Copy, Loader, RotateCcw, Terminal, XCircle } from "lucide-react";
 import { shortPath } from "./MarkdownBody";
+import { MotionSpinner } from "./motion/MotionSpinner";
 
 interface Props {
   message: ChatMessage;
@@ -48,14 +49,22 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
           color: "var(--ct-fg, #c9d1d9)",
         }}
       >
-        <Icon
-          size={13}
-          strokeWidth={2}
-          className={spin ? "animate-spin" : undefined}
-          style={{ stroke: color, flexShrink: 0 }}
-          aria-label={status}
-          data-testid="chat-shell-status-glyph"
-        />
+        {spin ? (
+          <MotionSpinner
+            size={13}
+            style={{ color, flexShrink: 0 }}
+            aria-label={status}
+            data-testid="chat-shell-status-glyph"
+          />
+        ) : (
+          <Icon
+            size={13}
+            strokeWidth={2}
+            style={{ stroke: color, flexShrink: 0 }}
+            aria-label={status}
+            data-testid="chat-shell-status-glyph"
+          />
+        )}
         <Terminal size={12} strokeWidth={2} style={{ stroke: "var(--ct-muted-fg)", flexShrink: 0 }} aria-hidden />
         <span className="min-w-0 flex-1 truncate" title={command} data-testid="chat-shell-command-text">
           {command || <span className="opacity-50">(no command captured)</span>}

@@ -207,3 +207,5 @@ export {
   ChatRowMeasurementCache,
   resetChatRowUiState,
 } from "./chatRowUiState";
+export { observeElementVisibility } from "./motion/elementVisibilityObserver";
+export { MotionSpinner, type MotionSpinnerProps } from "./motion/MotionSpinner";
