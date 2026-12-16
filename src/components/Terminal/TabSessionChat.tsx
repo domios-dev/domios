@@ -112,7 +112,7 @@ import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows } from "./useOutboundReportRows";
-import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
+import { flushTranscriptWindow, readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
@@ -461,6 +461,7 @@ function TabSessionChatBody({
     foldLayoutDrift: mountedWindow.foldDrift,
     onJumpToTop: mountedWindow.jumpToTop,
     onJumpToLatest: () => {
+      flushTranscriptWindow(transcriptWindowKey(tabId, agentSessionId));
       showLatest();
       mountedWindow.jumpToTail();
     },

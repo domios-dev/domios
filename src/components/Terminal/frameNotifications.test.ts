@@ -192,4 +192,73 @@ assert.equal(events.length, 4);
   assert.equal(f.size, 1);
 }
 
+// Held key at 30 Hz (every 33 ms, including on a 30 fps throttled phone) and fast typing
+// (keydown + beforeinput on every frame) must NOT starve streamed text beyond ~500 ms,
+// and even after the bound is reached the flush runs AFTER the current key's paint, never before it.
+{
+  const runInputStream = (frameMs: number, intervalMs: number, label: string) => {
+    let clock = 0;
+    const f = new Map<number, () => void>();
+    const timers = new Map<number, { at: number; cb: () => void }>();
+    const postPaint: Array<() => void> = [];
+    let fId = 0;
+    let tId = 0;
+    const deliveredAt: number[] = [];
+    let keyPaintedForCurrentFrame = true;
+    let deliveredBeforeCurrentKeyPaint = 0;
+    const paced = frameNotifications(() => {
+      if (!keyPaintedForCurrentFrame) deliveredBeforeCurrentKeyPaint++;
+      deliveredAt.push(clock);
+    }, {
+      request(cb) { f.set(++fId, cb); return fId; },
+      cancel(id) { f.delete(id); },
+      setTimer(cb, delay) { timers.set(++tId, { at: clock + delay, cb }); return tId; },
+      clearTimer(id) { timers.delete(id); },
+      scheduleMicrotask(cb) { cb(); },
+      scheduleAfterFrame(cb) { postPaint.push(cb); },
+      now: () => clock,
+    });
+
+    let nextKeyAt = 4;
+    let nextChunkAt = 0;
+    const frameCount = Math.ceil(1600 / frameMs);
+    for (let frameIdx = 0; frameIdx < frameCount; frameIdx++) {
+      const frameEnd = Math.round((frameIdx + 1) * frameMs);
+      while (nextChunkAt < frameEnd || nextKeyAt < frameEnd) {
+        if (nextChunkAt <= nextKeyAt) {
+          clock = nextChunkAt;
+          paced.enqueue("chat-live");
+          nextChunkAt += 70;
+        } else {
+          clock = nextKeyAt;
+          keyPaintedForCurrentFrame = false;
+          paced.deferForInteraction();
+          nextKeyAt += intervalMs;
+        }
+      }
+      clock = frameEnd;
+      for (const [id, entry] of [...timers.entries()]) {
+        if (entry.at <= clock) { timers.delete(id); entry.cb(); }
+      }
+      const cbs = [...f.values()];
+      f.clear();
+      for (const cb of cbs) cb();
+      // Browser paints the frame right after rAF callbacks complete, then post-paint tasks run.
+      keyPaintedForCurrentFrame = true;
+      const after = postPaint.splice(0, postPaint.length);
+      for (const cb of after) cb();
+    }
+
+    assert.ok(deliveredAt.length >= 2, `${label}: expected >=2 flushes in 1.6s, got ${deliveredAt.length} (${deliveredAt.join(",")})`);
+    assert.equal(deliveredBeforeCurrentKeyPaint, 0, `${label}: commit ran before current key's paint ${deliveredBeforeCurrentKeyPaint} time(s)`);
+    for (let i = 1; i < deliveredAt.length; i++) {
+      assert.ok(deliveredAt[i] - deliveredAt[i - 1] <= 600, `${label}: gap ${deliveredAt[i] - deliveredAt[i - 1]}ms exceeded bound`);
+    }
+  };
+
+  runInputStream(1000 / 60, 33, "30 Hz held key @ 60 fps");
+  runInputStream(33, 33, "30 Hz held key @ 30 fps throttled phone");
+  runInputStream(1000 / 60, 16, "60 Hz fast typing / keydown+beforeinput storm");
+}
+
 console.log("Frame notifications coalesce, pace adaptively, yield to input, and flush on hidden/urgent");

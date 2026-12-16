@@ -11,8 +11,10 @@ export interface FrameScheduler {
 
 /** Cap cooldown so an anomalous GC or debugger pause never stalls streaming for seconds. */
 const MAX_COOLDOWN_MS = 500;
-/** If a streamed chunk arrives within one frame of a key or tap, yield the current frame so input paints first. */
-const INPUT_PAINT_WINDOW_MS = 16;
+/** Cap consecutive input-yield deferral per pending batch so continuous typing or a held key never starves streaming. */
+const MAX_INPUT_DEFER_MS = 500;
+/** Max window after a key/tap during which an unpainted frame may still be pending on a slow/throttled display. */
+const MAX_INPUT_PAINT_WINDOW_MS = 100;
 
 function defaultScheduleAfterFrame(callback: () => void): void {
   if (typeof MessageChannel === "function") {
@@ -38,8 +40,12 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const pending = new Set<string>();
   let frameHandle: number | null = null;
   let timerHandle: number | null = null;
+  let postPaintPending = false;
+  let postPaintSeq = 0;
   let nextAllowedAt = 0;
+  let pendingSince: number | null = null;
   let lastInputAt = -Infinity;
+  let lastFrameAt = -Infinity;
   let yieldInputFrame = false;
   let generation = 0;
 
@@ -51,6 +57,10 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     if (timerHandle !== null) {
       clearTimer(timerHandle);
       timerHandle = null;
+    }
+    if (postPaintPending) {
+      postPaintPending = false;
+      postPaintSeq++;
     }
   };
 
@@ -68,6 +78,9 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const deliverAll = (measureDutyCycle: boolean) => {
     const keys = [...pending];
     pending.clear();
+    pendingSince = null;
+    postPaintPending = false;
+    postPaintSeq++;
     if (keys.length === 0) return;
     const gen = generation;
     const start = measureDutyCycle ? now() : 0;
@@ -87,8 +100,37 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     }
   };
 
+  const schedulePostPaintDelivery = () => {
+    postPaintPending = true;
+    const seq = ++postPaintSeq;
+    const run = () => {
+      if (seq !== postPaintSeq) return;
+      postPaintPending = false;
+      if (pending.size === 0) return;
+      if (isHidden()) {
+        yieldInputFrame = false;
+        deliverAll(false);
+        return;
+      }
+      if (now() < nextAllowedAt) {
+        schedule();
+        return;
+      }
+      deliverAll(true);
+    };
+    if (scheduleAfterFrame) {
+      scheduleAfterFrame(run);
+    } else {
+      timerHandle = setTimer(() => {
+        timerHandle = null;
+        run();
+      }, 0);
+    }
+  };
+
   const onFrame = () => {
     frameHandle = null;
+    lastFrameAt = now();
     if (pending.size === 0) return;
     if (isHidden()) {
       yieldInputFrame = false;
@@ -97,6 +139,13 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     }
     if (yieldInputFrame) {
       yieldInputFrame = false;
+      const overdue = pendingSince !== null && now() - pendingSince >= MAX_INPUT_DEFER_MS;
+      if (overdue && now() >= nextAllowedAt) {
+        // Deferral bound reached: still yield this frame so the current key/tap paints first,
+        // then deliver right after that paint finishes.
+        schedulePostPaintDelivery();
+        return;
+      }
       schedule();
       return;
     }
@@ -120,7 +169,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   };
 
   const schedule = () => {
-    if (pending.size === 0 || frameHandle !== null || timerHandle !== null) return;
+    if (pending.size === 0 || frameHandle !== null || timerHandle !== null || postPaintPending) return;
     const remaining = nextAllowedAt - now();
     if (remaining > 0) {
       timerHandle = setTimer(onCooldown, Math.ceil(remaining));
@@ -132,6 +181,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const remove = (key: string) => {
     pending.delete(key);
     if (pending.size === 0) {
+      pendingSince = null;
       cancelScheduled();
       yieldInputFrame = false;
     }
@@ -144,8 +194,12 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
         notify(key);
         return;
       }
-      if (pending.size === 0 && now() - lastInputAt < INPUT_PAINT_WINDOW_MS) {
-        yieldInputFrame = true;
+      const timestamp = now();
+      if (pending.size === 0) {
+        pendingSince = timestamp;
+        if (lastInputAt >= lastFrameAt && timestamp - lastInputAt < MAX_INPUT_PAINT_WINDOW_MS) {
+          yieldInputFrame = true;
+        }
       }
       pending.add(key);
       schedule();
@@ -174,9 +228,11 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     clear() {
       generation++;
       pending.clear();
+      pendingSince = null;
       cancelScheduled();
       nextAllowedAt = 0;
       lastInputAt = -Infinity;
+      lastFrameAt = -Infinity;
       yieldInputFrame = false;
     },
   };
