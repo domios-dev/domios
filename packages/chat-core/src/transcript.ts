@@ -954,7 +954,7 @@ function reduceDelta(
     limit,
     reading,
   );
-  if (prevRows && !overlaps && result.outcome === "adopted") {
+  if (prevRows && !overlaps && (end == null || range.start >= end) && result.outcome === "adopted") {
     trySeedTailDeltaCache({
       prevState: state,
       nextState: result.state,

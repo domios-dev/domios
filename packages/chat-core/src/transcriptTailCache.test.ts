@@ -407,3 +407,92 @@ test("streaming tail burst: 40 consecutive chunks on a 480-row chat all hit tail
   }
   assert.equal(hits, 39, `expected all 39 follow-up chunks to hit tail fast path, got ${hits}`);
 });
+
+test("guard edge cases: thinking->assistant type switch, sourceRecord settling, and live places/runtime_warning beside streaming tail", () => {
+  const authority: TranscriptAuthority = { sourceSessionId: "sess-edge", sessionBindingNonce: "nonce-edge" };
+  const baseMs = Date.parse("2026-04-10T10:00:00.000Z");
+  const ts1 = new Date(baseMs).toISOString();
+  const ts2 = new Date(baseMs + 2000).toISOString();
+  const ts3 = new Date(baseMs + 4000).toISOString();
+  const sends: ChatSend[] = [];
+
+  // 1. thinking -> assistant type switch on the same id must take the full path and match uncached.
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: { start: 0, end: 100, unit: "bytes" },
+    rows: [
+      { id: "u-1", type: "user", content: "Hi", timestamp: ts1, sourceSessionId: "sess-edge", seq: 0 },
+      { id: "same-id", type: "thinking", content: "Thinking...", timestamp: ts2, sourceSessionId: "sess-edge", seq: 1 },
+    ],
+  }).state;
+  projectTranscript(state, sends, "source");
+  state = reduceTranscript(state, {
+    kind: "delta",
+    authority,
+    range: { start: 100, end: 200, unit: "bytes" },
+    rows: [{ id: "same-id", type: "assistant", content: "Final answer", timestamp: ts2, sourceSessionId: "sess-edge", seq: 1 }],
+  }).state;
+  assert.equal(tryProjectTailDelta(state, sends, "source"), null, "type switch thinking->assistant must not use tail fast path");
+  assertProjectionEqual("thinking->assistant", projectTranscript(state, sends, "source"), projectTranscript({ ...state }, sends, "source"));
+  assert.equal(projectTranscript(state, sends, "source").rows.at(-1)?.type, "assistant");
+
+  // 2. sourceRecord settling on the same id must take the full path and preserve the settled sourceRecord.
+  state = reduceTranscript(state, {
+    kind: "delta",
+    authority,
+    range: { start: 200, end: 300, unit: "bytes" },
+    rows: [{
+      id: "same-id",
+      type: "assistant",
+      content: "Final answer",
+      timestamp: ts2,
+      sourceSessionId: "sess-edge",
+      seq: 1,
+      sourceRecord: { kind: "jsonl", incarnation: "inc-1", record_start: 200, record_row: 0 },
+    }],
+  }).state;
+  assert.equal(tryProjectTailDelta(state, sends, "source"), null, "sourceRecord settling must not use tail fast path");
+  const settledFast = projectTranscript(state, sends, "source");
+  const settledFull = projectTranscript({ ...state }, sends, "source");
+  assertProjectionEqual("sourceRecord settling", settledFast, settledFull);
+  assert.deepEqual(settledFast.rows.at(-1)?.sourceRecord, { kind: "jsonl", incarnation: "inc-1", record_start: 200, record_row: 0 });
+
+  // 3. Live runtime_warning with host places metadata alongside a streaming tail row.
+  let liveState = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: { start: 0, end: 100, unit: "bytes" },
+    rows: [
+      { id: "u-1", type: "user", content: "Turn 1", timestamp: ts1, sourceSessionId: "sess-edge", seq: 0 },
+      { id: "a-1", type: "assistant", content: "Reply 1", timestamp: ts2, sourceSessionId: "sess-edge", seq: 1 },
+    ],
+  }).state;
+  // Unranged batch delivers a runtime_warning anchored before stored a-1 (creating segment.places) plus a live tail.
+  liveState = reduceTranscript(liveState, {
+    kind: "delta",
+    authority,
+    range: null,
+    rows: [
+      { id: "warn-1", type: "system", systemSubtype: "runtime_warning", content: "Rate limited", timestamp: ts1, sourceSessionId: "sess-edge", seq: 0 },
+      { id: "a-1", type: "assistant", content: "Reply 1", timestamp: ts2, sourceSessionId: "sess-edge", seq: 1 },
+      { id: "live-tail", type: "assistant", content: "Streaming 1", timestamp: ts3, sourceSessionId: "sess-edge", seq: 2 },
+    ],
+  }).state;
+  assert.ok(liveState.segments.some((s) => s.places?.has("warn-1")), "expected host places entry for live runtime_warning");
+  for (const order of ["source", "timestamp"] as const) {
+    assertProjectionEqual(`live-places init ${order}`, projectTranscript(liveState, sends, order), projectTranscript({ ...liveState }, sends, order));
+  }
+  // Subsequent streaming chunks on live-tail keep runtime_warning in its exact placed slot and match full path.
+  for (let i = 2; i <= 5; i++) {
+    liveState = reduceTranscript(liveState, {
+      kind: "delta",
+      authority,
+      range: null,
+      rows: [{ id: "live-tail", type: "assistant", content: `Streaming ${i}`, timestamp: ts3, sourceSessionId: "sess-edge", seq: 2 }],
+    }).state;
+    for (const order of ["source", "timestamp"] as const) {
+      assertProjectionEqual(`live-places chunk=${i} ${order}`, projectTranscript(liveState, sends, order), projectTranscript({ ...liveState }, sends, order));
+    }
+  }
+});

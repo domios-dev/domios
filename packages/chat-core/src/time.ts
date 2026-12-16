@@ -31,10 +31,12 @@ export function timestampMs(ts: string | number | undefined | null): number | nu
         const parsed = Date.parse(ts);
         return Number.isNaN(parsed) ? null : parsed;
       })();
-  if (parsedStringTimestamps.size >= MAX_TIMESTAMP_CACHE) {
-    const oldest = parsedStringTimestamps.keys().next().value;
-    if (oldest !== undefined) parsedStringTimestamps.delete(oldest);
+  if (ts.length <= 64) {
+    if (parsedStringTimestamps.size >= MAX_TIMESTAMP_CACHE) {
+      const oldest = parsedStringTimestamps.keys().next().value;
+      if (oldest !== undefined) parsedStringTimestamps.delete(oldest);
+    }
+    parsedStringTimestamps.set(ts, result);
   }
-  parsedStringTimestamps.set(ts, result);
   return result;
 }

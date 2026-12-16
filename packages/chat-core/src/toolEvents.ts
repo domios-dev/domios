@@ -419,8 +419,8 @@ interface ToolReduceCacheEntry {
   result: TimelineItem[];
 }
 
-const MAX_TOOL_REDUCE_CACHE = 4;
-const toolReduceCache: ToolReduceCacheEntry[] = [];
+// Keyed weakly by the slice's leading row so closed tabs and evicted slices are GC'd automatically.
+const toolReduceCache = new WeakMap<NormalizedChatMessage, ToolReduceCacheEntry>();
 
 function isPlainAssistantMessage(message: NormalizedChatMessage): boolean {
   return message.type === "assistant"
@@ -442,36 +442,31 @@ function tryReduceTailAssistant(
   pendingPromptToolIds: ReadonlySet<string> | undefined,
 ): TimelineItem[] | null {
   const len = messages.length;
-  if (len === 0) return null;
+  if (len < 2) return null;
   const nextTail = messages[len - 1];
   if (!isPlainAssistantMessage(nextTail)) return null;
-  for (let c = toolReduceCache.length - 1; c >= 0; c--) {
-    const entry = toolReduceCache[c];
-    if (
-      entry.messages.length !== len
-      || entry.cwd !== cwd
-      || entry.liveTools !== liveTools
-      || entry.pendingPromptToolIds !== pendingPromptToolIds
-    ) continue;
-    const prevTail = entry.messages[len - 1];
-    if (prevTail.id !== nextTail.id || !isPlainAssistantMessage(prevTail)) continue;
-    const lastItem = entry.result[entry.result.length - 1];
-    if (!lastItem || lastItem.kind !== "message" || lastItem.message !== prevTail) continue;
-    let samePrefix = true;
-    for (let i = len - 2; i >= 0; i--) {
-      if (entry.messages[i] !== messages[i]) {
-        samePrefix = false;
-        break;
-      }
-    }
-    if (!samePrefix) continue;
-    const nextResult = entry.result.slice();
-    nextResult[nextResult.length - 1] = { kind: "message", message: nextTail };
-    entry.messages = messages;
-    entry.result = nextResult;
-    return nextResult;
+  const entry = toolReduceCache.get(messages[0]);
+  if (
+    !entry
+    || entry.messages.length !== len
+    || entry.cwd !== cwd
+    || entry.liveTools !== liveTools
+    || entry.pendingPromptToolIds !== pendingPromptToolIds
+  ) {
+    return null;
   }
-  return null;
+  const prevTail = entry.messages[len - 1];
+  if (prevTail.id !== nextTail.id || !isPlainAssistantMessage(prevTail)) return null;
+  const lastItem = entry.result[entry.result.length - 1];
+  if (!lastItem || lastItem.kind !== "message" || lastItem.message !== prevTail) return null;
+  for (let i = len - 2; i >= 1; i--) {
+    if (entry.messages[i] !== messages[i]) return null;
+  }
+  const nextResult = entry.result.slice();
+  nextResult[nextResult.length - 1] = { kind: "message", message: nextTail };
+  entry.messages = messages;
+  entry.result = nextResult;
+  return nextResult;
 }
 
 function rememberToolReduce(
@@ -481,8 +476,9 @@ function rememberToolReduce(
   pendingPromptToolIds: ReadonlySet<string> | undefined,
   result: TimelineItem[],
 ): TimelineItem[] {
-  if (toolReduceCache.length >= MAX_TOOL_REDUCE_CACHE) toolReduceCache.shift();
-  toolReduceCache.push({ messages, cwd, liveTools, pendingPromptToolIds, result });
+  if (messages.length >= 2) {
+    toolReduceCache.set(messages[0], { messages, cwd, liveTools, pendingPromptToolIds, result });
+  }
   return result;
 }
 

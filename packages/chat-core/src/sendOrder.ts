@@ -91,27 +91,22 @@ export function claimedRecordLoaded(rows: readonly NormalizedChatMessage[], matc
   return rows.some(row => inClaimedRecordSpace(row, matchedRow));
 }
 
-const MAX_ECHO_CONTENT_CACHE = 4096;
-const echoContentCache = new Map<string, string>();
+const rowEchoContentCache = new WeakMap<NormalizedChatMessage, { content: string; normalized: string }>();
 
-function echoContent(content: string): string {
-  const cached = echoContentCache.get(content);
-  if (cached !== undefined) return cached;
-  const normalized = normalizeChatText(content).toLowerCase();
-  if (echoContentCache.size >= MAX_ECHO_CONTENT_CACHE) {
-    const oldest = echoContentCache.keys().next().value;
-    if (oldest !== undefined) echoContentCache.delete(oldest);
-  }
-  echoContentCache.set(content, normalized);
+function rowEchoContent(row: NormalizedChatMessage): string {
+  const cached = rowEchoContentCache.get(row);
+  if (cached && cached.content === row.content) return cached.normalized;
+  const normalized = normalizeChatText(row.content).toLowerCase();
+  rowEchoContentCache.set(row, { content: row.content, normalized });
   return normalized;
 }
 
 function sendEchoOf(row: NormalizedChatMessage): SendEcho {
-  return { content: echoContent(row.content), timestampMs: timestampMs(row.timestamp) };
+  return { content: rowEchoContent(row), timestampMs: timestampMs(row.timestamp) };
 }
 
 function isRecordedEcho(echo: SendEcho, row: NormalizedChatMessage): boolean {
-  return echo.timestampMs === timestampMs(row.timestamp) && echo.content === echoContent(row.content);
+  return echo.timestampMs === timestampMs(row.timestamp) && echo.content === rowEchoContent(row);
 }
 
 export function sendRow(send: ChatSend): NormalizedChatMessage {
