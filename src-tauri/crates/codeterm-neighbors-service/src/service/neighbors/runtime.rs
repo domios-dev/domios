@@ -53,7 +53,7 @@ pub struct NeighborRuntimeCell {
     pub handling: super::handling::Cell,
     pub concierge_accounts: parking_lot::Mutex<HashMap<String, String>>,
     pub restore_grants: parking_lot::Mutex<HashMap<String, super::confinement::RestoreGrant>>,
-    pub restore_wake_gate: super::confinement::RestoreWakeGate,
+    pub restore_wake_queue: super::confinement::RestoreWakeQueue,
     pub restore_access_notices: parking_lot::Mutex<std::collections::HashSet<String>>,
     registry_snapshot: parking_lot::Mutex<Option<Value>>,
     owner: parking_lot::Mutex<Option<tokio::sync::mpsc::Sender<owner::Request>>>,
@@ -1051,6 +1051,16 @@ impl NeighborsExt for ServiceContext {
         self.neighbor_cell()
             .bootstrapped
             .store(false, Ordering::Release);
+        if codeterm_service_core::crash::shutdown::is_shutting_down() {
+            self.forget_all_neighbor_restore_wakes();
+        } else {
+            let reason = if self.require_neighbors_enabled().is_err() {
+                Error::Disabled.to_string()
+            } else {
+                Error::Locked.to_string()
+            };
+            self.settle_neighbor_restore_startup(None, Some(reason));
+        }
     }
 
     fn neighbor_identity_changed(&self) {
@@ -1075,6 +1085,7 @@ impl NeighborsExt for ServiceContext {
         self.neighbor_cell()
             .bootstrapped
             .store(false, std::sync::atomic::Ordering::Release);
+        self.settle_neighbor_restore_on_identity_change();
         for friendship in stopped_receivers {
             let mut notice = crate::service::notification::InAppNotice::neighbor_connection(
                 "Receiving stopped for a Neighbor after the account changed".into(),

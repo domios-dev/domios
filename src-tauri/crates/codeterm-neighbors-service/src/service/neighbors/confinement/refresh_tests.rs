@@ -127,6 +127,29 @@ fn account_refresh_cannot_retag_foreign_roots_or_bypass_receiver_and_nonce_check
     assert!(svc.require_neighbor_restore_grant(&root, false).is_err());
 }
 
+fn configure_frozen_concierge_tab(
+    mux: &mut MultiplexerState,
+    tab_id: &str,
+    friend: &str,
+) {
+    let tab = mux.get_tab_mut(tab_id).unwrap();
+    tab.protected = false;
+    tab.frozen = true;
+    tab.restored_from_snapshot = false;
+    tab.agent_booting = true;
+    tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+        plugin_id: "fixture-concierge".into(),
+        session_id: tab_id.to_owned(),
+    };
+    tab.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+    tab.session_binding_nonce = Some(format!("nonce-{tab_id}"));
+    tab.neighbor_authority = Some(NeighborAuthority {
+        uid: "owner".into(),
+        friendship_id: friend.to_owned(),
+        root_tab_id: None,
+    });
+}
+
 fn frozen_concierge_fixture(
     friend_char: char,
 ) -> (
@@ -136,24 +159,7 @@ fn frozen_concierge_fixture(
 ) {
     let (mut mux, root) = MultiplexerState::new();
     let friend = friend_char.to_string().repeat(64);
-    {
-        let tab = mux.get_tab_mut(&root).unwrap();
-        tab.protected = false;
-        tab.frozen = true;
-        tab.restored_from_snapshot = false;
-        tab.agent_booting = true;
-        tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
-            plugin_id: "fixture-concierge".into(),
-            session_id: root.clone(),
-        };
-        tab.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
-        tab.session_binding_nonce = Some("nonce-root".into());
-        tab.neighbor_authority = Some(NeighborAuthority {
-            uid: "owner".into(),
-            friendship_id: friend.clone(),
-            root_tab_id: None,
-        });
-    }
+    configure_frozen_concierge_tab(&mut mux, &root, &friend);
     let fixture = crate::test_support::fixture(mux);
     fixture.service.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
         fixture
@@ -165,16 +171,18 @@ fn frozen_concierge_fixture(
     (fixture, root, friend)
 }
 
-fn granted_settings(friend: &str, root: &str) -> Settings {
+fn granted_settings(entries: &[(&str, &str)]) -> Settings {
     let mut settings = Settings::default();
-    settings.bindings.insert(friend.into(), root.into());
-    settings.permissions.insert(
-        friend.into(),
-        Permission {
-            machine_access: MachineAccess::ReadOnly,
-            ..Default::default()
-        },
-    );
+    for (friend, root) in entries {
+        settings.bindings.insert((*friend).into(), (*root).into());
+        settings.permissions.insert(
+            (*friend).into(),
+            Permission {
+                machine_access: MachineAccess::ReadOnly,
+                ..Default::default()
+            },
+        );
+    }
     settings
 }
 
@@ -202,6 +210,7 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
         err.starts_with("neighbor_restore_grant_required:"),
         "unexpected wake error: {err}"
     );
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
     {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
@@ -212,7 +221,7 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     }
 
     // Restoring permissions lets explicit retry pass the grant check and unfreeze the tab.
-    let settings = granted_settings(&friend, &root);
+    let settings = granted_settings(&[(&friend, &root)]);
     svc.remember_neighbor_concierge_accounts("owner", &settings);
     svc.wake_tab_on_request(&root)
         .expect("retry after grant must succeed");
@@ -227,119 +236,208 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
 }
 
 #[test]
-fn concierge_wake_waits_for_startup_receiver_and_grant_then_wakes_without_error() {
+fn concierge_wake_queues_on_unknown_status_and_wakes_when_late_status_arrives() {
     let (fixture, root, friend) = frozen_concierge_fixture('d');
     let svc = &fixture.service;
-    let wake_svc = svc.clone();
-    let wake_root = root.clone();
-    let handle = std::thread::spawn(move || wake_svc.wake_tab_on_request(&wake_root));
 
-    assert!(
-        wait_until(std::time::Duration::from_secs(2), || {
-            svc.neighbor_restore_waiter_count_for_test() == 1
-        }),
-        "concierge wake should wait while receiving status is not known yet"
-    );
-
-    // Startup publishes receiver rows before concierge accounts finish loading.
-    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
-    assert!(
-        wait_until(std::time::Duration::from_secs(2), || {
-            svc.neighbor_restore_check_count_for_test() >= 2
-                && svc.neighbor_restore_waiter_count_for_test() == 1
-        }),
-        "concierge wake must re-check and keep waiting until restore grants load for the account"
-    );
-    assert!(!handle.is_finished(), "wake must not fail before grants load");
-
-    // Once grants arrive, the blocked wake finishes cleanly with no user action.
-    let settings = granted_settings(&friend, &root);
-    svc.remember_neighbor_concierge_accounts("owner", &settings);
-    handle
-        .join()
-        .expect("wake thread panicked")
-        .expect("concierge wake must succeed once startup status arrives");
-    let mux = svc.mux.read();
-    let tab = mux.get_tab(&root).unwrap();
-    assert!(!tab.frozen, "concierge must unfreeze automatically");
-    assert!(
-        tab.boot_failure_reason.is_none(),
-        "automatic startup wake must not record a failure"
-    );
-}
-
-#[test]
-fn concierge_wake_auto_retries_when_status_arrives_after_wait_bound() {
-    let (fixture, root, friend) = frozen_concierge_fixture('e');
-    let svc = &fixture.service;
-    svc.set_neighbor_restore_wait_bound_for_test(Some(std::time::Duration::from_millis(10)));
-
+    // Opening before Neighbors loads returns immediately without blocking or marking SpawnFailed.
     let err = svc.wake_tab_on_request(&root).unwrap_err();
     assert!(
         err.starts_with("receiver_status_unknown:"),
-        "expected pending-status timeout error, got: {err}"
+        "expected pending status, got: {err}"
     );
+    assert!(svc.neighbor_restore_waiting_contains_for_test(&root));
     {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_ne!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert!(tab.boot_failure_reason.is_none());
     }
 
-    // Late arrival of receiver status and restore grants must trigger an automatic wake.
+    // Receiver rows arrive first; tab stays queued until grants load without failing.
     svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
-    let settings = granted_settings(&friend, &root);
-    svc.remember_neighbor_concierge_accounts("owner", &settings);
+    assert!(svc.neighbor_restore_waiting_contains_for_test(&root));
+    assert_ne!(
+        svc.mux.read().get_tab(&root).unwrap().boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
 
+    // Grants arrive later -> waiting concierge wakes automatically on the daemon pool.
+    let settings = granted_settings(&[(&friend, &root)]);
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
     assert!(
         wait_until(std::time::Duration::from_secs(2), || {
             let mux = svc.mux.read();
             mux.get_tab(&root)
                 .is_some_and(|tab| !tab.frozen && tab.boot_failure_reason.is_none())
         }),
-        "deferred concierge must wake automatically once Neighbors status arrives"
+        "waiting concierge must wake automatically once late status and grant arrive"
     );
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
 }
 
 #[test]
-fn concierge_wake_refuses_immediately_for_known_no_reasons() {
-    // 1. Receiving on another machine is a known refusal, not a pending startup wait.
-    let (fixture, root, friend) = frozen_concierge_fixture('f');
+fn three_concierges_waiting_at_once_wake_cleanly_when_status_arrives() {
+    let (mut mux, tab1) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&tab1).unwrap();
+    let tab2 = mux.create_tab(&workspace).unwrap();
+    let tab3 = mux.create_tab(&workspace).unwrap();
+    let f1 = "1".repeat(64);
+    let f2 = "2".repeat(64);
+    let f3 = "3".repeat(64);
+    for (id, friend) in [(&tab1, &f1), (&tab2, &f2), (&tab3, &f3)] {
+        configure_frozen_concierge_tab(&mut mux, id, friend);
+    }
+    let fixture = crate::test_support::fixture(mux);
     let svc = &fixture.service;
-    svc.set_neighbor_friend_receiver_for_test(&friend, Some(false), 1);
-    let started = std::time::Instant::now();
-    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    let cwd = fixture.temp.path().to_string_lossy().into_owned();
+    for id in [&tab1, &tab2, &tab3] {
+        svc.mux.write().get_tab_mut(id).unwrap().cwd = Some(cwd.clone());
+        let err = svc.wake_tab_on_request(id).unwrap_err();
+        assert!(err.starts_with("receiver_status_unknown:"), "got: {err}");
+    }
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 3);
+
+    for friend in [&f1, &f2, &f3] {
+        svc.set_neighbor_friend_receiver_for_test(friend, Some(true), 1);
+    }
+    let settings = granted_settings(&[(&f1, &tab1), (&f2, &tab2), (&f3, &tab3)]);
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
+
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
-        "known refusal must not wait on the startup gate"
+        wait_until(std::time::Duration::from_secs(2), || {
+            let mux = svc.mux.read();
+            [&tab1, &tab2, &tab3].iter().all(|id| {
+                mux.get_tab(id)
+                    .is_some_and(|tab| !tab.frozen && tab.boot_failure_reason.is_none())
+            })
+        }),
+        "all three waiting concierges must wake automatically when status arrives"
     );
-    assert!(
-        err.starts_with("receiving_elsewhere:"),
-        "expected receiving_elsewhere refusal, got: {err}"
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+}
+
+#[test]
+fn closing_waiting_concierge_removes_it_from_waiting_list() {
+    let (fixture, root, friend) = frozen_concierge_fixture('e');
+    let svc = &fixture.service;
+    let _ = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(svc.neighbor_restore_waiting_contains_for_test(&root));
+
+    svc.neighbors().forget_neighbor_restore_wake(&root);
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+
+    // Later status arrival must not re-add or wake the closed tab.
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
+    let settings = granted_settings(&[(&friend, &root)]);
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+    assert!(svc.mux.read().get_tab(&root).unwrap().frozen);
+}
+
+#[test]
+fn sign_out_while_waiting_settles_concierge_immediately() {
+    let (fixture, root, _) = frozen_concierge_fixture('f');
+    let svc = &fixture.service;
+    let _ = svc.wake_tab_on_request(&root).unwrap_err();
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 1);
+
+    // Sign-out clears the waiting list and settles the tab with session_revoked.
+    svc.neighbor_identity_changed();
+    svc.settle_neighbor_restore_startup(
+        None,
+        Some(codeterm_neighbors::Error::SessionRevoked.to_string()),
     );
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
     {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
         assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert!(tab
+            .boot_failure_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("session_revoked:")));
     }
 
-    // 2. Neighbors disabled on this machine is also a known refusal.
-    let (disabled_fixture, disabled_root, _) = frozen_concierge_fixture('0');
-    let disabled_svc = &disabled_fixture.service;
-    disabled_svc
-        .ext::<crate::config::ConfigState>()
+    // Re-opening while signed out settles immediately and never re-queues.
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(err.starts_with("session_revoked:"), "got: {err}");
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+}
+
+#[test]
+fn disabling_neighbors_while_waiting_settles_concierge_with_disabled() {
+    let (fixture, root, _) = frozen_concierge_fixture('0');
+    let svc = &fixture.service;
+    let _ = svc.wake_tab_on_request(&root).unwrap_err();
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 1);
+
+    svc.ext::<crate::config::ConfigState>()
         .lock()
         .neighbors
         .enabled = false;
-    let started = std::time::Instant::now();
-    let err = disabled_svc.wake_tab_on_request(&disabled_root).unwrap_err();
+    svc.neighbors_config_changed();
+
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+    {
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&root).unwrap();
+        assert!(tab.frozen);
+        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert!(tab
+            .boot_failure_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("neighbors_disabled:")));
+    }
+
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(err.starts_with("neighbors_disabled:"), "got: {err}");
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+}
+
+#[test]
+fn unfriended_concierge_settles_when_startup_ends_and_never_requeues() {
+    let (fixture, root, _) = frozen_concierge_fixture('9');
+    let svc = &fixture.service;
+    let _ = svc.wake_tab_on_request(&root).unwrap_err();
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 1);
+
+    // Startup finishes without this friendship in the receiver list.
+    svc.settle_neighbor_restore_startup(Some("owner"), None);
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+    {
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&root).unwrap();
+        assert!(tab.frozen);
+        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert!(tab
+            .boot_failure_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("neighbor_restore_grant_required:")));
+    }
+
+    // Re-opening after startup has ended settles immediately and never re-enters waiting.
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
-        "disabled Neighbors must refuse immediately without waiting"
+        err.starts_with("neighbor_restore_grant_required:"),
+        "got: {err}"
     );
-    assert!(
-        err.starts_with("neighbors_disabled:"),
-        "expected neighbors_disabled refusal, got: {err}"
-    );
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+}
+
+#[test]
+fn concierge_wake_refuses_immediately_when_receiving_elsewhere() {
+    let (fixture, root, friend) = frozen_concierge_fixture('8');
+    let svc = &fixture.service;
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(false), 1);
+
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(err.starts_with("receiving_elsewhere:"), "got: {err}");
+    assert_eq!(svc.neighbor_restore_waiting_count_for_test(), 0);
+    let mux = svc.mux.read();
+    let tab = mux.get_tab(&root).unwrap();
+    assert!(tab.frozen);
+    assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
 }

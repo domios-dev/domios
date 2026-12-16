@@ -61,6 +61,7 @@ impl NeighborsExt for ServiceContext {
             .neighbors
             .enabled;
         if enabled {
+            self.rearm_neighbor_restore_startup();
             self.restore_neighbor_updates_once();
             #[cfg(not(any(test, feature = "test-support")))]
             self.restore_neighbors_once();
@@ -68,7 +69,6 @@ impl NeighborsExt for ServiceContext {
             self.pause_neighbor_reception();
             self.stop_neighbor_updates();
             self.queue_neighbor_stop_local();
-            self.notify_neighbor_restore_ready(None);
         }
         self.ui
             .emit("neighbors-state-changed", json!({"enabled":enabled}));

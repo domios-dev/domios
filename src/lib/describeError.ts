@@ -95,6 +95,24 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
       primaryAriaLabel: "Open Neighbors",
     };
   }
+  if (matches("friends_locked")) {
+    return {
+      title: "Neighbors channel is unavailable",
+      cause: "Check your Neighbors plan to resume this concierge.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  if (matches("session_revoked")) {
+    return {
+      title: "Signed out of Domios",
+      cause: "Sign in to your Domios account, then try again to resume this concierge.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
   return null;
 }
 
@@ -468,9 +486,6 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (["attachment_too_large", "payload_too_large"].includes(kind) || inferred && (status === 413 || /HTTP 413\b/.test(raw))) {
     return result("The attachment is too large", "This file exceeds the attachment limit and could not be sent. Choose a smaller file.", ["choose-smaller-file"]);
   }
-  if (["provider_auth_lost", "auth_required", "unauthorized", "signed_out"].includes(kind) || inferred && (status === 401 || /\b(?:unauthorized|authentication required|signed.?out|token expired)\b/i.test(raw))) {
-    return result("Sign in to continue", "The harness no longer accepts this session's credentials. Sign in again to restore access.", ["sign-in"]);
-  }
   const neighborRefusal = describeNeighborWakeRefusal(input);
   if (neighborRefusal) {
     return result(
@@ -479,6 +494,9 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       ["check-access", "retry"],
       neighborRefusal.pending === true,
     );
+  }
+  if (["provider_auth_lost", "auth_required", "unauthorized", "signed_out"].includes(kind) || inferred && (status === 401 || /\b(?:unauthorized|authentication required|signed.?out|token expired)\b/i.test(raw))) {
+    return result("Sign in to continue", "The harness no longer accepts this session's credentials. Sign in again to restore access.", ["sign-in"]);
   }
   if (["provider_access_lost", "access_denied", "forbidden"].includes(kind) || inferred && (status === 403 || /access denied|permission denied|eacces|eperm|os error (?:5|13)\b/i.test(raw))) {
     return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);

@@ -91,6 +91,22 @@ const NEIGHBOR_WAKE_CASES = [
     button: "Open Neighbors",
     section: null,
   },
+  {
+    raw: "friends_locked: Upgrade to use your Neighbors channel",
+    code: "friends_locked",
+    title: "Neighbors channel is unavailable",
+    detail: "Check your Neighbors plan to resume this concierge.",
+    button: "Open Neighbors",
+    section: null,
+  },
+  {
+    raw: "session_revoked: This machine was signed out; sign in again",
+    code: "session_revoked",
+    title: "Signed out of Domios",
+    detail: "Sign in to your Domios account, then try again to resume this concierge.",
+    button: "Open Neighbors",
+    section: null,
+  },
 ] as const;
 
 it.each(NEIGHBOR_WAKE_CASES)("explains $code in plain words across describeError, SessionResumeRecovery, and TabFailureNotice", async ({ raw, code, title, detail, button, section }) => {

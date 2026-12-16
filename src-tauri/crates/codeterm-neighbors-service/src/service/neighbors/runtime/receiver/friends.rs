@@ -228,33 +228,25 @@ impl NeighborsExt for ServiceContext {
 
     fn forget_neighbor_friend_receivers(&self) -> u64 {
         let cell = self.extensions.get_or_init(Cell::default);
-        let version = {
-            let mut known = cell.known.lock();
-            known.clear();
-            cell.version.fetch_add(1, Ordering::AcqRel) + 1
-        };
-        self.reset_neighbor_restore_grants_loaded();
-        version
+        let mut known = cell.known.lock();
+        known.clear();
+        cell.version.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     fn retire_neighbor_friend_receivers(&self) -> Vec<String> {
         let cell = self.extensions.get_or_init(Cell::default);
-        let retired = {
-            let mut known = cell.known.lock();
-            let generation = self.retire_neighbor_runtime_generation();
-            cell.version.fetch_add(1, Ordering::AcqRel);
-            std::mem::take(&mut *known)
-                .into_iter()
-                .filter(|(id, entry)| {
-                    hex_id(id, 64)
-                        && entry.generation == generation
-                        && entry.receiver.status.receiving_here()
-                })
-                .map(|(id, _)| id)
-                .collect()
-        };
-        self.reset_neighbor_restore_grants_loaded();
-        retired
+        let mut known = cell.known.lock();
+        let generation = self.retire_neighbor_runtime_generation();
+        cell.version.fetch_add(1, Ordering::AcqRel);
+        std::mem::take(&mut *known)
+            .into_iter()
+            .filter(|(id, entry)| {
+                hex_id(id, 64)
+                    && entry.generation == generation
+                    && entry.receiver.status.receiving_here()
+            })
+            .map(|(id, _)| id)
+            .collect()
     }
 
     #[cfg(test)]
