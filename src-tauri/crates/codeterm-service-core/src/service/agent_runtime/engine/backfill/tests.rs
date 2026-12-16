@@ -860,3 +860,65 @@ async fn history_concurrency_admits_only_two_restored_tabs_until_a_permit_releas
     }
     assert_eq!(budget.available_permits(), HISTORY_CONCURRENCY);
 }
+
+#[tokio::test]
+async fn replay_records_restored_row_ordinal_only_when_history_has_rows() {
+    let (empty_session, epoch) = session();
+    let mut replay = replay_for(&empty_session, epoch);
+    let mut empty_port = FakePort::with(vec![(None, page(&[], None))]);
+    replay.first(&empty_session, &mut empty_port).await.unwrap();
+    assert_eq!(empty_session.context.lock().restored_row_ordinal, None);
+
+    let (desc_session, epoch) = session();
+    let mut replay = replay_for(&desc_session, epoch);
+    let mut desc_port = FakePort::with(vec![(None, page(&["m1", "a1", "m2", "a2"], None))]);
+    replay.first(&desc_session, &mut desc_port).await.unwrap();
+    assert_eq!(desc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (asc_session, epoch) = session();
+    let mut replay = replay_for(&asc_session, epoch);
+    let mut asc_port = FakePort::with(vec![
+        (
+            None,
+            page_in(&["m1", "a1"], Some("p2"), Some(HistoryOrder::Asc)),
+        ),
+        (
+            Some("p2"),
+            page_in(&["m2", "a2"], None, Some(HistoryOrder::Asc)),
+        ),
+    ]);
+    replay.first(&asc_session, &mut asc_port).await.unwrap();
+    assert_eq!(asc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (echo_session, epoch) = session();
+    echo_session.cache.lock().reconcile_live(
+        ChatMsg {
+            id: "host-u1".into(),
+            kind: "user".into(),
+            content: "m1".into(),
+            runtime_source_item_id: Some("provider-u1".into()),
+            ..Default::default()
+        },
+        1,
+    );
+    let mut replay = replay_for(&echo_session, epoch);
+    let mut echo_port = FakePort::with(vec![(
+        None,
+        Ok(RuntimeResult::HistoryPage {
+            thread_id: THREAD.into(),
+            items: vec![ChatMsg {
+                id: "provider-u1".into(),
+                kind: "user".into(),
+                content: "m1".into(),
+                ..Default::default()
+            }],
+            next_cursor: None,
+            open_items: Vec::new(),
+            questions: None,
+            order: Some(HistoryOrder::Desc),
+        }),
+    )]);
+    replay.first(&echo_session, &mut echo_port).await.unwrap();
+    assert_eq!(replay.rows, 0);
+    assert_eq!(echo_session.context.lock().restored_row_ordinal, Some(1));
+}

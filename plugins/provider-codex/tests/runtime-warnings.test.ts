@@ -8,8 +8,8 @@ sandbox.exports = sandbox.module.exports;
 vm.runInContext(fs.readFileSync(new URL("../plugin.js",import.meta.url),"utf8"),sandbox);
 const hooks = sandbox.module.exports.default as AgentRuntime;
 type Note = [string, Record<string,JsonValue>];
-const context = (threadId?: string): RuntimeContext => ({epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",...(threadId ? {threadId} : {}),
-  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[]});
+const context = (threadId?: string, extra: Partial<RuntimeContext> = {}): RuntimeContext => ({epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",...(threadId ? {threadId} : {}),
+  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[],...extra});
 const reduce = (ctx: RuntimeContext, state: JsonValue, ...notes: Note[]) => {
   const step = JSON.parse(JSON.stringify(hooks.runtimeReduce(ctx,state,notes.map(([method,params]) => ({kind:"notification",method,params}))))) as ReturnType<AgentRuntime["runtimeReduce"]>;
   const rows = step.events.flatMap(event => event.kind === "chatItem" ? [event.item] : []);
@@ -233,4 +233,56 @@ for (const item of nonMatchingItems) {
     ["item/completed", {threadId:`neg-${item.id}`,turnId:"t1",item}]);
   assert.equal(res.rows.filter(row => row.systemSubtype === "runtime_warning").length, 0, `unexpected warning for ${item.id}`);
 }
+// Sleep/wake (M1 -> M2 -> sleep -> wake -> M3): Codex does not persist Domios's setup warnings in rollout history,
+// so re-emitting them after wake would append them below M3 and move an old row to the bottom. Once history is
+// restored (restoredRowOrdinal > 0), neither MCP startup nor config/worldWritable/deprecation warnings emit again.
+const wakeThread = "codex-wake-chat";
+const wakeTurn = (id: string): Note => ["turn/started", {threadId:wakeThread, turn:{id}}];
+const wakeDone = (id: string): Note => ["turn/completed", {threadId:wakeThread, turn:{id, status:"completed"}}];
+const wakeStartup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
+  ["mcpServer/startupStatus/updated", {threadId:wakeThread, name, environmentId:null, status, error:null, failureReason:null, ...extra}];
+const wakeWorldWritable: Note = ["windows/worldWritableWarning", {samplePaths:["C:\\shared"], extraCount:1, failedScan:false}];
+const wakeDeprecation: Note = ["deprecationNotice", {summary:"`legacy` is deprecated.", details:"Use `modern`."}];
+
+// M1 (fresh chat, 0 restored rows): all four setup warnings emit once.
+const m1Pre = reduce(context(undefined, {epoch:1}), null,
+  broken, wakeWorldWritable, wakeDeprecation,
+  wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}),
+  wakeStartup("beta_fail", "failed", {error:"spawn beta ENOENT"}));
+assert.equal(m1Pre.rows.length, 0);
+const m1 = reduce(context(wakeThread, {epoch:1}), m1Pre.state, wakeTurn("m1"), wakeDone("m1"));
+assert.equal(m1.rows.length, 4, "fresh chat M1 must emit all four setup warnings once");
+assert.ok(m1.rows.some(row => row.id === `${wakeThread}:setup-warning:mcp-failed`));
+
+// M2 (same epoch): late failures and new turns emit zero setup warnings.
+const m2 = reduce(context(wakeThread, {epoch:1}), m1.state,
+  wakeStartup("gamma_late", "failed", {error:"timeout"}),
+  wakeTurn("m2"), wakeDone("m2"));
+assert.equal(m2.rows.length, 0, "M2 must emit zero setup warnings");
+
+// Sleep -> Wake (epoch 2, state reset to null because sleep retired the session):
+// Startup notifications arrive during Initialize/resume before backfill sets restoredRowOrdinal,
+// then backfill restores M1+M2 (restoredRowOrdinal: 4), then M3 runs with both buffered and late warnings.
+const wakePreBackfill = reduce(context(wakeThread, {epoch:2}), null,
+  broken, wakeWorldWritable, wakeDeprecation,
+  wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}),
+  wakeStartup("beta_fail", "failed", {error:"spawn beta ENOENT"}),
+  wakeStartup("gamma_late", "starting"));
+assert.equal(wakePreBackfill.rows.length, 0, "idle wake before backfill must emit zero setup warnings");
+const m3 = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:4}), wakePreBackfill.state,
+  wakeTurn("m3"),
+  wakeStartup("gamma_late", "failed", {error:"timeout"}),
+  wakeStartup("delta_late", "failed", {error:"ECONNREFUSED"}),
+  ["configWarning", {summary:"Invalid configuration; using defaults.", details:"bad key", path:"/home/me/config.toml"}],
+  ["windows/worldWritableWarning", {samplePaths:["C:\\other"], extraCount:0, failedScan:false}],
+  ["deprecationNotice", {summary:"`other` is deprecated.", details:null}],
+  wakeDone("m3"));
+assert.equal(m3.rows.length, 0, "M3 after sleep/wake with restored history must emit zero setup warnings");
+
+// An empty thread that slept before M1 (0 restored rows) still emits its setup warnings once on M1.
+const emptyWakePre = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:0}), null,
+  broken, wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}));
+const emptyWakeM1 = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:0}), emptyWakePre.state, wakeTurn("m1"), wakeDone("m1"));
+assert.equal(emptyWakeM1.rows.length, 2, "woken thread with zero restored rows still emits setup warnings on M1");
+
 console.log("runtime warnings: passed");

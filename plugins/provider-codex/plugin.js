@@ -5651,7 +5651,11 @@ function runtimeReduce(ctx, raw, frames) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
       if (own) {
         const mcp = state.mcpStartup ?? (state.mcpStartup = { starting: [], failed: [], told: false });
-        if (!mcp.told) {
+        if (hasRestoredHistory(ctx)) {
+          mcp.told = true;
+          mcp.starting = [];
+          mcp.failed = [];
+        } else if (!mcp.told) {
           const update2 = parseMcpStartupUpdate(params);
           if (update2?.status === "starting") {
             if (!mcp.starting.includes(update2.name) && !mcp.failed.some((item) => item.name === update2.name) && mcp.starting.length < 64) {
@@ -5670,6 +5674,10 @@ function runtimeReduce(ctx, raw, frames) {
       continue;
     }
     if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      if (hasRestoredHistory(ctx)) {
+        if (state.configWarnings) state.configWarnings.pending = [];
+        continue;
+      }
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
       const entry = own ? setupWarning(frame.method, params) : void 0;
       const held = state.configWarnings ?? (state.configWarnings = { seen: [], pending: [] });
@@ -5680,7 +5688,7 @@ function runtimeReduce(ctx, raw, frames) {
           if (held.pending.length < 16) held.pending.push({ hash, words: entry.words });
         }
       }
-      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId));
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx, ctx.threadId));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -5742,8 +5750,8 @@ function runtimeReduce(ctx, raw, frames) {
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
         if (Object.keys(settings).length) events.push({ kind: "controlsConfirmed", threadId, settings });
         events.push({ kind: "turnState", threadId, turnId, state: "working", ...timing(params) });
-        events.push(...heldWarnings(state, threadId));
-        if (state.completed.length > 0 || (state.abandoned?.length ?? 0) > 0) events.push(...flushMcpStartup(state, threadId, true));
+        events.push(...heldWarnings(state, ctx, threadId));
+        if (state.completed.length > 0 || (state.abandoned?.length ?? 0) > 0) events.push(...flushMcpStartup(state, ctx, threadId, true));
         break;
       }
       case "turn/completed": {
@@ -5773,7 +5781,7 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: stamp(state, turnError(state, turnId, failure2, false, ctx.settings.model), params) });
         }
         const outcome2 = turnOutcome(params.turn);
-        events.push(...flushMcpStartup(state, threadId, true));
+        events.push(...flushMcpStartup(state, ctx, threadId, true));
         events.push({ kind: "turnState", threadId, turnId, state: "idle", ...outcome2 ? { detail: outcome2 } : {}, ...timing(params) });
         break;
       }
@@ -5971,22 +5979,35 @@ function runtimeReduce(ctx, raw, frames) {
       }
     }
   }
-  if (ctx.threadId && state.activeTurnId) events.push(...flushMcpStartup(state, ctx.threadId, false));
+  if (ctx.threadId && state.activeTurnId) events.push(...flushMcpStartup(state, ctx, ctx.threadId, false));
   compactState(state);
   return budgetReduction(state, events);
 }
-function flushMcpStartup(state, threadId, force) {
+function hasRestoredHistory(ctx) {
+  return (ctx.restoredRowOrdinal ?? 0) > 0;
+}
+function flushMcpStartup(state, ctx, threadId, force) {
   const mcp = state.mcpStartup;
   if (!mcp || mcp.told || !mcp.failed.length) return [];
+  if (hasRestoredHistory(ctx)) {
+    mcp.told = true;
+    mcp.starting = [];
+    mcp.failed = [];
+    return [];
+  }
   if (!force && mcp.starting.length > 0) return [];
   mcp.told = true;
   mcp.starting = [];
   const row3 = mcpStartupWarningRow(threadId, mcp.failed.splice(0), state.seq + 1);
   return row3 ? [{ kind: "chatItem", threadId, item: stamp(state, row3, {}) }] : [];
 }
-function heldWarnings(state, threadId) {
+function heldWarnings(state, ctx, threadId) {
   const held = state.configWarnings, events = [];
   if (!held || !held.pending.length) return events;
+  if (hasRestoredHistory(ctx)) {
+    held.pending = [];
+    return events;
+  }
   for (const entry of held.pending.splice(0))
     events.push({ kind: "chatItem", threadId, item: stamp(state, setupWarningRow(threadId, entry.hash, entry.words, state.seq + 1), {}) });
   return events;
