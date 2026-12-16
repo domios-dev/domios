@@ -3,13 +3,13 @@ import type { ChatSend } from "./sendOrder";
 import type { TranscriptOrder, TranscriptProjection, TranscriptState } from "./transcript";
 import type { NormalizedChatMessage } from "./types";
 
-export interface TranscriptTailLineage {
+interface TranscriptTailLineage {
   prevState: TranscriptState;
   prevTail: NormalizedChatMessage;
   nextTail: NormalizedChatMessage;
 }
 
-export interface CachedTranscriptProjection {
+interface CachedTranscriptProjection {
   sends: readonly ChatSend[];
   order: TranscriptOrder;
   projection: TranscriptProjection;
@@ -20,7 +20,7 @@ const projectionCache = new WeakMap<TranscriptState, Partial<Record<TranscriptOr
 
 /** A plain prose tail row whose content growth cannot change send reconciliation,
  *  command deduplication, compaction folding, or tool grouping. */
-export function isPlainProseTailRow(row: NormalizedChatMessage): boolean {
+function isPlainProseTailRow(row: NormalizedChatMessage): boolean {
   return (row.type === "assistant" || row.type === "thinking")
     && row.timelineMarker == null
     && row.contextCompaction == null
@@ -39,7 +39,7 @@ export function isPlainProseTailRow(row: NormalizedChatMessage): boolean {
     && row.subtype == null;
 }
 
-export function sameTailMetadata(prev: NormalizedChatMessage, next: NormalizedChatMessage): boolean {
+function sameTailMetadata(prev: NormalizedChatMessage, next: NormalizedChatMessage): boolean {
   return prev.id === next.id
     && prev.type === next.type
     && prev.sourceSessionId === next.sourceSessionId
@@ -51,7 +51,7 @@ export function sameTailMetadata(prev: NormalizedChatMessage, next: NormalizedCh
     && prev.sourceRecord === next.sourceRecord;
 }
 
-export function sameSendList(left: readonly ChatSend[], right: readonly ChatSend[]): boolean {
+function sameSendList(left: readonly ChatSend[], right: readonly ChatSend[]): boolean {
   if (left === right) return true;
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i++) {
