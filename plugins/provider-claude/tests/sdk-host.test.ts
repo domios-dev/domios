@@ -240,10 +240,10 @@ try {
     (err: any) => err.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
   );
 
-  // 7. Unproven session resume fails closed; proven session resume succeeds.
+  // 7. Absent session in the scoped store reports THREAD_NOT_FOUND (still fails closed); proven session resume succeeds.
   await assert.rejects(
     () => apiMgr.handle("session/resume", { threadId: "99999999-9999-4999-8999-999999999999", cwd: tmpDir }),
-    (err: any) => err.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+    (err: any) => err.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && err.rpcData?.threadId === "99999999-9999-4999-8999-999999999999",
   );
   const resumed = await apiMgr.handle("session/resume", { threadId: providerCorrelatedId, cwd: tmpDir });
   assert.equal(resumed.threadId, providerCorrelatedId);

@@ -396,7 +396,7 @@ export class ClaudeSdkSessionManager {
     if (this.#runsTurnFor(threadId)) return this.#sessionView();
 
     await requireRecordedSession({
-      env: this.env, threadId, cwd, launchScope: this.launchScope, authState: this.authState,
+      env: this.env, threadId, cwd, launchScope: this.launchScope,
       fail: (...refusal) => this.#fail(...refusal),
     });
 
