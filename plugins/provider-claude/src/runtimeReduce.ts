@@ -1125,10 +1125,11 @@ export function runtimeReduce(
         const message = asText(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
         const key = asText(params.key);
-        const prior = key ? state.seenNotices?.[key] : undefined;
+        const standing = params.standing === true && Boolean(key);
+        const prior = standing && key ? state.seenNotices?.[key] : undefined;
         if (prior && prior.message === message) break;
         const timestamp = prior?.timestamp ?? asText(params.timestamp);
-        if (key) {
+        if (standing && key) {
           const seen = (state.seenNotices ??= Object.create(null));
           if (!(key in seen)) {
             const keys = Object.keys(seen);

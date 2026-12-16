@@ -144,15 +144,22 @@ const MCP_DISPLAY_SCOPES = new Set([
   "managed",
 ]);
 
-const MCP_ERROR_CHAR_LIMIT = 240;
+const MCP_STATIC_ERRORS = new Set([
+  "Authentication required",
+  "Sign-in needed",
+  "Program not found",
+  "Stopped right after start",
+  "No answer in time",
+  "Connection refused",
+  "Address not found",
+  "Connection failed",
+  "Ambiguous server entry",
+]);
+const MCP_NUMBERED_ERROR_RE = /^(?:Stopped right after start \(exit code -?\d{1,4}\)|Server answered HTTP [45]\d{2})$/;
 
 function sanitizeMcpError(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const cleaned = raw.replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
-  if (!cleaned) return undefined;
-  return cleaned.length > MCP_ERROR_CHAR_LIMIT
-    ? `${cleaned.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`
-    : cleaned;
+  return MCP_STATIC_ERRORS.has(raw) || MCP_NUMBERED_ERROR_RE.test(raw) ? raw : undefined;
 }
 
 const MCP_STATIC_REASONS = new Set([

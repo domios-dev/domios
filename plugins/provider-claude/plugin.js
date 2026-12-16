@@ -3465,10 +3465,11 @@ function runtimeReduce(ctx, raw, frames) {
         const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
         const key = asText4(params.key);
-        const prior = key ? state.seenNotices?.[key] : void 0;
+        const standing = params.standing === true && Boolean(key);
+        const prior = standing && key ? state.seenNotices?.[key] : void 0;
         if (prior && prior.message === message) break;
         const timestamp2 = prior?.timestamp ?? asText4(params.timestamp);
-        if (key) {
+        if (standing && key) {
           const seen = state.seenNotices ?? (state.seenNotices = /* @__PURE__ */ Object.create(null));
           if (!(key in seen)) {
             const keys = Object.keys(seen);
@@ -3610,12 +3611,21 @@ var MCP_DISPLAY_SCOPES = /* @__PURE__ */ new Set([
   ...MCP_RECONNECTABLE_SCOPES,
   "managed"
 ]);
-var MCP_ERROR_CHAR_LIMIT = 240;
+var MCP_STATIC_ERRORS = /* @__PURE__ */ new Set([
+  "Authentication required",
+  "Sign-in needed",
+  "Program not found",
+  "Stopped right after start",
+  "No answer in time",
+  "Connection refused",
+  "Address not found",
+  "Connection failed",
+  "Ambiguous server entry"
+]);
+var MCP_NUMBERED_ERROR_RE = /^(?:Stopped right after start \(exit code -?\d{1,4}\)|Server answered HTTP [45]\d{2})$/;
 function sanitizeMcpError(raw) {
   if (typeof raw !== "string") return void 0;
-  const cleaned = raw.replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
-  if (!cleaned) return void 0;
-  return cleaned.length > MCP_ERROR_CHAR_LIMIT ? `${cleaned.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}\u2026` : cleaned;
+  return MCP_STATIC_ERRORS.has(raw) || MCP_NUMBERED_ERROR_RE.test(raw) ? raw : void 0;
 }
 var MCP_STATIC_REASONS = /* @__PURE__ */ new Set([
   "Live session handle is not active.",

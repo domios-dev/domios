@@ -58,30 +58,6 @@ const STANDALONE_SECRET_RE = new RegExp(
   "g",
 );
 
-const LOCAL_PATHS = [
-  /\b[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*([^\\\s"'<>|]+)/g,
-  /\b[A-Za-z]:\/(?:[^\s/"'<>|]+\/)*([^\s/"'<>|]+)/g,
-  /(?<![\w:/.~])~?\/(?:[^\s/"'<>|]+\/)+([^\s/"'<>|]+)/g,
-];
-
-/** The folders of this machine say nothing to the reader; the file name is enough. */
-export function withoutFolders(text) {
-  return LOCAL_PATHS.reduce((shown, pattern) => shown.replace(pattern, "$1"), String(text ?? ""));
-}
-
-const PLAIN_URL_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
-
-/** Leaves scheme and host of every URL, stripping credentials, paths, and query parameters. */
-export function stripUrlDetails(value) {
-  const paths = String(value ?? "").replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
-  return paths.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
-    const address = PLAIN_URL_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
-    const host = /^[^/?#"'<>)]*/.exec(address)?.[0] ?? "";
-    const tail = address.slice(/^[^"'<>)]*/.exec(address)?.[0].length ?? address.length);
-    return scheme + host + stripUrlDetails(tail);
-  });
-}
-
 /** For text whose author Domios does not know: also takes out what only looks like a credential. */
 export function redactSecrets(value, secrets = []) {
   let out = redactText(value, secrets);

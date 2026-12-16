@@ -18,10 +18,11 @@ import {
   recordObservedToolCall,
   routeIdleSdkTaskMessage,
 } from "./backgroundTasks.mjs";
-import { applyLocalCommandSettings, handleClaudeNotice, reportFailedServers, sayOnce, withKnownDetails } from "./claudeNotices.mjs";
+import { applyLocalCommandSettings, handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
+import { notify } from "./liveSettings.mjs";
 import { followMode, FULL_ACCESS, grantsFullAccess } from "./planMode.mjs";
 import { userMessageUuids } from "./transcriptRecords.mjs";
 
@@ -573,7 +574,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
     if (hadFullAccess && session.permissionMode === "default") {
-      sayOnce(ctx, threadId, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.", { key: "full-access-disallowed" });
+      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.", { key: "full-access-disallowed" });
     }
     return;
   }

@@ -5,10 +5,7 @@ import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./plan
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
-  redactSecrets,
   redactText,
-  stripUrlDetails,
-  withoutFolders,
 } from "./protocol.mjs";
 
 // Preserve exact Claude SDK PermissionMode semantics: "auto" is Claude's classifier-assisted mode,
@@ -616,24 +613,38 @@ function isExactUnmodifiedServerId(raw, secrets = []) {
   return redactText(raw, secrets) === raw;
 }
 
-const MCP_ERROR_SCAN_LIMIT = 4000;
-const MCP_ERROR_CHAR_LIMIT = 240;
-const MCP_ANSI_CSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+const EXIT_CODE_RE = /(?:\b(?:exited|stopped|terminated|closed)\s+(?:with\s+)?(?:status|code)\s+(-?\d{1,4})\b|\bexit\s+(?:code|status)\s*[:=]?\s*(-?\d{1,4})\b)/i;
+const HTTP_STATUS_RE = /(?:\bHTTP(?:\/\d(?:\.\d)?)?\s+|\bstatus(?:\s+code)?\s*[:=]?\s*)([45]\d{2})\b/i;
 
-function formatMcpServerError(status, rawError, secrets = []) {
+function classifyMcpServerError(status, rawError) {
   if (status === "needs-auth") return "Authentication required";
   const raw = typeof rawError === "string" ? rawError.trim() : "";
   if (raw) {
-    const bounded = raw.length > MCP_ERROR_SCAN_LIMIT
-      ? raw.slice(0, MCP_ERROR_SCAN_LIMIT).replace(/\S*$/, "")
-      : raw;
-    const safe = withoutFolders(redactSecrets(stripUrlDetails(bounded.replace(MCP_ANSI_CSI_RE, "")), secrets))
-      .replace(/[\x00-\x1f\x7f\s]+/g, " ")
-      .trim();
-    if (safe) {
-      return safe.length > MCP_ERROR_CHAR_LIMIT
-        ? `${safe.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`
-        : safe;
+    if (/\b(?:ENOENT|command not found|not recognized as an internal or external command|no such file or directory|cannot find the file|executable file not found)\b/i.test(raw)) {
+      return "Program not found";
+    }
+    const exitMatch = EXIT_CODE_RE.exec(raw);
+    if (exitMatch) {
+      return `Stopped right after start (exit code ${exitMatch[1] ?? exitMatch[2]})`;
+    }
+    if (/\b(?:process\s+(?:exited|closed|terminated)|connection\s+closed\s+before\s+initiali|eof\s+during\s+handshake|unexpected\s+eof|broken\s+pipe|EPIPE)\b/i.test(raw)) {
+      return "Stopped right after start";
+    }
+    if (/\b(?:ETIMEDOUT|timed?\s*out|deadline\s+exceeded|request\s+timeout)\b/i.test(raw)) {
+      return "No answer in time";
+    }
+    if (/\bECONNREFUSED\b|connection\s+refused/i.test(raw)) {
+      return "Connection refused";
+    }
+    if (/\b(?:ENOTFOUND|EAI_AGAIN|EAI_NONAME)\b|address\s+not\s+found|getaddrinfo|could\s+not\s+resolve\s+host|no\s+such\s+host/i.test(raw)) {
+      return "Address not found";
+    }
+    if (/\b(?:unauthori[sz]ed|needs[-_\s]?auth|auth(?:entication)?\s+(?:required|failed|expired)|oauth\s+(?:required|failed|expired)|sign[-_\s]?in\s+(?:required|needed)|login\s+required|invalid[_\s]token)\b/i.test(raw)) {
+      return "Sign-in needed";
+    }
+    const httpMatch = HTTP_STATUS_RE.exec(raw);
+    if (httpMatch) {
+      return httpMatch[1] === "401" ? "Sign-in needed" : `Server answered HTTP ${httpMatch[1]}`;
     }
   }
   if (status === "failed" || raw.length > 0) return "Connection failed";
@@ -771,7 +782,7 @@ export function inspectRawMcpInventory(
     }
 
     const toolCount = Array.isArray(entry.tools) ? Math.min(1024, entry.tools.length) : undefined;
-    const error = isUnique ? formatMcpServerError(status, entry.error, secrets) : "Ambiguous server entry";
+    const error = isUnique ? classifyMcpServerError(status, entry.error) : "Ambiguous server entry";
 
     const canReconnect = Boolean(reconnectSupported)
       && isUnique
@@ -811,6 +822,7 @@ export async function executeLiveMcpControl({
   assertAuthority,
   onAuthorityLoss,
   onDeadReusable,
+  onMcpInventory,
   withTimeout,
   timeoutMs,
   fail,
@@ -927,6 +939,7 @@ export async function executeLiveMcpControl({
 
   const rawBefore = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
   assertAnchorOwned("inspecting MCP servers");
+  onMcpInventory?.(anchor.sessionRef, rawBefore);
   const beforeInventory = inspectRawMcpInventory(rawBefore, {
     secrets: getState().secrets,
     reconnectSupported,
@@ -966,6 +979,7 @@ export async function executeLiveMcpControl({
 
   const rawAfter = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
   assertAnchorOwned(`verifying MCP ${action}`);
+  onMcpInventory?.(anchor.sessionRef, rawAfter);
   const afterInventory = inspectRawMcpInventory(rawAfter, {
     secrets: getState().secrets,
     reconnectSupported,
