@@ -12,6 +12,9 @@ use crate::agent::kpi_ledger::{KpiEventInput, KpiEventKind, KpiLedger, UsageRebu
 
 type RebuildReply = SyncSender<Result<UsageRebuildOutcome, String>>;
 
+const PRUNE_BATCH_SIZE: usize = 10_000;
+const MAX_PRUNE_BATCHES_PER_PASS: usize = 10;
+
 enum KpiCommand {
     Event(KpiEventInput),
     RuntimeUsage {
@@ -23,6 +26,9 @@ enum KpiCommand {
         attribution: Box<KpiAttribution>,
     },
     RebuildUsage(RebuildReply),
+    PruneUnread {
+        now_secs: u64,
+    },
     Drain(SyncSender<()>),
 }
 
@@ -81,7 +87,11 @@ impl KpiRecorder {
             return Self::disabled();
         }
         match KpiLedger::open(data_dir) {
-            Ok(ledger) => Self::with_ledger(Arc::new(ledger)),
+            Ok(ledger) => {
+                let recorder = Self::with_ledger(Arc::new(ledger));
+                recorder.schedule_prune_unread(super::attribution::now_epoch_secs());
+                recorder
+            }
             Err(e) => {
                 log::warn!("[kpi] ledger open failed: {} — KPI collection disabled", e);
                 Self {
@@ -170,6 +180,29 @@ impl KpiRecorder {
                                 }
                                 let _ = reply.send(outcome);
                             }
+                            KpiCommand::PruneUnread { now_secs } => {
+                                flush(&ledger, &mut pending, &mut committed);
+                                let mut total_pruned = 0u64;
+                                for _ in 0..MAX_PRUNE_BATCHES_PER_PASS {
+                                    match ledger.prune_unread_events(now_secs, PRUNE_BATCH_SIZE) {
+                                        Ok(deleted) => {
+                                            total_pruned += deleted;
+                                            if deleted < PRUNE_BATCH_SIZE as u64 {
+                                                break;
+                                            }
+                                        }
+                                        Err(error) => {
+                                            log::warn!("[kpi] retention prune failed: {error}");
+                                            break;
+                                        }
+                                    }
+                                }
+                                if total_pruned > 0 {
+                                    log::debug!(
+                                        "[kpi] pruned {total_pruned} unread unattributed coordination events"
+                                    );
+                                }
+                            }
                             KpiCommand::Drain(ack) => {
                                 flush(&ledger, &mut pending, &mut committed);
                                 committed.notify(&listener);
@@ -198,6 +231,12 @@ impl KpiRecorder {
     pub fn on_commit(&self, listener: impl Fn(Vec<String>) + Send + Sync + 'static) {
         if let Some(inner) = &self.inner {
             let _ = inner.on_commit.set(Box::new(listener));
+        }
+    }
+
+    fn schedule_prune_unread(&self, now_secs: u64) {
+        if let Some(inner) = &self.inner {
+            let _ = inner.tx().send(KpiCommand::PruneUnread { now_secs });
         }
     }
 

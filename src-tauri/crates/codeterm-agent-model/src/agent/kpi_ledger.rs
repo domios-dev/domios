@@ -19,7 +19,7 @@ pub use board_queries::DailyTokenUsage;
 
 pub use usage_rows::{CumulativeUsage, RebuiltResponse, UsageCursorState, UsageRebuildOutcome};
 
-const CURRENT_KPI_SCHEMA_VERSION: u32 = 7;
+const CURRENT_KPI_SCHEMA_VERSION: u32 = 8;
 
 const EVENT_COLUMNS: &str = r#"
     schema_version, plan_id, task_id, tab_id, role, provider, model,
@@ -290,6 +290,10 @@ impl KpiLedger {
                     Self::add_v7_hot_read_indexes_and_rollup(conn)?;
                     version = 7;
                 }
+                7 => {
+                    Self::add_v8_compact_indexes(conn)?;
+                    version = 8;
+                }
                 CURRENT_KPI_SCHEMA_VERSION => return Ok(()),
                 _ if version > CURRENT_KPI_SCHEMA_VERSION => {
                     return Err(rusqlite::Error::InvalidQuery);
@@ -548,6 +552,38 @@ impl KpiLedger {
         )
     }
 
+    /// Drops indexes superseded by newer covering indexes or the v7 model rollup, and
+    /// scopes the wide covering indexes to the rows their queries read.
+    fn add_v8_compact_indexes(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute_batch(
+            r#"
+            BEGIN IMMEDIATE;
+
+            DROP INDEX IF EXISTS idx_kpi_events_plan;
+            DROP INDEX IF EXISTS idx_kpi_events_kind;
+            DROP INDEX IF EXISTS idx_kpi_model_totals;
+
+            DROP INDEX IF EXISTS idx_kpi_plan_totals;
+            CREATE INDEX IF NOT EXISTS idx_kpi_plan_totals
+                ON kpi_events(plan_id, kind, bytes, input_tokens, uncached_input_tokens, output_tokens)
+                WHERE plan_id IS NOT NULL;
+
+            DROP INDEX IF EXISTS idx_kpi_token_days;
+            CREATE INDEX IF NOT EXISTS idx_kpi_token_days
+                ON kpi_events(kind, ts / 86400, plan_id, provider, model, ts, input_tokens, uncached_input_tokens, output_tokens)
+                WHERE kind = 'token_usage';
+
+            DROP INDEX IF EXISTS idx_kpi_tab_output_tokens;
+            CREATE INDEX IF NOT EXISTS idx_kpi_tab_output_tokens
+                ON kpi_events(tab_id, kind, output_tokens)
+                WHERE kind = 'token_usage';
+
+            PRAGMA user_version = 8;
+            COMMIT;
+            "#,
+        )
+    }
+
     fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
         conn.query_row("PRAGMA user_version", [], |r| {
             let version = r.get::<_, i64>(0)?;
@@ -562,6 +598,36 @@ impl KpiLedger {
     fn committed_token_usage(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.token_usage_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Unattributed non-metric coordination events (`plan_id IS NULL` and not
+    /// `token_usage` / `tab_created`) older than 31 days are not read by analytics,
+    /// team spend, Mission Control, curator, or model rollups.
+    pub const UNREAD_COORDINATION_RETENTION_SECS: u64 = 31 * 86_400;
+
+    pub fn prune_unread_events(&self, now_secs: u64, batch_limit: usize) -> Result<u64, String> {
+        let cutoff = now_secs.saturating_sub(Self::UNREAD_COORDINATION_RETENTION_SECS);
+        if cutoff == 0 || batch_limit == 0 {
+            return Ok(0);
+        }
+        let conn = self.conn.lock();
+        let deleted =
+            conn.execute(
+                r#"DELETE FROM kpi_events
+                   WHERE id IN (
+                       SELECT id FROM kpi_events
+                       WHERE plan_id IS NULL
+                         AND kind NOT IN ('token_usage', 'tab_created')
+                         AND ts < ?1
+                       LIMIT ?2
+                   )"#,
+                params![cutoff as i64, batch_limit as i64],
+            )
+            .map_err(|e| format!("kpi ledger prune unread events: {e}"))? as u64;
+        if deleted > 0 {
+            self.committed();
+        }
+        Ok(deleted)
     }
 
     /// Write-once: always appends, unlike OrchestrationLedger's UPSERT-on-report.
