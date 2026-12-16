@@ -237,11 +237,11 @@ test("dictation and screenshot are actions in order with live platform shortcut 
     [SCREENSHOT_ACTION, "Actions", "Screenshot"],
   ]);
   assert.deepEqual(allWin[0]?.shortcutCaps, ["Ctrl", "Shift", "Space"]);
-  assert.deepEqual(allWin[1]?.shortcutCaps, ["Ctrl", "PrtSc"]);
+  assert.deepEqual(allWin[1]?.shortcutCaps, ["Alt", "4"]);
 
   const allMac = composerActions("", { mac: true });
   assert.deepEqual(allMac[0]?.shortcutCaps, ["⌘", "⇧", "Space"]);
-  assert.deepEqual(allMac[1]?.shortcutCaps, ["⌘", "⇧", "2"]);
+  assert.deepEqual(allMac[1]?.shortcutCaps, ["⌥", "4"]);
 
   const customMac = composerActions("", {
     mac: true,

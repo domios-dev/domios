@@ -36,7 +36,7 @@ function press(chord: string, mac: boolean, target: EventTarget | null = documen
     ctrlKey: ctrl && (!mac || literalCtrl),
     metaKey: (cmd || (ctrl && !literalCtrl)) && mac,
     shiftKey: parts.includes("Shift"),
-    altKey: parts.includes("Alt"),
+    altKey: parts.includes("Alt") || parts.includes("Option"),
     target,
     prevented: false,
     preventDefault() { event.prevented = true; },
@@ -132,8 +132,9 @@ describe("app shortcut dispatcher", () => {
   it("formats shortcut caps to match the active platform", () => {
     expect(formatBindingCaps("Ctrl+Shift+Space", false)).toEqual(["Ctrl", "Shift", "Space"]);
     expect(formatBindingCaps("Ctrl+Shift+Space", true)).toEqual(["⌘", "⇧", "Space"]);
+    expect(formatBindingCaps("Alt+4", false)).toEqual(["Alt", "4"]);
+    expect(formatBindingCaps("Option+4", true)).toEqual(["⌥", "4"]);
     expect(formatBindingCaps("Ctrl+PrintScreen", false)).toEqual(["Ctrl", "PrtSc"]);
-    expect(formatBindingCaps("Cmd+Shift+2", true)).toEqual(["⌘", "⇧", "2"]);
     expect(formatBindingCaps("Ctrl+Tab", true)).toEqual(["⌃", "⇥"]);
     expect(formatBindingCaps("", false)).toEqual([]);
   });

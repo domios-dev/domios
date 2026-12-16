@@ -159,7 +159,7 @@ pub(crate) struct ParsedShortcut {
     pub key: HotkeyKey,
 }
 
-/// Parses a Domios keybinding string (e.g. `Ctrl+PrintScreen`, `Cmd+Shift+2`) into OS-agnostic modifiers + key.
+/// Parses a Domios keybinding string (e.g. `Alt+4`, `Option+4`) into OS-agnostic modifiers + key.
 pub(crate) fn parse_shortcut(raw: &str, is_macos: bool) -> Result<Option<ParsedShortcut>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -421,6 +421,26 @@ mod tests {
     fn parses_platform_defaults_and_removable_empty_binding() {
         assert_eq!(parse_shortcut("", false).unwrap(), None);
         assert_eq!(
+            parse_shortcut("Alt+4", false).unwrap(),
+            Some(ParsedShortcut {
+                ctrl: false,
+                alt: true,
+                shift: false,
+                super_key: false,
+                key: HotkeyKey::Digit(4),
+            })
+        );
+        assert_eq!(
+            parse_shortcut("Option+4", true).unwrap(),
+            Some(ParsedShortcut {
+                ctrl: false,
+                alt: true,
+                shift: false,
+                super_key: false,
+                key: HotkeyKey::Digit(4),
+            })
+        );
+        assert_eq!(
             parse_shortcut("Ctrl+PrintScreen", false).unwrap(),
             Some(ParsedShortcut {
                 ctrl: true,
@@ -428,16 +448,6 @@ mod tests {
                 shift: false,
                 super_key: false,
                 key: HotkeyKey::PrintScreen,
-            })
-        );
-        assert_eq!(
-            parse_shortcut("Cmd+Shift+2", true).unwrap(),
-            Some(ParsedShortcut {
-                ctrl: false,
-                alt: false,
-                shift: true,
-                super_key: true,
-                key: HotkeyKey::Digit(2),
             })
         );
         assert_eq!(
