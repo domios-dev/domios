@@ -1,5 +1,5 @@
 import { dcJson } from "../lib/env.mjs";
-import { longHistoryPrompt, marker } from "../lib/fixtures.mjs";
+import { longHistoryPrompt, marker, resolveHistoryBudget } from "../lib/fixtures.mjs";
 import { probeReply, stopLongTurn, waitReady } from "../lib/tabs.mjs";
 import { JourneyFailure } from "../lib/wait.mjs";
 import { launchFlags } from "../lib/profile-policy.mjs";
@@ -41,17 +41,40 @@ export async function singleAgent(ctx, provider) {
   if (!provider.runtime) return;
   await check("long_history_turn", async () => {
     const historyTab = await spawnOne(ctx, provider, "J1", `cj${provider.id}history`);
+    const launchProfile = ctx.state.model_policy?.catalogues?.[provider.id]?.launch_profile ?? null;
+    const budget = resolveHistoryBudget(ctx.options.historyBytes, launchProfile);
     const answer = marker(ctx.state.run, provider.id, "h");
-    const prompt = longHistoryPrompt(answer, ctx.options.historyBytes);
+    const prompt = longHistoryPrompt(answer, budget.bytes);
     const reply = await probeReply(ctx, historyTab, answer, prompt);
     if (reply.session === fixture.session) {
       throw new JourneyFailure(`history tab ${historyTab} reused stop tab ${id}'s session ${reply.session}`, reply);
     }
     const historyFixture = ctx.state.tabs.find((tab) => tab.id === historyTab);
     historyFixture.session = reply.session;
-    historyFixture.long_history_bytes = ctx.options.historyBytes;
+    historyFixture.long_history_bytes = budget.bytes;
+    historyFixture.long_history_provider_limited = budget.provider_limited;
+    if (budget.provider_limited) {
+      historyFixture.long_history_limit_profile = budget.limit_profile;
+      historyFixture.long_history_limit_reason = budget.limit_reason;
+    }
     ctx.save();
-    return { summary: `${reply.answer} after ${ctx.options.historyBytes} filler bytes`, evidence: { tab: historyTab, ...reply } };
+    const sizeNote = budget.provider_limited
+      ? `${budget.bytes} filler bytes (provider-limited for ${budget.limit_profile}; default ${budget.requested_bytes})`
+      : `${budget.bytes} filler bytes`;
+    return {
+      summary: `${reply.answer} after ${sizeNote}`,
+      evidence: {
+        tab: historyTab,
+        ...reply,
+        history_bytes: budget.bytes,
+        requested_history_bytes: budget.requested_bytes,
+        provider_limited: budget.provider_limited,
+        ...(budget.provider_limited ? {
+          limit_profile: budget.limit_profile,
+          limit_reason: budget.limit_reason,
+        } : {}),
+      },
+    };
   });
 }
 

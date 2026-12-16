@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { exitCode, validateRun, validateTree } from "./evidence-contract.mjs";
+import { DEFAULT_HISTORY_BYTES, PROFILE_HISTORY_LIMITS, resolveHistoryBudget } from "./fixtures.mjs";
 import { fixtureResults, fixtureRestart, writeFixtureRun } from "./fixture-run.mjs";
 import { emptyResults, recorder } from "./results.mjs";
 import { modelEvidenceErrors } from "./model-evidence.mjs";
@@ -207,17 +208,117 @@ test("the long-history reply requires its own tab and session even when the cana
     const dir = run(results => {
       j1Only(results);
       const tab = results.state.tabs.find(entry => entry.provider === "opencode");
-      const history = { ...tab, id: "history-tab", session: reuseSession ? tab.session : "history-session" };
+      const history = {
+        ...tab, id: "history-tab", session: reuseSession ? tab.session : "history-session",
+        long_history_bytes: DEFAULT_HISTORY_BYTES, long_history_provider_limited: false,
+      };
       results.state.tabs.push(history);
       const identities = results.state.model_policy.identities;
       identities[history.id] = { ...identities[tab.id], session: history.session };
-      for (const [name, fixture] of [["send_reply_own_session", tab], ["long_history_turn", history]]) {
-        results.checks.push({ ...results.checks[2], subject: tab.provider, name, evidence: { tab: fixture.id, session: fixture.session, answer: "canary" } });
-      }
+      results.checks.push({ ...results.checks[2], subject: tab.provider, name: "send_reply_own_session", evidence: { tab: tab.id, session: tab.session, answer: "canary" } });
+      results.checks.push({
+        ...results.checks[2], subject: tab.provider, name: "long_history_turn",
+        summary: `canary after ${DEFAULT_HISTORY_BYTES} filler bytes`,
+        evidence: { tab: history.id, session: history.session, answer: "canary", history_bytes: DEFAULT_HISTORY_BYTES, requested_history_bytes: DEFAULT_HISTORY_BYTES, provider_limited: false },
+      });
     }, { restart: null });
     try {
       if (reuseSession) assert.match(errorsOf(dir), /history reply lacks a session distinct from the stop fixture/);
       else assert.deepEqual(validateRun(dir).errors, []);
+    } finally { rmSync(dir, { recursive: true }); }
+  }
+});
+
+test("resolveHistoryBudget caps only the declared antigravity profile at 160 KiB and never shrinks undeclared profiles", () => {
+  assert.deepEqual(Object.keys(PROFILE_HISTORY_LIMITS), ["antigravity"]);
+  const limited = resolveHistoryBudget(DEFAULT_HISTORY_BYTES, "antigravity");
+  assert.equal(limited.bytes, 160 * 1024);
+  assert.equal(limited.requested_bytes, DEFAULT_HISTORY_BYTES);
+  assert.equal(limited.provider_limited, true);
+  assert.equal(limited.limit_profile, "antigravity");
+  assert.match(limited.limit_reason, /agy\.exe/);
+
+  for (const undeclared of [null, undefined, "gemini-cli", "claude", "codex", "opencode", "toString"]) {
+    assert.deepEqual(resolveHistoryBudget(DEFAULT_HISTORY_BYTES, undeclared), {
+      bytes: DEFAULT_HISTORY_BYTES,
+      requested_bytes: DEFAULT_HISTORY_BYTES,
+      provider_limited: false,
+    });
+  }
+  assert.deepEqual(resolveHistoryBudget(8192, "antigravity"), {
+    bytes: 8192, requested_bytes: 8192, provider_limited: false,
+  });
+});
+
+test("evidence contract enforces declared provider-limited history bytes and rejects undeclared shrinks or misleading summaries", () => {
+  const addAcpHistory = (results, profile, { bytes, limited, reason = PROFILE_HISTORY_LIMITS.antigravity.reason, summary, limitProfile = profile }) => {
+    j1Only(results);
+    const policy = results.state.model_policy;
+    const entry = profileSelection({ id: "acp", agent_runtime: { launchProfiles: { [profile]: {} } } }, profile,
+      [{ id: profile, install: "detected", auth: "unknown", configOptions: [] }]);
+    policy.roster.push("acp");
+    policy.selections.acp = profile;
+    policy.catalogues.acp = entry;
+    for (const configuration of Object.values(policy.configurations)) configuration.defaults = { ...configuration.defaults, acp: null };
+    const firstId = { provider: "acp", selected: profile, launch_profile: profile, requested: null, resolved: null, actual: null, session: "acp-s1" };
+    const histId = { ...firstId, session: "acp-s2" };
+    policy.identities.acpFirst = firstId;
+    policy.identities.acpHist = histId;
+    policy.launches.push({ provider: "acp", path: "J1-spawn", model: null, selection: profile, launch_profile: profile, catalogue: entry, checked_at: "2026-01-01T00:00:00Z" });
+    results.state.tabs.push(
+      { id: "acpFirst", provider: "acp", journey: "J1", session: "acp-s1" },
+      {
+        id: "acpHist", provider: "acp", journey: "J1", session: "acp-s2",
+        long_history_bytes: bytes, long_history_provider_limited: limited,
+        ...(limited ? { long_history_limit_profile: limitProfile, long_history_limit_reason: reason } : {}),
+      },
+    );
+    results.checks.push(
+      { ...results.checks[2], subject: "acp", name: "send_reply_own_session", evidence: { tab: "acpFirst", session: "acp-s1", answer: "a1" } },
+      {
+        ...results.checks[2], subject: "acp", name: "long_history_turn",
+        summary: summary ?? (limited ? `a2 after ${bytes} filler bytes (provider-limited for ${limitProfile}; default ${DEFAULT_HISTORY_BYTES})` : `a2 after ${bytes} filler bytes`),
+        evidence: {
+          tab: "acpHist", session: "acp-s2", answer: "a2",
+          history_bytes: bytes, requested_history_bytes: DEFAULT_HISTORY_BYTES, provider_limited: limited,
+          ...(limited ? { limit_profile: limitProfile, limit_reason: reason } : {}),
+        },
+      },
+    );
+  };
+
+  // Declared antigravity at 160 KiB with full provider-limited evidence passes.
+  const okAntigravity = run(results => addAcpHistory(results, "antigravity", { bytes: 160 * 1024, limited: true }), { restart: null });
+  try { assert.deepEqual(validateRun(okAntigravity).errors, []); } finally { rmSync(okAntigravity, { recursive: true }); }
+
+  // Undeclared gemini-cli at full 320 KiB passes.
+  const okGemini = run(results => addAcpHistory(results, "gemini-cli", { bytes: DEFAULT_HISTORY_BYTES, limited: false }), { restart: null });
+  try { assert.deepEqual(validateRun(okGemini).errors, []); } finally { rmSync(okGemini, { recursive: true }); }
+
+  // Reject undeclared gemini-cli shrinking (with or without provider_limited), antigravity shrinking below 160 KiB,
+  // antigravity hiding provider_limited or omitting reason or printing a misleading 320 KB summary.
+  for (const [desc, mutate, expectedError] of [
+    ["undeclared profile shrinks silently", r => addAcpHistory(r, "gemini-cli", { bytes: 160 * 1024, limited: false }), /without a declared profile limit/],
+    ["undeclared profile claims provider_limited", r => addAcpHistory(r, "gemini-cli", { bytes: 160 * 1024, limited: true }), /claimed provider_limited without a declared profile limit/],
+    ["declared antigravity shrinks below 160 KiB", r => addAcpHistory(r, "antigravity", { bytes: 100 * 1024, limited: true }), /< declared antigravity limit/],
+    ["declared antigravity omits provider_limited", r => addAcpHistory(r, "antigravity", { bytes: 160 * 1024, limited: false }), /without provider_limited=true/],
+    ["declared antigravity omits limit_reason", r => addAcpHistory(r, "antigravity", { bytes: 160 * 1024, limited: true, reason: "" }), /lacks recorded provider limit_reason/],
+    ["declared antigravity hides limit in summary", r => addAcpHistory(r, "antigravity", { bytes: 160 * 1024, limited: true, summary: "a2 after 327680 filler bytes" }), /summary must state actual byte size/],
+    ["undeclared flat provider shrinks", r => {
+      j1Only(r);
+      const tab = r.state.tabs.find(entry => entry.provider === "opencode");
+      const history = { ...tab, id: "h-oc", session: "oc-h", long_history_bytes: 160 * 1024, long_history_provider_limited: true, long_history_limit_profile: "antigravity", long_history_limit_reason: "spoof" };
+      r.state.tabs.push(history);
+      r.state.model_policy.identities["h-oc"] = { ...r.state.model_policy.identities[tab.id], session: "oc-h" };
+      r.checks.push(
+        { ...r.checks[2], subject: "opencode", name: "send_reply_own_session", evidence: { tab: tab.id, session: tab.session, answer: "a1" } },
+        { ...r.checks[2], subject: "opencode", name: "long_history_turn", summary: "a2 after 163840 filler bytes (provider-limited)", evidence: { tab: "h-oc", session: "oc-h", answer: "a2", history_bytes: 160 * 1024, provider_limited: true, limit_profile: "antigravity", limit_reason: "spoof" } },
+      );
+    }, /without a declared profile limit/],
+  ]) {
+    const dir = run(mutate, { restart: null });
+    try {
+      assert.match(errorsOf(dir), expectedError, `expected failure for: ${desc}`);
     } finally { rmSync(dir, { recursive: true }); }
   }
 });
