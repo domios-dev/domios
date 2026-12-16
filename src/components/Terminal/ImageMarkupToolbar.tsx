@@ -111,7 +111,6 @@ export interface ImageMarkupToolbarProps {
   onToggleEyedropper: () => void;
   onSizeChange: (size: number, showBubble?: boolean) => void;
   onSizeDragEnd: () => void;
-  onHideSizeBubble: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
@@ -445,7 +444,6 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                 anchor={previewWellRef}
                 placement="top-center"
                 gap={12}
-                onClose={() => { setSliderDragging(false); props.onHideSizeBubble(); }}
                 style={{ pointerEvents: "none" }}
               >
                 <div className="ct-markup-size-bubble" aria-hidden="true">
