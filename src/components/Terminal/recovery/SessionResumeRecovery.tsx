@@ -1,8 +1,9 @@
 import { useContext, useSyncExternalStore } from "react";
-import { findMissingFolderFailure } from "../../../lib/describeError";
+import { describeError, findMissingFolderFailure, isNeighborRestoreGrantRequired } from "../../../lib/describeError";
 import { activeBootFailureReason, tabSessionBound } from "../../../lib/tabFailure";
 import type { Tab, Workspace } from "../../../lib/types";
 import { MuxStateStoreContext } from "../../../store/multiplexer/context";
+import { openNeighborPage } from "../../Neighbors/neighborFocus";
 import { FolderRecoveryNotice } from "../TabFailureNotice";
 import { useRestartTab } from "../useRestartTab";
 import { useStartNewSession } from "../useStartNewSession";
@@ -51,7 +52,23 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
     return <FolderRecoveryNotice tab={targetTab} workspace={workspace} detail={combinedDetail || null}
       missingPath={missingFolder.path} rank={5} readOnly={readOnly} fresh={startFresh} restart={tryAgain} />;
   }
-  const view = restartRecovery("Resume", { title: "This session didn't resume", detail: "The tab was asleep and its runtime closed.", details: reason }, restart, fresh);
+  const grantDetail = [reason, activeBootFailureReason(tab)].find(isNeighborRestoreGrantRequired);
+  const describedGrant = grantDetail ? describeError(grantDetail, { operation: "resuming this session" }) : null;
+  const view = restartRecovery("Resume", {
+    title: describedGrant?.title ?? "This session didn't resume",
+    detail: describedGrant?.cause ?? "The tab was asleep and its runtime closed.",
+    details: reason,
+  }, restart, fresh);
+  if (grantDetail && tab?.neighbor_authority) {
+    const friendship = tab.neighbor_authority.friendship_id;
+    return <RecoveryNotice cause="access" severity="yellow" rank={5} testId="session-resume-recovery"
+      title={view.busy ? view.title : (describedGrant?.title ?? "Waiting for neighbor permissions")}
+      detail={view.busy ? view.detail : "This concierge waits for its neighbor's permission before it can start."}
+      details={view.details}
+      busy={view.busy}
+      primary={{ label: "Review access", ariaLabel: "Review concierge access", run: () => openNeighborPage(friendship, "permissions") }}
+      secondary={readOnly || !view.primary ? undefined : { ...view.primary, label: "Try again", ariaLabel: "Try again" }} />;
+  }
   return <RecoveryNotice cause="runtime" severity="red" rank={5} testId="session-resume-recovery" {...view}
     primary={readOnly ? undefined : view.primary} secondary={readOnly ? undefined : view.secondary} />;
 }

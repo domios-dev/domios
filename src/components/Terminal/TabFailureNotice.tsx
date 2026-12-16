@@ -1,8 +1,9 @@
 import type { Tab, Workspace } from "../../lib/types";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { tabFailureDescription, type TabFailure } from "../../lib/tabFailure";
-import { describeError, findMissingFolderFailure, parseMissingFolderFailure } from "../../lib/describeError";
+import { describeError, findMissingFolderFailure, isNeighborRestoreGrantRequired, parseMissingFolderFailure } from "../../lib/describeError";
 import { useMuxSelector } from "../../store/multiplexer/selectorStore";
+import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { paneStateModel } from "../shared/paneStateModel";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
 import { useFolderRecovery } from "../shared/useFolderRecovery";
@@ -22,9 +23,12 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   const { restart, fresh } = useTabRecovery(tab.id, readOnly ? null : failure.recovery);
   const workspace = useMuxSelector(state => state.workspaces.find(candidate => candidate.id === workspaceId));
   const description = tabFailureDescription(failure, detail);
+  const described = describeError(detail, { operation: "resuming this session" });
+  const neighborGrant = isNeighborRestoreGrantRequired(detail);
   const view = restartRecovery("Restart", {
-    title: (description?.cause.split(". ")[0] ?? describeError(detail, { operation: "resuming this session" }).title).replace(/\.$/, ""),
-    detail: "Your conversation is saved.", details: detail,
+    title: (neighborGrant ? described.title : description?.cause.split(". ")[0] ?? described.title).replace(/\.$/, ""),
+    detail: neighborGrant ? described.cause : "Your conversation is saved.",
+    details: detail,
   }, restart, fresh);
   const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
     : failure.recovery === "restart" ? { primary: view.primary, secondary: view.secondary } : { primary: view.secondary };
@@ -34,6 +38,16 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
     return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={[restart.error, fresh.actionError, detail].filter(Boolean).join("\n\n")}
       missingPath={missingFolder.path} readOnly={readOnly} fresh={failure.recovery === "start_new_session"}
       restart={actions.primary ? { ...actions.primary, label: "Try again" } : undefined} />;
+  }
+  if (neighborGrant && tab.neighbor_authority) {
+    const friendship = tab.neighbor_authority.friendship_id;
+    return <RecoveryNotice cause="access" severity="yellow" rank={2} testId="tab-neighbor-access-required"
+      title={view.busy ? view.title : described.title}
+      detail={view.busy ? view.detail : "This concierge waits for its neighbor's permission before it can start."}
+      details={view.details}
+      busy={view.busy}
+      primary={{ label: "Review access", ariaLabel: "Review concierge access", run: () => openNeighborPage(friendship, "permissions") }}
+      secondary={actions.primary ? { ...actions.primary, label: "Try again", ariaLabel: "Try again" } : undefined} />;
   }
   return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
     primary={actions.primary} secondary={actions.secondary} />;

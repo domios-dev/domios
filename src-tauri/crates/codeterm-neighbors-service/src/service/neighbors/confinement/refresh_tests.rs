@@ -126,3 +126,74 @@ fn account_refresh_cannot_retag_foreign_roots_or_bypass_receiver_and_nonce_check
     });
     assert!(svc.require_neighbor_restore_grant(&root, false).is_err());
 }
+
+#[test]
+fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
+    let (mut mux, root) = MultiplexerState::new();
+    let friend = "c".repeat(64);
+    {
+        let tab = mux.get_tab_mut(&root).unwrap();
+        tab.protected = false;
+        tab.frozen = true;
+        tab.restored_from_snapshot = false;
+        tab.agent_booting = true;
+        tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id: "fixture-concierge".into(),
+            session_id: root.clone(),
+        };
+        tab.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+        tab.session_binding_nonce = Some("nonce-root".into());
+        tab.neighbor_authority = Some(NeighborAuthority {
+            uid: "owner".into(),
+            friendship_id: friend.clone(),
+            root_tab_id: None,
+        });
+    }
+    let fixture = crate::test_support::fixture(mux);
+    let svc = &fixture.service;
+    svc.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
+        fixture
+            .temp
+            .path()
+            .to_string_lossy()
+            .into_owned(),
+    );
+
+    // Without a restore grant, wake must settle as SpawnFailed instead of leaving the tab restoring.
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(
+        err.starts_with("neighbor_restore_grant_required:"),
+        "unexpected wake error: {err}"
+    );
+    {
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&root).unwrap();
+        assert!(tab.frozen, "refused wake must not unfreeze the tab");
+        assert!(!tab.agent_booting, "refused wake must clear agent_booting");
+        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(tab.boot_failure_reason.as_deref(), Some(err.as_str()));
+    }
+
+    // Restoring permissions lets explicit retry pass the grant check and unfreeze the tab.
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
+    let mut settings = Settings::default();
+    settings.bindings.insert(friend.clone(), root.clone());
+    settings.permissions.insert(
+        friend,
+        Permission {
+            machine_access: MachineAccess::ReadOnly,
+            ..Default::default()
+        },
+    );
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
+    svc.wake_tab_on_request(&root)
+        .expect("retry after grant must succeed");
+    let mux = svc.mux.read();
+    let tab = mux.get_tab(&root).unwrap();
+    assert!(!tab.frozen, "retry after grant must unfreeze the tab");
+    assert_ne!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    assert!(
+        tab.boot_failure_reason.is_none(),
+        "retry after grant must clear the prior restore-grant failure"
+    );
+}
