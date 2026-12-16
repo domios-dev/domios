@@ -289,6 +289,64 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
     });
     expect(host.querySelector(".ct-recovery[data-active]")).toBeNull();
     expect(host.querySelector(".ct-composer-status")).not.toBeNull();
+
+    // 6. Awake concierge blocked on personal subscription: renders inside RecoveryDock (above wallpaper),
+    // hides floating status chips, uses declared provider name, and wires Change agent + Account settings.
+    const openedPanels: string[] = [];
+    const onOpenPanel = (event: Event) => {
+      const panel = (event as CustomEvent<{ panel?: string }>).detail?.panel;
+      if (panel) openedPanels.push(panel);
+    };
+    window.addEventListener("codeterm:open-panel", onOpenPanel);
+    try {
+      await renderTab({
+        ...baseConcierge,
+        frozen: false,
+        agent_booting: false,
+        boot_stage: "agent_ready",
+        boot_failure_reason: undefined,
+        agent_runtime_state: {
+          state: "loaded",
+          epoch: 18,
+          auth: "signedIn",
+          loginProviderName: "Opaque Harness",
+          authAuthority: {
+            targetInstallationId: "inst-1",
+            targetAccount: "default",
+            accountLabel: "owner@example.test",
+            billingMode: "subscription",
+            cliAuth: "authenticated",
+            sdkAuth: "missing",
+            entitlement: "blocked_unverified",
+            skipLogin: true,
+            allowedForInference: false,
+          },
+        },
+      });
+      const dock = host.querySelector(".ct-recovery[data-active]");
+      expect(dock).not.toBeNull();
+      const card = dock?.querySelector('[data-testid="chat-auth-blocked"]');
+      expect(card).not.toBeNull();
+      expect(host.querySelectorAll('[data-testid="chat-auth-blocked"]').length).toBe(1);
+      expect(card?.textContent).toContain("This concierge can't answer with your personal Opaque Harness subscription");
+      expect(card?.textContent).toContain("Choose an API key or another agent for it.");
+      expect(card?.textContent).not.toContain("This account can't be used in this tab");
+      expect(host.querySelector(".ct-composer-status")).toBeNull();
+
+      const buttons = Array.from(card!.querySelectorAll<HTMLButtonElement>("button"));
+      const changeAgent = buttons.find((button) => button.textContent?.trim() === "Change agent");
+      const accountSettings = buttons.find((button) => button.textContent?.trim() === "Account settings");
+      expect(changeAgent).toBeTruthy();
+      expect(accountSettings).toBeTruthy();
+
+      await act(async () => { changeAgent!.click(); });
+      expect(takeNeighborFocus()).toEqual({ id: FRIENDSHIP_ID, section: "concierge" });
+
+      await act(async () => { accountSettings!.click(); });
+      expect(openedPanels).toEqual(["neighbors", "settings:accounts:fixture"]);
+    } finally {
+      window.removeEventListener("codeterm:open-panel", onOpenPanel);
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();
