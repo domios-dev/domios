@@ -450,6 +450,11 @@ impl crate::service::ServiceContext {
                 if paste_limit.is_some_and(|limit| transport.len() > limit) {
                     return Err("The addition exceeds this agent's paste limit.".into());
                 }
+                self.check_message_limit(
+                    tab_id,
+                    transport.len(),
+                    crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+                )?;
                 let follow_up = self.user_send_follow_up(provider_id, &transport);
                 self.require_chatbackend_inbound_input(
                     tab_id,

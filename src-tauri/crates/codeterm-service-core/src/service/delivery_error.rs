@@ -104,6 +104,11 @@ impl DeliveryError {
             Self::TabBusyRefused { detail, .. } if detail.starts_with("concierge_read_only:") => {
                 "concierge_read_only"
             }
+            Self::TabBusyRefused { detail, .. }
+                if detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX) =>
+            {
+                "payload_too_large"
+            }
             Self::TabBusyRefused { .. } => "tab_busy_refused",
             Self::PtyUnavailable { .. } => "pty_unavailable",
             Self::SubmitUnconfirmed { .. } => "submit_unconfirmed",
@@ -121,7 +126,7 @@ impl DeliveryError {
     /// refusal. A USER send never does (always-deliver); a programmatic send
     /// keeps the honest split — a pre-write refusal fails, a submit is unknown.
     pub fn surfaces_as_failure(&self, origin: SendOrigin) -> bool {
-        if matches!(self, Self::PlanLimitLocked { .. }) {
+        if matches!(self, Self::PlanLimitLocked { .. }) || self.code() == "payload_too_large" {
             return true;
         }
         match origin {
@@ -155,6 +160,11 @@ impl DeliveryError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::TabNotReachableOnPeer { .. } => StatusCode::NOT_FOUND,
+            Self::TabBusyRefused { detail, .. }
+                if detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX) =>
+            {
+                StatusCode::PAYLOAD_TOO_LARGE
+            }
             Self::TabBusyRefused { .. } => StatusCode::CONFLICT,
             Self::PtyUnavailable { .. } | Self::MachineSleeping { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -193,7 +203,7 @@ impl DeliveryError {
                 "code": self.code(),
                 "tab": self.tab(),
                 "bytes_written": self.bytes_written(),
-                "delivery_state": if matches!(self, Self::PlanLimitLocked { .. }) { serde_json::json!("refused") } else { serde_json::json!(self.delivery_state()) },
+                "delivery_state": if matches!(self, Self::PlanLimitLocked { .. }) || self.code() == "payload_too_large" { serde_json::json!("refused") } else { serde_json::json!(self.delivery_state()) },
                 "detail": self.detail(),
                 "message": self.to_string(),
             }
@@ -213,7 +223,9 @@ impl DeliveryError {
     /// their zero-byte type; unknown failures remain submit uncertainty.
     pub fn from_opaque(tab: &str, detail: impl Into<String>) -> Self {
         let detail = detail.into();
-        if detail.starts_with("concierge_read_only:") {
+        if detail.starts_with("concierge_read_only:")
+            || detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
+        {
             return Self::TabBusyRefused {
                 tab: tab.to_string(),
                 detail,
@@ -282,7 +294,13 @@ impl std::fmt::Display for DeliveryError {
                 write!(f, "Tab {tab} does not resolve on this peer")
             }
             Self::TabBusyRefused { tab, detail } => {
-                write!(f, "Tab {tab} refused delivery (nothing written): {detail}")
+                if let Some(reason) =
+                    detail.strip_prefix(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
+                {
+                    f.write_str(reason.trim_start())
+                } else {
+                    write!(f, "Tab {tab} refused delivery (nothing written): {detail}")
+                }
             }
             Self::PtyUnavailable { tab, detail } => {
                 write!(f, "Tab {tab} has no usable PTY: {detail}")
