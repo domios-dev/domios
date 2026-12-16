@@ -50,12 +50,17 @@ async function buildThumbnailFromPng(bytes: number[]): Promise<string | null> {
       try {
         const scale = Math.min(1, THUMB_MAX_SIDE / Math.max(1, bitmap.width, bitmap.height));
         const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-          return canvas.toDataURL("image/jpeg", 0.65);
+        try {
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL("image/jpeg", 0.65);
+          }
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
         }
       } finally {
         bitmap.close();

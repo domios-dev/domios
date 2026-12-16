@@ -104,6 +104,7 @@ function ensurePrevRevision(prev: ExtendedState): MuxStateRevisions {
   const seededCaches: Partial<Record<MuxLineageCacheSlot, CacheEntry>> = {};
   const prior = preLineageCaches.get(prev);
   if (prior) {
+    preLineageCaches.delete(prev);
     for (const [slot, value] of Object.entries(prior)) {
       seededCaches[slot as MuxLineageCacheSlot] = { rev: 0, value };
     }
@@ -213,11 +214,8 @@ export function cachedLineageValue<T>(
     rev.lineage.caches[slot] = { rev: sliceRev, value };
     return value;
   }
-  let prior = preLineageCaches.get(state);
-  if (prior && Object.prototype.hasOwnProperty.call(prior, slot)) {
-    return prior[slot] as T;
-  }
   const value = compute();
+  let prior = preLineageCaches.get(state);
   if (!prior) {
     prior = {};
     preLineageCaches.set(state, prior);
