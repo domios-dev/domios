@@ -1,6 +1,48 @@
 use super::{MuxEmitCause, MuxEmitPending, MuxEmitStats, PublishedMuxState, ServiceContext};
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+const MUX_PACE_INTERVAL: Duration = Duration::from_millis(80);
+
+fn is_paced_causes(causes: u64) -> bool {
+    let paced = MuxEmitCause::TabStatus.bit()
+        | MuxEmitCause::ContextFeed.bit()
+        | MuxEmitCause::ProviderSignal.bit()
+        | MuxEmitCause::RuntimeSignal.bit()
+        | MuxEmitCause::BackgroundWork.bit()
+        | MuxEmitCause::Watcher.bit();
+    causes != 0 && (causes & !paced) == 0
+}
+
+struct EmitPacer {
+    last_emit_at: Option<Instant>,
+    interval: Duration,
+}
+
+impl EmitPacer {
+    fn new(interval: Duration) -> Self {
+        Self {
+            last_emit_at: None,
+            interval,
+        }
+    }
+
+    fn wait_for(&self, causes: u64, has_focus: bool, now: Instant) -> Option<Duration> {
+        if has_focus || !is_paced_causes(causes) {
+            return None;
+        }
+        let last = self.last_emit_at?;
+        let remaining = self
+            .interval
+            .saturating_sub(now.saturating_duration_since(last));
+        (!remaining.is_zero()).then_some(remaining)
+    }
+
+    fn note_emitted(&mut self, now: Instant) {
+        self.last_emit_at = Some(now);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct MuxEmitter(parking_lot::Mutex<EmitterState>);
@@ -130,9 +172,36 @@ impl MuxEmitter {
 fn run<T>(
     receiver: mpsc::Receiver<()>,
     pending: Arc<parking_lot::Mutex<Pending<T>>>,
+    emit: impl FnMut(T, bool, Vec<String>, u64),
+) {
+    run_with_pace(receiver, pending, MUX_PACE_INTERVAL, emit);
+}
+
+fn run_with_pace<T>(
+    receiver: mpsc::Receiver<()>,
+    pending: Arc<parking_lot::Mutex<Pending<T>>>,
+    pace: Duration,
     mut emit: impl FnMut(T, bool, Vec<String>, u64),
 ) {
+    let mut pacer = EmitPacer::new(pace);
     while receiver.recv().is_ok() {
+        loop {
+            let wait = {
+                let pending = pending.lock();
+                if pending.latest.is_none() {
+                    None
+                } else {
+                    pacer.wait_for(pending.causes, !pending.focuses.is_empty(), Instant::now())
+                }
+            };
+            let Some(remaining) = wait else { break };
+            match receiver.recv_timeout(remaining) {
+                Ok(()) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+                    break
+                }
+            }
+        }
         let batch = {
             let mut pending = pending.lock();
             pending.latest.take().map(|state| {
@@ -146,6 +215,7 @@ fn run<T>(
         };
         if let Some((state, snapshot_requested, focuses, causes)) = batch {
             emit(state, snapshot_requested, focuses, causes);
+            pacer.note_emitted(Instant::now());
         }
     }
 }
@@ -197,11 +267,20 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
         }
     };
     if !unchanged && !desk_unchanged {
-        if let Err(error) = super::session_persist::submit_session_snapshot_with_intent(
-            service,
-            &service.mux,
-            crate::session::store::SaveIntent::PreserveDesk,
-        ) {
+        let submit = if is_paced_causes(causes) {
+            super::session_persist::submit_session_snapshot_paced(
+                service,
+                &service.mux,
+                crate::session::store::SaveIntent::PreserveDesk,
+            )
+        } else {
+            super::session_persist::submit_session_snapshot_with_intent(
+                service,
+                &service.mux,
+                crate::session::store::SaveIntent::PreserveDesk,
+            )
+        };
+        if let Err(error) = submit {
             log::warn!("[session-persist] coalesced desk submission failed: {error}");
         }
     }
