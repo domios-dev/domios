@@ -98,6 +98,9 @@ export default function ImageMarkupEditor({
   const [sizeBubbleVisible, setSizeBubbleVisible] = useState(false);
   const [history, setHistory] = useState<MarkupHistory>(() => createHistory());
   const [typing, setTyping] = useState<{ at: MarkupPoint; text: string } | null>(null);
+  const typingRef = useRef<{ at: MarkupPoint; text: string } | null>(null);
+  typingRef.current = typing;
+  const justCommittedTextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [src, setSrc] = useState<string | null>(suppliedSrc ?? null);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
@@ -114,6 +117,7 @@ export default function ImageMarkupEditor({
     return () => {
       openRef.current = false;
       if (sizeBubbleTimerRef.current) clearTimeout(sizeBubbleTimerRef.current);
+      if (justCommittedTextTimerRef.current) clearTimeout(justCommittedTextTimerRef.current);
       if (typeof document !== "undefined" && document.fullscreenElement) {
         void document.exitFullscreen?.().catch(() => undefined);
       }
@@ -191,20 +195,20 @@ export default function ImageMarkupEditor({
   }, [activeDrawingTool, persistPrefs, showSizeBubbleBriefly]);
 
   const commitTyping = useCallback(() => {
-    setTyping((current) => {
-      if (!current) return null;
-      const trimmed = current.text.trim();
-      if (trimmed) {
-        setHistory((prev) => pushMark(prev, {
-          tool: "text",
-          color: prefs.color,
-          size: prefs.sizes.text,
-          at: current.at,
-          text: trimmed,
-        }));
-      }
-      return null;
-    });
+    const current = typingRef.current;
+    if (!current) return;
+    typingRef.current = null;
+    setTyping(null);
+    const trimmed = current.text.trim();
+    if (trimmed) {
+      setHistory((prev) => pushMark(prev, {
+        tool: "text",
+        color: prefs.color,
+        size: prefs.sizes.text,
+        at: current.at,
+        text: trimmed,
+      }));
+    }
   }, [prefs.color, prefs.sizes.text]);
 
   const handleCommitMark = useCallback((mark: MarkupMark) => {
@@ -531,6 +535,7 @@ export default function ImageMarkupEditor({
             style={{ cursor: stageCursor }}
             {...stage.handlers}
             onClick={(event) => {
+              if (!stage.consumeBackdropClickAllowed()) return;
               if (event.target === event.currentTarget && !dirty && !saving) {
                 onClose();
               }
@@ -600,6 +605,11 @@ export default function ImageMarkupEditor({
                   onChange={(event) => setTyping({ ...typing, text: event.target.value })}
                   onBlur={() => {
                     justCommittedTextRef.current = true;
+                    if (justCommittedTextTimerRef.current) clearTimeout(justCommittedTextTimerRef.current);
+                    justCommittedTextTimerRef.current = setTimeout(() => {
+                      justCommittedTextTimerRef.current = null;
+                      justCommittedTextRef.current = false;
+                    }, 0);
                     commitTyping();
                   }}
                   onPointerDown={(event) => event.stopPropagation()}

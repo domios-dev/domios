@@ -1,6 +1,7 @@
 import { insertIntoComposer } from "./composerInsertion";
 
 export interface ImageEditorRequest {
+  id: number;
   path?: string;
   src?: string;
   label: string;
@@ -8,7 +9,10 @@ export interface ImageEditorRequest {
   onMarked?: (markedPath: string) => void;
 }
 
+export type OpenImageEditorInput = Omit<ImageEditorRequest, "id">;
+
 let activeRequest: ImageEditorRequest | null = null;
+let nextRequestId = 0;
 const listeners = new Set<() => void>();
 const recentlyMarkedPaths = new Set<string>();
 
@@ -31,10 +35,12 @@ export function consumeRecentlyMarkedPath(path: string): boolean {
   return true;
 }
 
-export function openImageEditor(request: ImageEditorRequest): void {
+export function openImageEditor(request: OpenImageEditorInput): void {
   if (!request.path && !request.src) return;
+  nextRequestId += 1;
   activeRequest = {
     ...request,
+    id: nextRequestId,
     onMarked: request.onMarked ?? (request.tabId
       ? (markedPath: string) => {
         recordMarkedPath(markedPath);

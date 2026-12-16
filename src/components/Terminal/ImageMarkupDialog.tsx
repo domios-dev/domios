@@ -26,6 +26,7 @@ export function ImageMarkupDialog({ tabId, path, src, label, onMarked, onClose }
       )}
     >
       <LazyImageMarkupEditor
+        key={path ?? src ?? label}
         tabId={tabId}
         path={path}
         src={src}

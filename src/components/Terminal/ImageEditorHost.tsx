@@ -26,6 +26,7 @@ export function ImageEditorHost() {
       )}
     >
       <LazyImageMarkupEditor
+        key={request.id}
         tabId={request.tabId}
         path={request.path}
         src={request.src}

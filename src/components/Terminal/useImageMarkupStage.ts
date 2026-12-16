@@ -120,6 +120,7 @@ export function useImageMarkupStage({
   const strokePointerIdRef = useRef<number | null>(null);
   const panStateRef = useRef<{ pointerId: number; startX: number; startY: number; base: ViewportTransform } | null>(null);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const backdropGestureRef = useRef(false);
   const touchRef = useRef<TouchTracker>({
     points: new Map(),
     pinching: false,
@@ -244,12 +245,27 @@ export function useImageMarkupStage({
     });
   };
 
+  const stageLocalPoint = (clientX: number, clientY: number): { x: number; y: number } => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    return rect ? { x: clientX - rect.left, y: clientY - rect.top } : { x: clientX, y: clientY };
+  };
+
+  const scheduleChromeReveal = useCallback(() => {
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      setDrawingChromeHidden(false);
+      setProximity({ topLeft: false, topRight: false, dock: false });
+    }, 120);
+  }, []);
+
   const cancelActiveStroke = useCallback(() => {
     if (!activeStrokeRef.current) return;
     activeStrokeRef.current = null;
     samplerRef.current = null;
     strokePointerIdRef.current = null;
     setEraserTipActive(false);
+    scheduleChromeReveal();
     if (committedRef.current && activeRef.current && imageSize) {
       engineRef.current?.cancelLive(
         committedRef.current,
@@ -258,7 +274,7 @@ export function useImageMarkupStage({
         markupScale(imageSize.width, imageSize.height),
       );
     }
-  }, [activeRef, committedRef, imageSize, marks]);
+  }, [activeRef, committedRef, imageSize, marks, scheduleChromeReveal]);
 
   const hideChromeForStroke = () => {
     if (revealTimerRef.current) {
@@ -268,17 +284,17 @@ export function useImageMarkupStage({
     setDrawingChromeHidden(true);
   };
 
-  const scheduleChromeReveal = () => {
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    revealTimerRef.current = setTimeout(() => {
-      revealTimerRef.current = null;
-      setDrawingChromeHidden(false);
-      setProximity({ topLeft: false, topRight: false, dock: false });
-    }, 120);
-  };
+  const consumeBackdropClickAllowed = useCallback((): boolean => {
+    if (backdropGestureRef.current) {
+      backdropGestureRef.current = false;
+      return false;
+    }
+    return true;
+  }, []);
 
   const onStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (saving || !imageSize) return;
+    backdropGestureRef.current = false;
     const now = performance.now();
     if (event.pointerType === "pen") {
       palmGuardRef.current = notePenActivity(palmGuardRef.current, event.pointerId, "down", now);
@@ -288,7 +304,7 @@ export function useImageMarkupStage({
 
     if (event.pointerType === "touch") {
       const tracker = touchRef.current;
-      tracker.points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      tracker.points.set(event.pointerId, stageLocalPoint(event.clientX, event.clientY));
       if (tracker.points.size === 1) {
         tracker.maxPointers = 1;
         tracker.startedAt = now;
@@ -297,6 +313,7 @@ export function useImageMarkupStage({
       } else {
         tracker.maxPointers = Math.max(tracker.maxPointers, tracker.points.size);
         if (tracker.points.size >= 2) {
+          backdropGestureRef.current = true;
           cancelActiveStroke();
           tracker.pinching = true;
           tracker.baseTransform = transformRef.current;
@@ -308,6 +325,7 @@ export function useImageMarkupStage({
     }
 
     if (spaceHeld || event.button === 1) {
+      backdropGestureRef.current = true;
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
       panStateRef.current = {
@@ -324,6 +342,7 @@ export function useImageMarkupStage({
     if (event.button !== 0 && !isPenEraser) return;
 
     if (tool === "eyedropper") {
+      backdropGestureRef.current = true;
       const pt = toImageCoords(event.clientX, event.clientY, true);
       const hex = imageRef.current
         ? engineRef.current?.pickColorAt(imageRef.current, committedRef.current, pt.x, pt.y)
@@ -335,6 +354,10 @@ export function useImageMarkupStage({
     if (tool === "text") {
       return;
     }
+
+    // Only start a drawing stroke if the pointer landed on the picture surface (not empty dark backdrop).
+    if (event.target === event.currentTarget) return;
+    backdropGestureRef.current = true;
 
     const effectiveTool: Exclude<DrawingTool, "text"> = isPenEraser ? "eraser" : tool;
     setEraserTipActive(isPenEraser);
@@ -386,8 +409,9 @@ export function useImageMarkupStage({
     const tracker = touchRef.current;
     if (event.pointerType === "touch" && tracker.points.has(event.pointerId)) {
       const prev = tracker.points.get(event.pointerId)!;
-      if (Math.hypot(event.clientX - prev.x, event.clientY - prev.y) > 8) tracker.moved = true;
-      tracker.points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const local = stageLocalPoint(event.clientX, event.clientY);
+      if (Math.hypot(local.x - prev.x, local.y - prev.y) > 8) tracker.moved = true;
+      tracker.points.set(event.pointerId, local);
       if (tracker.pinching && tracker.points.size >= 2) {
         const current = [...tracker.points.values()];
         setTransform(touchTransform(tracker.baseTransform, tracker.basePoints, current, MIN_ZOOM_SCALE, MAX_ZOOM_SCALE));
@@ -529,6 +553,7 @@ export function useImageMarkupStage({
     natural,
     toggleFitNatural,
     zoomBy,
+    consumeBackdropClickAllowed,
     handlers: {
       onPointerDown: onStagePointerDown,
       onPointerMove: onStagePointerMove,
