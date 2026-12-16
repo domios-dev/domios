@@ -8,9 +8,10 @@ import { FormDialog } from "../shared/FormDialog";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { validatedStore } from "./composerUploadModel";
 import {
-  drawMarks, extendMark, imagePoint, isDrawn, markedCopyName, markedCopyType, MARKUP_COLOR, MARKUP_FONT, markupScale, startMark,
+  DEFAULT_MARKUP_COLOR, DEFAULT_MARKUP_SIZE, extendMark, imagePoint, isDrawn, markedCopyName, markedCopyType, MARKUP_COLOR, MARKUP_FONT, markupScale, startMark,
   type MarkupMark, type MarkupPoint, type MarkupTool,
 } from "./imageMarkupModel";
+import { drawMarks } from "./imageMarkupRenderer";
 import { storeBlob } from "./voice/audio";
 
 const TOOLS: readonly SegmentedOption<MarkupTool>[] = [
@@ -81,7 +82,7 @@ export function ImageMarkupDialog({ tabId, path, label, onMarked, onClose }: {
     imagePoint({ x: event.clientX, y: event.clientY }, event.currentTarget.getBoundingClientRect(), event.currentTarget);
 
   const withTyping = (): readonly MarkupMark[] => typing?.text.trim()
-    ? [...marks, { tool: "text", at: typing.at, text: typing.text.trim() }]
+    ? [...marks, { tool: "text", color: DEFAULT_MARKUP_COLOR, size: DEFAULT_MARKUP_SIZE, at: typing.at, text: typing.text.trim() }]
     : marks;
   const commitTyping = () => {
     if (!typing) return;
@@ -91,14 +92,16 @@ export function ImageMarkupDialog({ tabId, path, label, onMarked, onClose }: {
   const undo = () => setMarks((current) => current.slice(0, -1));
 
   const beginStroke = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0 || tool === "text" || saving || strokeRef.current) return;
+    if (event.button !== 0 || tool === "text" || tool === "eyedropper" || saving || strokeRef.current) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    strokeRef.current = startMark(tool, pointAt(event));
+    const pt = pointAt(event);
+    strokeRef.current = startMark(tool, { ...pt, pressure: 0.5, t: event.timeStamp });
     paint();
   };
   const moveStroke = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!strokeRef.current) return;
-    extendMark(strokeRef.current, pointAt(event));
+    const pt = pointAt(event);
+    extendMark(strokeRef.current, { ...pt, pressure: 0.5, t: event.timeStamp });
     paint();
   };
   const endStroke = (event: PointerEvent<HTMLCanvasElement>) => {
