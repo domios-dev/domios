@@ -9,12 +9,23 @@ export function existingDocuments(documents: readonly ChatDocument[], paths: rea
   return documents.filter((document) => existing.has(document.previewPath ?? document.path));
 }
 
+const MAX_CACHED_TABS = 12;
+
 export function createChatDocumentsModel(check: (paths: string[], tabId: string) => Promise<DocumentFileCheck>) {
   const sources = new Map<string, readonly ChatDocument[]>();
   const snapshots = new Map<string, DocumentSnapshot>();
   const pending = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
   const emit = () => { for (const listener of listeners) listener(); };
+  const trim = () => {
+    while (sources.size > MAX_CACHED_TABS) {
+      const oldest = sources.keys().next().value;
+      if (oldest === undefined) break;
+      sources.delete(oldest);
+      snapshots.delete(oldest);
+      pending.delete(oldest);
+    }
+  };
   const refresh = (tabId: string): Promise<void> => {
     const inFlight = pending.get(tabId);
     if (inFlight) return inFlight;
@@ -37,9 +48,12 @@ export function createChatDocumentsModel(check: (paths: string[], tabId: string)
   return {
     set(tabId: string, documents: readonly ChatDocument[]) {
       if (sources.get(tabId) === documents || JSON.stringify(sources.get(tabId)) === JSON.stringify(documents)) return;
+      sources.delete(tabId);
       sources.set(tabId, documents);
       pending.delete(tabId);
+      snapshots.delete(tabId);
       snapshots.set(tabId, empty);
+      trim();
       emit();
       void refresh(tabId);
     },

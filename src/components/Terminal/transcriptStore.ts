@@ -36,6 +36,7 @@ const listeners = new Map<string, Set<() => void>>();
 const pendingEchoStamps = new Map<string, PendingEchoStamps>();
 const liveRowHashes = new Map<string, LiveRowHashCache>();
 const MAX_TRANSCRIPT_WINDOWS = 8;
+export const MAX_UNSUBSCRIBED_TRANSCRIPT_CHARS = 3_000_000;
 const MAX_TRANSCRIPT_MEMOS = 256;
 const MAX_PENDING_STAMP_WINDOWS = 32;
 
@@ -184,10 +185,27 @@ export function markTranscriptSnapshotReady(key: string, nonce: string | null | 
   if (current.snapshotBinding !== snapshotBinding) publish(key, { ...current, snapshotBinding });
 }
 
+export function transcriptStoreStats(): { windowCount: number; unsubscribedChars: number; totalChars: number } {
+  let unsubscribedChars = 0;
+  let totalChars = 0;
+  for (const [key, win] of windows) {
+    const chars = estimateTranscriptChars(win.transcript);
+    totalChars += chars;
+    if ((listeners.get(key)?.size ?? 0) === 0) unsubscribedChars += chars;
+  }
+  return { windowCount: windows.size, unsubscribedChars, totalChars };
+}
+
 function evictUnsubscribedWindows(protectedKey?: string): void {
+  let unsubscribedChars = 0;
+  for (const [key, win] of windows) {
+    if ((listeners.get(key)?.size ?? 0) === 0) unsubscribedChars += estimateTranscriptChars(win.transcript);
+  }
   for (const key of windows.keys()) {
-    if (windows.size <= MAX_TRANSCRIPT_WINDOWS) break;
+    if (windows.size <= MAX_TRANSCRIPT_WINDOWS && unsubscribedChars <= MAX_UNSUBSCRIBED_TRANSCRIPT_CHARS) break;
     if (key === protectedKey || (listeners.get(key)?.size ?? 0) > 0) continue;
+    const removed = windows.get(key);
+    if (removed) unsubscribedChars -= estimateTranscriptChars(removed.transcript);
     windows.delete(key);
     pendingEchoStamps.delete(key);
     liveRowHashes.delete(key);
@@ -467,6 +485,12 @@ function subscribe(key: string, onChange: () => void): () => void {
     existing.delete(onChange);
     if (existing.size === 0) {
       listeners.delete(key);
+      // Trim older backfilled pages on unmount when the reader is at the tail; keep the live tail for instant remount.
+      const current = windows.get(key);
+      if (current && current.anchorKey === null) {
+        const trimmed = releaseReadHistory(current.transcript, true);
+        if (trimmed !== current.transcript) windows.set(key, { ...current, transcript: trimmed });
+      }
       evictUnsubscribedWindows();
     }
   };

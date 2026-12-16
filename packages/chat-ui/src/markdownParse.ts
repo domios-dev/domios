@@ -1,31 +1,61 @@
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { sharedCacheBudget, type SharedCacheBudget } from "./cacheBudget";
 
-export function createMarkdownParser<T>(parse: (source: string) => T, maxChars = 150_000, maxEntries = 256) {
-  const cache = new Map<string, T>();
+export function createMarkdownParser<T>(
+  parse: (source: string) => T,
+  maxChars = 150_000,
+  maxEntries = 256,
+  budget?: { pool: SharedCacheBudget; name: string },
+) {
+  const cache = new Map<string, { tree: T; tick: number }>();
   let chars = 0;
+
+  const remove = (source: string): number => {
+    if (!cache.delete(source)) return 0;
+    chars -= source.length;
+    budget?.pool.release(source.length);
+    return source.length;
+  };
+
+  budget?.pool.register({
+    name: budget.name,
+    oldestTick: () => cache.values().next().value?.tick ?? Infinity,
+    evictOldest: () => {
+      const oldest = cache.keys().next().value;
+      return oldest === undefined ? 0 : remove(oldest);
+    },
+    chars: () => chars,
+    clear: () => {
+      if (chars > 0) budget.pool.release(chars);
+      cache.clear();
+      chars = 0;
+    },
+  });
+
   const run = Object.assign((source: string): T => {
-    if (cache.has(source)) {
-      const hit = cache.get(source)!;
+    const hit = cache.get(source);
+    if (hit !== undefined) {
+      hit.tick = budget ? budget.pool.nextTick() : 0;
       cache.delete(source);
       cache.set(source, hit);
-      return hit;
+      return hit.tree;
     }
     const tree = parse(source);
     if (source.length > maxChars) return tree;
-    cache.set(source, tree);
+    cache.set(source, { tree, tick: budget ? budget.pool.nextTick() : 0 });
     chars += source.length;
+    budget?.pool.charge(source.length);
     while (chars > maxChars || cache.size > maxEntries) {
       const oldest = cache.keys().next().value;
       if (oldest === undefined) break;
-      chars -= oldest.length;
-      cache.delete(oldest);
+      remove(oldest);
     }
     return tree;
   }, {
     forget(source: string): void {
-      if (cache.delete(source)) chars -= source.length;
+      remove(source);
     },
   });
   return run;
@@ -121,6 +151,8 @@ function openItemIndex(items: readonly SyntaxNode[], source: string): number {
  * Appending to a source re-parses only from its last open root block; earlier blocks are shared, so trees are immutable.
  * Reference definitions resolve across the whole document, so sources that may contain one always parse in full.
  */
+const MAX_INCREMENTAL_STREAM_CHARS = 100_000;
+
 export function createIncrementalMarkdownParser<T extends SyntaxRoot>(
   parse: (source: string) => T,
   maxStreams = 8,
@@ -141,8 +173,10 @@ export function createIncrementalMarkdownParser<T extends SyntaxRoot>(
     }
     if (previous) onSupersede?.(previous.source);
     const tree = previous ? extend(previous, source, parse) : parse(source);
-    streams.unshift({ source, tree });
-    if (streams.length > maxStreams) streams.length = maxStreams;
+    if (source.length <= MAX_INCREMENTAL_STREAM_CHARS) {
+      streams.unshift({ source, tree });
+      if (streams.length > maxStreams) streams.length = maxStreams;
+    }
     return tree;
   };
 }
@@ -184,7 +218,7 @@ const incrementalMarkdown = createIncrementalMarkdownParser(
   8,
   (previousSource) => forgetParsedMarkdown?.(previousSource),
 );
-export const parsedMarkdown = createMarkdownParser(incrementalMarkdown);
+export const parsedMarkdown = createMarkdownParser(incrementalMarkdown, 150_000, 256, { pool: sharedCacheBudget, name: "markdownParse" });
 forgetParsedMarkdown = parsedMarkdown.forget;
 
 // Dedicated block-slice parser so per-block renders never evict active whole-document streams from `incrementalMarkdown`.
@@ -192,6 +226,7 @@ const parsedBlockMarkdown = createMarkdownParser(
   (source: string) => parser.parse(source) as MarkdownRoot & SyntaxRoot,
   120_000,
   256,
+  { pool: sharedCacheBudget, name: "markdownBlockParse" },
 );
 
 export function remarkCachedParse(this: Processor) {
