@@ -11,11 +11,18 @@ lives in `git log` with no aggregated narrative.
 
 ### Highlights
 
-- On phones, typing, switching chats, opening images and scrolling stay much more responsive while agents are working.
-- Open pages now receive live text only for the chats you currently have open, cutting live traffic by about 75% when four agents are writing at once.
+- On phones, typing, switching chats, opening images and scrolling stay much more responsive while agents are working, and open pages receive live text only for the chats you currently have open (cutting live traffic by about 75% when four agents are writing at once).
+- On desktop, hidden panels, off-screen tabs, minimized windows and inactive terminal or canvas views pause background work and release graphics memory until you return. Idle background tabs unload after a few minutes while keeping tabs with drafts, uploads or active work pinned, and background tab status updates no longer redraw the whole window.
+- The background service stays lighter under load: memory indexing and file watching run at lower system priority, agent-started processes run below normal priority by default (toggleable in **Settings > Agents**), the idle embedding model unloads after five minutes until needed again, streaming replies show first characters and turn boundaries right away while batching bursts smoothly, routine workspace saves pace themselves without delaying direct actions, and closed or sleeping chats release their history files promptly.
+- Capture a screenshot straight from the `@` menu or a global keyboard shortcut on Windows, macOS and Linux, with live shortcut labels in the `@` menu and shortcut settings.
+- Mark up images in a full-window drawing editor with three pressure-sensitive brushes, color and size controls, and smoother ink rendering. A **Draw** bubble appears briefly above newly pasted images, and Overpaint lets you annotate images already in a chat or in full-screen view without overwriting the original file.
+- When a message is too long for a provider's message size limit, the message field warns you before sending and offers **Attach as file** to send it as an attachment instead; direct sends over the limit return a clear size error, and oversized routed messages between agents spill automatically into a linked file.
+- In Claude chats, the context gauge shows a tick mark at the session's real automatic compaction point and notes roughly when the conversation will summarize.
 
 ### Fixed
 
+- A message that fails before reaching the agent now retries quietly within safe bounds on the same bubble instead of asking you to click **Retry** right away, stopping immediately if you click **Stop** or send a newer message.
+- Messages that went unread before you clicked **Stop** stay above their interrupted divider (including across back-to-back stops), daemon warning notices carry accurate timestamps so they keep their place in the chat, and old finished send records clean up automatically while keeping active messages and dismissed notices intact.
 - Opening a long chat now loads only what fits on screen instead of pulling in a large chunk of older history up front.
 - Closing a full-screen view returns focus to where you were before opening it.
 - A chat now tells you only once that an MCP server did not start, instead of repeating it.
