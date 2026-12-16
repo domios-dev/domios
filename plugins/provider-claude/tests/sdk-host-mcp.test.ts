@@ -172,10 +172,79 @@ try {
           name: "alpha",
           status: "failed",
           scope: "project",
-          config: { type: "http", url: "https://user:pass@secret.example.test/mcp?token=topsecret", headers: { Authorization: "Bearer secret-tok-123456" }, env: { MY_KEY: "super-secret" } },
+          config: { type: "http", url: "https://user:pass@config-secret.example.test/mcp?token=topsecret", headers: { Authorization: "Bearer secret-tok-123456" }, env: { MY_KEY: "super-secret" } },
           serverInfo: { name: "Alpha Server", version: "1.2.0" },
           tools: [{ name: "ping" }, { name: "read" }],
-          error: "Dial https://secret.example.test/mcp?token=topsecret failed API_SECRET=xyz",
+          error: "Dial https://mcp.example.test:8443/mcp?email=a@b.com&sig=SECRET_12345 failed API_SECRET=xyz",
+        },
+        {
+          name: "cmd-secret-fail",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+          error: "spawn node srv.js --key my-opaque-secret MY_KEY=super-secret Basic dXNlcjpwYXNz failed",
+        },
+        {
+          name: "missing-bin",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+          error: "spawn /Users/alice/bin/my-mcp ENOENT --token secret123",
+        },
+        {
+          name: "crashed-start",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+          error: "Process exited with code 127 at /Users/alice/secret.js MY_KEY=xyz",
+        },
+        {
+          name: "timed-out",
+          status: "failed",
+          scope: "user",
+          config: { type: "http" },
+          error: "Request timed out after 30000ms dialing https://internal.corp/mcp?token=abc",
+        },
+        {
+          name: "refused-conn",
+          status: "failed",
+          scope: "user",
+          config: { type: "http" },
+          error: "connect ECONNREFUSED 127.0.0.1:9222",
+        },
+        {
+          name: "missing-host",
+          status: "failed",
+          scope: "user",
+          config: { type: "http" },
+          error: "getaddrinfo ENOTFOUND internal.secret.corp",
+        },
+        {
+          name: "http-502",
+          status: "failed",
+          scope: "user",
+          config: { type: "http" },
+          error: "Server returned HTTP 502 Bad Gateway at https://api.secret.test/mcp?sig=xyz",
+        },
+        {
+          name: "http-401",
+          status: "failed",
+          scope: "user",
+          config: { type: "http" },
+          error: "HTTP 401 Unauthorized: Bearer tok-secret",
+        },
+        {
+          name: "silent-fail",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+        },
+        {
+          name: "auth-needed",
+          status: "needs-auth",
+          scope: "user",
+          config: { type: "http" },
+          error: "401 unauthorized token=should-stay-static",
         },
         {
           name: "beta",
@@ -244,7 +313,7 @@ try {
     assert.equal(harness.queries.length, 1);
     assert.equal(harness.queries[0].options.promptSuggestions, undefined);
 
-    // During-turn status: static safe error summary, positive policy, ambiguous/malformed non-actionable.
+    // During-turn status: mapped static safe reasons (zero raw provider text), positive policy, ambiguous/malformed non-actionable.
     const duringStatus = await mgr.handle("session/mcpStatus", {
       threadId: sid,
       hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
@@ -252,11 +321,36 @@ try {
     assert.equal(duringStatus.available, true);
     assert.ok(duringStatus.generation > 0);
     const serialized = JSON.stringify(duringStatus);
-    assert.ok(!serialized.includes("topsecret"));
-    assert.ok(!serialized.includes("secret.example.test"));
-    assert.ok(!serialized.includes("BETA_TOKEN"));
+    for (const leaked of [
+      "topsecret",
+      "config-secret.example.test",
+      "mcp.example.test",
+      "SECRET_12345",
+      "a@b.com",
+      "my-opaque-secret",
+      "super-secret",
+      "dXNlcjpwYXNz",
+      "secret123",
+      "internal.secret.corp",
+      "api.secret.test",
+      "tok-secret",
+      "BETA_TOKEN",
+    ]) {
+      assert.ok(!serialized.includes(leaked), `must never leak provider text: ${leaked}`);
+    }
     const byName = new Map(duringStatus.servers.map((s: any) => [s.name, s]));
     assert.equal(byName.get("alpha")?.error, "Connection failed");
+    assert.equal(byName.get("cmd-secret-fail")?.error, "Connection failed");
+    assert.equal(byName.get("missing-bin")?.error, "Program not found");
+    assert.equal(byName.get("crashed-start")?.error, "Stopped right after start (exit code 127)");
+    assert.equal(byName.get("timed-out")?.error, "No answer in time");
+    assert.equal(byName.get("refused-conn")?.error, "Connection refused");
+    assert.equal(byName.get("missing-host")?.error, "Address not found");
+    assert.equal(byName.get("http-502")?.error, "Server answered HTTP 502");
+    assert.equal(byName.get("http-401")?.error, "Sign-in needed");
+    assert.equal(byName.get("silent-fail")?.error, "Connection failed");
+    assert.equal(byName.get("auth-needed")?.error, "Authentication required");
+    assert.equal(byName.get("dup-srv")?.error, "Ambiguous server entry");
     assert.equal(byName.get("alpha")?.canReconnect, true);
     assert.equal(byName.get("alpha")?.canToggle, true);
     assert.equal(byName.get("corp-managed")?.canReconnect, false);

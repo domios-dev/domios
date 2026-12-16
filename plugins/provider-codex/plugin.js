@@ -2839,6 +2839,16 @@ var HOOK_MOMENTS = {
 function warning(id, seq, content) {
   return { id, seq, type: "system", systemSubtype: "runtime_warning", content };
 }
+function setupWarningHash(value) {
+  let h1 = 2166136261;
+  let h2 = 2654435769;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 16777619);
+    h2 = Math.imul(h2 ^ code + i, 2246822507);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
 function configWarningWords(params) {
   const summary = oneLine(params.summary);
   const path = oneLine(params.path, 400);
@@ -2851,26 +2861,33 @@ function configWarningWords(params) {
   const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
   return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
-function setupWarningWords(method, params) {
-  if (method === "configWarning") return configWarningWords(params);
+function setupWarning(method, params) {
+  if (method === "configWarning") {
+    const words2 = configWarningWords(params);
+    return words2 ? { key: `config:${words2}`, words: words2 } : void 0;
+  }
   if (method === "windows/worldWritableWarning") {
     const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
     const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
-    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+    const words2 = folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+    return words2 ? { key: `worldWritable:${words2}`, words: words2 } : void 0;
   }
   if (method === "deprecationNotice") {
     const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
-    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+    const words2 = summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+    return words2 ? { key: `deprecation:${words2}`, words: words2 } : void 0;
   }
   const name = oneLine(params.name, 128);
   if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
-  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
-  const why = mcpReason(params.error);
-  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  const words = params.failureReason === "reauthenticationRequired" ? `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.` : (() => {
+    const why = mcpReason(params.error);
+    return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  })();
+  return { key: `mcp:${name}`, words };
 }
 var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
-function configWarningRow(words, turnId, index, seq) {
-  return warning(`${turnId}:config-warning:${index}`, seq, words);
+function setupWarningRow(sessionId, keyHash, words, seq) {
+  return warning(`${sessionId}:setup-warning:${keyHash}`, seq, words);
 }
 function hookWarningRow(params, seq) {
   const run = object2(params.run);
@@ -5398,7 +5415,7 @@ function copyReducerState(state) {
   if (state.compactions) copy.compactions = { ...state.compactions };
   if (state.review) copy.review = { ...state.review };
   if (state.childActive) copy.childActive = { ...state.childActive };
-  if (state.configWarnings) copy.configWarnings = { ...state.configWarnings, words: [...state.configWarnings.words] };
+  if (state.configWarnings) copy.configWarnings = { seen: [...state.configWarnings.seen ?? []], pending: (state.configWarnings.pending ?? []).map((entry) => ({ ...entry })) };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning).map(([id, parts]) => [id, { summary: [...parts.summary], content: [...parts.content] }]));
   return copy;
@@ -5410,7 +5427,7 @@ function initial(ctx, raw) {
   }
   const fresh = { epoch: ctx.epoch, bindingNonce: ctx.bindingNonce, threadId: ctx.threadId, seq: 0, items: /* @__PURE__ */ Object.create(null), completed: [], compacted: [], evidenced: [], activeTurnId: ctx.activeTurnId };
   const early = state.epoch === ctx.epoch && !state.threadId ? state.configWarnings : void 0;
-  return early ? { ...fresh, configWarnings: { ...early, words: [...early.words] } } : fresh;
+  return early ? { ...fresh, configWarnings: { seen: [...early.seen ?? []], pending: (early.pending ?? []).map((entry) => ({ ...entry })) } } : fresh;
 }
 function timing(params) {
   const turn = object2(params.turn);
@@ -5607,10 +5624,16 @@ function runtimeReduce(ctx, raw, frames) {
     }
     if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
-      const words = own ? setupWarningWords(frame.method, params) : void 0;
-      const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
-      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
-      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId, state.activeTurnId, {}));
+      const entry = own ? setupWarning(frame.method, params) : void 0;
+      const held = state.configWarnings ?? (state.configWarnings = { seen: [], pending: [] });
+      if (entry) {
+        const hash = setupWarningHash(entry.key);
+        if (!held.seen.includes(hash) && held.seen.length < 64) {
+          held.seen.push(hash);
+          if (held.pending.length < 16) held.pending.push({ hash, words: entry.words });
+        }
+      }
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -5672,7 +5695,7 @@ function runtimeReduce(ctx, raw, frames) {
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
         if (Object.keys(settings).length) events.push({ kind: "controlsConfirmed", threadId, settings });
         events.push({ kind: "turnState", threadId, turnId, state: "working", ...timing(params) });
-        events.push(...heldWarnings(state, threadId, turnId, params));
+        events.push(...heldWarnings(state, threadId));
         break;
       }
       case "turn/completed": {
@@ -5902,10 +5925,11 @@ function runtimeReduce(ctx, raw, frames) {
   compactState(state);
   return budgetReduction(state, events);
 }
-function heldWarnings(state, threadId, turnId, params) {
+function heldWarnings(state, threadId) {
   const held = state.configWarnings, events = [];
-  for (; held && held.shown < held.words.length; held.shown++)
-    events.push({ kind: "chatItem", threadId, item: stamp(state, configWarningRow(held.words[held.shown], turnId, held.shown, state.seq + 1), { ...params, turnId }) });
+  if (!held || !held.pending.length) return events;
+  for (const entry of held.pending.splice(0))
+    events.push({ kind: "chatItem", threadId, item: stamp(state, setupWarningRow(threadId, entry.hash, entry.words, state.seq + 1), {}) });
   return events;
 }
 function newCompaction(state, turnId, form) {

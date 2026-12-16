@@ -753,6 +753,33 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             canReconnect: true,
             canToggle: true,
           },
+          {
+            name: "broken",
+            status: "failed",
+            transport: "stdio",
+            scope: "user",
+            error: "Stopped right after start (exit code 127)",
+            canReconnect: true,
+            canToggle: true,
+          },
+          {
+            name: "http-err",
+            status: "failed",
+            transport: "http",
+            scope: "user",
+            error: "Server answered HTTP 502",
+            canReconnect: true,
+            canToggle: true,
+          },
+          {
+            name: "untrusted-free-text",
+            status: "failed",
+            transport: "http",
+            scope: "user",
+            error: "Dial https://secret.invalid?sig=SECRET_12345",
+            canReconnect: true,
+            canToggle: true,
+          },
         ],
       },
     },
@@ -763,7 +790,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(result.threadId, "sess-mcp-1");
   assert.equal(result.available, true);
   assert.equal(result.generation, 2);
-  assert.equal(result.servers.length, 2);
+  assert.equal(result.servers.length, 5);
   assert.equal("config" in result.servers[0], false);
   assert.deepEqual(result.servers[1], {
     name: "hosted",
@@ -773,6 +800,9 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     canReconnect: true,
     canToggle: false,
   });
+  assert.equal(result.servers[2].error, "Stopped right after start (exit code 127)");
+  assert.equal(result.servers[3].error, "Server answered HTTP 502");
+  assert.equal("error" in result.servers[4], false, "arbitrary free provider text must be dropped by runtime allowlist");
 
   // Error replies never forward raw upstream error text.
   const errReply = runtimeResponse(
