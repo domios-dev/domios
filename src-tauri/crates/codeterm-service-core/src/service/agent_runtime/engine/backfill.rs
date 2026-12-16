@@ -54,6 +54,7 @@ pub(super) struct Replay {
     has_open_turn: bool,
     pub pages: u32,
     pub rows: usize,
+    seen_rows: usize,
     bytes: usize,
     pub descending: bool,
     pub done: bool,
@@ -110,6 +111,7 @@ impl Replay {
             has_open_turn: false,
             pages: 0,
             rows: 0,
+            seen_rows: 0,
             bytes: 0,
             descending: false,
             done: false,
@@ -229,6 +231,7 @@ impl Replay {
         if !self.current(session, ready) {
             return Err(RuntimeFailure::Superseded);
         }
+        self.seen_rows += rows.len();
         session.cache.lock().note_history_page();
         if self.descending {
             if self.startup_limit.is_none() {
@@ -245,6 +248,12 @@ impl Replay {
                 let rows = std::mem::take(&mut self.ascending);
                 self.rows += session.cache.lock().reconcile_backfill(rows);
             }
+        }
+        let restored = (self.rows as u64).max(self.seen_rows as u64);
+        if restored > 0 {
+            let mut context = session.context.lock();
+            context.restored_row_ordinal =
+                Some(restored.max(context.restored_row_ordinal.unwrap_or_default()));
         }
         let (retained_rows, retained_bytes) = session.cache.lock().retained();
         log::debug!(

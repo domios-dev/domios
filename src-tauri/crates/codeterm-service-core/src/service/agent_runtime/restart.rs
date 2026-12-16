@@ -609,6 +609,7 @@ async fn restart_inner(
             }
             if fresh {
                 context.thread_id = None;
+                context.restored_row_ordinal = None;
             }
         }
         super::declared_controls::reset(session, epoch);
