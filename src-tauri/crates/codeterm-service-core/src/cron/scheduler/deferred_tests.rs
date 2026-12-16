@@ -37,7 +37,7 @@ fn deferred_prepare_cron_does_not_spin_100ms_and_still_respects_other_jobs_and_f
         "workspace_id": "workspace",
         "schedule": "* * * * *",
         "task": "run once",
-        "agent": "claude",
+        "agent": "fixture-agent",
         "jitter_max_ms": 0
     }))
     .unwrap();
@@ -61,7 +61,7 @@ fn deferred_prepare_cron_does_not_spin_100ms_and_still_respects_other_jobs_and_f
         "workspace_id": "workspace",
         "schedule": "* * * * *",
         "task": "run later",
-        "agent": "claude",
+        "agent": "fixture-agent",
         "jitter_max_ms": 0
     }))
     .unwrap();
