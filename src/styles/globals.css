@@ -430,9 +430,9 @@ body {
     transform: translateX(-100%);
     visibility: hidden;
     pointer-events: none;
-    will-change: transform;
   }
   .ct-sidebar-drawer[data-sliding] {
+    will-change: transform;
     transition: transform 300ms var(--ct-ease-liquid-settle), visibility 0s linear 300ms;
   }
   .ct-sidebar-drawer.is-open {

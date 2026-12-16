@@ -162,6 +162,18 @@ export function CanvasWorldCanvas({
     };
   }, [drawRequestRef, apiRef, transformRef]);
 
+  // Release all GPU 2D backing stores (viewport canvas + offscreen node bitmaps) on unmount.
+  useEffect(() => () => {
+    cacheRef.current.clear();
+    sigCacheRef.current.clear();
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    ctxRef.current = null;
+  }, []);
+
   // Size the backing store to the viewport × dpr; CSS size stays in logical px.
   useEffect(() => {
     const canvas = canvasRef.current;

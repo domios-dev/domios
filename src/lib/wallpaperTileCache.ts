@@ -133,6 +133,8 @@ export function rasterizeWallpaperTile(plan: WallpaperRasterPlan, dpr: number): 
         canvas.height = pixelSize;
         const ctx = canvas.getContext("2d");
         if (!ctx || typeof canvas.toBlob !== "function") {
+          canvas.width = 0;
+          canvas.height = 0;
           resolve(null);
           return;
         }
@@ -143,6 +145,8 @@ export function rasterizeWallpaperTile(plan: WallpaperRasterPlan, dpr: number): 
           ctx.fillRect(0, 0, pixelSize, pixelSize);
         }
         canvas.toBlob((blob) => {
+          canvas.width = 0;
+          canvas.height = 0;
           if (!blob) {
             resolve(null);
             return;

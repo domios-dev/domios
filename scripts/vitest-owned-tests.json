@@ -653,5 +653,6 @@
   "src/store/multiplexer/statusFanout.perf.test.tsx",
   "src/hooks/terminal/tabUnload.perf.test.tsx",
   "src/components/Terminal/sharedCacheBudget.perf.test.tsx",
-  "src/hooks/hiddenWindow.idle.test.tsx"
+  "src/hooks/hiddenWindow.idle.test.tsx",
+  "src/components/Canvas/canvasRender/gpuSurfaceRelease.perf.test.tsx"
 ]
