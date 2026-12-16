@@ -76,7 +76,7 @@ const MountedTabContent = memo(function MountedTabContent({
   tabId,
   ...props
 }: Omit<ComponentProps<typeof TabContent>, "tab"> & { tabId: string }) {
-  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
+  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]), Object.is, { tabId });
   return <TabContent tab={tab} {...props} />;
 });
 

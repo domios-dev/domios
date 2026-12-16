@@ -212,8 +212,9 @@ describe("hidden panels stop subscriptions, timers, frames, and WebGL work", () 
       layoutVersion: 1,
       seq: 1,
       byId: new Map(),
-      clusters: new Map(),
-      edges: [],
+      clusters: [],
+      clusterEdges: [],
+      computedAt: "",
     };
     const canvas = mount(
       <MemorySnapshotCanvas
@@ -434,7 +435,7 @@ describe("hidden panels stop subscriptions, timers, frames, and WebGL work", () 
       <ExtensionsView
         visible={true}
         pluginActivities={new Map()}
-        pluginActivityDisplayMap={{}}
+        pluginActivityDisplayMap={new Map()}
       />,
     );
     expect(activeObservers).toBe(1);
@@ -452,7 +453,7 @@ describe("hidden panels stop subscriptions, timers, frames, and WebGL work", () 
       <ExtensionsView
         visible={false}
         pluginActivities={new Map()}
-        pluginActivityDisplayMap={{}}
+        pluginActivityDisplayMap={new Map()}
       />,
     );
     expect(activeObservers).toBe(0);
@@ -461,7 +462,7 @@ describe("hidden panels stop subscriptions, timers, frames, and WebGL work", () 
       <ExtensionsView
         visible={true}
         pluginActivities={new Map()}
-        pluginActivityDisplayMap={{}}
+        pluginActivityDisplayMap={new Map()}
       />,
     );
     expect(activeObservers).toBe(1);
