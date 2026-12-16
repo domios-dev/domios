@@ -1,11 +1,36 @@
 import type React from "react";
 import type { DsFenceSpan } from "@codeterm/chat-core";
 import { hasReferenceDefinition, lineStart, parsedMarkdown } from "./markdownParse";
+import { sharedCacheBudget } from "./cacheBudget";
 
 const MARKDOWN_RENDER_CACHE_ENTRIES = 256;
 const MARKDOWN_RENDER_CACHE_CHARS = 150_000;
-const markdownRenderCache = new Map<string, { element: React.ReactElement; text: string; chars: number }>();
+const markdownRenderCache = new Map<string, { element: React.ReactElement; text: string; chars: number; tick: number }>();
 let markdownRenderCacheChars = 0;
+
+function removeMarkdownRenderEntry(key: string): number {
+  const entry = markdownRenderCache.get(key);
+  if (!entry) return 0;
+  markdownRenderCacheChars -= entry.chars;
+  markdownRenderCache.delete(key);
+  sharedCacheBudget.release(entry.chars);
+  return entry.chars;
+}
+
+sharedCacheBudget.register({
+  name: "markdownRender",
+  oldestTick: () => markdownRenderCache.values().next().value?.tick ?? Infinity,
+  evictOldest: () => {
+    const oldest = markdownRenderCache.keys().next().value;
+    return oldest === undefined ? 0 : removeMarkdownRenderEntry(oldest);
+  },
+  chars: () => markdownRenderCacheChars,
+  clear: () => {
+    if (markdownRenderCacheChars > 0) sharedCacheBudget.release(markdownRenderCacheChars);
+    markdownRenderCache.clear();
+    markdownRenderCacheChars = 0;
+  },
+});
 
 function hashMarkdownText(text: string): string {
   let h1 = 0x811c9dc5;
@@ -36,6 +61,7 @@ export function markdownRenderCacheKey(
 export function cachedMarkdownRender(key: string, text: string, render: () => React.ReactElement): React.ReactElement {
   const hit = markdownRenderCache.get(key);
   if (hit && hit.text === text) {
+    hit.tick = sharedCacheBudget.nextTick();
     markdownRenderCache.delete(key);
     markdownRenderCache.set(key, hit);
     return hit.element;
@@ -43,22 +69,20 @@ export function cachedMarkdownRender(key: string, text: string, render: () => Re
   const element = render();
   const chars = text.length;
   if (chars > MARKDOWN_RENDER_CACHE_CHARS / 10) return element;
-  if (hit) markdownRenderCacheChars -= hit.chars;
-  markdownRenderCache.set(key, { element, text, chars });
+  if (hit) removeMarkdownRenderEntry(key);
+  markdownRenderCache.set(key, { element, text, chars, tick: sharedCacheBudget.nextTick() });
   markdownRenderCacheChars += chars;
+  sharedCacheBudget.charge(chars);
   while (markdownRenderCache.size > MARKDOWN_RENDER_CACHE_ENTRIES || markdownRenderCacheChars > MARKDOWN_RENDER_CACHE_CHARS) {
     const oldest = markdownRenderCache.keys().next().value;
     if (oldest === undefined) break;
-    forgetMarkdownRender(oldest);
+    removeMarkdownRenderEntry(oldest);
   }
   return element;
 }
 
 export function forgetMarkdownRender(key: string): void {
-  const entry = markdownRenderCache.get(key);
-  if (!entry) return;
-  markdownRenderCacheChars -= entry.chars;
-  markdownRenderCache.delete(key);
+  removeMarkdownRenderEntry(key);
 }
 
 export interface MarkdownProseBlock {

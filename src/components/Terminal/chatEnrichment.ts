@@ -23,6 +23,8 @@ export interface EnrichedChatEntry {
 }
 
 export const MAX_ENRICHMENT_CACHE_ENTRIES = 2048;
+export const MAX_ENRICHMENT_CACHE_CHARS = 500_000;
+const MAX_SINGLE_ENRICHED_CHARS = 100_000;
 
 /** Caches enriched entries by object identity first, then by stable message id and content snapshot
  *  so refreshes that emit new message objects never re-parse or drop rows back to skeletons. */
@@ -60,37 +62,64 @@ function sameMessageSnapshot(left: ChatMessage, right: ChatMessage): boolean {
   return sameJsonValue(left, right);
 }
 
-function setBounded<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > limit) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) break;
-    map.delete(oldest);
-  }
+function estimateMessageChars(message: ChatMessage): number {
+  return 96 + (message.content?.length ?? 0) + (message.toolResult?.length ?? 0);
 }
 
-export function createEnrichmentCache(maxEntries = MAX_ENRICHMENT_CACHE_ENTRIES): EnrichmentCache {
+function createBoundedCharMap<V>(maxEntries: number, maxChars: number) {
+  const map = new Map<string, { value: V; chars: number }>();
+  let totalChars = 0;
+  return {
+    get(key: string): V | undefined {
+      const hit = map.get(key);
+      if (!hit) return undefined;
+      map.delete(key);
+      map.set(key, hit);
+      return hit.value;
+    },
+    set(key: string, value: V, chars: number): void {
+      const prev = map.get(key);
+      if (prev) {
+        totalChars -= prev.chars;
+        map.delete(key);
+      }
+      if (chars > MAX_SINGLE_ENRICHED_CHARS || chars > maxChars) return;
+      map.set(key, { value, chars });
+      totalChars += chars;
+      while (map.size > maxEntries || totalChars > maxChars) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        const dropped = map.get(oldest)!;
+        totalChars -= dropped.chars;
+        map.delete(oldest);
+      }
+    },
+  };
+}
+
+export function createEnrichmentCache(
+  maxEntries = MAX_ENRICHMENT_CACHE_ENTRIES,
+  maxChars = MAX_ENRICHMENT_CACHE_CHARS,
+): EnrichmentCache {
   const limit = Math.max(1, maxEntries);
+  const charBudget = Math.max(1, maxChars);
   const byObject = new WeakMap<ChatMessage, EnrichedChatEntry[]>();
-  const byId = new Map<string, { source: ChatMessage; entries: EnrichedChatEntry[] }>();
+  const byId = createBoundedCharMap<{ source: ChatMessage; entries: EnrichedChatEntry[] }>(limit, charBudget);
   const byItem = new WeakMap<TimelineItem, EnrichedChatEntry>();
-  const itemById = new Map<string, { source: ChatMessage; entry: EnrichedChatEntry }>();
+  const itemById = createBoundedCharMap<{ source: ChatMessage; entry: EnrichedChatEntry }>(limit, charBudget);
 
   const get = (message: ChatMessage): EnrichedChatEntry[] | undefined => {
     const direct = byObject.get(message);
     if (direct) return direct;
     const keyed = byId.get(message.id);
     if (!keyed || !sameMessageSnapshot(keyed.source, message)) return undefined;
-    byId.delete(message.id);
-    byId.set(message.id, keyed);
     byObject.set(message, keyed.entries);
     return keyed.entries;
   };
 
   const set = (message: ChatMessage, entries: EnrichedChatEntry[]): void => {
     byObject.set(message, entries);
-    setBounded(byId, message.id, { source: message, entries }, limit);
+    byId.set(message.id, { source: message, entries }, estimateMessageChars(message));
   };
 
   const getItem = (item: TimelineItem, message: ChatMessage): EnrichedChatEntry => {
@@ -99,8 +128,6 @@ export function createEnrichmentCache(maxEntries = MAX_ENRICHMENT_CACHE_ENTRIES)
     if (item.kind === "message") {
       const keyed = itemById.get(message.id);
       if (keyed && sameMessageSnapshot(keyed.source, message)) {
-        itemById.delete(message.id);
-        itemById.set(message.id, keyed);
         byItem.set(item, keyed.entry);
         return keyed.entry;
       }
@@ -108,7 +135,7 @@ export function createEnrichmentCache(maxEntries = MAX_ENRICHMENT_CACHE_ENTRIES)
     const entry: EnrichedChatEntry = { msg: message, item, origin: undefined };
     byItem.set(item, entry);
     if (item.kind === "message") {
-      setBounded(itemById, message.id, { source: message, entry }, limit);
+      itemById.set(message.id, { source: message, entry }, estimateMessageChars(message));
     }
     return entry;
   };

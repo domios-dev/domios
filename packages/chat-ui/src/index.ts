@@ -28,6 +28,13 @@ export { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
 export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
 export type { CanvasEditor } from "./blocks/canvasEditing";
 export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
+export {
+  SHARED_CACHE_BUDGET_CHARS,
+  sharedCacheBudget,
+  createSharedCacheBudget,
+  type SharedCacheBudget,
+  type BudgetedCachePool,
+} from "./cacheBudget";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
