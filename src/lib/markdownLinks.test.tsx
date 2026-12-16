@@ -18,6 +18,7 @@ import { MarkdownDescription } from "../components/Extensions/MarkdownDescriptio
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 import { createNativeBridge } from "./nativeBridge";
+import { installExternalLinkHandler } from "./externalLinkHandler";
 import { neighborNotificationTarget } from "./notificationActions";
 import { takeNeighborFocus } from "../components/Neighbors/neighborFocus";
 
@@ -380,6 +381,138 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
   open.mockClear();
   await activate(agentLink!);
   expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/subagent-out");
+});
+
+it("handles top-level external anchors once without double-opening MarkdownLink or breaking downloads", async () => {
+  const open = vi.fn(async () => {});
+  configureMarkdownLinkOpener(open);
+  const dispose = installExternalLinkHandler(open, document);
+  try {
+    await render(
+      <div>
+        <a id="raw-ext" href="https://youtube.com/watch?v=abc" target="_blank" rel="noopener noreferrer">YouTube</a>
+        <a id="raw-mail" href="mailto:owner@example.com">Mail</a>
+        <a id="dl" href="data:image/png;base64,AA==" download="pic.png">Save</a>
+        <MarkdownLink id="md-link" href="https://example.com/md">Markdown</MarkdownLink>
+      </div>,
+    );
+    const trustedClick = async (el: HTMLElement, button = 0) => {
+      const ev = new MouseEvent(button === 1 ? "auxclick" : "click", { bubbles: true, cancelable: true, button });
+      Object.defineProperty(ev, "isTrusted", { value: true });
+      await act(async () => { el.dispatchEvent(ev); });
+      return ev;
+    };
+
+    const rawEv = await trustedClick(host.querySelector("#raw-ext")!);
+    expect(rawEv.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://youtube.com/watch?v=abc");
+
+    open.mockClear();
+    const midEv = await trustedClick(host.querySelector("#raw-ext")!, 1);
+    expect(midEv.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://youtube.com/watch?v=abc");
+
+    open.mockClear();
+    const mailEv = await trustedClick(host.querySelector("#raw-mail")!);
+    expect(mailEv.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith("mailto:owner@example.com");
+
+    // MarkdownLink already handles and prevents default -> document handler must not double-open.
+    open.mockClear();
+    const mdEv = await trustedClick(host.querySelector("#md-link")!);
+    expect(mdEv.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/md");
+
+    // Download anchor stays untouched.
+    open.mockClear();
+    const dlEv = await trustedClick(host.querySelector("#dl")!);
+    expect(dlEv.defaultPrevented).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+
+    // Untrusted synthetic click (e.g. web mailto anchor click) never triggers handler.
+    open.mockClear();
+    const untrusted = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => { host.querySelector("#raw-mail")!.dispatchEvent(untrusted); });
+    expect(untrusted.defaultPrevented).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
+it("opens trusted external links in HtmlPreviewBlock srcdoc via window.open synchronously", async () => {
+  const { Window } = await import("happy-dom");
+  const { buildHtmlPreviewDocument } = await import("@codeterm/chat-ui");
+  const theme = { bg: "#000", fg: "#fff", accent: "#08f", muted: "#888", border: "#333" };
+
+  for (const isDesktop of [false, true]) {
+    const doc = buildHtmlPreviewDocument(
+      '<a id="ext" href="https://example.com/card" target="_blank" rel="noopener noreferrer">Card</a>'
+      + '<a id="mail" href="mailto:owner@example.com" target="_blank">Mail</a>'
+      + '<a id="custom" href="https://example.com/custom">Custom</a>'
+      + '<a id="js" href="javascript:alert(1)">Bad</a>',
+      theme,
+      "",
+      undefined,
+      isDesktop,
+    );
+    const win = new Window({
+      url: "about:srcdoc",
+      settings: { navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true } },
+    });
+    const opened: Array<[string, string | undefined, string | undefined]> = [];
+    win.open = ((url?: string | URL, target?: string, features?: string) => {
+      opened.push([String(url ?? ""), target, features]);
+      return null;
+    }) as typeof win.open;
+    win.document.write(doc);
+    win.document.close();
+    for (const script of Array.from(win.document.querySelectorAll("script"))) {
+      if (script.textContent) win.eval(script.textContent);
+    }
+    try {
+      const trusted = (el: NonNullable<ReturnType<typeof win.document.getElementById>>, type: "click" | "auxclick" = "click", button = type === "auxclick" ? 1 : 0) => {
+        const ev = new win.MouseEvent(type, { bubbles: true, cancelable: true, button });
+        Object.defineProperty(ev, "isTrusted", { value: true });
+        el.dispatchEvent(ev);
+        return ev;
+      };
+      const ext = win.document.getElementById("ext")!;
+      expect(trusted(ext).defaultPrevented).toBe(true);
+      expect(opened).toEqual([["https://example.com/card", "_blank", "noopener,noreferrer"]]);
+
+      opened.length = 0;
+      expect(trusted(ext, "auxclick", 1).defaultPrevented).toBe(true);
+      expect(opened).toEqual([["https://example.com/card", "_blank", "noopener,noreferrer"]]);
+
+      // Card's own preventDefault wins.
+      opened.length = 0;
+      const custom = win.document.getElementById("custom")!;
+      custom.addEventListener("click", (ev) => ev.preventDefault());
+      expect(trusted(custom).defaultPrevented).toBe(true);
+      expect(opened).toEqual([]);
+
+      // mailto: removes target on web without window.open, uses window.open on desktop.
+      opened.length = 0;
+      const mail = win.document.getElementById("mail")!;
+      const mailEv = trusted(mail);
+      if (isDesktop) {
+        expect(mailEv.defaultPrevented).toBe(true);
+        expect(opened).toEqual([["mailto:owner@example.com", "_blank", "noopener,noreferrer"]]);
+      } else {
+        expect(mailEv.defaultPrevented).toBe(false);
+        expect(mail.getAttribute("target")).toBeNull();
+        expect(opened.some(([, target]) => target === "_blank")).toBe(false);
+      }
+
+      // javascript: stays dead.
+      opened.length = 0;
+      expect(trusted(win.document.getElementById("js")!).defaultPrevented).toBe(true);
+      expect(opened).toEqual([]);
+    } finally {
+      await win.happyDOM.close();
+    }
+  }
 });
 
 it("preserves explicit link handlers", async () => {
