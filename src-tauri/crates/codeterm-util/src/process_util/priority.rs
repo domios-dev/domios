@@ -40,6 +40,49 @@ pub unsafe fn lower_current_process_for_agent() {
     let _ = libc::setpriority(libc::PRIO_PROCESS as _, 0, AGENT_CHILD_NICE);
 }
 
+#[cfg(unix)]
+fn apply_unix_single(who: u32, lower: bool) -> bool {
+    let who = who as libc::id_t;
+    let current = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, who) };
+    let target = if lower && current == 0 {
+        Some(AGENT_CHILD_NICE)
+    } else if !lower && current == AGENT_CHILD_NICE {
+        Some(0)
+    } else {
+        None
+    };
+    target.is_some_and(|nice| unsafe { libc::setpriority(libc::PRIO_PROCESS as _, who, nice) == 0 })
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux_process_threads(pid: u32, lower: bool) -> bool {
+    // Linux `setpriority(PRIO_PROCESS, pid, ...)` updates only the main thread (`tid == pid`),
+    // so walk `/proc/<pid>/task` to apply the transition to every thread in the process.
+    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return apply_unix_single(pid, lower);
+    };
+    let mut changed = false;
+    let mut saw_any = false;
+    for entry in entries.flatten() {
+        let Some(tid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+            .filter(|tid| *tid != 0)
+        else {
+            continue;
+        };
+        saw_any = true;
+        if apply_unix_single(tid, lower) {
+            changed = true;
+        }
+    }
+    if !saw_any {
+        return apply_unix_single(pid, lower);
+    }
+    changed
+}
+
 /// Applies or reverts below-normal scheduling priority on a live process without
 /// disturbing processes that explicitly selected another priority class/nice level.
 pub fn apply_process_priority(pid: u32, lower: bool) -> bool {
@@ -79,20 +122,13 @@ pub fn apply_process_priority(pid: u32, lower: bool) -> bool {
         }
         changed
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        let who = pid as libc::id_t;
-        let current = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, who) };
-        let target = if lower && current == 0 {
-            Some(AGENT_CHILD_NICE)
-        } else if !lower && current == AGENT_CHILD_NICE {
-            Some(0)
-        } else {
-            None
-        };
-        target.is_some_and(|nice| unsafe {
-            libc::setpriority(libc::PRIO_PROCESS as _, who, nice) == 0
-        })
+        apply_linux_process_threads(pid, lower)
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        apply_unix_single(pid, lower)
     }
     #[cfg(not(any(windows, unix)))]
     {
