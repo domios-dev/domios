@@ -111,7 +111,7 @@
   transition: opacity 0.45s ease, transform 0.45s ease;
 }
 .ct-phase-dots:not(.activity-dots) i {
-  animation: ct-dots-squash-jump calc(var(--activity-dot-duration, 1.05s) * 10) steps(120, end) infinite;
+  animation: ct-dots-squash-jump calc(var(--activity-dot-duration, 1.05s) * 10) var(--ct-ease-squash-jump) infinite;
 }
 [data-agent-state="working"] .ct-phase-dots i:nth-child(2) {
   animation-delay: var(--activity-dot-delay);
@@ -213,11 +213,9 @@
   --activity-dot-duration: 0.88s;
   --activity-dot-delay: 0.1s;
 }
-/* Stepped compositor-only animation (~11 Hz across 10 hops) keeps dots visibly alive on
-   120-240 Hz displays without waking the GPU compositor on every vsync. */
 .activity-dots--active i,
 .activity-dots--reactivated i {
-  animation: ct-dots-squash-jump calc(var(--activity-dot-duration) * 10) steps(120, end) infinite;
+  animation: ct-dots-squash-jump calc(var(--activity-dot-duration) * 10) var(--ct-ease-squash-jump) infinite;
 }
 :is(.activity-dots--micro, .activity-dots--workspace-badge):is(.activity-dots--active, .activity-dots--reactivated) i {
   animation-name: ct-dots-squash-jump-compact;
