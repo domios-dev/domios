@@ -71,7 +71,7 @@ A snapshot that encounters an unsettled runtime binding waits for that tab's run
 
 The desktop `chat_start` command and web-mirror `POST /api/tabs/{id}/chat-raw/start` return the same bounded snapshot shape. `source_session_id` and `session_binding_nonce` are derived from the Tab and form one authority generation; a client adopts snapshots and `tab-chat-msg-{id}` deltas only when both match the Tab's current generation.
 
-The start request accepts optional `knownWindow`: `{source_session_id, session_binding_nonce, end_offset, file_length, cursor}` from the client's last adopted byte window. JSONL responses include `file_length` and `kind`: `unchanged` keeps the cached rows with no messages, `delta` appends the returned byte range, and `snapshot` reconciles a bounded snapshot. Authority or file-incarnation mismatch, truncation, an invalid cursor, or growth at least the snapshot byte limit requires a snapshot. Omit `knownWindow` for a cold attach.
+The start request accepts optional `knownWindow`: `{source_session_id, session_binding_nonce, end_offset, file_length, cursor}` from the client's last adopted byte window. Both `POST /api/tabs/{id}/chat-raw/start` (for any `followTail` value) and `POST /api/tabs/{id}/chat-raw/resume` also accept optional inline stream-interest fields `{eventStreamId?, chatTabGeneration?, chatTabs?}`: when `eventStreamId` names an open `/api/events/stream` owned by the same caller, the daemon adds this tab with monotonic per-chat `chatTabGeneration` (seeding an unfiltered stream with `chatTabs`) before reading the snapshot or resume deltas; unknown or closed streams are ignored so attach and resume never fail. JSONL responses include `file_length` and `kind`: `unchanged` keeps the cached rows with no messages, `delta` appends the returned byte range, and `snapshot` reconciles a bounded snapshot. Authority or file-incarnation mismatch, truncation, an invalid cursor, or growth at least the snapshot byte limit requires a snapshot. Omit `knownWindow` for a cold attach.
 
 Snapshots and backfill return `offset_kind`: `bytes` identifies complete-record byte windows; `items` identifies structured item paging positions. Paging positions never identify rows or imply byte gaps. Message `id` remains the provider item or source-record identity across snapshots, live deltas and backfill; equal content under different ids remains distinct.
 
@@ -114,10 +114,10 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | GET | `/api/tabs/{id}/bridge/thread` | Read the selected tab's bridge-thread state. |
 | POST | `/api/tabs/{id}/bridge/thread` | Open its bridge thread with explicit selection authority. |
 | POST | `/api/tabs/{id}/chat-raw/history` | Read paginated raw chat history. |
-| POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming. |
+| POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming from `cursor` (optional `{eventStreamId?, chatTabGeneration?, chatTabs?}` updates SSE chat interest before reading deltas). |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
 | POST | `/api/tabs/{id}/agent/runtime/mcp` | Local owner only: inspect sanitized live MCP server status (`status`) or reconnect/toggle an approved named server (`reconnect`, `toggle`) on the tab's existing live SDK session without spawning. |
 | GET | `/api/tabs/{id}/prompt-suggestion` | Read the tab's current composer next-prompt suggestion. |
 | DELETE | `/api/tabs/{id}/prompt-suggestion` | Dismiss the tab's current or pending composer next-prompt suggestion (optional `?turn_key=...` scopes dismissal to that turn). |
 
-<!-- revision: 23 -->
+<!-- revision: 24 -->
