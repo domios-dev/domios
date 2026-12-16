@@ -9,6 +9,9 @@ export const MAX_AUTO_RESEND_ATTEMPTS = 2;
 /** Bounded delays before each automatic resend attempt. */
 export const AUTO_RESEND_DELAYS_MS: readonly number[] = [500, 1_500];
 
+/** Freshness bound from the last send/retry attempt; older failures surface manually instead of firing late. */
+export const AUTO_RESEND_WINDOW_MS = 30_000;
+
 export function autoResendDelayMs(attemptIndex: number): number {
   const index = Math.max(0, Math.min(attemptIndex, AUTO_RESEND_DELAYS_MS.length - 1));
   return AUTO_RESEND_DELAYS_MS[index] ?? 1_500;
@@ -80,6 +83,10 @@ export function resolveAutoResendTarget(
   if (currentRecipient.provider_id !== expected.provider_id) return { allowed: false };
   if (expected.session_id) {
     if (!currentRecipient.session_id || currentRecipient.session_id !== expected.session_id) {
+      return { allowed: false };
+    }
+  } else if (currentRecipient.session_id) {
+    if (!expected.binding_nonce || currentRecipient.binding_nonce !== expected.binding_nonce) {
       return { allowed: false };
     }
   }

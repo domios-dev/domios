@@ -462,6 +462,7 @@ export function mergeChatSendRecord(
   }
   const maxAutoResend = Math.max(current.autoResendCount ?? 0, next.autoResendCount ?? 0);
   merged.autoResendCount = maxAutoResend > 0 ? maxAutoResend : undefined;
+  if (current.ownedLocally || next.ownedLocally) merged.ownedLocally = true;
   if (next.dismissed === true || current.dismissed === true) merged.dismissed = true;
   if (chatSendRetention(merged) === "active") merged.settledAtMs = undefined;
   else merged.settledAtMs = current.settledAtMs ?? next.settledAtMs;

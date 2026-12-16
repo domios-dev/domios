@@ -203,6 +203,7 @@ function TabSessionChatBody({
   const { expand: expandDeliveryTasks, plansSink: deliveryPlansSink } = useDsTasksExpander(tabId);
   const tabBlockHost = useTabChatBlockHost(tabId);
   const lastStopAtRef = useRef(0);
+  const [lastStopAt, setLastStopAt] = useState(0);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const floatingBottomInset = useChatLayoutInsets(chatRootRef, isVisible);
   const chatFollowTailRef = useRef(true);
@@ -380,7 +381,7 @@ function TabSessionChatBody({
   const autoResendEnabled = !readOnly && !closedChatReadOnly && !runtimeFailed && !signInState
     && !authBlockedState && !accessRecovery && !showRemoteState && !remoteChat.blocked && sendHydration === "ready";
   const retryChatDelivery = useChatSendRetry({
-    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, currentRecipient,
+    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, currentRecipient, lastStopAt,
     recoveryBlocksSend, captureEchoBoundary, expandDeliveryTasks, observeChatSendStatus,
   });
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -559,6 +560,7 @@ function TabSessionChatBody({
     const now = Date.now();
     if (now - lastStopAtRef.current < 2000) return;
     lastStopAtRef.current = now;
+    setLastStopAt(now);
     void invoke<StopReceipt>("interrupt_agent", args).then(receipt => {
       confirmStop(interruptTarget.id, receipt);
       composerErrorNotice.recover();
@@ -1095,7 +1097,7 @@ function TabSessionChatBody({
           asks={asks}
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
-          autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient}
+          autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient} lastStopAt={lastStopAt}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           runtimeStoppedQuietly={runtime.state?.state === "unloaded" && !runtime.state.reason?.trim()}
           agentActive={agentActivity.active}
