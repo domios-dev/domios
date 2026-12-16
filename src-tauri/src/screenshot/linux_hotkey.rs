@@ -153,31 +153,40 @@ pub(crate) fn set_hotkey(
         };
     }
 
-    let Some((tx, wake_fd)) = ensure_worker_started() else {
-        return GlobalHotkeyResponse {
-            status: "error",
-            shortcut: shortcut.to_owned(),
-            message: Some("Could not start the X11 global shortcut listener.".into()),
-        };
+    let reply_rx = {
+        let mut guard = worker_slot().lock();
+        if guard.is_none() {
+            let Some(handle) = spawn_worker() else {
+                return GlobalHotkeyResponse {
+                    status: "error",
+                    shortcut: shortcut.to_owned(),
+                    message: Some("Could not start the X11 global shortcut listener.".into()),
+                };
+            };
+            *guard = Some(handle);
+        }
+        let handle = guard.as_ref().expect("worker initialized");
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        if handle
+            .tx
+            .send(WorkerCmd::Set {
+                app,
+                shortcut: shortcut.to_owned(),
+                parsed,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return GlobalHotkeyResponse {
+                status: "error",
+                shortcut: shortcut.to_owned(),
+                message: Some("X11 global shortcut listener stopped.".into()),
+            };
+        }
+        // Write wake byte while holding worker_slot so shutdown() cannot close wake_fd concurrently.
+        wake_worker(handle.wake_fd);
+        reply_rx
     };
-
-    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    if tx
-        .send(WorkerCmd::Set {
-            app,
-            shortcut: shortcut.to_owned(),
-            parsed,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        return GlobalHotkeyResponse {
-            status: "error",
-            shortcut: shortcut.to_owned(),
-            message: Some("X11 global shortcut listener stopped.".into()),
-        };
-    }
-    wake_worker(wake_fd);
 
     reply_rx
         .recv_timeout(std::time::Duration::from_secs(2))
@@ -193,8 +202,8 @@ pub(crate) fn unregister() {
 }
 
 pub(crate) fn shutdown() {
-    let handle = worker_slot().lock().take();
-    if let Some(handle) = handle {
+    let mut guard = worker_slot().lock();
+    if let Some(handle) = guard.take() {
         let _ = handle.tx.send(WorkerCmd::Shutdown);
         wake_worker(handle.wake_fd);
         unsafe {
@@ -210,11 +219,7 @@ fn wake_worker(fd: c_int) {
     }
 }
 
-fn ensure_worker_started() -> Option<(mpsc::Sender<WorkerCmd>, c_int)> {
-    let mut guard = worker_slot().lock();
-    if let Some(handle) = guard.as_ref() {
-        return Some((handle.tx.clone(), handle.wake_fd));
-    }
+fn spawn_worker() -> Option<X11WorkerHandle> {
     let mut fds = [0 as c_int; 2];
     if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
         return None;
@@ -232,11 +237,10 @@ fn ensure_worker_started() -> Option<(mpsc::Sender<WorkerCmd>, c_int)> {
         }
         return None;
     }
-    *guard = Some(X11WorkerHandle {
+    Some(X11WorkerHandle {
         wake_fd: write_fd,
-        tx: tx.clone(),
-    });
-    Some((tx, write_fd))
+        tx,
+    })
 }
 
 fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
@@ -266,6 +270,9 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
             ];
             let ready = poll(pfds.as_mut_ptr(), 2, -1);
             if ready < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
                 break;
             }
 

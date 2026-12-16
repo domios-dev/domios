@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CString};
 use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -351,24 +351,36 @@ extern "C" {
     fn XFree(data: *mut c_void) -> c_int;
 }
 
+struct X11Display(*mut c_void);
+
+impl Drop for X11Display {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                XCloseDisplay(self.0);
+            }
+        }
+    }
+}
+
 fn capture_x11_blocking(
     geometries: Vec<X11MonitorGeometry>,
     cursor_monitor_id: String,
 ) -> Result<DesktopSnapshot, String> {
     unsafe {
-        let display = XOpenDisplay(ptr::null());
-        if display.is_null() {
+        let raw_display = XOpenDisplay(ptr::null());
+        if raw_display.is_null() {
             return Err("Could not open X11 display for screenshot capture.".into());
         }
-        XSync(display, 0);
-        let root = XDefaultRootWindow(display);
+        let display = X11Display(raw_display);
+        XSync(display.0, 0);
+        let root = XDefaultRootWindow(display.0);
 
         let mut monitors = Vec::with_capacity(geometries.len());
         for geom in geometries {
             let d = &geom.descriptor;
-            let ximg = XGetImage(display, root, d.x, d.y, d.width, d.height, ALL_PLANES, Z_PIXMAP);
+            let ximg = XGetImage(display.0, root, d.x, d.y, d.width, d.height, ALL_PLANES, Z_PIXMAP);
             if ximg.is_null() {
-                XCloseDisplay(display);
                 return Err(format!("X11 XGetImage failed for {}", d.name));
             }
             let rgba = ximage_to_rgba(&*ximg);
@@ -384,8 +396,7 @@ fn capture_x11_blocking(
             });
         }
 
-        let windows = enumerate_x11_windows(display, root);
-        XCloseDisplay(display);
+        let windows = enumerate_x11_windows(display.0, root);
 
         Ok(DesktopSnapshot {
             monitors,
@@ -479,10 +490,10 @@ unsafe fn read_window_title(display: *mut c_void, win: c_ulong, net_wm_name: c_u
             &mut prop,
         );
         if status == 0 && !prop.is_null() {
-            let title = if nitems > 0 {
-                CStr::from_ptr(prop.cast::<c_char>())
-                    .to_string_lossy()
-                    .into_owned()
+            let title = if actual_format == 8 && nitems > 0 {
+                let bytes = std::slice::from_raw_parts(prop, nitems as usize);
+                let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                String::from_utf8_lossy(&bytes[..end]).into_owned()
             } else {
                 String::new()
             };
@@ -519,7 +530,7 @@ unsafe fn read_window_pid(display: *mut c_void, win: c_ulong, net_wm_pid: c_ulon
         &mut prop,
     );
     if status == 0 && !prop.is_null() {
-        let pid = if nitems > 0 {
+        let pid = if actual_format == 32 && nitems > 0 {
             Some(*(prop.cast::<c_ulong>()) as u32)
         } else {
             None
@@ -558,7 +569,7 @@ unsafe fn enumerate_x11_windows(display: *mut c_void, root: c_ulong) -> Vec<Wind
         &mut bytes_after,
         &mut prop,
     );
-    if status != 0 || prop.is_null() || nitems == 0 {
+    if status != 0 || prop.is_null() || actual_format != 32 || nitems == 0 {
         if !prop.is_null() {
             XFree(prop.cast());
         }
