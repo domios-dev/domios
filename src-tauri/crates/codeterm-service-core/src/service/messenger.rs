@@ -542,7 +542,7 @@ impl Messenger {
             body.to_string()
         };
         let (prepared_body, pad_file) =
-            svc.substitute_paste_limited_body(&resolved_target, body.to_string(), text.len())?;
+            svc.substitute_oversized_routed_body(&resolved_target, body.to_string(), text.len())?;
         let routed_frame = routed_frame.map(|frame| frame.with_body(prepared_body.clone()));
         let text = routed_frame
             .as_ref()
@@ -677,7 +677,7 @@ impl Messenger {
             let frame = messenger.framed_delivery(body);
             let wrapped = frame.to_message();
             let (body, _pad_file) =
-                svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
+                svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;
             let frame = frame.with_body(body);
             let text = frame.to_message();
             let (pty_id, binding_nonce) = match target {
@@ -795,7 +795,7 @@ impl Messenger {
             let frame = Self::from(envelope).framed_delivery(body);
             let wrapped = frame.to_message();
             let (body, _) =
-                svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
+                svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;
             let mut input = frame.with_body(body);
             if from_neighbor_tab {
                 input = input.with_provenance(InputProvenance::Neighbor);
@@ -804,7 +804,10 @@ impl Messenger {
                 svc, to_tab, &input, &token, observer,
             );
         }
-        let (msg, marked) = build_chatbackend_inbound(&envelope, body, message_id.clone());
+        let (_, initial_marked) = build_chatbackend_inbound(&envelope, body, message_id.clone());
+        let (body, _) =
+            svc.substitute_oversized_routed_body(to_tab, body.to_string(), initial_marked.len())?;
+        let (msg, marked) = build_chatbackend_inbound(&envelope, &body, message_id.clone());
         let trace_id = crate::flow_trace::diagnostic_flow(crate::flow_trace::envelope_flow(
             svc, to_tab, &envelope,
         ));

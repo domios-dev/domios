@@ -540,7 +540,7 @@ pub(super) fn dispatch(
                 };
                 let (delivery, pad_file) = svc
                     .as_ref()
-                    .gateway_deliver_with_shares(
+                    .gateway_deliver_explicit_send(
                         &resolved_target,
                         envelope,
                         &raw_text,

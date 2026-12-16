@@ -410,6 +410,21 @@ pub(crate) async fn submit_loaded(
             RuntimeFailure::Refused("Runtime input or outstanding claim limit".into()),
         ));
     }
+    if let Some(limit) = svc.tab_max_message_bytes(tab) {
+        if input.text.len() > limit {
+            return Err(DeliveryError::TabBusyRefused {
+                tab: tab.into(),
+                detail: format!(
+                    "{REJECTED_BEFORE_WRITE}: {}",
+                    crate::service::message_limit::format_message_limit_refusal(
+                        input.text.len(),
+                        limit,
+                        crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+                    )
+                ),
+            });
+        }
+    }
     if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
         let mut maps = session.maps.lock();
         // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
