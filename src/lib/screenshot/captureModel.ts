@@ -47,9 +47,6 @@ export interface WindowHit {
 }
 
 export const DRAG_THRESHOLD_PX = 4;
-export const LOUPE_SIZE_PX = 92;
-export const LOUPE_OFFSET_PX = 22;
-export const LOUPE_ZOOM = 6;
 export const HIDE_DOMIOS_STORAGE_KEY = "domios.screenshot.hideDomios";
 export const MAC_PERMISSION_EXPLAINED_KEY = "domios.screenshot.macPermissionExplained";
 
@@ -155,24 +152,6 @@ export function hitTestWindow(
     return { window: win, crop, overlay };
   }
   return null;
-}
-
-/** Anchors the 92px circular loupe 22px down-right of the cursor, flipping cleanly near monitor edges. */
-export function computeLoupePosition(
-  cursor: ScreenPoint,
-  viewport: ScreenSize,
-  size: number = LOUPE_SIZE_PX,
-  offset: number = LOUPE_OFFSET_PX,
-): ScreenPoint {
-  const badgeExtra = 20;
-  const preferRight = cursor.x + offset + size <= viewport.width - 8;
-  const preferBelow = cursor.y + offset + size + badgeExtra <= viewport.height - 8;
-  const x = preferRight ? cursor.x + offset : cursor.x - offset - size;
-  const y = preferBelow ? cursor.y + offset : cursor.y - offset - size;
-  return {
-    x: clamp(x, 8, Math.max(8, viewport.width - size - 8)),
-    y: clamp(y, 8, Math.max(8, viewport.height - size - badgeExtra - 8)),
-  };
 }
 
 /** Places the mono size pill 10px below bottom-right of the selection, flipping inside near edges. */

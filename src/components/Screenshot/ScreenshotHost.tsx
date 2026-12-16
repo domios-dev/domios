@@ -236,7 +236,6 @@ export function ScreenshotHost({
           imageUrl={webCapture.frame.imageUrl}
           imageSize={{ width: webCapture.frame.width, height: webCapture.frame.height }}
           monitor={webMonitor}
-          cursorActive
           onConfirm={handleWebConfirm}
           onCancel={handleWebCancel}
         />

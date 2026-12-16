@@ -36,7 +36,7 @@ pub(crate) fn register_commands(builder: tauri::Builder<Runtime>) -> tauri::Buil
         crate::screenshot::screenshot_session_state,
         crate::screenshot::screenshot_monitor_image,
         crate::screenshot::screenshot_focus_monitor,
-        crate::screenshot::screenshot_set_hide_domios,
+        crate::screenshot::screenshot_overlay_ready,
         crate::screenshot::screenshot_confirm,
         crate::screenshot::screenshot_cancel,
         crate::screenshot::screenshot_set_global_hotkey,

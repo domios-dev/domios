@@ -452,7 +452,10 @@ function ChatComposerImpl({
     promptSuggestion.consumeOnInput();
     void capsules.uploads.add(blob, filename);
   }, [capsules.uploads, promptSuggestion.consumeOnInput]);
-  const attachScreenshotPath = useLatestCallback((path: string) => attachInline([path]), []);
+  const attachScreenshotPath = useLatestCallback((path: string) => {
+    promptSuggestion.consumeOnInput();
+    capsules.insert([{ path, kind: "image" }]);
+  }, []);
   useComposerActionEvents({
     tabId, isActive, replacement: Boolean(replacement), liveLocked,
     dictationActive: () => dictationRef.current.active(),

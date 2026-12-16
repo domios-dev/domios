@@ -10,12 +10,10 @@ use codeterm_util::attachments::{
 use gtk::gdk::prelude::*;
 use gtk::gio;
 use gtk::glib;
-use gtk::glib::prelude::*;
 use parking_lot::Mutex;
 
 use super::types::{
-    encode_fast_png, BeginCaptureResponse, CapturedMonitor, DesktopSnapshot, MonitorDescriptor,
-    WindowCandidate,
+    BeginCaptureResponse, CapturedMonitor, DesktopSnapshot, MonitorDescriptor, WindowCandidate,
 };
 
 pub(crate) fn is_wayland() -> bool {
@@ -402,11 +400,9 @@ fn capture_x11_blocking(
             if let Some(destroy) = (*ximg).f.destroy_image {
                 destroy(ximg);
             }
-            let preview_png = encode_fast_png(&rgba, d.width, d.height)?;
             monitors.push(CapturedMonitor {
                 descriptor: geom.descriptor,
                 rgba,
-                preview_png,
                 overlay_logical_rect: Some(geom.logical_rect),
             });
         }

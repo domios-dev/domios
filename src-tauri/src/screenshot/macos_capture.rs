@@ -4,9 +4,7 @@ use std::ptr;
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
 
-use super::types::{
-    encode_fast_png, CapturedMonitor, DesktopSnapshot, MonitorDescriptor, WindowCandidate,
-};
+use super::types::{CapturedMonitor, DesktopSnapshot, MonitorDescriptor, WindowCandidate};
 
 pub(crate) const SCREEN_RECORDING_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
@@ -45,6 +43,7 @@ type CFNumberRef = *const c_void;
 
 const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
 const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+const K_CG_WINDOW_IMAGE_BEST_RESOLUTION: u32 = 1 << 3;
 const K_CG_IMAGE_ALPHA_NONE_SKIP_LAST: u32 = 5;
 const K_CG_BITMAP_BYTE_ORDER_32_BIG: u32 = 4 << 12;
 const K_CF_NUMBER_SINT64_TYPE: isize = 4;
@@ -63,6 +62,11 @@ extern "C" {
     fn CGMainDisplayID() -> CGDirectDisplayID;
     fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
     fn CGDisplayCreateImage(display: CGDirectDisplayID) -> CGImageRef;
+    fn CGWindowListCreateImageFromArray(
+        screen_bounds: CGRect,
+        window_array: CFArrayRef,
+        image_option: u32,
+    ) -> CGImageRef;
     fn CGImageGetWidth(image: CGImageRef) -> usize;
     fn CGImageGetHeight(image: CGImageRef) -> usize;
     fn CGImageRelease(image: CGImageRef);
@@ -89,6 +93,12 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(cf: CFTypeRef);
+    fn CFArrayCreate(
+        allocator: CFTypeRef,
+        values: *const CFTypeRef,
+        num_values: isize,
+        call_backs: *const c_void,
+    ) -> CFArrayRef;
     fn CFArrayGetCount(array: CFArrayRef) -> isize;
     fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: isize) -> CFTypeRef;
     fn CFDictionaryGetValue(dict: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
@@ -117,7 +127,7 @@ struct DisplayLayout {
     virtual_y: i32,
 }
 
-pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
+pub(crate) fn capture_desktop_snapshot(hide_domios: bool) -> Result<DesktopSnapshot, String> {
     if !has_screen_recording_permission() {
         return Err("Screen Recording permission is required to capture the screen.".into());
     }
@@ -136,6 +146,11 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
     }
     let main_id = unsafe { CGMainDisplayID() };
     let cursor_pt = current_cursor_location();
+    let non_domios_window_ids = if hide_domios {
+        Some(collect_non_domios_window_ids())
+    } else {
+        None
+    };
 
     let mut monitors = Vec::with_capacity(count as usize);
     let mut layouts = Vec::with_capacity(count as usize);
@@ -144,7 +159,8 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
 
     for (index, &display_id) in display_ids.iter().take(count as usize).enumerate() {
         let bounds = unsafe { CGDisplayBounds(display_id) };
-        let (rgba, width, height) = capture_display_rgba(display_id)?;
+        let (rgba, width, height) =
+            capture_display_rgba(display_id, bounds, non_domios_window_ids.as_deref())?;
         let scale = if bounds.size.width > 0.0 {
             (width as f64 / bounds.size.width).max(1.0)
         } else {
@@ -154,7 +170,6 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
         if cursor_monitor_id.is_none() && rect_contains(bounds, cursor_pt) {
             cursor_monitor_id = Some(mon_id.clone());
         }
-        let preview_png = encode_fast_png(&rgba, width, height)?;
         let descriptor = MonitorDescriptor {
             id: mon_id.clone(),
             name: format!("Display {}", index + 1),
@@ -176,7 +191,6 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
         monitors.push(CapturedMonitor {
             descriptor,
             rgba,
-            preview_png,
             overlay_logical_rect: Some((
                 bounds.origin.x,
                 bounds.origin.y,
@@ -223,9 +237,66 @@ fn rect_contains(rect: CGRect, pt: CGPoint) -> bool {
         && pt.y < rect.origin.y + rect.size.height
 }
 
-fn capture_display_rgba(display_id: CGDirectDisplayID) -> Result<(Vec<u8>, u32, u32), String> {
+/// Collects every on-screen CGWindowID (including wallpaper/desktop) except Domios windows.
+fn collect_non_domios_window_ids() -> Vec<CFTypeRef> {
+    let self_pid = std::process::id() as i64;
+    let key_pid = CFString::new("kCGWindowOwnerPID");
+    let key_number = CFString::new("kCGWindowNumber");
+    let mut ids = Vec::new();
     unsafe {
-        let image = CGDisplayCreateImage(display_id);
+        let list = CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, 0);
+        if list.is_null() {
+            return ids;
+        }
+        let count = CFArrayGetCount(list);
+        for i in 0..count {
+            let dict = CFArrayGetValueAtIndex(list, i);
+            if dict.is_null() {
+                continue;
+            }
+            if dict_i64(dict, &key_pid).unwrap_or(0) == self_pid {
+                continue;
+            }
+            if let Some(num) = dict_i64(dict, &key_number) {
+                if num > 0 {
+                    // CGWindowListCreateImageFromArray expects raw CGWindowID values cast to pointers.
+                    ids.push(num as usize as CFTypeRef);
+                }
+            }
+        }
+        CFRelease(list);
+    }
+    ids
+}
+
+fn capture_display_rgba(
+    display_id: CGDirectDisplayID,
+    bounds: CGRect,
+    non_domios_window_ids: Option<&[CFTypeRef]>,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    unsafe {
+        let mut image: CGImageRef = ptr::null_mut();
+        if let Some(ids) = non_domios_window_ids {
+            if !ids.is_empty() {
+                let array = CFArrayCreate(
+                    ptr::null(),
+                    ids.as_ptr(),
+                    ids.len() as isize,
+                    ptr::null(),
+                );
+                if !array.is_null() {
+                    image = CGWindowListCreateImageFromArray(
+                        bounds,
+                        array,
+                        K_CG_WINDOW_IMAGE_BEST_RESOLUTION,
+                    );
+                    CFRelease(array);
+                }
+            }
+        }
+        if image.is_null() {
+            image = CGDisplayCreateImage(display_id);
+        }
         if image.is_null() {
             return Err("macOS denied screen capture for this display.".into());
         }

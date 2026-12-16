@@ -27,7 +27,7 @@ commands.allow = [
   "screenshot_session_state",
   "screenshot_monitor_image",
   "screenshot_focus_monitor",
-  "screenshot_set_hide_domios",
+  "screenshot_overlay_ready",
   "screenshot_confirm",
   "screenshot_cancel",
   "screenshot_set_global_hotkey",

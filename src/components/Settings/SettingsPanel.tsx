@@ -25,6 +25,7 @@ import { useSettingsConfig, useSettingsRemoteTarget } from "./useSettingsTarget"
 import { KeybindGroup } from "./KeybindGroup";
 import { REMOVABLE_APP_SHORTCUTS } from "../../lib/appShortcuts";
 import { globalHotkeyNoticeForState, useGlobalHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
+import { readHideDomiosPreference, writeHideDomiosPreference } from "../../lib/screenshot/captureModel";
 import { AboutPage } from "./AboutPage";
 import { ShellDiagnosticsBanner } from "./ShellDiagnosticsBanner";
 import { AgentsOverview, AgentProviderScreen } from "./AgentsTab";
@@ -162,6 +163,7 @@ export function SettingsPanel({
   const [themeBusy, setThemeBusy] = useState(false);
   const [themesDir, setThemesDir] = useState<string>("");
   const [autostartEnabled, setAutostartEnabled] = useState<boolean | null>(null);
+  const [hideDomiosOnScreenshot, setHideDomiosOnScreenshot] = useState<boolean>(() => readHideDomiosPreference());
 
   const builtinThemes = ["github-dark", "dracula", "catppuccin-mocha", "one-dark", "nord", "github-light", "solarized-light", "pip-boy"];
   const appearancePeerId = machineAppearance?.peerId ?? remoteTarget?.id;
@@ -572,13 +574,27 @@ export function SettingsPanel({
                       ["dictation", "Start dictation"],
                     ]}
                     descriptions={{
-                      screenshot: "Works even when another app is focused",
+                      screenshot: "Drag an area or click a window. Press Enter for full screen, Esc to cancel.",
                       dictation: "Also triggered by holding Space in an empty composer",
                     }}
                     config={localConfig}
                     onUpdate={saveDraft}
                     removable={REMOVABLE_APP_SHORTCUTS}
                     notices={{ screenshot: remoteTarget ? null : screenshotHotkeyNotice }}
+                    extras={{
+                      screenshot: !remoteTarget && nativeBridge.screenshot ? (
+                        <div className="pt-1 pb-0.5" data-testid="settings-screenshot-hide-domios">
+                          <Toggle
+                            label="Hide Domios during screenshot"
+                            checked={hideDomiosOnScreenshot}
+                            onChange={(next) => {
+                              setHideDomiosOnScreenshot(next);
+                              writeHideDomiosPreference(next);
+                            }}
+                          />
+                        </div>
+                      ) : null,
+                    }}
                   />
                 </SettingsCard>
               </SettingsPage>
