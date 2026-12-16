@@ -32,6 +32,7 @@ export function useFreshImageBubble({
   value,
   registry,
   active,
+  tabActive = true,
   enabled,
   suppressed,
   mirrorRef,
@@ -40,6 +41,7 @@ export function useFreshImageBubble({
   value: string;
   registry: CapsuleRegistry;
   active: boolean;
+  tabActive?: boolean;
   enabled: boolean;
   suppressed: boolean;
   mirrorRef: RefObject<HTMLDivElement | null>;
@@ -62,7 +64,7 @@ export function useFreshImageBubble({
   }, [suppressed, offer]);
 
   useEffect(() => {
-    if (!enabled || !active) {
+    if (!enabled || !active || !tabActive) {
       if (offer) setOffer(null);
       return;
     }
@@ -99,7 +101,7 @@ export function useFreshImageBubble({
     if (offer && value !== offer.valueSnapshot) {
       setOffer(null);
     }
-  }, [active, enabled, mirrorRef, offer, registry, suppressed, value]);
+  }, [active, enabled, mirrorRef, offer, registry, suppressed, tabActive, value]);
 
   useEffect(() => {
     if (!offer || paused) return;

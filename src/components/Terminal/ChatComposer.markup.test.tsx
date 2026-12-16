@@ -44,13 +44,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount(tabId: string) {
+async function mount(tabId: string, options?: { isActive?: boolean }) {
   configureDaemonFixture();
   const sent: string[] = [];
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_send_text") {
       sent.push(String(args?.text));
       return { send_id: "sent", tab_id: tabId, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (command === "attachment_path_kinds") {
+      return ((args?.paths as string[] | undefined) ?? []).map(() => "file") as T;
     }
     if (["chat_send_status", "chat_send_dismissals", "delayed_send_list", "cron_list", "list_agent_providers"].includes(command)) return [] as T;
     return { items: [], receiverTargets: {} } as T;
@@ -63,14 +66,20 @@ async function mount(tabId: string) {
   document.body.append(host);
   const root = createRoot(host);
   const store = createMuxStateStore(() => state);
-  await act(async () => root.render(<DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
-    <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
-      clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "sent"} updateOptimistic={() => {}}
-      observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
-  </MuxStateStoreContext.Provider></DraftStorageFixture>));
+  const renderComposer = (isActive = true) => (
+    <DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
+      <ChatComposer tabId={tabId} isActive={isActive} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
+        clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "sent"} updateOptimistic={() => {}}
+        observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
+    </MuxStateStoreContext.Provider></DraftStorageFixture>
+  );
+  await act(async () => root.render(renderComposer(options?.isActive ?? true)));
   const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
   return {
     host, sent, editor,
+    async setActive(isActive: boolean) {
+      await act(async () => root.render(renderComposer(isActive)));
+    },
     async pick(file: File) {
       const picker = host.querySelector<HTMLInputElement>('[data-testid="composer-attach-input"]')!;
       Object.defineProperty(picker, "files", { configurable: true, value: [file] });
@@ -229,6 +238,31 @@ it("shows a fresh Draw bubble above a newly attached image and dismisses on typi
     });
     expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
   } finally { await view.dispose(); }
+});
+
+it("suppresses the portaled Draw bubble on inactive tabs and shows capsule + bubble once active", async () => {
+  const hiddenTab = await mount("hidden-tab", { isActive: false });
+  const visibleTab = await mount("visible-tab", { isActive: true });
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+
+    // An image landing in a hidden background tab must never portal a Draw bubble over the visible empty composer.
+    await hiddenTab.pick(new File(["bg"], "bg.png", { type: "image/png" }));
+    expect(visibleTab.editor.value).toBe("");
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+
+    // Once that tab becomes active, its capsule and Draw bubble appear together.
+    await visibleTab.setActive(false);
+    await hiddenTab.setActive(true);
+    expect(hiddenTab.editor.value.length).toBeGreaterThan(0);
+    expect(hiddenTab.host.querySelector('[data-testid="composer-capsule-mirror"] [data-capsule-start]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).not.toBeNull();
+  } finally {
+    await hiddenTab.dispose();
+    await visibleTab.dispose();
+  }
 });
 
 it("opens the shared image editor from Overpaint on gallery, user strip, and fullscreen viewer", async () => {

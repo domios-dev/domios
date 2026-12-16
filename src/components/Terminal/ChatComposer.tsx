@@ -874,6 +874,7 @@ function ChatComposerImpl({
         value={displayInput}
         registry={capsules.registry}
         active={capsulesActive}
+        tabActive={isActive}
         textareaRef={textareaRef}
         marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0}
         onRemove={capsules.remove}
