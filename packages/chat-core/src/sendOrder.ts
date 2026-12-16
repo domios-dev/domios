@@ -32,7 +32,7 @@ export interface SendEcho {
 }
 
 /** Proven unread by Stop: queued sends stay after the stopped turn, while turn-starters stay above their own Interrupted divider. */
-export type AfterTurnPlacement = boolean | "before_interrupt" | "between_interrupts";
+type AfterTurnPlacement = boolean | "before_interrupt" | "between_interrupts";
 
 /** A send the host accepted; `sentAtMs` bounds matching to its source echo. */
 export interface ChatSend {
