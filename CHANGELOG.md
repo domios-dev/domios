@@ -18,6 +18,8 @@ lives in `git log` with no aggregated narrative.
 
 - Opening a long chat now loads only what fits on screen instead of pulling in a large chunk of older history up front.
 - Closing a full-screen view returns focus to where you were before opening it.
+- A chat now tells you only once that an MCP server did not start, instead of repeating it.
+- The MCP servers menu of a Claude chat shows a short reason when a server failed.
 
 ## [1.24.7]
 
