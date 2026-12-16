@@ -7,6 +7,7 @@ import { ImageFullscreen } from "./ImageFullscreen";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { PlainOutput } from "./MarkdownBody";
+import { LinkifiedText } from "./MarkdownLink";
 import {
   type ExtractedToolImage,
   parseToolOutputImages,
@@ -181,7 +182,7 @@ function TailFocusedOutput({ text, maxHeight }: { text: string; maxHeight: strin
           ...(showEarlier ? { maxHeight: "28rem", overflowY: "auto", overflowX: "auto" } : {}),
         }}
       >
-        {showEarlier ? text : preview.tail}
+        <LinkifiedText text={showEarlier ? text : preview.tail} />
       </pre>
     </div>
   );

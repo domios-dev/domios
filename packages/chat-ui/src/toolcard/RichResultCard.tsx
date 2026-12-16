@@ -5,6 +5,7 @@ import { CardChevron } from "../CompactCard";
 import { useId, type ReactNode } from "react";
 import { useLocalImage } from "../localImage";
 import { ToolOutputContent } from "../ToolOutputContent";
+import { hasLinkifiableUrl, LinkifiedText } from "../MarkdownLink";
 import { ImageResultBody } from "./ImageResultBody";
 import { toolEventVisual } from "./toolVisualModel";
 import { StatusGlyph } from "./ToolActivityStream";
@@ -28,7 +29,7 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
   return (
     <>
       <dt style={{ color: "var(--ct-muted-fg)" }}>{name}</dt>
-      <dd data-field={name} className="m-0 min-w-0 whitespace-pre-wrap break-all" style={{ color: "var(--ct-fg)" }}>{children}</dd>
+      <dd data-field={name} className="m-0 min-w-0 whitespace-pre-wrap break-all" style={{ color: "var(--ct-fg)" }}>{typeof children === "string" ? <LinkifiedText text={children} /> : children}</dd>
     </>
   );
 }
@@ -41,6 +42,7 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
   const source = localThumbnailSource(rich?.kind === "image" ? rich.path : undefined);
   const thumbnail = useLocalImage(source.kind === "local" ? source.path : undefined);
   const summary = rowSummary(rich, event) || "Result";
+  const linkedSummary = hasLinkifiableUrl(summary);
   const alt = `${rich?.origin === "viewed" ? "Viewed image" : "Generated image"}: ${rich?.path ? fileName(rich.path) : "local file"}`;
   const imageShown = Boolean(thumbnail.src);
   const statusName = event.status === "unresolved" ? "no result" : event.status;
@@ -57,7 +59,8 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
         background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)",
       }}
     >
-      <div className="ct-reader-row flex min-w-0 items-center gap-2 pl-3">
+      <div className="ct-reader-row flex min-w-0 items-center gap-2 pl-3"
+        onClick={(e) => { if (e.target instanceof Element && !e.target.closest('button, a, input, select, textarea, [role="button"]')) onToggle(); }}>
         {thumbnail.src && (
           <img
             data-testid="chat-rich-result-thumbnail"
@@ -75,18 +78,29 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
           aria-controls={regionId}
           aria-label={`${expanded ? "Hide" : "Show"} ${visual.label} result ${summary}`}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-3 text-left text-xs hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)] motion-safe:transition-colors motion-reduce:transition-none"
+          className={`flex min-w-0 ${linkedSummary ? "shrink-0" : "flex-1 pr-3"} items-center gap-2 py-1.5 text-left text-xs hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)] motion-safe:transition-colors motion-reduce:transition-none`}
         >
           <Glyph aria-hidden="true" size={13} className="shrink-0" style={{ color: visual.color }} />
           <span className="shrink-0 font-mono text-[11px] font-semibold" style={{ color: visual.color }}>{visual.label}</span>
-          <span data-testid="chat-rich-result-summary" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>{summary}</span>
-          {rich?.resultCount !== undefined && (
+          {!linkedSummary && <span data-testid="chat-rich-result-summary" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>{summary}</span>}
+          {!linkedSummary && rich?.resultCount !== undefined && (
             <span data-testid="chat-rich-result-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
               {rich.resultCount} {rich.resultCount === 1 ? "result" : "results"}
             </span>
           )}
-          <span data-testid="chat-rich-result-status" role="img" aria-label={statusName} className="flex shrink-0"><StatusGlyph status={event.status} /></span>
+          {!linkedSummary && <span data-testid="chat-rich-result-status" role="img" aria-label={statusName} className="flex shrink-0"><StatusGlyph status={event.status} /></span>}
         </button>
+        {linkedSummary && (
+          <>
+            <span data-testid="chat-rich-result-summary" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}><LinkifiedText text={summary} /></span>
+            {rich?.resultCount !== undefined && (
+              <span data-testid="chat-rich-result-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+                {rich.resultCount} {rich.resultCount === 1 ? "result" : "results"}
+              </span>
+            )}
+            <span data-testid="chat-rich-result-status" role="img" aria-label={statusName} className="flex shrink-0 pr-1"><StatusGlyph status={event.status} /></span>
+          </>
+        )}
         {opener}
         <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} result`} controls={regionId} onToggle={onToggle} className="flex shrink-0 items-center pr-3" />
       </div>
@@ -110,7 +124,7 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
           </dl>
         ) : (
           <p data-testid="chat-rich-result-unavailable" className="m-0 break-all font-mono text-[11.5px]" style={{ color: "var(--ct-muted-fg)" }}>
-            Result details unavailable{event.detail ? `: ${event.detail}` : ""}
+            Result details unavailable{event.detail ? <>: <LinkifiedText text={event.detail} /></> : ""}
           </p>
         ))}
       </div>

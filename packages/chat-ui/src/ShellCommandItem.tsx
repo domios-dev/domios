@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { CheckCircle2, Copy, Loader, RotateCcw, Terminal, XCircle } from "lucide-react";
 import { shortPath } from "./MarkdownBody";
+import { LinkifiedText } from "./MarkdownLink";
 import { MotionSpinner } from "./motion/MotionSpinner";
 
 interface Props {
@@ -67,7 +68,7 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
         )}
         <Terminal size={12} strokeWidth={2} style={{ stroke: "var(--ct-muted-fg)", flexShrink: 0 }} aria-hidden />
         <span className="min-w-0 flex-1 truncate" title={command} data-testid="chat-shell-command-text">
-          {command || <span className="opacity-50">(no command captured)</span>}
+          {command ? <LinkifiedText text={command} /> : <span className="opacity-50">(no command captured)</span>}
         </span>
         {showExit && (
           <span

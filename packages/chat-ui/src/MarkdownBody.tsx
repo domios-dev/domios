@@ -811,7 +811,7 @@ export function LongArtifact({
                   <RichMarkdown text={fullscreen ? text : visibleText} />
                 </div>
               ) : (
-                <pre className={`${PRE_WRAP_CLASS} m-0 font-mono`}>{fullscreen ? text : visibleText}</pre>
+                <pre className={`${PRE_WRAP_CLASS} m-0 font-mono`}><LinkifiedText text={fullscreen ? text : visibleText} /></pre>
               )}
             </div>
             {hasFullView && !fullscreen && (

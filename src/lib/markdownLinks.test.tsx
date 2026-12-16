@@ -236,6 +236,152 @@ it("keeps links openable in ds-html cards and ds-page local files", async () => 
   expect(pageSrcdoc).not.toContain("javascript:");
 });
 
+it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat rows", async () => {
+  const open = vi.fn(async () => {});
+  configureMarkdownLinkOpener(open);
+
+  // 1. Exact Bash tool_call row (collapsed result tail + expanded output + failed tail view).
+  const bashMsg = {
+    id: "qa-t-1",
+    type: "tool_call" as const,
+    content: "Echo link in command output",
+    toolName: "Bash",
+    toolKind: "command" as const,
+    toolInput: { command: "echo https://example.com/cmd-out" },
+    toolStatus: "completed" as const,
+    toolResult: "Command result link: https://example.com/cmd-out\n",
+  };
+  await render(<MessageBubble message={bashMsg} />);
+  const collapsedTailLink = host.querySelector('[data-testid="toolcard-result-tail"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
+  expect(collapsedTailLink).not.toBeNull();
+  expect(collapsedTailLink!.closest("button")).toBeNull();
+  await activate(collapsedTailLink!);
+  expect(open).toHaveBeenCalledWith("https://example.com/cmd-out");
+  // Clicking the link must not expand the card; clicking the toggle button expands it.
+  expect(host.querySelector('[data-testid="toolcard-result"]')).toBeNull();
+  await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+  const expandedResultLink = host.querySelector('[data-testid="toolcard-result"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
+  expect(expandedResultLink).not.toBeNull();
+  open.mockClear();
+  await activate(expandedResultLink!);
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/cmd-out");
+  await act(async () => root?.unmount()); root = undefined; host.remove();
+
+  // Failed multi-line Bash output (TailFocusedOutput).
+  const failedLines = `${Array.from({ length: 20 }, (_, i) => `step ${i + 1}`).join("\n")}\nSee https://example.com/fail-tail`;
+  await render(
+    <MessageBubble
+      message={{
+        id: "qa-t-fail",
+        type: "tool_call",
+        content: "",
+        toolName: "Bash",
+        toolKind: "command",
+        toolInput: { command: "npm test" },
+        toolStatus: "failed",
+        toolError: true,
+        toolExitCode: 1,
+        toolResult: failedLines,
+      }}
+    />,
+  );
+  await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+  const failTailLink = host.querySelector('[data-testid="toolcard-result"] a[href="https://example.com/fail-tail"]') as HTMLAnchorElement | null;
+  expect(failTailLink).not.toBeNull();
+  open.mockClear();
+  await activate(failTailLink!);
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/fail-tail");
+  await act(async () => root?.unmount()); root = undefined; host.remove();
+
+  // 2. Read, WebFetch, MCP generic, and Rich web result rows.
+  for (const [msg, expectedUrl] of [
+    [
+      {
+        id: "qa-read",
+        type: "tool_call" as const,
+        content: "",
+        toolName: "Read",
+        toolKind: "read" as const,
+        toolInput: { file_path: "/work/README.md" },
+        toolStatus: "completed" as const,
+        toolResult: "Docs at https://example.com/read-url",
+      },
+      "https://example.com/read-url",
+    ],
+    [
+      {
+        id: "qa-fetch",
+        type: "tool_call" as const,
+        content: "",
+        toolName: "WebFetch",
+        toolKind: "fetch" as const,
+        toolInput: { url: "https://example.com/fetched-page" },
+        toolStatus: "completed" as const,
+        toolResult: "Fetched https://example.com/fetched-body",
+      },
+      "https://example.com/fetched-body",
+    ],
+    [
+      {
+        id: "qa-mcp",
+        type: "tool_call" as const,
+        content: "",
+        toolName: "mcp__docs__lookup",
+        toolKind: "generic" as const,
+        toolInput: { query: "https://example.com/mcp-input" },
+        toolStatus: "completed" as const,
+        toolResult: '{"url":"https://example.com/mcp-result"}',
+      },
+      "https://example.com/mcp-result",
+    ],
+  ] as const) {
+    await render(<MessageBubble message={msg} />);
+    await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+    const link = host.querySelector(`a[href="${expectedUrl}"]`) as HTMLAnchorElement | null;
+    expect(link, msg.id).not.toBeNull();
+    open.mockClear();
+    await activate(link!);
+    expect(open).toHaveBeenCalledExactlyOnceWith(expectedUrl);
+    await act(async () => root?.unmount()); root = undefined; host.remove();
+  }
+
+  // 3. Sub-agent output row (AgentActivityCard via MessageBubble item).
+  const agentMsg = { id: "qa-agent", type: "tool_call" as const, content: "", toolName: "Agent", toolStatus: "completed" as const };
+  await render(
+    <MessageBubble
+      message={agentMsg}
+      item={{
+        kind: "tool",
+        event: {
+          id: "qa-agent",
+          phase: "result",
+          status: "success",
+          kind: "task",
+          summary: "Research",
+          message: agentMsg,
+          agents: {
+            agents: [{
+              key: "a1",
+              name: "Researcher",
+              depth: 0,
+              state: "completed",
+              result: "Report ready at https://example.com/subagent-out",
+              actions: [],
+            }],
+            messages: [],
+          },
+        },
+      }}
+    />,
+  );
+  await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+  const agentLink = host.querySelector('[data-testid="chat-agent-result"] a[href="https://example.com/subagent-out"]') as HTMLAnchorElement | null;
+  expect(agentLink).not.toBeNull();
+  open.mockClear();
+  await activate(agentLink!);
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/subagent-out");
+});
+
 it("preserves explicit link handlers", async () => {
   const open = vi.fn();
   const explicit = vi.fn((event: React.MouseEvent<HTMLAnchorElement>) => event.preventDefault());

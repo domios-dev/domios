@@ -1,5 +1,6 @@
 import type { ToolEvent } from "@codeterm/chat-core";
 import { ToolOutputContent } from "../ToolOutputContent";
+import { LinkifiedText } from "../MarkdownLink";
 import { parseToolOutputImages } from "../toolImageOutput";
 import { ToolCardFrame } from "./ToolCardFrame";
 
@@ -22,7 +23,7 @@ export function GenericCard({ event, expanded, onToggle }: { event: ToolEvent; e
   const detail = event.detail && readableOutput(event.detail);
   const expandable = event.status === "pending" || Boolean(detail?.trim() || output?.trim());
   return <ToolCardFrame event={event} title={title} summary={summary} expanded={expanded} expandable={expandable} onToggle={onToggle}>
-    {detail && <div data-testid="toolcard-generic-detail" className="whitespace-pre-wrap break-words text-xs" style={{ color: "var(--ct-fg)" }}>{detail}</div>}
+    {detail && <div data-testid="toolcard-generic-detail" className="whitespace-pre-wrap break-words text-xs" style={{ color: "var(--ct-fg)" }}><LinkifiedText text={detail} /></div>}
     {event.status === "pending" && (
       <div data-testid="toolcard-spinner" className="flex items-center gap-1.5 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
         <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-accent)" }} />
