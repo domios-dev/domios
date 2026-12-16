@@ -196,6 +196,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     workspaceViewActive,
     workspaceCanvasVisible,
     coveredByOverlay,
+    mainCovered,
   });
   useTabInView(tabId, tabInView({
     inPortal,

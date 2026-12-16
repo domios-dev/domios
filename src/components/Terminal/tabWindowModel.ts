@@ -32,6 +32,7 @@ export interface TabLayerVisibilityInput {
   workspaceViewActive: boolean;
   workspaceCanvasVisible: boolean;
   coveredByOverlay: boolean;
+  mainCovered?: boolean;
 }
 
 export interface TabLayerVisibility {
@@ -60,11 +61,12 @@ export function resolveTabLayerVisibility(input: TabLayerVisibilityInput): TabLa
     };
   }
   const isVisible = input.workspaceViewActive && input.isActiveTab && !input.workspaceCanvasVisible;
+  const covered = input.coveredByOverlay || Boolean(input.mainCovered);
   return {
     isVisible,
     inert: !isVisible || input.coveredByOverlay,
-    dataLayerHidden: isVisible ? undefined : "true",
-    dataMotion: isVisible ? undefined : "paused",
+    dataLayerHidden: !isVisible || covered ? "true" : undefined,
+    dataMotion: !isVisible || covered ? "paused" : undefined,
   };
 }
 

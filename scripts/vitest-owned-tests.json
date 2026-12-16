@@ -648,5 +648,6 @@
   "src/components/Terminal/useComposerLayout.test.tsx",
   "src/components/Terminal/chatCoalescedWork.test.tsx",
   "src/components/shared/hiddenPanels.idle.test.tsx",
-  "src/hooks/terminal/useXterm.webglLifecycle.test.tsx"
+  "src/hooks/terminal/useXterm.webglLifecycle.test.tsx",
+  "src/components/shared/motionPause.test.tsx"
 ]
