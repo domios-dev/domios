@@ -1057,7 +1057,11 @@ fn paced_persistence_coalesces_volatile_burst_and_promotes_prompt_and_shutdown_a
             "first paced write after quiet commits at once"
         );
         assert_eq!(
-            state.pop_delay(Some(base), DESK_PACE_INTERVAL, base + Duration::from_millis(500)),
+            state.pop_delay(
+                Some(base),
+                DESK_PACE_INTERVAL,
+                base + Duration::from_millis(500)
+            ),
             Some(Duration::from_millis(1500)),
             "burst inside pace window waits for remaining interval"
         );
@@ -1081,7 +1085,11 @@ fn paced_persistence_coalesces_volatile_burst_and_promotes_prompt_and_shutdown_a
         let state = mailbox.state.lock();
         assert_eq!(state.pending.len(), 1);
         assert_eq!(
-            state.pop_delay(Some(base), DESK_PACE_INTERVAL, base + Duration::from_millis(10)),
+            state.pop_delay(
+                Some(base),
+                DESK_PACE_INTERVAL,
+                base + Duration::from_millis(10)
+            ),
             None,
             "prompt structural write must never wait behind paced write"
         );
@@ -1101,10 +1109,11 @@ fn paced_persistence_coalesces_volatile_burst_and_promotes_prompt_and_shutdown_a
     let (stop_tx, _stop_rx) = mpsc::channel();
     mailbox2.push(WorkerMessage::Stop(stop_tx)).unwrap();
     assert_eq!(
-        mailbox2
-            .state
-            .lock()
-            .pop_delay(Some(base), DESK_PACE_INTERVAL, base + Duration::from_millis(10)),
+        mailbox2.state.lock().pop_delay(
+            Some(base),
+            DESK_PACE_INTERVAL,
+            base + Duration::from_millis(10)
+        ),
         None,
         "shutdown must flush pending paced write immediately"
     );

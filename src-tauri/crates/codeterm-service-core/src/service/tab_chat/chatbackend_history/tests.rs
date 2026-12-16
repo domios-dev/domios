@@ -488,8 +488,16 @@ fn release_runtime_frees_both_writers_across_late_write_race_and_wake_reopen() {
 
     // Bare provider release leaves runtime keys untouched; runtime release unpins both.
     release_in(&mut registry.lock(), &("fixture".into(), "sess-1".into()));
-    assert!(registry.lock().get(&rt_key).and_then(|e| e.live.as_ref()).is_some());
-    assert!(registry.lock().get(&fb_key).and_then(|e| e.live.as_ref()).is_some());
+    assert!(registry
+        .lock()
+        .get(&rt_key)
+        .and_then(|e| e.live.as_ref())
+        .is_some());
+    assert!(registry
+        .lock()
+        .get(&fb_key)
+        .and_then(|e| e.live.as_ref())
+        .is_some());
     {
         let mut guard = registry.lock();
         release_in(&mut guard, &rt_key);

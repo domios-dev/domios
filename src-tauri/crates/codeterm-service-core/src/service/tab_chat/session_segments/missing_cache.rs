@@ -147,14 +147,14 @@ fn all_absent_paths(svc: &ServiceContext, archive: &ContextEpochArchive) -> Opti
     let mut paths = Vec::new();
     match archive.transport {
         ContextEpochTransport::AgentProvider => {
-            let (structured, resolved) = svc
-                .agent_registry
-                .with_provider(&archive.provider, |provider| {
-                    (
-                        provider.uses_structured_chat(),
-                        provider.session_file_path_checked(&archive.cwd, &archive.session_id),
-                    )
-                })?;
+            let (structured, resolved) =
+                svc.agent_registry
+                    .with_provider(&archive.provider, |provider| {
+                        (
+                            provider.uses_structured_chat(),
+                            provider.session_file_path_checked(&archive.cwd, &archive.session_id),
+                        )
+                    })?;
             if structured {
                 return None;
             }

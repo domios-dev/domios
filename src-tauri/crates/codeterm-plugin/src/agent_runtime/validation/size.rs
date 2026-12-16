@@ -1,7 +1,10 @@
 use super::{RuntimeFailure, RuntimeFailureCode};
 use serde::Serialize;
 
-pub fn measured_runtime_size(value: &impl Serialize, limit: usize) -> Result<usize, RuntimeFailure> {
+pub fn measured_runtime_size(
+    value: &impl Serialize,
+    limit: usize,
+) -> Result<usize, RuntimeFailure> {
     struct Counter {
         used: usize,
         limit: usize,
@@ -81,7 +84,10 @@ mod tests {
         let state = measured_runtime_size(&reduction.state, total).unwrap();
         let events = measured_runtime_size(&reduction.events, total).unwrap();
         assert_eq!(state + events + r#"{"state":,"events":}"#.len(), total);
-        assert_eq!(measured_runtime_size(&reduction.state, state).unwrap(), state);
+        assert_eq!(
+            measured_runtime_size(&reduction.state, state).unwrap(),
+            state
+        );
         assert!(measured_runtime_size(&reduction.state, state - 1).is_err());
     }
 }

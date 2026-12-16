@@ -60,12 +60,12 @@ impl ServiceContext {
         })
         .await
         .map_err(|error| error.to_string())??;
-        let result = if overridden || crate::service::agent_runtime::engine::for_tab(tab_id).is_none()
-        {
-            Ok(())
-        } else {
-            crate::service::agent_runtime::engine::stop(self, tab_id).await
-        };
+        let result =
+            if overridden || crate::service::agent_runtime::engine::for_tab(tab_id).is_none() {
+                Ok(())
+            } else {
+                crate::service::agent_runtime::engine::stop(self, tab_id).await
+            };
         if let Some((provider, session_id)) = history_key {
             ChatBackendHistory::release_runtime(&provider, &session_id);
         }

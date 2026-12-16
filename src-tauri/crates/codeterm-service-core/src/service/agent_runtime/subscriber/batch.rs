@@ -49,10 +49,7 @@ impl DeltaCoalescer {
         cap: usize,
         now: tokio::time::Instant,
     ) -> bool {
-        if frames.is_empty()
-            || frames.len() >= cap
-            || !frames.iter().all(is_coalescable_delta)
-        {
+        if frames.is_empty() || frames.len() >= cap || !frames.iter().all(is_coalescable_delta) {
             return false;
         }
         self.last_delta_flush
@@ -680,7 +677,10 @@ mod delta_tests {
         producer.await.unwrap();
 
         // 1. Exact order, zero loss, zero duplication across all 34 frames.
-        let flattened: Vec<u64> = batches.iter().flat_map(|(_, seqs)| seqs.iter().copied()).collect();
+        let flattened: Vec<u64> = batches
+            .iter()
+            .flat_map(|(_, seqs)| seqs.iter().copied())
+            .collect();
         assert_eq!(flattened, (1..=34).collect::<Vec<_>>());
         let mut expected_text: String = (1..=30).map(|n| format!("{n},")).collect();
         expected_text.push_str("after-quiet,before-prompt,");

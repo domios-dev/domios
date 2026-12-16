@@ -633,7 +633,11 @@ fn permanently_missing_archive_is_cached_logged_once_and_recovers_when_file_appe
     );
 
     let file = dir.path().join("gone-session.jsonl");
-    std::fs::write(&file, "{\"uuid\":\"restored-1\",\"text\":\"appeared later\"}\n").unwrap();
+    std::fs::write(
+        &file,
+        "{\"uuid\":\"restored-1\",\"text\":\"appeared later\"}\n",
+    )
+    .unwrap();
     let third = project_with_archived_provider_sessions(
         &fixture.service,
         &tab_id,
@@ -796,7 +800,11 @@ fn archive_without_known_file_path_is_logged_once_but_not_cached_as_permanently_
     );
 
     let file = dir.path().join("rollout-flushing-rollout.jsonl");
-    std::fs::write(&file, "{\"uuid\":\"flushed-1\",\"text\":\"rollout flushed\"}\n").unwrap();
+    std::fs::write(
+        &file,
+        "{\"uuid\":\"flushed-1\",\"text\":\"rollout flushed\"}\n",
+    )
+    .unwrap();
     let third = project_with_archived_provider_sessions(
         &fixture.service,
         &tab_id,
