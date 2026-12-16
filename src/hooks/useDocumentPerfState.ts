@@ -13,8 +13,13 @@ export function useDocumentPerfState(): void {
     if (typeof document === "undefined" || typeof window === "undefined") return;
     const root = document.documentElement;
     const syncVisibility = () => {
-      if (document.visibilityState === "hidden") root.dataset.motion = "paused";
-      else if (root.dataset.motion === "paused") delete root.dataset.motion;
+      if (document.visibilityState === "hidden") {
+        root.dataset.motion = "paused";
+        root.dataset.layerHidden = "true";
+      } else {
+        if (root.dataset.motion === "paused") delete root.dataset.motion;
+        if (root.dataset.layerHidden === "true") delete root.dataset.layerHidden;
+      }
     };
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
@@ -59,6 +64,7 @@ export function useDocumentPerfState(): void {
       clearSettle();
       delete root.dataset.windowResizing;
       if (root.dataset.motion === "paused") delete root.dataset.motion;
+      if (root.dataset.layerHidden === "true") delete root.dataset.layerHidden;
     };
   }, []);
 }

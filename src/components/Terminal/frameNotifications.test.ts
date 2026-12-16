@@ -146,6 +146,42 @@ assert.equal(events.length, 4);
   assert.equal(delivered[delivered.length - 1].key, "chat-b");
 }
 
+// holdWhenHidden: zero rAF, zero timers, zero deliveries while hidden; single flush on visibility return.
+{
+  let hidden = false;
+  const f = new Map<number, () => void>();
+  const timers = new Map<number, () => void>();
+  let fId = 0;
+  let tId = 0;
+  const delivered: string[] = [];
+  const held = frameNotifications((key) => delivered.push(key), {
+    request(cb) { f.set(++fId, cb); return fId; },
+    cancel(id) { f.delete(id); },
+    setTimer(cb) { timers.set(++tId, cb); return tId; },
+    clearTimer(id) { timers.delete(id); },
+    now: () => 0,
+    isHidden: () => hidden,
+    holdWhenHidden: true,
+  });
+
+  held.enqueue("chat-a");
+  assert.equal(f.size, 1);
+  hidden = true;
+  held.pause();
+  assert.equal(f.size, 0);
+  assert.equal(delivered.length, 0);
+
+  for (let i = 0; i < 20; i++) held.enqueue("chat-a");
+  held.immediate("chat-b");
+  assert.equal(f.size, 0);
+  assert.equal(timers.size, 0);
+  assert.equal(delivered.length, 0);
+
+  hidden = false;
+  held.flushAll();
+  assert.deepEqual(delivered, ["chat-a", "chat-b"]);
+}
+
 // Async commit + post-frame paint cost (React 18+ useSyncExternalStore flushes in a microtask
 // after notify() returns, followed by browser style/layout/paint before the next macrotask).
 {

@@ -35,6 +35,7 @@ export {
   type SharedCacheBudget,
   type BudgetedCachePool,
 } from "./cacheBudget";
+export { useVisibleSecondClock } from "./visibleClock";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";

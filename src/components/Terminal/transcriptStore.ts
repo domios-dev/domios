@@ -93,12 +93,15 @@ const notifications = frameNotifications((key) => {
   request: (callback) => globalThis.requestAnimationFrame(callback),
   cancel: (handle) => globalThis.cancelAnimationFrame(handle),
   isHidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
+  holdWhenHidden: true,
 });
 
 let boundDocument: Document | null = null;
 const onDocumentInteraction = () => notifications.deferForInteraction();
 const onDocumentVisibility = () => {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") notifications.flushAll();
+  if (typeof document === "undefined") return;
+  if (document.visibilityState === "hidden") notifications.pause();
+  else notifications.flushAll();
 };
 const INTERACTION_EVENTS = ["keydown", "beforeinput", "compositionupdate", "pointerdown"] as const;
 

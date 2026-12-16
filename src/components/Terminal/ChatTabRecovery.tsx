@@ -121,9 +121,20 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
     const opened = active && !wasActive.current;
     wasActive.current = active;
     if (phase !== "waiting" || !active) return;
-    if (opened) recheck();
-    const timer = setInterval(recheck, WAITING_RECHECK_MS);
-    return () => clearInterval(timer);
+    if (opened && document.visibilityState !== "hidden") recheck();
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+    const sync = () => {
+      stop();
+      if (document.visibilityState === "hidden") return;
+      timer = setInterval(recheck, WAITING_RECHECK_MS);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [active, phase, recheck]);
   useEffect(() => {
     if (phase !== "account") return;
