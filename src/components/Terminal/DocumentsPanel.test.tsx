@@ -296,6 +296,17 @@ function createFakeThreeRuntime(spies: {
     constructor(public x = 0, public y = 0, public z = 0) {}
     set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; }
     copy(other: FakeVec3) { this.x = other.x; this.y = other.y; this.z = other.z; return this; }
+    distanceToSquared(other: FakeVec3) {
+      const dx = this.x - other.x;
+      const dy = this.y - other.y;
+      const dz = this.z - other.z;
+      return dx * dx + dy * dy + dz * dz;
+    }
+  }
+  class FakeQuaternion {
+    constructor(public x = 0, public y = 0, public z = 0, public w = 1) {}
+    copy(other: FakeQuaternion) { this.x = other.x; this.y = other.y; this.z = other.z; this.w = other.w; return this; }
+    dot(other: FakeQuaternion) { return this.x * other.x + this.y * other.y + this.z * other.z + this.w * other.w; }
   }
   class FakeBox3 {
     setFromObject() { return this; }
@@ -330,6 +341,7 @@ function createFakeThreeRuntime(spies: {
   }
   class FakeCamera {
     position = new FakeVec3();
+    quaternion = new FakeQuaternion();
     near = 0.01;
     far = 1000;
     constructor(public fov: number, public aspect: number) {}
@@ -343,6 +355,8 @@ function createFakeThreeRuntime(spies: {
     enableDamping = false;
     dampingFactor = 0;
     target = new FakeVec3();
+    addEventListener() {}
+    removeEventListener() {}
     update() {}
     dispose() {}
   }
@@ -385,6 +399,7 @@ function createFakeThreeRuntime(spies: {
       MeshBasicMaterial: FakeMaterial,
       Box3: FakeBox3,
       Vector3: FakeVec3,
+      Quaternion: FakeQuaternion,
       AnimationMixer: FakeAnimationMixer,
       Clock: FakeClock,
       SRGBColorSpace: "srgb",

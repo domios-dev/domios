@@ -8,6 +8,7 @@ import { DeferredPresence } from "../shared/DeferredPresence";
 import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
 import { useCurrentTabUiMode } from "../../hooks/useCurrentTabUiMode";
 import { getClientTabUiMode, resolveInitialTabUiMode } from "../../lib/clientTabUiMode";
+import { tabSessionBound } from "../../lib/tabFailure";
 import { hasExitedChatRecipient } from "../../lib/tabActivity";
 import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
@@ -249,7 +250,7 @@ export function TabContent({
     />
   );
 
-  const frozenChatWakeFailure = chatOwnsStartup && Boolean(tab.frozen) && restore.phase === "failed";
+  const frozenChatWakeFailure = chatOwnsStartup && Boolean(tab.frozen) && tabSessionBound(tab) && restore.phase === "failed";
   const sessionStatusVisible = !remoteChat.state && !dockedFailure && !loadRefused && isVisible
     && (sleepingTranscript || restoreInline || hasCachedTranscript || frozenChatWakeFailure)
     && (restoreActivityVisible(tab, wake, restore, bodyPainted) || wake.pending || (hasCachedTranscript && !bodyPainted));
