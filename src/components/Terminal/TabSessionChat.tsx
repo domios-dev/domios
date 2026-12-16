@@ -41,7 +41,7 @@ import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNot
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
 import { createDocumentInventory } from "./chatDocuments";
 import { type MountedEnrichRange } from "./chatViewportEnrichment";
-import { useCoalescedAfterPaint, useCoalescedIdleWork, useStableEqualMap, useStableEqualSet } from "./chatCoalescedWork";
+import { useCoalescedAfterPaint, useCoalescedIdleWork, useFlushStreamOnUrgentState, useStableEqualMap, useStableEqualSet } from "./chatCoalescedWork";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -388,6 +388,8 @@ function TabSessionChatBody({
     && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null);
   const runtimeDeadlinePending = runtimeResponseDeadlinePending(runtime.state);
   const runtimeUnavailable = runtimeStatusPresentation(runtime.state) !== null && !runtimeDeadlinePending;
+  const urgentStreamKey = [runtime.questions.map((q) => q.itemId).join(","), tab?.pending_prompt?.question ?? "", runtime.state?.state === "unloaded" || runtime.state?.state === "degraded" ? runtime.state.state : "", tab?.provider_signals?.api_error ? "err" : ""].join("|");
+  useFlushStreamOnUrgentState(transcriptWindowKey(tabId, agentSessionId), agentActivity.active, urgentStreamKey === "|||" ? "" : urgentStreamKey);
   const sessionIntent = useSessionIntent(allMessages);
   const showRemoteState = Boolean(remoteChat.state && !tabLock.locked);
   const queueEditable = showChatComposer && !readOnly && !showRemoteState;

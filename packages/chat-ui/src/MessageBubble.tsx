@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect, useRef } from "react";
+import React, { useState, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
 import type {
@@ -171,9 +171,7 @@ function recordBubbleRender(id: string): void {
 const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
-  const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
-  const deferredSource = useDeferredValue(source);
-  const renderedText = deferredSource.authority === sourceIdentity && message.content.startsWith(deferredSource.text) ? deferredSource.text : message.content;
+  const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   recordBubbleRender(message.id);
   const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";

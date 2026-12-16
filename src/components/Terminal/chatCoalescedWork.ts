@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { scheduleIdleWork } from "./chatViewportEnrichment";
+import { flushTranscriptWindow } from "./transcriptStore";
 
 /** Keeps at most one pending idle callback per active key: repeated updates while an idle
  *  callback is already queued refresh the work ref instead of canceling and rescheduling. */
@@ -101,4 +102,21 @@ export function useStableEqualMap<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K,
 export function useStableEqualSet<T>(next: ReadonlySet<T>): ReadonlySet<T> {
   const ref = useRef<ReadonlySet<T> | null>(null);
   return (ref.current = reuseEqualSet(ref.current, next));
+}
+
+/** Flushes any paced streamed prose immediately when a turn ends or a question, approval,
+ *  or runtime/API error arrives so all preceding text paints before/with the urgent state. */
+export function useFlushStreamOnUrgentState(windowKey: string, streamingActive: boolean, urgentKey: string): void {
+  const prevRef = useRef({ windowKey, streamingActive, urgentKey });
+  useLayoutEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { windowKey, streamingActive, urgentKey };
+    if (prev.windowKey !== windowKey) {
+      if (urgentKey) flushTranscriptWindow(windowKey);
+      return;
+    }
+    const turnEnded = prev.streamingActive && !streamingActive;
+    const urgentChanged = urgentKey !== "" && urgentKey !== prev.urgentKey;
+    if (turnEnded || urgentChanged) flushTranscriptWindow(windowKey);
+  }, [windowKey, streamingActive, urgentKey]);
 }

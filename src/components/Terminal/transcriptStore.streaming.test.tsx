@@ -4,7 +4,7 @@ import test from "node:test";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { transcriptRows } from "@codeterm/chat-core";
-import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, resetTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
+import { clearTranscriptWindows, commitTranscriptBatch, flushTranscriptWindow, readTranscriptWindow, resetTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 
 test("stream updates preserve ordered text and coalesce paint", async () => {
   const window = new Window();
@@ -50,7 +50,46 @@ test("stream updates preserve ordered text and coalesce paint", async () => {
   await act(async () => resetTranscriptWindow(key));
   assert.equal(callbacks.size, 0);
   assert.equal(host.textContent, "");
+
+  // Urgent rows (tool_call, interactive, error) flush immediately with all pending prose ahead of them,
+  // even while the prior commit's adaptive cooldown is still active.
+  await act(async () => {
+    commitTranscriptBatch(key, { kind: "delta", authority, range: null,
+      rows: [{ id: "prose-1", type: "assistant", content: "Checking files...", seq: 1 }],
+    });
+  });
+  assert.equal(host.textContent, "");
+  await act(async () => {
+    commitTranscriptBatch(key, { kind: "delta", authority, range: null,
+      rows: [{ id: "tool-1", type: "tool_call", toolId: "c1", toolName: "Read", content: "read", seq: 2 }],
+    });
+  });
+  assert.equal(callbacks.size, 0);
+  assert.equal(host.textContent, "Checking files...read");
+
+  // End-of-turn / external urgent flush via flushTranscriptWindow delivers pending prose at once.
+  await act(async () => {
+    commitTranscriptBatch(key, { kind: "delta", authority, range: null,
+      rows: [{ id: "prose-2", type: "assistant", content: "Done.", seq: 3 }],
+    });
+  });
+  assert.equal(host.textContent, "Checking files...read");
+  await act(async () => flushTranscriptWindow(key));
+  assert.equal(callbacks.size, 0);
+  assert.equal(host.textContent, "Checking files...readDone.");
+
+  // Hidden page: never schedules rAF, flushes directly.
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  await act(async () => {
+    commitTranscriptBatch(key, { kind: "delta", authority, range: null,
+      rows: [{ id: "prose-3", type: "assistant", content: "Hidden text.", seq: 4 }],
+    });
+  });
+  assert.equal(callbacks.size, 0);
+  assert.equal(host.textContent, "Checking files...readDone.Hidden text.");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+
   await act(async () => root.unmount());
   clearTranscriptWindows();
-  console.log("600 ordered updates remain synchronously readable and paint once; reset cancels stale paint");
+  console.log("600 ordered updates remain synchronously readable and paint once; urgent/flush/hidden deliver immediately");
 });
