@@ -73,6 +73,7 @@ import { declaredModelLabel, runtimeStatusLineIdentity, statusLineModelName, wit
 import { usePlanIndexOptional } from "../Canvas/PlansProvider";
 import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
+import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import type { ApiConfig, PendingPrompt } from "../../lib/types";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerApprovalDock } from "./ComposerApprovalDock";
@@ -625,21 +626,10 @@ function TabSessionChatBody({
     [tabId],
   );
 
-  const {
-    uploadStatus,
-    attachments,
-    addAttachments,
-    removeAttachment,
-    clearAttachments,
-    handlePasteEvent,
-    inlineSinkRef,
-    webDragOver,
-    webDropHandlers,
-  } = useAttachments({
-    chatRootRef,
-    enabled: !readOnly,
-    onError: showComposerError,
+  const { uploadStatus, attachments, addAttachments, removeAttachment, clearAttachments, handlePasteEvent, inlineSinkRef, webDragOver, webDropHandlers } = useAttachments({
+    tabId, chatRootRef, enabled: !readOnly, onError: showComposerError,
   });
+  useTabUnloadPin(tabId, "dialog", pendingThreadRevertTurn !== null);
   const pasteIntoComposer = useLatestCallback(handlePasteEvent, [tabId]);
 
   const resolveTabName = useChatTabNameResolver(tabCommunicationNames);

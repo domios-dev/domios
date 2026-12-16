@@ -39,6 +39,52 @@ const MAX_TRANSCRIPT_WINDOWS = 8;
 const MAX_TRANSCRIPT_MEMOS = 256;
 const MAX_PENDING_STAMP_WINDOWS = 32;
 
+const segmentCharsCache = new WeakMap<readonly NormalizedChatMessage[], number>();
+
+function estimateRowChars(row: NormalizedChatMessage): number {
+  let chars = 96 + (row.content?.length ?? 0);
+  if (row.toolInput && typeof row.toolInput === "object") {
+    for (const value of Object.values(row.toolInput)) {
+      if (typeof value === "string") chars += value.length;
+    }
+  }
+  if (row.toolResult) chars += row.toolResult.length;
+  if (row.toolEdits?.length) {
+    for (const edit of row.toolEdits) chars += edit.old.length + edit.new.length;
+  }
+  if (row.fileDiffs?.length) {
+    for (const diff of row.fileDiffs) {
+      for (const hunk of diff.hunks) {
+        for (const line of hunk.lines) chars += line.length;
+      }
+    }
+  }
+  return chars;
+}
+
+export function estimateTranscriptChars(state: TranscriptState): number {
+  let total = 0;
+  for (const segment of state.segments) {
+    let chars = segmentCharsCache.get(segment.rows);
+    if (chars === undefined) {
+      chars = 0;
+      for (let i = 0; i < segment.rows.length; i++) chars += estimateRowChars(segment.rows[i]);
+      segmentCharsCache.set(segment.rows, chars);
+    }
+    total += chars;
+  }
+  return total;
+}
+
+export function estimateTabTranscriptChars(tabId: string): number {
+  const prefix = `${tabId}:`;
+  let total = 0;
+  for (const [key, win] of windows) {
+    if (key.startsWith(prefix)) total += estimateTranscriptChars(win.transcript);
+  }
+  return total;
+}
+
 const EMPTY_WINDOW: TranscriptWindow = { transcript: createTranscriptState(), anchorKey: null };
 const notifications = frameNotifications((key) => {
   for (const listener of listeners.get(key) ?? []) listener();

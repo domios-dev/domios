@@ -52,6 +52,7 @@ import { PtyPromptStrip } from "./PtyPromptStrip";
 import { usePtyStartupPromptController } from "./usePtyStartupPrompt";
 import { recordPtyPromptManualViewSwitch } from "../../lib/ptyStartupPromptStore";
 import { useProviderSwitchDialog } from "../Sidebar/ProviderSwitchDialog";
+import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import type { ApiConfig, TabStatus, ThemeConfig, FontConfig, TerminalConfigSettings } from "../../lib/types";
 import { getResizeClientId } from "../../lib/resizeOwner";
 import { relayTarget } from "../../lib/webApi";
@@ -159,6 +160,7 @@ export const TerminalTab = memo(function TerminalTab({
     onAutoSwitchView: handlePtyAutoSwitchView,
   });
   const { openProviderSwitch, providerSwitchDialog } = useProviderSwitchDialog(tab ?? null);
+  useTabUnloadPin(tabId, "dialog", Boolean(providerSwitchDialog));
   const chatActivated = useRef(false);
   if (uiMode === "chat") chatActivated.current = true;
   const [keptFailureKey, setKeptFailureKey] = useState<string | null>(null);

@@ -650,5 +650,6 @@
   "src/components/shared/hiddenPanels.idle.test.tsx",
   "src/hooks/terminal/useXterm.webglLifecycle.test.tsx",
   "src/components/shared/motionPause.test.tsx",
-  "src/store/multiplexer/statusFanout.perf.test.tsx"
+  "src/store/multiplexer/statusFanout.perf.test.tsx",
+  "src/hooks/terminal/tabUnload.perf.test.tsx"
 ]

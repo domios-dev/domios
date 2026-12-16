@@ -62,6 +62,9 @@ import { resolveEmptyMainPane } from "./emptyMainPaneModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
 import { tabInView, useTabInView } from "./windowPresence";
 import { useTabWindowDrag } from "./useTabWindowDrag";
+import { chatChangesStore } from "./chatChangesStore";
+import { chatDocumentsStore } from "./chatDocumentsStore";
+import { estimateTabTranscriptChars } from "./transcriptStore";
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;
@@ -119,6 +122,10 @@ export function useWorkspaceTabPrewarm(input: {
       console.warn(`[prewarm] failed to activate backend for tab ${tabId}:`, error);
     });
   }, []);
+  const handleUnloadTab = useCallback((tabId: string) => {
+    chatChangesStore.evict(tabId);
+    chatDocumentsStore.evict(tabId);
+  }, []);
   return useTabPrewarm({
     ...workspacePrewarmInput(
       input.locked ? undefined : input.activeWorkspace,
@@ -127,6 +134,9 @@ export function useWorkspaceTabPrewarm(input: {
     ),
     liveTabIds: input.workspaces.flatMap((ws) => ws.tabs),
     prewarmTab: prewarmBackendTab,
+    prewarmMode: "intent",
+    tabMemoryWeight: estimateTabTranscriptChars,
+    onUnloadTab: handleUnloadTab,
   });
 }
 

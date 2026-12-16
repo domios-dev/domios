@@ -82,6 +82,7 @@ import { useComposerAutoFocus } from "./useComposerAutoFocus";
 import { useComposerPrewriteRefusal, type DraftExtras } from "./useComposerPrewriteRefusal";
 import { OpenQuestionContext, useComposerQuestion } from "./useComposerQuestion";
 import { SlashPicker } from "./SlashPicker";
+import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 declare global {
@@ -219,7 +220,7 @@ function ChatComposerImpl({
   const [persisted, persist, textDraftStatus] = usePersistentDraft(`tab-session-chat:${tabId}`);
   const [expandedEditor, setExpandedEditor] = useState(false);
   const recall = useComposerRecall(tabId);
-  const workspaceId = useMuxSelector(useLatestCallback((state) => state.workspaces.find((workspace) => workspace.tabs.includes(tabId))?.id ?? state.tabs[tabId]?.workspace_id ?? null, [tabId]));
+  const workspaceId = useMuxSelector(useLatestCallback((state) => state.workspaces.find((workspace) => workspace.tabs.includes(tabId))?.id ?? state.tabs[tabId]?.workspace_id ?? null, [tabId]), Object.is, { tabId });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerHighlight, setPickerHighlight] = useState(0);
   const touchMode = useTouchOptimizedUi();
@@ -237,7 +238,7 @@ function ChatComposerImpl({
   const dictationIdentity = useMuxSelector(useLatestCallback(state => {
     const tab = state.tabs[tabId];
     return JSON.stringify([relayTarget()?.id ?? null, tabId, tab?.pty_id, tab?.agent_session_id, tab?.session_binding_nonce]);
-  }, [tabId]));
+  }, [tabId]), Object.is, { tabId });
   const dictationUnavailable = remoteDictationUnavailable(tabId);
   const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !compact && !replacement && !liveLocked && !dictationUnavailable, {
     prepare(session) {
@@ -361,8 +362,12 @@ function ChatComposerImpl({
       || tab?.agent_state?.state === "working"
       || tab?.agent_runtime_state?.active_turn_started_at_ms != null
       || Boolean(tab?.agent_runtime_questions?.length);
-  }, [tabId]));
+  }, [tabId]), Object.is, { tabId });
   const capsulesActive = !composing && hasCapsuleTokens(input);
+  useTabUnloadPin(tabId, "draft", input.trim().length > 0 || attachments.length > 0 || hasCapsuleTokens(input));
+  useTabUnloadPin(tabId, "upload", capsules.uploads.uploads.some((upload) => upload.state === "uploading"));
+  useTabUnloadPin(tabId, "dictation", dictation.phase !== "idle" || voiceComposerHidden);
+  useTabUnloadPin(tabId, "dialog", delayedModal !== null || expandedEditor || Boolean(secureInput.dock));
   const attachInline = async (paths: string[]) => {
     promptSuggestion.consumeOnInput();
     return capsules.insert(await classifyAttachmentPaths(paths));
@@ -373,7 +378,7 @@ function ChatComposerImpl({
       ? commandSuggestions(tab.agent_runtime_state.controls.commands ?? [])
       : cachedSlashCommands(tab?.provider_signals?.capabilities ?? (tab?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined));
     return runtimeSlashCommands(tab, provider, base);
-  }, [tabId, provider]), slashCommandsEqual);
+  }, [tabId, provider]), slashCommandsEqual, { tabId });
   const firstLine = input.split("\n")[0] || "";
   const suggestions = useMemo(
     () => filterSlashCommands(firstLine, commands),
