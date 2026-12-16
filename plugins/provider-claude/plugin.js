@@ -3610,11 +3610,13 @@ var MCP_DISPLAY_SCOPES = /* @__PURE__ */ new Set([
   ...MCP_RECONNECTABLE_SCOPES,
   "managed"
 ]);
-var MCP_STATIC_ERRORS = /* @__PURE__ */ new Set([
-  "Authentication required",
-  "Connection failed",
-  "Ambiguous server entry"
-]);
+var MCP_ERROR_CHAR_LIMIT = 240;
+function sanitizeMcpError(raw) {
+  if (typeof raw !== "string") return void 0;
+  const cleaned = raw.replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
+  if (!cleaned) return void 0;
+  return cleaned.length > MCP_ERROR_CHAR_LIMIT ? `${cleaned.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}\u2026` : cleaned;
+}
 var MCP_STATIC_REASONS = /* @__PURE__ */ new Set([
   "Live session handle is not active.",
   "MCP server inspection is unavailable on this runtime."
@@ -3656,7 +3658,7 @@ function sanitizeMcpServerList(raw) {
       serverInfo = { name: infoObj.name, ...version ? { version } : {} };
     }
     const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0 ? Math.min(1024, obj.toolCount) : void 0;
-    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error) ? obj.error : void 0;
+    const rawError = sanitizeMcpError(obj.error);
     const actionableTransport = rawTransport !== void 0 && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
     const canReconnect = obj.canReconnect === true && hasKnownStatus && status !== "disabled" && actionableTransport && rawScope !== void 0 && MCP_RECONNECTABLE_SCOPES.has(rawScope);
     const canToggle = obj.canToggle === true && hasKnownStatus && actionableTransport && rawScope !== void 0 && MCP_TOGGLEABLE_SCOPES.has(rawScope);

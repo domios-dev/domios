@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { validateRequestedModel } from "./controls.mjs";
 import { followMode } from "./planMode.mjs";
-import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
+import { makeRpcNotification, redactSecrets, withoutFolders } from "./protocol.mjs";
 
 const NOTICE_LIMIT = 2_000;
 const URGENT = new Set(["high", "immediate"]);
@@ -16,14 +16,7 @@ const ANSI_CSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 const LOCAL_STDERR = /^\s*<local-command-stderr>[\s\S]*<\/local-command-stderr>\s*$/;
 const LOCAL_STDOUT = /^\s*<local-command-stdout>([\s\S]*)<\/local-command-stdout>\s*$/;
 const MODEL_FAMILIES = /^(opus|sonnet|haiku|fable)\b/i;
-const LOCAL_PATHS = [
-  /\b[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*([^\\\s"'<>|]+)/g,
-  /\b[A-Za-z]:\/(?:[^\s/"'<>|]+\/)*([^\s/"'<>|]+)/g,
-  /(?<![\w:/.~])~?\/(?:[^\s/"'<>|]+\/)+([^\s/"'<>|]+)/g,
-];
 
-/** The folders of this machine say nothing to the reader; the file name is enough. */
-const withoutFolders = (text) => LOCAL_PATHS.reduce((shown, path) => shown.replace(path, "$1"), text);
 const hashKey = (value) => crypto.createHash("sha256").update(value).digest("hex").slice(0, 16);
 
 function claimLocal(set, key) {

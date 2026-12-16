@@ -144,11 +144,16 @@ const MCP_DISPLAY_SCOPES = new Set([
   "managed",
 ]);
 
-const MCP_STATIC_ERRORS = new Set([
-  "Authentication required",
-  "Connection failed",
-  "Ambiguous server entry",
-]);
+const MCP_ERROR_CHAR_LIMIT = 240;
+
+function sanitizeMcpError(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MCP_ERROR_CHAR_LIMIT
+    ? `${cleaned.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`
+    : cleaned;
+}
 
 const MCP_STATIC_REASONS = new Set([
   "Live session handle is not active.",
@@ -195,9 +200,7 @@ function sanitizeMcpServerList(raw: unknown): JsonValue[] | null {
     const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0
       ? Math.min(1024, obj.toolCount)
       : undefined;
-    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error)
-      ? obj.error
-      : undefined;
+    const rawError = sanitizeMcpError(obj.error);
     const actionableTransport = rawTransport !== undefined && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
     const canReconnect = obj.canReconnect === true
       && hasKnownStatus

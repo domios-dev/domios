@@ -753,6 +753,15 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             canReconnect: true,
             canToggle: true,
           },
+          {
+            name: "broken",
+            status: "failed",
+            transport: "stdio",
+            scope: "user",
+            error: "spawn srv.js ENOENT\nsecond line",
+            canReconnect: true,
+            canToggle: true,
+          },
         ],
       },
     },
@@ -763,7 +772,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(result.threadId, "sess-mcp-1");
   assert.equal(result.available, true);
   assert.equal(result.generation, 2);
-  assert.equal(result.servers.length, 2);
+  assert.equal(result.servers.length, 3);
   assert.equal("config" in result.servers[0], false);
   assert.deepEqual(result.servers[1], {
     name: "hosted",
@@ -773,6 +782,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     canReconnect: true,
     canToggle: false,
   });
+  assert.equal(result.servers[2].error, "spawn srv.js ENOENT second line");
 
   // Error replies never forward raw upstream error text.
   const errReply = runtimeResponse(

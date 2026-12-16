@@ -5,7 +5,10 @@ import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./plan
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
+  redactSecrets,
   redactText,
+  stripUrlDetails,
+  withoutFolders,
 } from "./protocol.mjs";
 
 // Preserve exact Claude SDK PermissionMode semantics: "auto" is Claude's classifier-assisted mode,
@@ -613,9 +616,27 @@ function isExactUnmodifiedServerId(raw, secrets = []) {
   return redactText(raw, secrets) === raw;
 }
 
-function staticMcpServerError(status, hasError) {
+const MCP_ERROR_SCAN_LIMIT = 4000;
+const MCP_ERROR_CHAR_LIMIT = 240;
+const MCP_ANSI_CSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+function formatMcpServerError(status, rawError, secrets = []) {
   if (status === "needs-auth") return "Authentication required";
-  if (status === "failed" || hasError) return "Connection failed";
+  const raw = typeof rawError === "string" ? rawError.trim() : "";
+  if (raw) {
+    const bounded = raw.length > MCP_ERROR_SCAN_LIMIT
+      ? raw.slice(0, MCP_ERROR_SCAN_LIMIT).replace(/\S*$/, "")
+      : raw;
+    const safe = withoutFolders(redactSecrets(stripUrlDetails(bounded.replace(MCP_ANSI_CSI_RE, "")), secrets))
+      .replace(/[\x00-\x1f\x7f\s]+/g, " ")
+      .trim();
+    if (safe) {
+      return safe.length > MCP_ERROR_CHAR_LIMIT
+        ? `${safe.slice(0, MCP_ERROR_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`
+        : safe;
+    }
+  }
+  if (status === "failed" || raw.length > 0) return "Connection failed";
   return undefined;
 }
 
@@ -750,8 +771,7 @@ export function inspectRawMcpInventory(
     }
 
     const toolCount = Array.isArray(entry.tools) ? Math.min(1024, entry.tools.length) : undefined;
-    const hasRawError = typeof entry.error === "string" && entry.error.trim().length > 0;
-    const error = isUnique ? staticMcpServerError(status, hasRawError) : "Ambiguous server entry";
+    const error = isUnique ? formatMcpServerError(status, entry.error, secrets) : "Ambiguous server entry";
 
     const canReconnect = Boolean(reconnectSupported)
       && isUnique

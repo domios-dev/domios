@@ -172,10 +172,30 @@ try {
           name: "alpha",
           status: "failed",
           scope: "project",
-          config: { type: "http", url: "https://user:pass@secret.example.test/mcp?token=topsecret", headers: { Authorization: "Bearer secret-tok-123456" }, env: { MY_KEY: "super-secret" } },
+          config: { type: "http", url: "https://user:pass@config-secret.example.test/mcp?token=topsecret", headers: { Authorization: "Bearer secret-tok-123456" }, env: { MY_KEY: "super-secret" } },
           serverInfo: { name: "Alpha Server", version: "1.2.0" },
           tools: [{ name: "ping" }, { name: "read" }],
-          error: "Dial https://secret.example.test/mcp?token=topsecret failed API_SECRET=xyz",
+          error: "Dial https://user:pass@mcp.example.test/mcp?token=topsecret failed at /Users/alice/private/srv.js API_SECRET=xyz Bearer sk-ant-secret999\nretry",
+        },
+        {
+          name: "silent-fail",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+        },
+        {
+          name: "auth-needed",
+          status: "needs-auth",
+          scope: "user",
+          config: { type: "http" },
+          error: "401 unauthorized token=should-stay-static",
+        },
+        {
+          name: "long-fail",
+          status: "failed",
+          scope: "user",
+          config: { type: "stdio" },
+          error: `\x1b[31mspawn C:\\Users\\Alice\\tools\\mcp.exe failed:\x1b[0m ${"detail ".repeat(700)}API_KEY=tail-secret-999`,
         },
         {
           name: "beta",
@@ -244,7 +264,7 @@ try {
     assert.equal(harness.queries.length, 1);
     assert.equal(harness.queries[0].options.promptSuggestions, undefined);
 
-    // During-turn status: static safe error summary, positive policy, ambiguous/malformed non-actionable.
+    // During-turn status: redacted real failure reason, fallback when absent, positive policy, ambiguous/malformed non-actionable.
     const duringStatus = await mgr.handle("session/mcpStatus", {
       threadId: sid,
       hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
@@ -253,10 +273,26 @@ try {
     assert.ok(duringStatus.generation > 0);
     const serialized = JSON.stringify(duringStatus);
     assert.ok(!serialized.includes("topsecret"));
-    assert.ok(!serialized.includes("secret.example.test"));
+    assert.ok(!serialized.includes("config-secret.example.test"));
+    assert.ok(!serialized.includes("user:pass"));
+    assert.ok(!serialized.includes("API_SECRET=xyz"));
+    assert.ok(!serialized.includes("sk-ant-secret999"));
+    assert.ok(!serialized.includes("tail-secret-999"));
+    assert.ok(!serialized.includes("/Users/alice/private/"));
+    assert.ok(!serialized.includes("C:\\Users\\Alice\\tools\\"));
     assert.ok(!serialized.includes("BETA_TOKEN"));
     const byName = new Map(duringStatus.servers.map((s: any) => [s.name, s]));
-    assert.equal(byName.get("alpha")?.error, "Connection failed");
+    assert.equal(
+      byName.get("alpha")?.error,
+      "Dial https://mcp.example.test failed at srv.js API_SECRET=<redacted> <redacted> retry",
+    );
+    assert.equal(byName.get("silent-fail")?.error, "Connection failed");
+    assert.equal(byName.get("auth-needed")?.error, "Authentication required");
+    const longErr = byName.get("long-fail")?.error as string;
+    assert.ok(typeof longErr === "string" && longErr.length <= 240, `expected bounded error, got ${longErr?.length}`);
+    assert.ok(longErr.startsWith("spawn mcp.exe failed:"), `expected folder stripped & ANSI removed, got ${longErr}`);
+    assert.ok(!/[\x00-\x1f\x7f]/.test(longErr), "error must contain no control characters");
+    assert.equal(byName.get("dup-srv")?.error, "Ambiguous server entry");
     assert.equal(byName.get("alpha")?.canReconnect, true);
     assert.equal(byName.get("alpha")?.canToggle, true);
     assert.equal(byName.get("corp-managed")?.canReconnect, false);
