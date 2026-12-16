@@ -10,7 +10,7 @@ import {
   utf8ByteLength,
 } from "./composerMessageLimit";
 import { ComposerMessageLimitNotice } from "./ComposerMessageLimitNotice";
-import type { ComposerReply } from "./composerReply";
+import { sameComposerReply, type ComposerReply } from "./composerReply";
 
 interface UseComposerMessageLimitArgs {
   tabId: string;
@@ -70,10 +70,18 @@ export function useComposerMessageLimit({
   const [attaching, setAttaching] = useState(false);
   const [forcedNotice, setForcedNotice] = useState(false);
   const attachingRef = useRef(false);
+  const forcedSnapshotRef = useRef<{
+    input: string;
+    attachmentsKey: string;
+    reply: ComposerReply | null;
+    capsules: CapsuleRegistry;
+  } | null>(null);
+  const attachmentsKey = attachments.join("\0");
 
   useEffect(() => {
     setDismissed(false);
     setForcedNotice(false);
+    forcedSnapshotRef.current = null;
   }, [tabId]);
 
   useEffect(() => {
@@ -83,10 +91,25 @@ export function useComposerMessageLimit({
   }, [overLimit]);
 
   useEffect(() => {
-    if (forcedNotice && !overLimit) {
+    if (!forcedNotice) {
+      forcedSnapshotRef.current = null;
+      return;
+    }
+    const prev = forcedSnapshotRef.current;
+    if (!prev) {
+      forcedSnapshotRef.current = { input, attachmentsKey, reply, capsules };
+      return;
+    }
+    if (
+      prev.input !== input
+      || prev.attachmentsKey !== attachmentsKey
+      || !sameComposerReply(prev.reply, reply)
+      || prev.capsules !== capsules
+    ) {
+      forcedSnapshotRef.current = null;
       setForcedNotice(false);
     }
-  }, [forcedNotice, overLimit, input, attachments, reply]);
+  }, [forcedNotice, input, attachmentsKey, reply, capsules]);
 
   const attachable = useMemo(
     () => ((overLimit || forcedNotice) ? extractAttachableDraftText(input, displayInput) : null),
@@ -95,12 +118,14 @@ export function useComposerMessageLimit({
   const canAttachAsFile = Boolean(attachable && (!tabProvider || provider?.attachments?.filePaths !== false));
 
   const revealNotice = useLatestCallback(() => {
+    forcedSnapshotRef.current = null;
     setDismissed(false);
     setForcedNotice(true);
     refocusComposer();
   }, [refocusComposer]);
 
   const handleDismiss = useLatestCallback(() => {
+    forcedSnapshotRef.current = null;
     setDismissed(true);
     setForcedNotice(false);
     refocusComposer();

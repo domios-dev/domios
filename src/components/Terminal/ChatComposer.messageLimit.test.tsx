@@ -338,6 +338,85 @@ it("counts serialized reply quote bytes toward the provider limit", async () => 
   expect(calls.filter((call) => call.command === "chat_send_text")).toHaveLength(0);
 });
 
+it("keeps the notice visible and preserves the draft across repeated sends when post-prepare expansion exceeds the limit", async () => {
+  const tabId = "mesh:peer-a/remote-limit-tab";
+  const descriptor = baseDescriptor("opaque-remote-limit", {
+    agent_runtime: {
+      launchProfiles: {
+        "opaque-profile": {
+          binary: "opaque-bin",
+          args: [],
+          maxMessageBytes: 120,
+        },
+      },
+    },
+  });
+  setAgentDescriptors([descriptor]);
+  const calls: Call[] = [];
+  __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+    calls.push({ command, args });
+    if (command === "delayed_send_list") return [];
+    if (command === "mesh_transfer_attachment") {
+      return { path: `/remote/storage/${"segment-".repeat(18)}file.txt` };
+    }
+    if (command === "chat_send_text") {
+      return { send_id: "s1", tab_id: tabId, state: "written", error: null, ledger_id: "l1", sequence: 1, retained_from: 1 };
+    }
+    return {};
+  }) as never);
+  __setListenForTest((async () => () => {}) as never);
+  const sink = createRef<InlineAttachmentSink | null>() as { current: InlineAttachmentSink | null };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(
+    <MuxStateStoreContext.Provider value={createMuxStateStore(() => makeMuxState(tabId, "opaque-remote-limit", "opaque-profile"))}>
+      <ChatComposer
+        tabId={tabId}
+        tabProvider="opaque-remote-limit"
+        pendingPrompt={null}
+        attachments={[]}
+        addAttachments={() => {}}
+        removeAttachment={() => {}}
+        clearAttachments={() => {}}
+        handlePasteEvent={() => {}}
+        onWillSendMessage={() => {}}
+        addOptimistic={() => "optimistic"}
+        updateOptimistic={() => {}}
+        observeChatSendStatus={() => {}}
+        showComposerError={() => {}}
+        inlineAttachmentSink={sink}
+      />
+    </MuxStateStoreContext.Provider>,
+  ));
+  const textarea = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+
+  // Short local file capsule fits under 120 bytes before remote transfer expands the path.
+  await act(async () => {
+    sink.current?.([{ path: "/a.txt", kind: "text" }]);
+  });
+  const initialDraft = textarea.value.trim();
+  expect(host!.querySelector('[data-testid="composer-message-limit-notice"]')).toBeNull();
+
+  // First Enter: prepareChatDelivery expands path past 120 bytes -> blocks send, restores draft, keeps notice visible.
+  await pressEnter(textarea);
+  await act(async () => { await Promise.resolve(); });
+  expect(calls.filter((call) => call.command === "chat_send_text")).toHaveLength(0);
+  expect(textarea.value.trim()).toBe(initialDraft);
+  expect(host!.querySelector('[data-testid="composer-message-limit-notice"]')).not.toBeNull();
+
+  // Second Enter within duplicate window: must NOT wipe the restored draft and must keep notice visible.
+  await pressEnter(textarea);
+  await act(async () => { await Promise.resolve(); });
+  expect(calls.filter((call) => call.command === "chat_send_text")).toHaveLength(0);
+  expect(textarea.value.trim()).toBe(initialDraft);
+  expect(host!.querySelector('[data-testid="composer-message-limit-notice"]')).not.toBeNull();
+
+  // Editing the draft clears the forced notice.
+  await setValue(textarea, "short");
+  expect(host!.querySelector('[data-testid="composer-message-limit-notice"]')).toBeNull();
+});
+
 it("hides Attach as file when the provider does not support file path attachments", async () => {
   const descriptor = baseDescriptor("opaque-text-only", {
     attachments: { filePaths: false, inlineText: true, imagePaths: false },

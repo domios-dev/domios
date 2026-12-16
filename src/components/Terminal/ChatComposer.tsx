@@ -663,6 +663,7 @@ function ChatComposerImpl({
         releaseAdmission();
         removeChatSend(tabId, optimisticId);
         pendingDraftsRef.current.delete(dupKey);
+        if (lastSendRef.current.text === dupKey) lastSendRef.current = { text: "", at: 0 };
         restoreRefusedDraft(portable, { attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted });
         messageLimit.revealNotice();
         return;
