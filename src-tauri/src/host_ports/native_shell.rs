@@ -191,6 +191,8 @@ impl TauriShell {
                     window.label()
                 );
             }
+            #[cfg(not(windows))]
+            let _ = window;
             Ok(())
         })
     }
