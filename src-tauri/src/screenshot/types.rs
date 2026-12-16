@@ -155,7 +155,11 @@ pub(crate) fn parse_shortcut(raw: &str, is_macos: bool) -> Result<Option<ParsedS
     let mut explicit_ctrl = false;
     let mut key: Option<HotkeyKey> = None;
 
-    for token in normalized.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+    for token in normalized
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let lower = token.to_ascii_lowercase();
         match lower.as_str() {
             "mod" | "cmd" | "command" | "meta" | "super" | "win" => {

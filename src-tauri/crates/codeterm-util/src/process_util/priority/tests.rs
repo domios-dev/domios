@@ -24,11 +24,17 @@ mod windows_tests {
 
     fn spawn_probe(lower: bool) -> String {
         let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
-        cmd.args(["--exact", PROBE_TEST, "--ignored", "--nocapture", "--test-threads=1"])
-            .env(PROBE_ROLE_ENV, "child")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            "--exact",
+            PROBE_TEST,
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PROBE_ROLE_ENV, "child")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         no_window_std_suspended_with_priority(&mut cmd, lower);
         let child = cmd.spawn().expect("spawn probe child");
         let _job = Job::attach_std(&child).expect("attach child to job");
@@ -53,7 +59,13 @@ mod windows_tests {
         println!("SELF={current}");
         let mut grandchild = Command::new(std::env::current_exe().expect("current_exe"));
         grandchild
-            .args(["--exact", PROBE_TEST, "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                PROBE_TEST,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(PROBE_ROLE_ENV, "grandchild")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -65,7 +77,8 @@ mod windows_tests {
         let gc_prio = parse_u32_field(&gc_out, "GRANDCHILD=");
         println!("GRANDCHILD={gc_prio}");
 
-        let raised_ok = unsafe { SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS) != 0 };
+        let raised_ok =
+            unsafe { SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS) != 0 };
         let after_raise = unsafe { GetPriorityClass(GetCurrentProcess()) };
         println!("RAISED_OK={}", u32::from(raised_ok));
         println!("RAISED={after_raise}");
@@ -109,10 +122,16 @@ mod windows_tests {
     #[test]
     fn windows_live_toggle_updates_running_child_priority() {
         let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
-        cmd.args(["--exact", WAIT_TEST, "--ignored", "--nocapture", "--test-threads=1"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            "--exact",
+            WAIT_TEST,
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         no_window_std_suspended_with_priority(&mut cmd, true);
         let mut child = cmd.spawn().expect("spawn wait child");
         let _job = Job::attach_std(&child).expect("attach wait child");
@@ -168,11 +187,17 @@ mod unix_tests {
 
     fn spawn_probe(lower: bool) -> String {
         let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
-        cmd.args(["--exact", PROBE_TEST, "--ignored", "--nocapture", "--test-threads=1"])
-            .env(PROBE_ROLE_ENV, "child")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            "--exact",
+            PROBE_TEST,
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PROBE_ROLE_ENV, "child")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         if lower {
             unsafe {
                 cmd.pre_exec(|| {
@@ -201,7 +226,13 @@ mod unix_tests {
         }
         println!("SELF={current}");
         let output = Command::new(std::env::current_exe().expect("current_exe"))
-            .args(["--exact", PROBE_TEST, "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                PROBE_TEST,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(PROBE_ROLE_ENV, "grandchild")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -246,7 +277,13 @@ mod unix_tests {
             return;
         }
         let mut child = Command::new(std::env::current_exe().expect("current_exe"))
-            .args(["--exact", WAIT_TEST, "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                WAIT_TEST,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

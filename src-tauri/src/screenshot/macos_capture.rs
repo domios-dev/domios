@@ -289,8 +289,12 @@ fn dict_i64(dict: CFDictionaryRef, key: &CFString) -> Option<i64> {
             return None;
         }
         let mut value = 0i64;
-        CFNumberGetValue(raw, K_CF_NUMBER_SINT64_TYPE, (&mut value as *mut i64).cast())
-            .then_some(value)
+        CFNumberGetValue(
+            raw,
+            K_CF_NUMBER_SINT64_TYPE,
+            (&mut value as *mut i64).cast(),
+        )
+        .then_some(value)
     }
 }
 
@@ -301,8 +305,12 @@ fn dict_f64(dict: CFDictionaryRef, key: &CFString) -> Option<f64> {
             return None;
         }
         let mut value = 0.0f64;
-        CFNumberGetValue(raw, K_CF_NUMBER_FLOAT64_TYPE, (&mut value as *mut f64).cast())
-            .then_some(value)
+        CFNumberGetValue(
+            raw,
+            K_CF_NUMBER_FLOAT64_TYPE,
+            (&mut value as *mut f64).cast(),
+        )
+        .then_some(value)
     }
 }
 
@@ -394,8 +402,10 @@ fn enumerate_windows(layouts: &[DisplayLayout]) -> Vec<WindowCandidate> {
                 if right - left < 32.0 || bottom - top < 32.0 {
                     continue;
                 }
-                let px = layout.virtual_x + ((left - layout.bounds.origin.x) * layout.scale).round() as i32;
-                let py = layout.virtual_y + ((top - layout.bounds.origin.y) * layout.scale).round() as i32;
+                let px = layout.virtual_x
+                    + ((left - layout.bounds.origin.x) * layout.scale).round() as i32;
+                let py = layout.virtual_y
+                    + ((top - layout.bounds.origin.y) * layout.scale).round() as i32;
                 let pw = ((right - left) * layout.scale).round().max(1.0) as u32;
                 let ph = ((bottom - top) * layout.scale).round().max(1.0) as u32;
                 out.push(WindowCandidate {

@@ -9,7 +9,10 @@ pub const AGENT_CHILD_NICE: libc::c_int = 10;
 /// `BELOW_NORMAL_PRIORITY_CLASS` via creation flags so descendants inherit it while
 /// still remaining free to raise their own priority class.
 #[cfg(windows)]
-pub fn no_window_std_suspended_with_priority(cmd: &mut std::process::Command, lower_priority: bool) {
+pub fn no_window_std_suspended_with_priority(
+    cmd: &mut std::process::Command,
+    lower_priority: bool,
+) {
     use std::os::windows::process::CommandExt;
     let mut flags = super::CREATE_NO_WINDOW | super::CREATE_SUSPENDED;
     if lower_priority {

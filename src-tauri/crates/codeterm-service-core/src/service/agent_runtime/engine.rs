@@ -802,7 +802,8 @@ async fn start_locked(
                         &cwd,
                         env,
                         store.removals(),
-                        &target, owner.configuration().agent.lower_agent_child_priority,
+                        &target,
+                        owner.configuration().agent.lower_agent_child_priority,
                     )
                     .map(|process| {
                         (

@@ -12,9 +12,9 @@ use windows::Win32::Devices::Display::{
 use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmFlush, DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -296,7 +296,9 @@ fn capture_all_dxgi(
 
         for (raw, output) in matching {
             let sdr_white_scale = sdr_white_map.get(&raw.device_name).copied().unwrap_or(1.0);
-            if let Ok(rgba) = capture_output_dxgi(&device, &context, &output, &raw.descriptor, sdr_white_scale) {
+            if let Ok(rgba) =
+                capture_output_dxgi(&device, &context, &output, &raw.descriptor, sdr_white_scale)
+            {
                 captured.insert(raw.descriptor.id.clone(), rgba);
             }
         }
@@ -338,7 +340,8 @@ fn capture_output_dxgi(
     for attempt in 0..4 {
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut desktop_res: Option<IDXGIResource> = None;
-        let status = unsafe { duplication.AcquireNextFrame(100, &mut frame_info, &mut desktop_res) };
+        let status =
+            unsafe { duplication.AcquireNextFrame(100, &mut frame_info, &mut desktop_res) };
         match status {
             Ok(()) => {
                 let has_image = frame_info.LastPresentTime != 0 || attempt == 3;
@@ -391,7 +394,13 @@ fn capture_output_dxgi(
         unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
             .map_err(|err| format!("D3D11 Map failed: {err}"))?;
 
-        let read_result = decode_mapped_surface(&mapped, desc.Width, desc.Height, desc.Format, sdr_white_scale);
+        let read_result = decode_mapped_surface(
+            &mapped,
+            desc.Width,
+            desc.Height,
+            desc.Format,
+            sdr_white_scale,
+        );
         unsafe { context.Unmap(&staging, 0) };
         read_result
     })();

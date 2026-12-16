@@ -628,7 +628,10 @@ fn idle_worker_unloads_model_after_timeout_and_reloads_on_next_query() {
     };
 
     idle.recv_timeout(Duration::from_secs(1)).unwrap();
-    assert_eq!(worker.embed(L12, "first search", true).unwrap(), vec![0.25, 0.75]);
+    assert_eq!(
+        worker.embed(L12, "first search", true).unwrap(),
+        vec![0.25, 0.75]
+    );
     assert_eq!(loads.load(Ordering::SeqCst), 1);
 
     // Wait for the idle timeout to drop the resident model and return to indefinite sleep.
@@ -637,7 +640,10 @@ fn idle_worker_unloads_model_after_timeout_and_reloads_on_next_query() {
     assert_eq!(loads.load(Ordering::SeqCst), 1);
 
     // Next search transparently reloads the model.
-    assert_eq!(worker.embed(L12, "second search", true).unwrap(), vec![0.25, 0.75]);
+    assert_eq!(
+        worker.embed(L12, "second search", true).unwrap(),
+        vec![0.25, 0.75]
+    );
     assert_eq!(loads.load(Ordering::SeqCst), 2);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 

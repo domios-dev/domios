@@ -1,5 +1,7 @@
 use codeterm_client_shell::app_runtime::AppHandle;
-use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder};
+use tauri::{
+    LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder,
+};
 use url::Url;
 
 use super::types::{MonitorDescriptor, OVERLAY_LABEL_PREFIX};
@@ -166,7 +168,9 @@ pub(crate) fn open_overlays(
         }
     }
 
-    if let Some(label) = focus_label.or_else(|| (!monitors.is_empty()).then(|| overlay_window_label(0))) {
+    if let Some(label) =
+        focus_label.or_else(|| (!monitors.is_empty()).then(|| overlay_window_label(0)))
+    {
         if let Some(win) = app.get_webview_window(&label) {
             let _ = win.set_focus();
         }

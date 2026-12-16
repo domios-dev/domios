@@ -27,25 +27,30 @@ pub(crate) fn is_wayland() -> bool {
 
 /// Interactive capture via `org.freedesktop.portal.Screenshot` on Wayland.
 /// Nothing is saved into Domios until the person confirms in the system portal dialog.
-pub(crate) async fn capture_wayland_portal(app: &AppHandle) -> Result<BeginCaptureResponse, String> {
+pub(crate) async fn capture_wayland_portal(
+    app: &AppHandle,
+) -> Result<BeginCaptureResponse, String> {
     let handle_token = format!("domios_shot_{}", uuid::Uuid::new_v4().simple());
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<Option<String>, String>>();
     let slot = Arc::new(Mutex::new(Some(tx)));
 
-    let (sub_tx, sub_rx) =
-        tokio::sync::oneshot::channel::<Result<(gio::DBusConnection, gio::SignalSubscriptionId), String>>();
+    let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<
+        Result<(gio::DBusConnection, gio::SignalSubscriptionId), String>,
+    >();
     let token_for_main = handle_token.clone();
     let slot_for_cb = Arc::clone(&slot);
 
     app.run_on_main_thread(move || {
         let setup = (|| -> Result<(gio::DBusConnection, gio::SignalSubscriptionId), String> {
-            let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-                .map_err(|err| format!("Could not connect to session D-Bus for screenshot portal: {err}"))?;
+            let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(
+                |err| format!("Could not connect to session D-Bus for screenshot portal: {err}"),
+            )?;
             let unique = conn
                 .unique_name()
                 .ok_or_else(|| "D-Bus session connection has no unique name".to_string())?;
             let sender = unique.as_str().trim_start_matches(':').replace('.', "_");
-            let request_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token_for_main}");
+            let request_path =
+                format!("/org/freedesktop/portal/desktop/request/{sender}/{token_for_main}");
 
             let cb_slot = Arc::clone(&slot_for_cb);
             let sub_id = conn.signal_subscribe(
@@ -151,7 +156,8 @@ struct X11MonitorGeometry {
 }
 
 pub(crate) async fn capture_x11_desktop(app: &AppHandle) -> Result<DesktopSnapshot, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(Vec<X11MonitorGeometry>, String), String>>();
+    let (tx, rx) =
+        tokio::sync::oneshot::channel::<Result<(Vec<X11MonitorGeometry>, String), String>>();
     app.run_on_main_thread(move || {
         let _ = tx.send(query_gdk_monitors());
     })
@@ -167,8 +173,8 @@ pub(crate) async fn capture_x11_desktop(app: &AppHandle) -> Result<DesktopSnapsh
 }
 
 fn query_gdk_monitors() -> Result<(Vec<X11MonitorGeometry>, String), String> {
-    let display = gtk::gdk::Display::default()
-        .ok_or_else(|| "No active GDK display found.".to_string())?;
+    let display =
+        gtk::gdk::Display::default().ok_or_else(|| "No active GDK display found.".to_string())?;
     let count = display.n_monitors();
     if count <= 0 {
         return Err("No active X11 displays found.".into());
@@ -318,7 +324,11 @@ extern "C" {
         plane_mask: c_ulong,
         format: c_int,
     ) -> *mut XImage;
-    fn XInternAtom(display: *mut c_void, atom_name: *const c_char, only_if_exists: c_int) -> c_ulong;
+    fn XInternAtom(
+        display: *mut c_void,
+        atom_name: *const c_char,
+        only_if_exists: c_int,
+    ) -> c_ulong;
     fn XGetWindowProperty(
         display: *mut c_void,
         window: c_ulong,
@@ -379,7 +389,9 @@ fn capture_x11_blocking(
         let mut monitors = Vec::with_capacity(geometries.len());
         for geom in geometries {
             let d = &geom.descriptor;
-            let ximg = XGetImage(display.0, root, d.x, d.y, d.width, d.height, ALL_PLANES, Z_PIXMAP);
+            let ximg = XGetImage(
+                display.0, root, d.x, d.y, d.width, d.height, ALL_PLANES, Z_PIXMAP,
+            );
             if ximg.is_null() {
                 return Err(format!("X11 XGetImage failed for {}", d.name));
             }
@@ -439,8 +451,12 @@ fn ximage_to_rgba(img: &XImage) -> Vec<u8> {
         for x in 0..w {
             let offset = x * bpp;
             let pixel: c_ulong = if bpp >= 4 {
-                u32::from_ne_bytes([row[offset], row[offset + 1], row[offset + 2], row[offset + 3]])
-                    as c_ulong
+                u32::from_ne_bytes([
+                    row[offset],
+                    row[offset + 1],
+                    row[offset + 2],
+                    row[offset + 3],
+                ]) as c_ulong
             } else if bpp == 3 {
                 (row[offset] as c_ulong)
                     | ((row[offset + 1] as c_ulong) << 8)
@@ -465,7 +481,12 @@ unsafe fn intern_atom(display: *mut c_void, name: &str) -> c_ulong {
     XInternAtom(display, cstr.as_ptr(), 0)
 }
 
-unsafe fn read_window_title(display: *mut c_void, win: c_ulong, net_wm_name: c_ulong, wm_name: c_ulong) -> String {
+unsafe fn read_window_title(
+    display: *mut c_void,
+    win: c_ulong,
+    net_wm_name: c_ulong,
+    wm_name: c_ulong,
+) -> String {
     for atom in [net_wm_name, wm_name] {
         if atom == 0 {
             continue;

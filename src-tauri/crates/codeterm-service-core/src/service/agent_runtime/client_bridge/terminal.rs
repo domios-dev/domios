@@ -245,8 +245,9 @@ impl Terminal {
         #[cfg(windows)]
         crate::process_util::no_window_tokio_suspended_with_priority(&mut command, lower_priority);
         #[cfg(unix)]
-        let lease = super::super::lease::Lease::configure_with_priority(&mut command, lower_priority)
-            .map_err(|error| error.to_string())?;
+        let lease =
+            super::super::lease::Lease::configure_with_priority(&mut command, lower_priority)
+                .map_err(|error| error.to_string())?;
         #[cfg(unix)]
         unsafe {
             command.pre_exec(move || {

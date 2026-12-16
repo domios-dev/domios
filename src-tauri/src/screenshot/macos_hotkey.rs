@@ -45,11 +45,7 @@ extern "C" {
     fn GetApplicationEventTarget() -> EventTargetRef;
     fn InstallEventHandler(
         in_target: EventTargetRef,
-        in_handler: unsafe extern "C" fn(
-            EventHandlerCallRef,
-            EventRef,
-            *mut c_void,
-        ) -> OSStatus,
+        in_handler: unsafe extern "C" fn(EventHandlerCallRef, EventRef, *mut c_void) -> OSStatus,
         in_num_types: u32,
         in_list: *const EventTypeSpec,
         in_user_data: *mut c_void,
