@@ -10,7 +10,6 @@ use codeterm_util::attachments::{
 use gtk::gdk::prelude::*;
 use gtk::gio;
 use gtk::glib;
-use gtk::glib::prelude::*;
 use parking_lot::Mutex;
 
 use super::types::{
