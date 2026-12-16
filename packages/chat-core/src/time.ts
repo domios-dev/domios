@@ -9,16 +9,32 @@
  *  matcher unit-agnostic without weakening the stale-echo guard (a genuinely
  *  old stamp scales to a genuinely old ms value, still rejected). */
 const MS_EPOCH_FLOOR = 1e12;
+const MAX_TIMESTAMP_CACHE = 4096;
+const parsedStringTimestamps = new Map<string, number | null>();
+
+function normalizeEpochNumber(numeric: number): number | null {
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return numeric < MS_EPOCH_FLOOR ? numeric * 1000 : numeric;
+}
 
 /** Parse a chat timestamp (numeric epoch string OR ISO-8601) to epoch ms,
  *  scaling Unix-seconds values up to ms. Returns null when absent/unparseable. */
 export function timestampMs(ts: string | number | undefined | null): number | null {
   if (ts == null || ts === "") return null;
-  const numeric = typeof ts === "number" ? ts : Number(ts);
-  if (Number.isFinite(numeric)) {
-    if (numeric <= 0) return null;
-    return numeric < MS_EPOCH_FLOOR ? numeric * 1000 : numeric;
+  if (typeof ts === "number") return normalizeEpochNumber(ts);
+  const cached = parsedStringTimestamps.get(ts);
+  if (cached !== undefined) return cached;
+  const numeric = Number(ts);
+  const result = Number.isFinite(numeric)
+    ? normalizeEpochNumber(numeric)
+    : (() => {
+        const parsed = Date.parse(ts);
+        return Number.isNaN(parsed) ? null : parsed;
+      })();
+  if (parsedStringTimestamps.size >= MAX_TIMESTAMP_CACHE) {
+    const oldest = parsedStringTimestamps.keys().next().value;
+    if (oldest !== undefined) parsedStringTimestamps.delete(oldest);
   }
-  const parsed = Date.parse(String(ts));
-  return Number.isNaN(parsed) ? null : parsed;
+  parsedStringTimestamps.set(ts, result);
+  return result;
 }

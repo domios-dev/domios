@@ -436,8 +436,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     // Commit synchronously only when the current mounted slice does not cover the visible viewport (blank imminent).
     const onScroll = () => {
       targetRef.current = null;
-      if (!isProgrammaticScrollWrite(el)) {
+      const programmatic = isProgrammaticScrollWrite(el);
+      if (!programmatic) {
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, el.scrollTop, performance.now());
+      } else if (followTailRef.current && driftRef.current === 0) {
+        return;
       }
       if (frame != null) return;
       frame = window.requestAnimationFrame(() => {

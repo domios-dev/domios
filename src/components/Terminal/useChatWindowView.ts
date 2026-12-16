@@ -368,34 +368,51 @@ export function useChatWindowView({
     [allTimelineItems, loadedAnchorKey, startAnchorKey, windowSize],
   );
 
+  const idleEnrichRef = useRef<{
+    reducedTimeline: typeof reducedTimeline;
+    remaining: number[];
+    windowStart: number;
+  }>({ reducedTimeline, remaining: [], windowStart: windowRange.start });
+  const cancelIdleEnrichRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const deferred = bounded.projection.deferredIndices;
-    if (deferred.length === 0) return;
-    let remaining = deferred.slice();
-    let cancel: (() => void) | null = null;
+    idleEnrichRef.current = {
+      reducedTimeline,
+      remaining: deferred.slice(),
+      windowStart: windowRange.start,
+    };
+    if (deferred.length === 0) {
+      cancelIdleEnrichRef.current?.();
+      cancelIdleEnrichRef.current = null;
+      return;
+    }
+    if (cancelIdleEnrichRef.current !== null) return;
     const step = () => {
-      cancel = null;
+      cancelIdleEnrichRef.current = null;
+      const current = idleEnrichRef.current;
+      if (current.remaining.length === 0) return;
       const result = enrichNextHistoryBatch(
-        reducedTimeline,
+        current.reducedTimeline,
         enrichmentCacheRef.current,
-        remaining,
+        current.remaining,
         CHAT_HISTORY_ENRICH_BATCH,
-        windowRange.start,
+        current.windowStart,
       );
-      remaining = remaining.slice(0, result.remainingCount);
+      current.remaining = current.remaining.slice(0, result.remainingCount);
       if (result.affectsVisibleWindow || result.splitOccurred) {
         setHistoryEnrichRevision((prev) => prev + 1);
         return;
       }
-      if (remaining.length > 0) {
-        cancel = scheduleIdleWork(step);
+      if (current.remaining.length > 0) {
+        cancelIdleEnrichRef.current = scheduleIdleWork(step);
       }
     };
-    cancel = scheduleIdleWork(step);
-    return () => {
-      cancel?.();
-    };
+    cancelIdleEnrichRef.current = scheduleIdleWork(step);
   }, [reducedTimeline, bounded.projection.deferredIndices, windowRange.start]);
+  useEffect(() => () => {
+    cancelIdleEnrichRef.current?.();
+    cancelIdleEnrichRef.current = null;
+  }, []);
 
   useLayoutEffect(() => {
     const first = allTimelineItems[windowRange.start];

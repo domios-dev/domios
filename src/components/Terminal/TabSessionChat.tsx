@@ -40,7 +40,8 @@ import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscr
 import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation, submitUserText } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
 import { createDocumentInventory } from "./chatDocuments";
-import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
+import { type MountedEnrichRange } from "./chatViewportEnrichment";
+import { useCoalescedAfterPaint, useCoalescedIdleWork, useStableEqualMap, useStableEqualSet } from "./chatCoalescedWork";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -90,7 +91,7 @@ import { useChatSession, isCodeTermFrontendTestMode, paintTailSignature } from "
 import { useOlderRowsReveal } from "./useChatWindowView";
 import { topRowVersion } from "./chatPagingModel";
 import { useChatWorkspace } from "./useChatWorkspace";
-import { chatProjectionMonitor, chatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
+import { chatProjectionMonitor, chatResponsivenessTrace } from "./chatProjectionDiagnostics";
 import { ChatModelBubble } from "../Extensions/ChatModelBubble";
 import { ChatPresetBubble } from "../Extensions/ChatPresetBubble";
 import { OriginProviderAvatar, OriginPluginAvatar } from "./ChatOriginAvatar";
@@ -366,13 +367,11 @@ function TabSessionChatBody({
   useEffect(() => {
     chatChangesStore.bind(tabId, JSON.stringify([agentSessionId, tab?.session_binding_nonce]));
   }, [tabId, agentSessionId, tab?.session_binding_nonce]);
-  useEffect(() => {
-    if (!isActive) return;
-    return scheduleIdleWork(() => {
-      chatDocumentsStore.set(tabId, documentInventory(allMessages, documentAttachmentNames));
-      chatChangesStore.set(tabId, allMessages);
-    });
-  }, [tabId, allMessages, documentAttachmentNames, isActive, documentInventory]);
+  const docScopeKey = `${tabId}:${agentSessionId ?? ""}:${tab?.session_binding_nonce ?? ""}`;
+  useCoalescedIdleWork(isActive, docScopeKey, () => {
+    chatDocumentsStore.set(tabId, documentInventory(allMessages, documentAttachmentNames));
+    chatChangesStore.set(tabId, allMessages);
+  }, allMessages, documentAttachmentNames);
   const bootSetupView = chatSetupView(tab, attachmentState === "attached");
   const hasTranscript = enrichedMessages.length > 0;
   const localFirstTurnSends = useMemo(() => firstTurnLocalSends(deliverySends, tab?.pty_id, tab?.session_binding_nonce),
@@ -661,16 +660,16 @@ function TabSessionChatBody({
 
   const localToday = chatLocalDay(Date.now(), CHAT_TIME_ZONE);
   const rowsPartial = !showRemoteState && chatRowsPartial(setupView, { snapshotReady, hasHeldWindow, firstTurnReady });
-  const daySeparators = useMemo(() => chatDaySeparators(renderedEnrichedMessages.map(({ msg, item, origin }) => messageRowTime(msg, item, origin)?.timestamp ?? null), {
+  const daySeparators = useStableEqualMap(useMemo(() => chatDaySeparators(renderedEnrichedMessages.map(({ msg, item, origin }) => messageRowTime(msg, item, origin)?.timestamp ?? null), {
     now: Date.now(), timeZone: CHAT_TIME_ZONE,
     labels: { today: "Today", yesterday: "Yesterday" },
   }, (index) => isUndatedTranscriptRow(renderedEnrichedMessages[index].msg, renderedEnrichedMessages[index].item), rowsPartial),
-  [renderedEnrichedMessages, localToday, rowsPartial]);
+  [renderedEnrichedMessages, localToday, rowsPartial]));
   const streamingId = streamingMessageId(renderedEnrichedMessages, agentActivity.active);
-  const forkableMessages = useMemo(() => forkableTurnEnds(allMessages, supportsMessageFork, hasNewerMessages, {
+  const forkableMessages = useStableEqualSet(useMemo(() => forkableTurnEnds(allMessages, supportsMessageFork, hasNewerMessages, {
     mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: agentSessionId, streamingId, turnActive: turnInProgress,
     readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
-  }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]);
+  }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]));
   const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
   const jumpToQuoted = useLatestCallback((messageId: string) => { requestChatMessageReveal(tabId, messageId); }, [tabId]);
 
@@ -700,12 +699,10 @@ function TabSessionChatBody({
     [agentSessionId, allMessages, asks, canBackfillOlder, evictedOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
-  // Record the visible tail after paint so diagnostics do not overstate progress
-  // when React commits faster than the browser paints.
-  useEffect(() => {
-    const tail = paintTailSignature(renderedEnrichedMessages[renderedEnrichedMessages.length - 1]?.msg);
-    return scheduleAfterPaint(() => chatProjectionMonitor.recordPaint(tabId, tail));
-  }, [tabId, renderedEnrichedMessages]);
+  // Record the visible tail after paint with one coalesced probe so streamed
+  // chunks do not cancel and re-request double rAF frames on every delta.
+  const paintTail = paintTailSignature(renderedEnrichedMessages[renderedEnrichedMessages.length - 1]?.msg);
+  useCoalescedAfterPaint(tabId, paintTail, (id, tail) => chatProjectionMonitor.recordPaint(id, tail));
   const traceMountGeneration = useRef(0);
   useLayoutEffect(() => {
     if (!DEV_BUILD) return;
