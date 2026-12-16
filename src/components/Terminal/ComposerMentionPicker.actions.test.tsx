@@ -22,9 +22,10 @@ describe("ComposerMentionPicker action rows and KeybindGroup", () => {
     const root = createRoot(host);
     const triggerRef = createRef<HTMLDivElement>();
     const onPick = vi.fn();
+    const onHighlight = vi.fn();
     const mentions = composerActions("", {
       mac: false,
-      bindings: { dictation: "Ctrl+Shift+Space", screenshot: "Ctrl+PrintScreen" },
+      bindings: { dictation: "Ctrl+Shift+Space", screenshot: "Alt+4" },
     });
 
     try {
@@ -35,7 +36,7 @@ describe("ComposerMentionPicker action rows and KeybindGroup", () => {
               active
               mentions={mentions}
               highlighted={0}
-              onHighlight={() => {}}
+              onHighlight={onHighlight}
               onPick={onPick}
               onClose={() => {}}
               triggerRef={triggerRef}
@@ -44,16 +45,27 @@ describe("ComposerMentionPicker action rows and KeybindGroup", () => {
         );
       });
 
+      const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+      expect(listbox.scrollTop).toBe(0);
+      expect(listbox.textContent).toContain("Actions");
+
       const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
       expect(options.map((el) => el.getAttribute("aria-label"))).toEqual(["Dictation", "Screenshot"]);
+      expect(options.filter((el) => el.getAttribute("aria-selected") === "true")).toHaveLength(1);
 
       const capsPerRow = options.map((el) =>
         Array.from(el.querySelectorAll("kbd")).map((kbd) => kbd.textContent),
       );
       expect(capsPerRow).toEqual([
         ["Ctrl", "Shift", "Space"],
-        ["Ctrl", "PrtSc"],
+        ["Alt", "4"],
       ]);
+
+      // Moving the mouse onto row 1 requests highlight 1 without leaving two rows selected.
+      await act(async () => {
+        options[1].dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      });
+      expect(onHighlight).toHaveBeenCalledWith(1);
 
       await act(async () => {
         options[1].click();

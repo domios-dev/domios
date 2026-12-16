@@ -27,8 +27,13 @@ export function ComposerMentionPicker({ active = true, listboxId = "composer-men
   const list = useRef<HTMLDivElement>(null);
   const selectedId = mentions[highlighted]?.id;
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedId]);
+    if (!active || !list.current) return;
+    if (highlighted <= 0) {
+      list.current.scrollTop = 0;
+      return;
+    }
+    list.current.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [active, highlighted, selectedId]);
   const groups = mentions.reduce<{ name: string; machine?: ComposerMention["machine"]; rows: { row: ComposerMention; index: number }[] }[]>((all, row, index) => {
     let group = all[all.length - 1];
     if (!group || group.name !== row.group || group.machine?.id !== row.machine?.id) {
@@ -59,7 +64,7 @@ export function ComposerMentionPicker({ active = true, listboxId = "composer-men
             const Icon = mention.kind === "task" ? CheckSquare : mention.kind === "plan" ? Layers : mention.kind === "blueprint" ? Workflow : mention.kind === "file" ? File : mention.kind === "action" ? (mention.icon === "camera" ? Camera : Mic) : Terminal;
             return <div key={mention.id} id={optionId(mention)} role="option" aria-selected={index === highlighted} aria-label={mention.label} aria-describedby={`${optionId(mention)}-description`}
               onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => onHighlight(index)} onClick={() => onPick(mention)} className="ct-menu-row composer-mention-row" title={mention.description}>
+              onMouseMove={() => { if (index !== highlighted) onHighlight(index); }} onClick={() => onPick(mention)} className="ct-menu-row composer-mention-row" title={mention.description}>
               <span className="ct-menu-row__icon" data-kind={mention.kind} aria-hidden="true">{mention.providerId ? <AgentIcon providerId={mention.providerId} /> : <Icon size={15} />}</span>
               <span className="composer-mention-label" data-kind={mention.kind}>{matchedLabel(mention.label, query)}</span>
               <span id={`${optionId(mention)}-description`} className="composer-mention-meta">{mention.description}</span>

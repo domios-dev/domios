@@ -565,9 +565,9 @@ impl Default for KeybindingsConfig {
             open_settings: "Ctrl+,".to_string(),
             dictation: "Ctrl+Shift+Space".to_string(),
             #[cfg(target_os = "macos")]
-            screenshot: "Cmd+Shift+2".to_string(),
+            screenshot: "Option+4".to_string(),
             #[cfg(not(target_os = "macos"))]
-            screenshot: "Ctrl+PrintScreen".to_string(),
+            screenshot: "Alt+4".to_string(),
         }
     }
 }

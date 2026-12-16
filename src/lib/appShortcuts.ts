@@ -1,9 +1,9 @@
 import { isControlCharacterChord, isMac, matchesBindingOn } from "./keybindings";
 import type { KeybindingsConfig } from "./types";
 
-/** Off-conflict default global screenshot chord per platform (never Save As, AltGr, or layout-switch). */
+/** Default global screenshot chord: Alt+4 on Win/Linux, Option+4 on macOS (Alt+5 reserved for video). */
 export function defaultScreenshotShortcut(mac: boolean = isMac): string {
-  return mac ? "Cmd+Shift+2" : "Ctrl+PrintScreen";
+  return mac ? "Option+4" : "Alt+4";
 }
 
 /** Every app-level shortcut, with the default chord the daemon config declares for it. */
