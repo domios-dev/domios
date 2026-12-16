@@ -501,7 +501,7 @@ fn wake_with_intent(
     intent: WakeIntent,
     materialize: impl FnOnce(&str, bool) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (resolved, retirement) = {
+    let retirement = {
         let mut mux = svc.mux.write();
         let resolved = mux
             .resolve_tab_id(tab_id)
@@ -527,15 +527,12 @@ fn wake_with_intent(
         if let Some(tab) = mux.get_tab_mut(&resolved) {
             tab.record_activity();
         }
-        (resolved, retirement)
+        retirement
     };
-    if let Err(reason) = super::agent_lifecycle::sleep_transition::wait_for_retirement(
+    super::agent_lifecycle::sleep_transition::wait_for_retirement(
         retirement,
         super::agent_lifecycle::sleep_transition::wake_deadline(),
-    ) {
-        record_wake_failure(svc, &resolved, &reason);
-        return Err(reason);
-    }
+    )?;
     let id = {
         let mux = svc.mux.read();
         let id = mux
@@ -552,13 +549,8 @@ fn wake_with_intent(
         }
         id
     };
-    let _request = match claim_wake(svc, &id) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(()),
-        Err(reason) => {
-            record_wake_failure(svc, &id, &reason);
-            return Err(reason);
-        }
+    let Some(_request) = claim_wake(svc, &id)? else {
+        return Ok(());
     };
     let bypass = svc
         .mux
