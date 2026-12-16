@@ -5,7 +5,7 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   addChatSend, beginChatSendRetry, failChatSendRequest, forgetChatSendsInMemory, removeChatSend,
-  observeChatSendDismissal, observeDeliveryStatus, readChatSends, reconcileChatSendAdmission,
+  observeChatSendDismissal, observeDeliveryStatus, readChatSendDismissalMarkers, readChatSends, reconcileChatSendAdmission,
   reconcileDeliveryStatuses, recordChatSendAdmissionFailure, setChatSendDraft, useChatSends,
   __setChatSendClockForTest,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState, isChatSendTabHydrated,
@@ -685,3 +685,67 @@ test("settled local sends are pruned by age across reconnect and reload while un
     __setChatSendRepositoryForTest(null);
   }
 });
+
+for (const mode of ["pending", "failing"] as const) {
+  test(`expired dismissed records stay suppressed when pruneSettled is ${mode} during hydration`, async () => {
+    const tabId = `dismissed-race-${mode}`;
+    const clock = 1_800_000_000_000;
+    const expiredAt = clock - SETTLED_SEND_MAX_AGE_MS - 1_000;
+    const database = new MemoryChatSendDatabase(() => clock);
+    let releasePrune = () => {};
+    database.pruneSettled = async () => {
+      if (mode === "failing") throw new Error("pruneSettled failed");
+      await new Promise<void>((resolve) => { releasePrune = resolve; });
+    };
+    const repo = createChatSendRepository({
+      openDatabase: async () => database,
+      createChannel: () => null,
+      now: () => clock,
+    });
+    const sysStatus: ChatSendStatus = {
+      tab_id: tabId, send_id: "sys-dismissed", correlationId: "sys-tok", state: "delivered",
+      sequence: 1, ledger_id: "ledger", retained_from: 1, error: null,
+      system_send: { content: "closed system note", sent_at_ms: expiredAt },
+    };
+    const userStatus: ChatSendStatus = {
+      tab_id: tabId, send_id: "tx-user-dismissed", correlationId: "user-tok", state: "delivered",
+      sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
+    };
+    database.records.set(JSON.stringify([tabId, "sys-dismissed"]), encodeChatSend(tabId, {
+      id: "sys-dismissed", correlationId: "sys-tok", content: "closed system note",
+      sentAtMs: expiredAt, settledAtMs: expiredAt, dismissed: true, status: sysStatus,
+    }, 0, 0));
+    database.records.set(JSON.stringify([tabId, "user-dismissed"]), encodeChatSend(tabId, {
+      id: "user-dismissed", correlationId: "user-tok", content: "closed user message",
+      sentAtMs: expiredAt, settledAtMs: expiredAt, dismissed: true, status: userStatus,
+    }, 0, 1));
+
+    __setChatSendClockForTest(() => clock);
+    __setChatSendRepositoryForTest(repo);
+    try {
+      await ensureChatSendTabHydrated(tabId);
+      assert.equal(database.dismissals.size, 0, "database dismissal store has not been written yet");
+
+      await observeDeliveryStatus(sysStatus);
+      assert.equal(
+        readChatSends(tabId).some((send) => send.id === "sys-dismissed"),
+        false,
+        "a host status arriving before pruneSettled must not resurrect a dismissed bubble",
+      );
+
+      const markers = readChatSendDismissalMarkers(tabId, [{
+        id: "provider-row", type: "user", content: "closed user message", correlationId: "user-tok",
+      }]);
+      assert.deepEqual(
+        markers.map((marker) => marker.sendId),
+        ["user-dismissed"],
+        "dismissal marker must remain immediately visible before pruneSettled commits",
+      );
+    } finally {
+      releasePrune();
+      repo.close();
+      __setChatSendClockForTest(null);
+      __setChatSendRepositoryForTest(null);
+    }
+  });
+}

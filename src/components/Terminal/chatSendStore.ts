@@ -133,6 +133,12 @@ function rememberDismissalMarker(tabId: string, marker: ChatSendDismissalMarker)
   return true;
 }
 
+function rememberDismissedSends(tabId: string, sends: readonly DeliverySend[]): void {
+  for (const send of sends) {
+    if (send.dismissed) rememberDismissalMarker(tabId, encodeChatSendDismissalMarker(tabId, send));
+  }
+}
+
 function evictTab(tabId: string): void {
   cachedTabs.delete(tabId);
   sendsByTab.delete(tabId);
@@ -195,8 +201,10 @@ function ensureTabHydrated(tabId: string): Promise<void> {
       }),
       ...[...byId.values()].filter((send) => !orderedIds.has(send.id)),
     ];
-    if (!sameList(current, next)) {
-      setTab(tabId, retainTabSends(next));
+    rememberDismissedSends(tabId, next);
+    const retained = retainTabSends(next);
+    if (!sameList(current, retained)) {
+      setTab(tabId, retained);
     }
     hydrationStates.set(tabId, state === "ready" ? "ready" : "error");
     notify(tabId);
@@ -263,9 +271,11 @@ function applyPersistedRecord(tabId: string, sendId: string, record?: ChatSendDu
   if (!persisted) return;
   const merged = existing ? mergeChatSendRecord(existing, undefined, persisted) : persisted;
   if (existing && sameDurableSend(existing, merged)) return;
-  setTab(tabId, retainTabSends(existing
+  const next = existing
     ? current.map((send) => send.id === sendId ? merged : send)
-    : [...current, merged]));
+    : [...current, merged];
+  rememberDismissedSends(tabId, next);
+  setTab(tabId, retainTabSends(next));
   notify(tabId);
 }
 
@@ -727,6 +737,7 @@ function publish(tabId: string, next: readonly DeliverySend[]): void {
     if (!removed) hydrationRemovedIds.set(tabId, (removed = new Set()));
     for (const send of previous) if (!retainedIds.has(send.id)) removed.add(send.id);
   }
+  rememberDismissedSends(tabId, stamped);
   const retained = retainTabSends(stamped, currentNow);
   setTab(tabId, retained);
   persistDiff(tabId, previous, retained, stamped);
