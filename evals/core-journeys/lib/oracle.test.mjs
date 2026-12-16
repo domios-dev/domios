@@ -69,6 +69,20 @@ test("replyVerdict needs a new assistant item with the exact marker and idle", (
   assert.ok(replyVerdict({ messages: messages.slice(0, 2), baselineIds, marker: "CJX", record: { status: "idle" } }).pending);
 });
 
+test("replyVerdict never accepts a non-matching reply and surfaces its first 200 characters", () => {
+  const refusal = `${"I decline to echo that string. ".repeat(10)}TAIL_BEYOND_200`;
+  const verdict = replyVerdict({
+    messages: [{ id: "a", type: "assistant", content: refusal }],
+    baselineIds: new Set(), marker: "CJX", record: { status: "idle", agent_session_id: "s" }, boundSession: "s",
+  });
+  assert.equal(verdict.done, undefined);
+  assert.match(verdict.pending, /new assistant items: 1; got "I decline to echo that string\./);
+  assert.equal(verdict.pending.includes("TAIL_BEYOND_200"), false);
+  const shown = JSON.parse(verdict.pending.slice(verdict.pending.indexOf("got ") + 4, -1));
+  assert.equal(shown.length, 200);
+  assert.equal(shown, refusal.slice(0, 200));
+});
+
 test("replyVerdict fails when the tab changes session or the runtime degrades", () => {
   const record = { status: "idle", agent_session_id: "other" };
   assert.match(replyVerdict({ messages: [], baselineIds: new Set(), marker: "M", record, boundSession: "s" }).fail, /session changed/);
