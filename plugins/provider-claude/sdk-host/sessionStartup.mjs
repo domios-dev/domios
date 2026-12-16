@@ -2,7 +2,6 @@ import os from "node:os";
 import path from "node:path";
 import {
   MIN_NODE_VERSION,
-  OWNER_SUBSCRIPTION_SCOPE,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
   meetsMinVersion,
@@ -44,7 +43,7 @@ export async function loadPinnedSdk({ env, nodeVersion, fsPort, sdkLoader, fail 
 }
 
 /** A session is resumed only from its own transcript; a proven absence is told apart from an unreadable store. */
-export async function requireRecordedSession({ env, threadId, cwd, launchScope, authState, fail }) {
+export async function requireRecordedSession({ env, threadId, cwd, launchScope, fail }) {
   let recorded;
   try {
     recorded = await holdsConversation(env, { cwd, sessionId: threadId });
@@ -55,15 +54,14 @@ export async function requireRecordedSession({ env, threadId, cwd, launchScope, 
     );
   }
   if (recorded) return;
-  const configDir = env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
-  const ownerScope = launchScope.subscriptionScope === OWNER_SUBSCRIPTION_SCOPE
-    && !launchScope.configDirConflict
-    && path.resolve(cwd) === path.resolve(launchScope.cwd)
-    && authState.billingMode === "subscription"
-    && authState.allowedForInference;
-  const proof = ownerScope
+  const configDir = launchScope.configDir ?? path.join(os.homedir(), ".claude");
+  const scopedStore = !launchScope.configDirConflict
+    && typeof launchScope.cwd === "string"
+    && Boolean(launchScope.cwd.trim())
+    && path.resolve(cwd) === path.resolve(launchScope.cwd);
+  const proof = scopedStore
     ? await proveTranscriptAbsent(configDir.normalize("NFC"), threadId)
-    : { absent: false, reason: "outside_owner_scope" };
+    : { absent: false, reason: launchScope.configDirConflict ? "config_dir_conflict" : "cwd_mismatch" };
   if (proof.absent) {
     fail(RPC_ERROR.THREAD_NOT_FOUND, "Exact transcript is absent from the scoped session store", { threadId });
   }

@@ -927,6 +927,85 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     } finally {
       fs.promises.open = open;
     }
+
+    // Never-used concierge with blocked personal subscription proves absence across two restarts
+    // while keeping cwd, config-dir conflict, and inference-block guardrails intact.
+    const makeConcierge = (extraEnv: Record<string, string | undefined> = {}) => new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: "none",
+        CLAUDE_CONFIG_DIR: tmpDir,
+        ...extraEnv,
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: () => Object.assign((async function* () {})(), {
+            initializationResult: async () => ({ commands: [] }),
+            accountInfo: async () => ({ email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" }),
+            supportedCommands: async () => [],
+          }),
+        },
+      }),
+    });
+
+    const concierge1 = makeConcierge();
+    const init1 = await concierge1.handle("initialize", { cwd: tmpDir });
+    assert.equal(init1.account.billingMode, "subscription");
+    assert.equal(init1.account.allowedForInference, false);
+    const { threadId: thread1 } = await concierge1.handle("session/start", { cwd: tmpDir });
+
+    const concierge2 = makeConcierge();
+    await concierge2.handle("initialize", { cwd: tmpDir });
+    let restart1Error: any = null;
+    await assert.rejects(
+      () => concierge2.handle("session/resume", { threadId: thread1, cwd: tmpDir }),
+      (error: any) => {
+        restart1Error = error;
+        return error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === thread1;
+      },
+    );
+    const bridged = runtimeResponse(
+      { tabId: "concierge-tab", cwd: tmpDir, epoch: 1, threadId: thread1 },
+      { kind: "resumeThread", threadId: thread1, instructions: "", settings: {} },
+      { method: "session/resume" },
+      { kind: "error", error: { code: restart1Error.rpcCode, message: restart1Error.message, data: restart1Error.rpcData } },
+    );
+    assert.equal(bridged.kind, "refused");
+    assert.equal(bridged.reason.code, "thread_not_found");
+
+    // CWD mismatch never proves absence.
+    const otherCwd = path.join(tmpDir, "other-cwd");
+    fs.mkdirSync(otherCwd, { recursive: true });
+    await assert.rejects(
+      () => concierge2.handle("session/resume", { threadId: thread1, cwd: otherCwd }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.rpcData?.diagnostic === "cwd_mismatch",
+    );
+
+    const { threadId: thread2 } = await concierge2.handle("session/start", { cwd: tmpDir });
+    assert.notEqual(thread2, thread1);
+
+    // Second restart with still zero turns proves absence again and still blocks subscription inference.
+    const concierge3 = makeConcierge();
+    await concierge3.handle("initialize", { cwd: tmpDir });
+    await assert.rejects(
+      () => concierge3.handle("session/resume", { threadId: thread2, cwd: tmpDir }),
+      (error: any) => error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === thread2,
+    );
+    const { threadId: thread3 } = await concierge3.handle("session/start", { cwd: tmpDir });
+    assert.notEqual(thread3, thread2);
+    await assert.rejects(
+      () => concierge3.handle("turn/start", { threadId: thread3, input: "hello" }),
+      (error: any) => error.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED && error.rpcData?.allowedForInference === false,
+    );
+
+    // Config-dir conflict (isolated account missing CLAUDE_CONFIG_DIR) never proves absence.
+    const conflicted = makeConcierge({ DOMIOS_RUNTIME_ACCOUNT_ID: "isolated", CLAUDE_CONFIG_DIR: undefined });
+    await conflicted.handle("initialize", { cwd: tmpDir });
+    await assert.rejects(
+      () => conflicted.handle("session/resume", { threadId: thread2, cwd: tmpDir }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.rpcData?.diagnostic === "config_dir_conflict",
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
