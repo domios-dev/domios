@@ -619,6 +619,8 @@ pub(crate) async fn open_workspace_app_window(
         .build()
         .map_err(|error| format!("Failed to create detached app window '{label}': {error}"))?;
     crate::startup::setup_window_styling(&created);
+    #[cfg(windows)]
+    crate::native_resize::install_on_main_thread(&created);
     crate::app_surface_faults::install(&created);
     prepare_detached_drag_hook(&app, &app_id, &created, defer_reveal, drag_handoff).await;
 
