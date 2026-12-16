@@ -29,7 +29,7 @@ export interface UseSnapshotGraphResult {
   refresh: () => Promise<void>;
 }
 
-export function useSnapshotGraph(api: ApiConfig): UseSnapshotGraphResult {
+export function useSnapshotGraph(api: ApiConfig, enabled = true): UseSnapshotGraphResult {
   const [index, setIndex] = useState<NodeIndex | null>(null);
   const [status, setStatus] = useState<SnapshotStatus>("loading");
   const [stats, setStats] = useState<GraphSnapshot["stats"] | null>(null);
@@ -106,6 +106,7 @@ export function useSnapshotGraph(api: ApiConfig): UseSnapshotGraphResult {
 
   // mem-activity → debounced delta fetch (same pattern as legacy useGraphData).
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let unlisten: (() => void) | null = null;
     let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -151,7 +152,7 @@ export function useSnapshotGraph(api: ApiConfig): UseSnapshotGraphResult {
       if (unlisten) unlisten();
       if (debounce != null) clearTimeout(debounce);
     };
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, enabled]);
 
   return { index, status, stats, error, epoch, refresh };
 }

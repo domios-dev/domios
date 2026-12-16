@@ -66,16 +66,17 @@ interface Props {
   onClose: () => void;
   tabRequest?: { tab: MeshTab; newMachine?: boolean; cloudTopUp?: boolean; seq?: number };
   onCloudTopUpOpened?: (seq?: number) => void;
+  visible?: boolean;
 }
 
-export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: Props) {
+export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, visible = true }: Props) {
   const touchUi = useTouchOptimizedUi();
   const account = useMeshAccount();
   const guide = useGuideNavigation();
   const cloudUiEnabled = useCloudMachinesUiEnabled();
   const cloudEnabled = useCloudMachinesEnabled();
   const accountPlan = useAccountPlan(account.presence === "signed_in" ? (account.uid ?? null) : null);
-  const connecting = useMeshConnections(config.mesh.enabled);
+  const connecting = useMeshConnections(visible && config.mesh.enabled);
   const goOnline = useCallback(async () => {
     await invoke("mesh_set_enabled", { enabled: true });
   }, []);
@@ -88,7 +89,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
   }, [tabRequest, cloudUiEnabled]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [registryRefreshKey, setRegistryRefreshKey] = useState(0);
-  const data = useMeshData(refreshKey);
+  const data = useMeshData(refreshKey, visible);
   const [recentPushes, setRecentPushes] = useState<RecentPush[]>([]);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [serve, setServe] = useState<ServeStatus | null>(null);
@@ -111,10 +112,11 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     () => (cloudUiEnabled ? data.peers : data.peers.filter((peer) => !peer.isCloud)),
     [cloudUiEnabled, data.peers],
   );
-  const canvasAccount = useCanvasAccount(visiblePeers, triggerRefresh, registryRefreshKey, account, inventoryShown);
+  const canvasAccount = useCanvasAccount(visiblePeers, triggerRefresh, registryRefreshKey, account, visible && inventoryShown);
   const canvasPeers = useMemo(() => accountCanvasPeers(canvasAccount.canvas, visiblePeers), [canvasAccount.canvas, visiblePeers]);
 
   useEffect(() => {
+    if (!visible) return;
     let unlistenHealth: (() => void) | null = null;
     let unlistenPush: (() => void) | null = null;
     let active = true;
@@ -134,7 +136,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       unlistenHealth?.();
       unlistenPush?.();
     };
-  }, [triggerRefresh]);
+  }, [triggerRefresh, visible]);
 
   const loadServe = useCallback(async (accept: () => boolean = () => true) => {
     const [status, networkInfo] = await Promise.all([
@@ -150,6 +152,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
   }, []);
 
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     const refresh = () => {
       void loadServe(() => active);
@@ -161,7 +164,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     });
     window.addEventListener("focus", refresh);
     return () => { active = false; stop?.(); window.removeEventListener("focus", refresh); };
-  }, [loadServe, refreshKey]);
+  }, [loadServe, refreshKey, visible]);
 
   const runWebUiAction = useCallback(
     async (action: WebUiAction): Promise<string | void> => {
@@ -207,7 +210,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     setDrawerState((current) => (current?.kind === "cloud" ? null : current));
   }, [cloudUiEnabled]);
   const cloud = useCloudMachines(
-    cloudUiEnabled && account.presence === "signed_in" && (inventoryShown || drawerState?.kind === "cloud"),
+    visible && cloudUiEnabled && account.presence === "signed_in" && (inventoryShown || drawerState?.kind === "cloud"),
     cloudEnabled,
     refreshAll,
   );
@@ -367,7 +370,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
 
   useLayoutEffect(() => {
     const element = mapRef.current;
-    if (!element || activeTab !== "inventory") return;
+    if (!visible || !element || activeTab !== "inventory") return;
     const measure = () => {
       const bounds = element.getBoundingClientRect();
       if (bounds.width <= 0 || bounds.height <= 0) return;
@@ -379,9 +382,10 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [inventoryShown]);
+  }, [inventoryShown, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const inField =
@@ -403,7 +407,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
+  }, [onClose, visible]);
 
   return (
     <div className="absolute inset-0 flex flex-col bg-[var(--ct-bg)] pt-[var(--ct-safe-top,0px)]">
@@ -511,7 +515,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
             />
           </div>
         )}
-        {activeTab === "activity" && <ActivityTab active={activeTab === "activity"} />}
+        {activeTab === "activity" && <ActivityTab active={visible && activeTab === "activity"} />}
         <ServiceDrawer
           state={drawerState}
           loading={data.loading}

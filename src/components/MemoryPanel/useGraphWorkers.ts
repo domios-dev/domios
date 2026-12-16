@@ -23,7 +23,7 @@ export interface UseGraphWorkersResult {
   refresh: () => Promise<void>;
 }
 
-export function useGraphWorkers(api: ApiConfig): UseGraphWorkersResult {
+export function useGraphWorkers(api: ApiConfig, enabled = true): UseGraphWorkersResult {
   const [workers, setWorkers] = useState<GraphWorkerInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +60,10 @@ export function useGraphWorkers(api: ApiConfig): UseGraphWorkersResult {
   }, [api.host, api.port, api.token]);
 
   useEffect(() => {
+    if (!enabled) {
+      activeRef.current = false;
+      return;
+    }
     activeRef.current = true;
     let unlisteners: Array<() => void> = [];
     let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -116,7 +120,7 @@ export function useGraphWorkers(api: ApiConfig): UseGraphWorkersResult {
       unlisteners = [];
       if (pollTimer != null) clearInterval(pollTimer);
     };
-  }, [api.host, api.port, api.token, refresh, upsert]);
+  }, [api.host, api.port, api.token, enabled, refresh, upsert]);
 
   const spawn = useCallback(
     async (req: SpawnWorkerReq): Promise<GraphWorkerInfo> => {

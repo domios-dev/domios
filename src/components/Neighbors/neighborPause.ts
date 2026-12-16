@@ -18,15 +18,18 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+const NOOP_SUBSCRIBE = () => () => {};
+
 /** Whether you paused a friend: the list's value until a pause event or your own change says otherwise. */
-export function usePausedFriends(client: NeighborConciergeClient): (friendship: string, listed: boolean | undefined) => boolean {
-  useSyncExternalStore(subscribe, () => version);
+export function usePausedFriends(client: NeighborConciergeClient, enabled = true): (friendship: string, listed: boolean | undefined) => boolean {
+  useSyncExternalStore(enabled ? subscribe : NOOP_SUBSCRIBE, () => version);
   useEffect(() => {
+    if (!enabled) return;
     let stop: (() => void) | undefined;
     let live = true;
     void client.onPausedChanged(publish).then(unlisten => { if (live) stop = unlisten; else unlisten(); });
     return () => { live = false; stop?.(); };
-  }, [client]);
+  }, [client, enabled]);
   return (friendship, listed) => changed.get(friendship) ?? listed ?? false;
 }
 

@@ -9,7 +9,7 @@ interface LoadedNeighbors {
   error: string | null;
 }
 
-export function useNeighbors(identity: string | null, client: NeighborClient = neighborClient) {
+export function useNeighbors(identity: string | null, client: NeighborClient = neighborClient, enabled = true) {
   const [loaded, setLoaded] = useState<LoadedNeighbors>({ identity, list: null, error: null });
   const [pending, setPending] = useState(false);
   const [refreshingIdentity, setRefreshingIdentity] = useState<string | null>(null);
@@ -18,6 +18,7 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
   currentIdentity.current = identity;
 
   useEffect(() => {
+    if (!enabled) return;
     const shared = neighborReads(client, identity);
     if (!shared) { setLoaded({ identity, list: null, error: null }); return; }
     let live = true;
@@ -34,7 +35,7 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
     if (shared.list.value) show(shared.list.value);
     showRead(shared.list.read(() => client.list()));
     return () => { live = false; unsubscribe(); stopReloads(); };
-  }, [identity, client]);
+  }, [identity, client, enabled]);
 
   async function refresh() {
     if (!identity) return;

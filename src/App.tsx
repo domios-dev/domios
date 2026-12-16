@@ -1000,6 +1000,7 @@ function AppInner() {
                 config={config}
                 onConfigUpdate={updateConfig}
                 onOpenAgentsSettings={openAgentsSettings}
+                visible={mainView === "memory"}
               />
             </div>
           )}
@@ -1019,6 +1020,7 @@ function AppInner() {
                 onClose={closeMesh}
                 tabRequest={meshTabRequest}
                 onCloudTopUpOpened={consumeCloudTopUp}
+                visible={mainView === "mesh"}
               />
             </div>
           )}
@@ -1036,7 +1038,7 @@ function AppInner() {
               data-motion={mainView !== "neighbors" ? "paused" : undefined}
               data-layer-hidden={mainView !== "neighbors" ? "true" : undefined}
             >
-              <NeighborsView config={config} />
+              <NeighborsView config={config} visible={mainView === "neighbors"} />
             </div>
           )}
           {mountedExtensions && (
