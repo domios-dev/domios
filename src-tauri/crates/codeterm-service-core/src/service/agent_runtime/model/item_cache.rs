@@ -231,7 +231,19 @@ impl ItemCache {
         if item.timestamp.is_none() {
             item.timestamp = self
                 .index(&item.id)
-                .and_then(|index| self.items[index].timestamp.clone());
+                .and_then(|index| self.items[index].timestamp.clone())
+                .or_else(|| {
+                    (item.kind == "system"
+                        && matches!(
+                            item.system_subtype.as_deref(),
+                            Some("runtime_warning" | "model_unavailable")
+                        ))
+                    .then(|| {
+                        chrono::DateTime::from_timestamp_millis(at as i64)
+                            .map(|t| t.to_rfc3339())
+                    })
+                    .flatten()
+                });
         }
         if let Some(status) = item.tool_status.as_deref() {
             let previous = self.index(&item.id).map(|index| &self.items[index]);

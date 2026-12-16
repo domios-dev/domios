@@ -51,6 +51,8 @@ interface DurableSend {
   requestHadResponse?: boolean;
   admissionSettled?: boolean;
   wasHeld?: boolean;
+  startedTurn?: boolean;
+  startedAfterStop?: boolean;
   queueEdit?: DeliverySend["queueEdit"];
   retiredSendIds?: readonly string[];
   retriedAtMs?: number;
@@ -138,6 +140,8 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     ...(send.requestHadResponse !== undefined ? { requestHadResponse: send.requestHadResponse } : {}),
     ...(send.admissionSettled !== undefined ? { admissionSettled: send.admissionSettled } : {}),
     ...(send.wasHeld !== undefined ? { wasHeld: send.wasHeld } : {}),
+    ...(send.startedTurn !== undefined ? { startedTurn: send.startedTurn } : {}),
+    ...(send.startedAfterStop !== undefined ? { startedAfterStop: send.startedAfterStop } : {}),
     ...(send.queueEdit !== undefined ? { queueEdit: send.queueEdit } : {}),
     ...(send.retiredSendIds?.length ? { retiredSendIds: send.retiredSendIds } : {}),
     ...(send.retriedAtMs !== undefined ? { retriedAtMs: send.retriedAtMs } : {}),
@@ -382,6 +386,8 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
       ...(value.requestHadResponse !== undefined ? { requestHadResponse: value.requestHadResponse } : {}),
       ...(value.admissionSettled !== undefined ? { admissionSettled: value.admissionSettled } : {}),
       ...(value.wasHeld !== undefined ? { wasHeld: value.wasHeld } : {}),
+      ...(value.startedTurn !== undefined ? { startedTurn: value.startedTurn } : {}),
+      ...(value.startedAfterStop !== undefined ? { startedAfterStop: value.startedAfterStop } : {}),
       ...(value.queueEdit !== undefined ? { queueEdit: value.queueEdit } : {}),
       ...(Array.isArray(value.retiredSendIds) && value.retiredSendIds.length
         ? { retiredSendIds: value.retiredSendIds.filter((entry): entry is string => typeof entry === "string") } : {}),
@@ -424,6 +430,8 @@ export function mergeChatSendRecord(
       echo: next.echo,
       echoBoundary: next.echoBoundary,
       wasHeld: next.wasHeld,
+      startedTurn: next.startedTurn,
+      startedAfterStop: next.startedAfterStop,
       matchedRow: next.matchedRow,
       remoteFailure: next.remoteFailure,
       requestFailed: next.requestFailed,
@@ -439,12 +447,12 @@ export function mergeChatSendRecord(
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "startedTurn", "startedAfterStop", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
   };
-  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
+  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "startedTurn", "startedAfterStop", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
   if (!retry) patch("correlationId");
   if (!retry) patch("matchedRow");
   if (current.echo == null && next.echo != null && deliveryState(current) !== "failed"

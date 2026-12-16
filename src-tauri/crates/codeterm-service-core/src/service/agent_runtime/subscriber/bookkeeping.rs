@@ -174,17 +174,18 @@ pub fn tell_in_turn(svc: &ServiceContext, session: &Session, message: &str) {
 }
 
 fn show(svc: &ServiceContext, session: &Session, epoch: u64, id: String, message: String) {
+    let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
     let mut row = ChatMsg::default();
     row.id = id.clone();
     row.kind = "system".into();
     row.content = message.clone();
     row.system_subtype = Some("runtime_warning".into());
+    row.timestamp = chrono::DateTime::from_timestamp_millis(at as i64).map(|t| t.to_rfc3339());
     events::fold(
         &mut session.maps.lock(),
         epoch,
         &RuntimeEvent::Warning { id, message },
     );
-    let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
     let row = session.cache.lock().reconcile_live(row, at);
     let context = session.context.lock().clone();
     crate::service::tab_chat::structured_sink::emit_chat_msgs(

@@ -116,3 +116,77 @@ test("withdrawn sends queued during an assistant turn stay after that turn inste
     ["u1", "think-1", "ans-1", "int-1", "m-skew", "u2", "ans-2"],
   );
 });
+
+test("an unread turn-starter stands above its own Interrupted divider and between two Stops", () => {
+  const user = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "user", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const thinking = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "thinking", content: "reasoning", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const answer = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "assistant", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const interrupted = (id: string, delta?: number): NormalizedChatMessage => ({
+    id, type: "system", systemSubtype: "turn_interrupted", content: "",
+    ...(delta == null ? {} : { timestamp: String(at + delta) }), sourceSessionId: "s1",
+  });
+  const boundary = (lastRowId: string | null) => ({ sourceSessionId: "s1", sessionBindingNonce: "n1", lastRowId });
+
+  // 1. Idle turn-starter withdrawn unread sits ABOVE its own Interrupted divider, even under clock skew or missing divider time.
+  const starter = {
+    ...send("m-start", 500),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("ans-1"),
+  };
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1", 600)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1"],
+  );
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1", 400)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1"],
+  );
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1"), user("u2", 1000)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1", "u2"],
+  );
+  // First message in an empty chat stopped unread stands above its divider.
+  const firstEver = {
+    ...send("m-first", 100),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary(null),
+  };
+  assert.deepEqual(
+    placePendingSends([interrupted("int-1", 200)], [firstEver]).map(r => r.id),
+    ["m-first", "int-1"],
+  );
+
+  // 2. Queued behind Turn 1 -> Stop #1 (int-1) -> started Turn 2 -> Stop #2 (int-2): stands BETWEEN int-1 and int-2.
+  const promoted = {
+    ...send("m-turn2", 200),
+    echoEligible: false,
+    afterTurn: "between_interrupts" as const,
+    echoBoundary: boundary("think-1"),
+  };
+  const siblingHeld = {
+    ...send("m-still-held", 300),
+    echoEligible: false,
+    afterTurn: true as const,
+    echoBoundary: boundary("think-1"),
+  };
+  const twoStops = [
+    user("u1", 0), thinking("think-1", 100), answer("ans-1", 400),
+    interrupted("int-1", 500), interrupted("int-2", 700),
+  ];
+  assert.deepEqual(
+    placePendingSends(twoStops, [promoted]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2"],
+  );
+  assert.deepEqual(
+    placePendingSends([...twoStops, user("u2", 1000)], [promoted, siblingHeld]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2", "m-still-held", "u2"],
+  );
+});

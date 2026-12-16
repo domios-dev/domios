@@ -33,6 +33,10 @@ export interface ChatSendTarget {
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
+  /** True once the host wrote this send as the active turn's own prompt (not queued inside an earlier turn). */
+  startedTurn?: boolean;
+  /** True when this send was promoted by Stop to run as the next turn. */
+  startedAfterStop?: boolean;
   writtenAtMs?: number;
   /** Host ids of failed attempts this send was retried from; their rows never reached the agent. */
   retiredSendIds?: readonly string[];
@@ -250,10 +254,14 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   const writtenAtMs = !awaitingEvidence(nextStatus.state) ? undefined
     : awaitingEvidence(send.status?.state) ? send.writtenAtMs
       : nextStatus.state === "written" ? observedAtMs : undefined;
+  const startedTurn = send.startedTurn || (nextStatus.state === "written" && !nextStatus.pending_reason);
+  const startedAfterStop = send.startedAfterStop || nextStatus.pending_reason === SENDING_AFTER_STOP;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
     ...(send.wasHeld || nextStatus.state === "held" ? { wasHeld: true } : {}),
+    ...(startedTurn ? { startedTurn: true } : {}),
+    ...(startedAfterStop ? { startedAfterStop: true } : {}),
     matchedRow: nextStatus.matched_row ?? send.matchedRow,
     status: nextStatus,
     requestFailed: false,
@@ -420,7 +428,9 @@ export function deliveryProjectionSends(
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
           || waitsOnHost(send, ledger),
-        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread",
+        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread"
+          ? (send.startedTurn ? (send.startedAfterStop ? "between_interrupts" as const : "before_interrupt" as const) : true)
+          : false,
         retiredSendIds: state === "failed" && send.status?.send_id && send.status.send_id !== send.id && send.status.error === "withdrawn_unread"
           ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
           : send.retiredSendIds,
