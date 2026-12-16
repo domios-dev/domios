@@ -77,6 +77,12 @@ pub(crate) struct RevealPayload {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClearPayload {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum BeginCaptureResponse {
     Overlay {

@@ -16,6 +16,14 @@ interface ActiveOverlaySession {
   rawFrame: RawMonitorFrame;
 }
 
+function toClampedBytes(rawImage: ArrayBuffer | Uint8Array | number[]): Uint8ClampedArray {
+  if (rawImage instanceof ArrayBuffer) return new Uint8ClampedArray(rawImage);
+  if (rawImage instanceof Uint8Array) {
+    return new Uint8ClampedArray(rawImage.buffer, rawImage.byteOffset, rawImage.byteLength);
+  }
+  return new Uint8ClampedArray(rawImage);
+}
+
 export function ScreenshotOverlayWindow({
   slot,
   initialSessionId,
@@ -31,24 +39,40 @@ export function ScreenshotOverlayWindow({
   const activeSessionIdRef = useRef<string | null>(null);
   const listenersReadyRef = useRef<Promise<void>>(Promise.resolve());
 
-  const loadSession = useCallback(async (sessionId: string, monitorId: string) => {
+  const loadSession = useCallback(async (
+    sessionId: string,
+    monitorId: string,
+    allowSlotFallback: boolean,
+  ) => {
     const api = nativeBridge.screenshot;
     if (!api || !sessionId || !monitorId) return;
     const seq = ++loadSeqRef.current;
-    activeSessionIdRef.current = sessionId;
+    if (!allowSlotFallback) {
+      activeSessionIdRef.current = sessionId;
+    }
     setRevealed(false);
 
     try {
-      const [sessionState, rawImage] = await Promise.all([
-        api.sessionState({ sessionId, monitorId }),
-        api.monitorImage({ sessionId, monitorId }),
+      const [sessionState, initialImage] = await Promise.all([
+        api.sessionState({
+          sessionId,
+          monitorId,
+          ...(allowSlotFallback ? { slot } : {}),
+        }),
+        api.monitorImage({ sessionId, monitorId }).catch(() => null),
       ]);
       if (loadSeqRef.current !== seq) return;
-      const bytes = rawImage instanceof ArrayBuffer
-        ? new Uint8ClampedArray(rawImage)
-        : rawImage instanceof Uint8Array
-          ? new Uint8ClampedArray(rawImage.buffer, rawImage.byteOffset, rawImage.byteLength)
-          : new Uint8ClampedArray(rawImage);
+      activeSessionIdRef.current = sessionState.sessionId;
+
+      const rawImage =
+        initialImage !== null && sessionState.sessionId === sessionId && sessionState.monitor.id === monitorId
+          ? initialImage
+          : await api.monitorImage({
+              sessionId: sessionState.sessionId,
+              monitorId: sessionState.monitor.id,
+            });
+      if (loadSeqRef.current !== seq) return;
+
       setActive({
         sessionId: sessionState.sessionId,
         monitor: sessionState.monitor,
@@ -56,19 +80,22 @@ export function ScreenshotOverlayWindow({
         hideDomios: sessionState.hideDomios,
         paintVisibleWhileCloaked: Boolean(sessionState.paintVisibleWhileCloaked),
         rawFrame: {
-          data: bytes,
+          data: toClampedBytes(rawImage),
           width: sessionState.monitor.width,
           height: sessionState.monitor.height,
         },
       });
     } catch {
       if (loadSeqRef.current === seq) {
+        activeSessionIdRef.current = null;
         setActive(null);
         setRevealed(false);
-        void api.cancel({ sessionId }).catch(() => {});
+        if (!allowSlotFallback) {
+          void api.cancel({ sessionId }).catch(() => {});
+        }
       }
     }
-  }, []);
+  }, [slot]);
 
   useEffect(() => {
     const api = nativeBridge.screenshot;
@@ -81,7 +108,7 @@ export function ScreenshotOverlayWindow({
         if (disposed || !payload?.sessionId) return;
         const assignment = payload.assignments?.find((entry) => entry.slot === slot);
         if (!assignment) return;
-        void loadSession(payload.sessionId, assignment.monitorId);
+        void loadSession(payload.sessionId, assignment.monitorId, false);
       }).then((unsub) => {
         if (disposed) unsub();
         else unsubs.push(unsub);
@@ -95,8 +122,12 @@ export function ScreenshotOverlayWindow({
         if (disposed) unsub();
         else unsubs.push(unsub);
       }),
-      api.onClear(() => {
+      api.onClear((payload) => {
         if (disposed) return;
+        // Ignore clears for any session other than the currently bound one so stale clears never abort a newer capture.
+        if (payload?.sessionId && activeSessionIdRef.current !== payload.sessionId) {
+          return;
+        }
         loadSeqRef.current += 1;
         activeSessionIdRef.current = null;
         setRevealed(false);
@@ -108,8 +139,12 @@ export function ScreenshotOverlayWindow({
     ]).then(() => {});
     listenersReadyRef.current = setup;
 
+    // Wait for event listeners before initial pull so a session replacement during boot is adopted cleanly.
     if (initialSessionId && initialMonitorId) {
-      void loadSession(initialSessionId, initialMonitorId);
+      void setup.then(() => {
+        if (disposed || activeSessionIdRef.current !== null) return;
+        void loadSession(initialSessionId, initialMonitorId, true);
+      });
     }
 
     return () => {

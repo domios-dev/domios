@@ -80,7 +80,7 @@ export interface NativeBridge {
       | { kind: "permission_required"; settingsUrl: string }
       | { kind: "error"; message: string }
     >;
-    sessionState(args: { sessionId: string; monitorId: string }): Promise<{
+    sessionState(args: { sessionId: string; monitorId: string; slot?: number }): Promise<{
       sessionId: string;
       monitor: { id: string; name: string; x: number; y: number; width: number; height: number; scaleFactor: number; isPrimary: boolean };
       windows: Array<{ id: string; title: string; x: number; y: number; width: number; height: number; isDomios: boolean }>;
@@ -98,7 +98,7 @@ export interface NativeBridge {
     onCaptured(handler: (payload: { tabId: string | null; path: string; fromGlobalHotkey?: boolean }) => void): Promise<NativeUnsubscribe>;
     onSessionStart(handler: (payload: { sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }) => void): Promise<NativeUnsubscribe>;
     onReveal(handler: (payload: { sessionId: string }) => void): Promise<NativeUnsubscribe>;
-    onClear(handler: () => void): Promise<NativeUnsubscribe>;
+    onClear(handler: (payload: { sessionId?: string }) => void): Promise<NativeUnsubscribe>;
   } | undefined;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
@@ -286,7 +286,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
       onCaptured: (handler) => listen<{ tabId: string | null; path: string; fromGlobalHotkey?: boolean }>("screenshot-captured", (event) => handler(event.payload)),
       onSessionStart: (handler) => listen<{ sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }>("screenshot-session-start", (event) => handler(event.payload)),
       onReveal: (handler) => listen<{ sessionId: string }>("screenshot-reveal", (event) => handler(event.payload)),
-      onClear: (handler) => listen("screenshot-clear", () => handler()),
+      onClear: (handler) => listen<{ sessionId?: string }>("screenshot-clear", (event) => handler(event.payload ?? {})),
     } : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),

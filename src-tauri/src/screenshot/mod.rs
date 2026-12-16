@@ -27,7 +27,7 @@ mod windows_capture;
 mod windows_hotkey;
 
 use types::{
-    crop_rgba_to_png, BeginCaptureResponse, CapturedEventPayload, DesktopSnapshot,
+    crop_rgba_to_png, BeginCaptureResponse, CapturedEventPayload, ClearPayload, DesktopSnapshot,
     GlobalHotkeyResponse, OverlaySessionState, RevealPayload, SessionStartPayload,
 };
 
@@ -141,41 +141,88 @@ fn set_main_window_excluded_from_capture(app: &AppHandle, exclude: bool) -> bool
     windows_capture::set_window_excluded_from_capture(hwnd, exclude)
 }
 
-fn hide_overlays_cleanly(app: &AppHandle) {
+#[cfg(windows)]
+struct CaptureExclusionGuard {
+    app: AppHandle,
+    active: bool,
+}
+
+#[cfg(windows)]
+impl Drop for CaptureExclusionGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let app = self.app.clone();
+            let _ = self.app.run_on_main_thread(move || {
+                let _ = set_main_window_excluded_from_capture(&app, false);
+            });
+        }
+    }
+}
+
+fn hide_overlays_cleanly(app: &AppHandle, session_id: &str) {
     CLOSING_OVERLAYS.store(true, Ordering::Release);
     overlay::hide_all_overlays(app);
     CLOSING_OVERLAYS.store(false, Ordering::Release);
-    let _ = app.emit(EVENT_CLEAR, serde_json::json!({}));
+    let _ = app.emit(
+        EVENT_CLEAR,
+        ClearPayload {
+            session_id: session_id.to_owned(),
+        },
+    );
+}
+
+fn take_active_session(expected_session_id: Option<&str>) -> Option<ActiveSession> {
+    let mut guard = session_slot().lock();
+    let matches = match (guard.as_ref(), expected_session_id) {
+        (Some(s), Some(id)) => s.session_id == id,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if matches {
+        guard.take()
+    } else {
+        None
+    }
 }
 
 fn cancel_active_session(app: &AppHandle, expected_session_id: Option<&str>) {
-    let taken = {
-        let mut guard = session_slot().lock();
-        let matches = match (guard.as_ref(), expected_session_id) {
-            (Some(s), Some(id)) => s.session_id == id,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        if matches {
-            guard.take()
-        } else {
-            None
-        }
-    };
-    let Some(session) = taken else {
+    let Some(session) = take_active_session(expected_session_id) else {
         return;
     };
     let app_clone = app.clone();
+    let session_id = session.session_id;
     let restore_main = session.hid_main_window;
     let activate_main = restore_main && !session.from_global_hotkey;
     let _ = app.run_on_main_thread(move || {
-        hide_overlays_cleanly(&app_clone);
+        hide_overlays_cleanly(&app_clone, &session_id);
         if activate_main {
             let _ = crate::startup::desktop_lifecycle::show_or_create(&app_clone);
         } else if restore_main {
             set_main_window_visible(&app_clone, true);
         }
     });
+}
+
+async fn cancel_active_session_and_wait(app: &AppHandle) {
+    let Some(session) = take_active_session(None) else {
+        return;
+    };
+    let app_clone = app.clone();
+    let session_id = session.session_id;
+    let restore_main = session.hid_main_window;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if app
+        .run_on_main_thread(move || {
+            hide_overlays_cleanly(&app_clone, &session_id);
+            if restore_main {
+                set_main_window_visible(&app_clone, true);
+            }
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.await;
+    }
 }
 
 #[tauri::command]
@@ -186,8 +233,8 @@ pub(crate) async fn screenshot_begin(
     from_global_hotkey: bool,
 ) -> Result<BeginCaptureResponse, String> {
     let started_at = Instant::now();
-    // Cancel any previous unfinished session before starting a new one.
-    cancel_active_session(&app, None);
+    // Wait for any previous unfinished session's overlay hide/clear to settle before starting a new one.
+    cancel_active_session_and_wait(&app).await;
 
     #[cfg(target_os = "macos")]
     if !macos_capture::has_screen_recording_permission() {
@@ -278,17 +325,18 @@ pub(crate) async fn screenshot_begin(
         (false, false)
     };
 
+    #[cfg(windows)]
+    let _exclusion_guard = CaptureExclusionGuard {
+        app: app.clone(),
+        active: used_affinity_exclusion,
+    };
+    #[cfg(not(windows))]
+    let _ = used_affinity_exclusion;
+
     let capture_result = capture_platform_desktop(&app, hide_domios).await;
 
     #[cfg(windows)]
-    if used_affinity_exclusion {
-        let app_clone = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let _ = set_main_window_excluded_from_capture(&app_clone, false);
-        });
-    }
-    #[cfg(not(windows))]
-    let _ = used_affinity_exclusion;
+    drop(_exclusion_guard);
 
     let snapshot = match capture_result {
         Ok(snap) => snap,
@@ -372,18 +420,29 @@ pub(crate) async fn screenshot_begin(
 pub(crate) fn screenshot_session_state(
     session_id: String,
     monitor_id: String,
+    slot: Option<usize>,
 ) -> Result<OverlaySessionState, String> {
     let guard = session_slot().lock();
     let session = guard
         .as_ref()
-        .filter(|s| s.session_id == session_id)
         .ok_or_else(|| "Screenshot session is no longer active".to_string())?;
-    let monitor = session
-        .snapshot
-        .monitors
-        .iter()
-        .find(|m| m.descriptor.id == monitor_id)
-        .ok_or_else(|| format!("Monitor '{monitor_id}' not found in capture session"))?;
+    let monitor = if session.session_id == session_id {
+        session
+            .snapshot
+            .monitors
+            .iter()
+            .find(|m| m.descriptor.id == monitor_id)
+            .ok_or_else(|| format!("Monitor '{monitor_id}' not found in capture session"))?
+    } else if let Some(slot_index) = slot {
+        // A newly created overlay that booted after session replacement adopts the live session for its slot.
+        session
+            .snapshot
+            .monitors
+            .get(slot_index)
+            .ok_or_else(|| format!("Monitor slot {slot_index} not found in active capture session"))?
+    } else {
+        return Err("Screenshot session is no longer active".to_string());
+    };
     Ok(OverlaySessionState {
         session_id: session.session_id.clone(),
         monitor: monitor.descriptor.clone(),
@@ -457,8 +516,15 @@ pub(crate) fn screenshot_overlay_ready(
             },
         );
         let app_clone = app.clone();
+        let expected_id = session_id;
         let _ = app.run_on_main_thread(move || {
-            overlay::reveal_all_overlays(&app_clone, monitor_count, cursor_idx);
+            let still_active = session_slot()
+                .lock()
+                .as_ref()
+                .is_some_and(|s| s.session_id == expected_id && s.revealed);
+            if still_active {
+                overlay::reveal_all_overlays(&app_clone, monitor_count, cursor_idx);
+            }
         });
         return Ok(true);
     }
@@ -513,8 +579,9 @@ pub(crate) async fn screenshot_confirm(
 
     // Close all overlays and bring Domios forward in one immediate step before PNG encoding.
     let app_close = app.clone();
+    let closing_id = session.session_id.clone();
     let _ = app.run_on_main_thread(move || {
-        hide_overlays_cleanly(&app_close);
+        hide_overlays_cleanly(&app_close, &closing_id);
         crate::startup::desktop_lifecycle::activate(&app_close);
     });
 
