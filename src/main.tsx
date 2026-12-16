@@ -32,6 +32,7 @@ import "./components/Canvas/missionControl/missionControl.css";
 import "./components/Canvas/missionControl/missionControlBoard.css";
 import "./components/Usage/styles.css";
 import "./components/Snake/SnakeGame.css";
+import "./components/Screenshot/screenshotOverlay.css";
 
 const MissionControlPrototype = deferredComponent(async () => ({ default: (await import("./components/Canvas/missionControl/MissionControlPrototype")).MissionControlPrototype }));
 const SnakeGame = deferredComponent(async () => ({ default: (await import("./components/Snake/SnakeGame")).SnakeGame }));
@@ -53,6 +54,9 @@ const missionControlPrototype = prototype === "mission-control";
 const searchParams = new URLSearchParams(window.location.search);
 const detachedAppId = searchParams.get("appWindow");
 const detachedWorkspaceId = searchParams.get("ws") ?? undefined;
+const screenshotOverlay = searchParams.get("screenshotOverlay") === "1";
+const screenshotSessionId = searchParams.get("session") ?? "";
+const screenshotMonitorId = searchParams.get("monitor") ?? "";
 const isGalleryRoute = prototype === "gallery";
 const isChatShowcaseRoute = searchParams.get("prototype") === "chat-showcase";
 const snakePrototype = prototype === "snake";
@@ -65,14 +69,24 @@ configureLocalPreviews();
 configureMarkdownLinkOpener((url) => nativeBridge.openUrl(url), (url) => neighborNotificationTarget(url) !== null);
 installScrollActivity();
 
-if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snakePrototype && !detachedAppId) {
+if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snakePrototype && !detachedAppId && !screenshotOverlay) {
   loadBundledPlugins();
 }
 
 // The app releases the boot cover once restored; this bounds a gate or failure that never reports ready.
 setTimeout(releaseBootCover, 10_000);
 
-if (detachedAppId) {
+if (screenshotOverlay && screenshotSessionId && screenshotMonitorId) {
+  import("./components/Screenshot/ScreenshotOverlayWindow").then(({ ScreenshotOverlayWindow }) => {
+    ReactDOM.createRoot(root).render(
+      <FrontendCrashBoundary>
+        <ScreenshotOverlayWindow sessionId={screenshotSessionId} monitorId={screenshotMonitorId} />
+      </FrontendCrashBoundary>,
+    );
+    document.documentElement.dataset.codetermMounted = "true";
+    releaseBootCover();
+  });
+} else if (detachedAppId) {
   import("./components/Apps/DetachedAppWindow").then(({ DetachedAppWindow }) => {
     ReactDOM.createRoot(root).render(
       <FrontendCrashBoundary>

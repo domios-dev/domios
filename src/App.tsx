@@ -107,6 +107,7 @@ import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
+import { ScreenshotHost } from "./components/Screenshot/ScreenshotHost";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
@@ -1179,6 +1180,7 @@ function AppInner() {
       <UpdateProgressLayer />
       <SecureInputRequestHost />
       <FreeLimitPlansModal />
+      <ScreenshotHost bindings={config.keybindings} tabs={state.tabs} workspaces={state.workspaces} focusedTabId={focusedTabId()} onActivateTab={(wsId, tabId) => { setActiveTab(wsId, tabId); handleNavigateToTab(); }} />
     </div>
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>

@@ -9,6 +9,10 @@ pub(crate) fn handle_window_event(
         crate::app_windows::handle_detached_window_event(window, event);
         return;
     }
+    if crate::screenshot::is_overlay_window(window.label()) {
+        crate::screenshot::handle_overlay_window_event(window, event);
+        return;
+    }
     if window.label() == crate::main_view::MAIN_VIEW_LABEL
         && matches!(event, tauri::WindowEvent::Destroyed)
     {

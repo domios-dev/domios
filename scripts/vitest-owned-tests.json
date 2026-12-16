@@ -647,5 +647,7 @@
   "src/components/Terminal/ChatTabNameLive.test.tsx",
   "src/components/Terminal/useComposerLayout.test.tsx",
   "src/components/Terminal/chatCoalescedWork.test.tsx",
-  "src/components/Terminal/ComposerMentionPicker.actions.test.tsx"
+  "src/components/Terminal/ComposerMentionPicker.actions.test.tsx",
+  "src/lib/screenshot/captureModel.test.ts",
+  "src/components/Screenshot/ScreenshotOverlay.test.tsx"
 ]
