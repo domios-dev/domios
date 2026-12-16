@@ -82,6 +82,10 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask_scope: Option<RuntimeAskScope>,
+    /// Maximum UTF-8 byte length accepted in a single prompt message; absent means undeclared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -329,6 +333,10 @@ pub struct AgentRuntimeCapability {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(type = "Array<number>")]
     pub unwritten_refusal_codes: Vec<i64>,
+    /// Maximum UTF-8 byte length accepted in a single prompt message; overridden by a launch profile's own limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
     pub request_methods: BTreeMap<String, Vec<String>>,
     pub notification_methods: Vec<String>,
 }
@@ -504,6 +512,14 @@ impl AgentRuntimeCapability {
             }
         }
         entries
+    }
+
+    pub fn effective_max_message_bytes(&self, profile: Option<&str>) -> Option<usize> {
+        profile
+            .and_then(|name| self.launch_profiles.as_ref()?.get(name))
+            .and_then(|entry| entry.max_message_bytes)
+            .or(self.max_message_bytes)
+            .filter(|&limit| limit > 0)
     }
 }
 

@@ -71,6 +71,9 @@ pub struct RuntimeRegistryDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub full_access_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
 }
 
 /// Registry ids follow the registry's own identity rule; a default must hold for a profile
@@ -89,6 +92,7 @@ pub fn valid_registry_defaults(
                     .full_access_mode
                     .as_deref()
                     .is_none_or(RuntimeLaunchProfile::valid_session_mode)
+                && entry.max_message_bytes.is_none_or(|limit| limit > 0)
         })
 }
 
@@ -110,6 +114,9 @@ pub fn resolve_registry_defaults(
     };
     if profile.full_access_mode.is_none() {
         profile.full_access_mode = declared.full_access_mode.clone();
+    }
+    if profile.max_message_bytes.is_none() {
+        profile.max_message_bytes = declared.max_message_bytes;
     }
     if profile.limits_source.is_none() {
         profile.limits_source = declared

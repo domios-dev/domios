@@ -36,6 +36,11 @@ macro_rules! agent_provider_identity {
             None
         }
 
+        /// Maximum UTF-8 byte length accepted in a single prompt message. `None` means undeclared.
+        fn max_message_bytes(&self) -> Option<usize> {
+            None
+        }
+
         fn paste_capability(&self) -> Option<PasteCapability> {
             None
         }

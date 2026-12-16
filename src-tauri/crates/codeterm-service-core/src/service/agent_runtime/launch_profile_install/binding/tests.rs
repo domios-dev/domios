@@ -44,6 +44,7 @@ fn install_identity_ignores_presentation_policy_and_overlays_but_tracks_the_inst
         ),
         ("fullAccessMode", json!("fixture-approve-all")),
         ("askScope", json!("outsideWorkspace")),
+        ("maxMessageBytes", json!(180000)),
     ] {
         let profile = declared(|declaration| {
             declaration.insert(field.into(), value);
