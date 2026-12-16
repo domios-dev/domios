@@ -63,6 +63,7 @@ fn show_or_create_with(
 fn raise(
     window: &codeterm_client_shell::app_runtime::WebviewWindow,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    crate::webview_visibility::restore_before_show(window);
     window.show()?;
     window.unminimize()?;
     window.set_focus()?;

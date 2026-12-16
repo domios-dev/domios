@@ -261,6 +261,24 @@ async fn capture_platform_region(
         Ok(out)
     }
 
+    struct RestoreMinimizedVisibility {
+        webview: tauri::Webview<Runtime>,
+        restore: bool,
+    }
+    impl Drop for RestoreMinimizedVisibility {
+        fn drop(&mut self) {
+            if self.restore {
+                crate::webview_visibility::rehide_if_still_minimized(&self.webview);
+            }
+        }
+    }
+
+    let temporarily_shown = crate::webview_visibility::is_hidden_for_minimize(webview.label());
+    let _restore_guard = RestoreMinimizedVisibility {
+        webview: webview.clone(),
+        restore: temporarily_shown,
+    };
+
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
     let slot = Arc::new(Mutex::new(Some(tx)));
     let dispatch_slot = Arc::clone(&slot);
@@ -272,6 +290,9 @@ async fn capture_platform_region(
                     let _ = sender.send(result);
                 }
             };
+            if temporarily_shown {
+                let _ = unsafe { wv.controller().SetIsVisible(true) };
+            }
             let core = match unsafe { wv.controller().CoreWebView2() } {
                 Ok(core) => core,
                 Err(err) => {

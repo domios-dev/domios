@@ -565,6 +565,7 @@ pub(crate) async fn open_workspace_app_window(
     };
 
     if let Some(existing) = app.get_webview_window(&label) {
+        crate::webview_visibility::restore_before_show(&existing);
         let _ = existing.show();
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -633,6 +634,7 @@ pub(crate) async fn focus_workspace_app_window(
     let Some(window) = app.get_webview_window(&label) else {
         return Ok(false);
     };
+    crate::webview_visibility::restore_before_show(&window);
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();

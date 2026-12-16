@@ -36,6 +36,7 @@ mod deep_links;
 mod native_resize;
 mod screenshot;
 mod team_files;
+mod webview_visibility;
 mod webview_watchdog;
 mod window_capture;
 

@@ -150,6 +150,7 @@ impl TauriShell {
                 return crate::startup::desktop_lifecycle::show_or_create(&app).map_err(failed);
             }
             if let Some(window) = app.get_webview_window(&label) {
+                crate::webview_visibility::restore_before_show(&window);
                 window.show().map_err(failed)?;
                 window.unminimize().map_err(failed)?;
                 window.set_focus().map_err(failed)?;

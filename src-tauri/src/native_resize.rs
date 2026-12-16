@@ -5,7 +5,10 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY, WM_SIZE},
+        WindowsAndMessaging::{
+            SC_MAXIMIZE, SC_RESTORE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY, WM_SIZE,
+            WM_SYSCOMMAND,
+        },
     },
 };
 
@@ -35,6 +38,12 @@ unsafe extern "system" fn resize_subclass_proc(
         WM_EXITSIZEMOVE => {
             state.in_size_move = false;
             let _ = state.window.emit(RESIZE_COMMIT_EVENT, ());
+        }
+        WM_SYSCOMMAND => {
+            let command = (wparam & 0xfff0) as u32;
+            if command == SC_RESTORE || command == SC_MAXIMIZE {
+                crate::webview_visibility::restore_before_show(&state.window);
+            }
         }
         WM_SIZE if !state.in_size_move => {
             let _ = state.window.emit(RESIZE_COMMIT_EVENT, ());
