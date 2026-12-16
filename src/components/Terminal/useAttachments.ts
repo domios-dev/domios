@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, IS_WEB } from "../../lib/bridge";
 import { useTauriFileDrop, materializeDroppedPaths } from "../../hooks/terminal";
+import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import { classifyAttachmentPaths, useWebFileDrop } from "./composerFiles";
 import type { InlineAttachment, InlineAttachmentSink } from "./useComposerCapsules";
 import { useAttachmentUploads } from "./useAttachmentUploads";
@@ -40,10 +41,12 @@ async function readClipboardImage(syncFile: File | null): Promise<{ blob: Blob; 
 }
 
 export function useAttachments({
+  tabId,
   chatRootRef,
   enabled,
   onError,
 }: {
+  tabId?: string;
   chatRootRef: React.RefObject<HTMLDivElement | null>;
   enabled: boolean;
   onError: (message: string) => void;
@@ -87,6 +90,7 @@ export function useAttachments({
   }, [deliver]);
 
   const uploads = useAttachmentUploads(deliverPaths);
+  useTabUnloadPin(tabId ?? "", "upload", Boolean(tabId) && uploads.busy);
 
   const upload = useCallback((blob: Blob, name: string) => inlineSinkRef.current?.upload
     ? inlineSinkRef.current.upload(blob, name) : uploads.add(blob, name), [uploads.add]);

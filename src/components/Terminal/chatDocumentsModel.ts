@@ -44,6 +44,13 @@ export function createChatDocumentsModel(check: (paths: string[], tabId: string)
       void refresh(tabId);
     },
     refresh,
+    evict(tabId: string) {
+      const previous = snapshots.get(tabId);
+      const hadSource = sources.delete(tabId);
+      const hadSnapshot = snapshots.delete(tabId);
+      const hadPending = pending.delete(tabId);
+      if ((hadSource || hadSnapshot || hadPending) && previous && previous.documents.length > 0) emit();
+    },
     clear() { sources.clear(); snapshots.clear(); pending.clear(); emit(); },
     get(tabId: string) { return snapshots.get(tabId) ?? empty; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

@@ -24,6 +24,15 @@ export const chatChangesStore = {
     for (const listener of listeners) listener();
   },
   get(tabId: string) { return entries.get(tabId) ?? empty; },
+  evict(tabId: string) {
+    const previous = entries.get(tabId);
+    const hadEntry = entries.delete(tabId);
+    const hadProjection = projections.delete(tabId);
+    const hadAuthority = authorities.delete(tabId);
+    if ((hadEntry || hadProjection || hadAuthority) && previous && (previous.turns.length || previous.cumulative.length)) {
+      for (const listener of listeners) listener();
+    }
+  },
   clear() { entries.clear(); authorities.clear(); projections.clear(); for (const listener of listeners) listener(); },
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 };
