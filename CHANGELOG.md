@@ -27,7 +27,7 @@ lives in `git log` with no aggregated narrative.
 - Closing a full-screen view returns focus to where you were before opening it.
 - A chat now tells you only once that an MCP server did not start, instead of repeating it, and startup setup warnings in Codex no longer reappear at the bottom of a chat after waking from sleep.
 - The MCP servers menu of a Claude chat shows a short reason when a server failed.
-- Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, and any tab whose start is refused settles immediately with a plain-language recovery notice.
+- Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, never-used Claude concierge tabs no longer ask for recovery on every startup, account and subscription prompts stay visible above the chat background with direct actions, and any tab whose start is refused settles immediately with a plain-language recovery notice.
 - The `@` menu in the message field scrolls in one clean list with a single active row highlight.
 - Links open everywhere: clicking links in chats, HTML cards, pages, apps and plugin views opens them directly on desktop and web without leaving the current view.
 
