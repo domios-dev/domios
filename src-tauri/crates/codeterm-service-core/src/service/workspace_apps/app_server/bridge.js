@@ -1120,6 +1120,9 @@
       if (typeof data.isRemoteMesh === "boolean") {
         api.isRemoteMesh = data.isRemoteMesh;
       }
+      if (typeof data.isDesktop === "boolean") {
+        isDesktopHost = data.isDesktop;
+      }
       if (data.embed && typeof data.embed === "object") {
         api.isEmbed = true;
         api.embed = data.embed;
@@ -1465,6 +1468,8 @@
     }
   };
 
+  var isDesktopHost = false;
+
   function ensureExternalRel(anchor) {
     var existing = (anchor.getAttribute("rel") || "").trim();
     var tokens = existing ? existing.split(/\s+/) : [];
@@ -1496,6 +1501,7 @@
   }
 
   // Bubble phase on window so any app handler calling preventDefault() runs first and wins.
+  // Synchronously calls window.open on trusted clicks because WebView2 drops native <a target="_blank" rel="noopener">.
   function handleExternalAnchorClick(event) {
     if (event.defaultPrevented) return;
     if (event.type === "click" && event.button !== 0) return;
@@ -1511,16 +1517,29 @@
       return;
     }
     var proto = parsed.protocol;
-    var isExternal =
-      proto === "mailto:" ||
-      proto === "tel:" ||
-      ((proto === "http:" || proto === "https:") && parsed.origin !== window.location.origin);
-    if (!isExternal) return;
+    var isExternalHttp = (proto === "http:" || proto === "https:") && parsed.origin !== window.location.origin;
+    var isProtocolLink = proto === "mailto:" || proto === "tel:";
+    if (!isExternalHttp && !isProtocolLink) return;
+    if (event.type === "click") {
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (isProtocolLink && !isDesktopHost) {
+      anchor.removeAttribute("target");
+      return;
+    }
     var currentTarget = (anchor.getAttribute("target") || "").trim().toLowerCase();
     if (currentTarget !== "_blank") {
       anchor.setAttribute("target", "_blank");
     }
     ensureExternalRel(anchor);
+    if (event.isTrusted) {
+      event.preventDefault();
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    }
   }
 
   window.addEventListener("click", handleExternalAnchorClick, false);

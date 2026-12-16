@@ -59,6 +59,7 @@ export interface DomiosInitMessage {
   openHandles: string[];
   state: unknown;
   isRemoteMesh: boolean;
+  isDesktop?: boolean;
   theme: DomiosAppTheme;
 }
 
@@ -278,6 +279,7 @@ export function buildDomiosInitMessage(
     openHandles: Array.isArray(app.open_handles) ? [...app.open_handles] : [],
     state: app.state ?? null,
     isRemoteMesh: options?.isRemoteMesh === true,
+    isDesktop: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
     theme: collectDomiosTheme(),
   };
 }

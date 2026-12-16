@@ -243,6 +243,7 @@ function buildEmbedInitPayload(
     openHandles: Array.isArray(resolved.instance.open_handles) ? [...resolved.instance.open_handles] : [],
     state: resolved.instance.state ?? null,
     isRemoteMesh: resolved.isRemoteMesh,
+    isDesktop: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
     theme,
     embed: {
       mode: "embed",
