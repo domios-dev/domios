@@ -187,6 +187,29 @@ describe("ComposerMentionPicker action rows and KeybindGroup", () => {
       window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail: freeDetail }));
       expect(freeDetail.handled).toBe(true);
       expect(started).toHaveBeenCalledTimes(1);
+
+      // A screenshot targeting an unmounted/other-workspace tab is buffered and delivered on mount.
+      deliverScreenshotToComposer({ tabId: "tab-unmounted", path: "/tmp/codeterm-chat/unmounted.png" });
+      const unmountedAttached: string[] = [];
+      function LateMountHarness() {
+        useComposerActionEvents({
+          tabId: "tab-unmounted",
+          isActive: true,
+          replacement: false,
+          liveLocked: false,
+          dictationActive: () => false,
+          startDictation: () => {},
+          stopDictation: () => {},
+          dictationUnavailable: null,
+          flagError: () => {},
+          onAttachBlob: () => {},
+          onAttachPath: (path) => { unmountedAttached.push(path); },
+          onRefocus: () => {},
+        });
+        return null;
+      }
+      await act(async () => { root.render(<LateMountHarness />); });
+      expect(unmountedAttached).toEqual(["/tmp/codeterm-chat/unmounted.png"]);
     } finally {
       await act(async () => root.unmount());
       host.remove();

@@ -254,6 +254,7 @@ pub fn run(
                 }
             }
             if matches!(&event, tauri::RunEvent::Exit) {
+                crate::screenshot::shutdown_global_hotkey();
                 crate::app_windows::close_all_app_windows(app);
             }
         });

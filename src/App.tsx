@@ -88,7 +88,7 @@ import { appShellStateEqual } from "./store/multiplexer/selectors";
 import type { ExtendedState } from "./store/multiplexer/tree";
 import { zoomedFontSize } from "./lib/appShortcuts";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
-import { DICTATION_TOGGLE_EVENT, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
+import { dispatchDictationToggle, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
 import { useFolderPicker } from "./hooks/useFolderPicker";
 import { copyFromTab, pasteToTab } from "./lib/tabClipboardRegistry";
 import { buildSidebarCycleItems, cycleStep } from "./components/Sidebar/sidebarCycle";
@@ -108,6 +108,7 @@ import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
+import { ScreenshotHost } from "./components/Screenshot/ScreenshotHost";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
@@ -787,13 +788,7 @@ function AppInner() {
     zoom_out: () => zoom("zoom_out"),
     zoom_reset: () => zoom("zoom_reset"),
     open_settings: () => openSettings(),
-    dictation: () => {
-      const tabId = focusedTabId();
-      if (!tabId) return false;
-      const detail = { tabId, handled: false };
-      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail }));
-      return detail.handled;
-    },
+    dictation: () => dispatchDictationToggle(focusedTabId()),
     screenshot: () => { if (!isScreenshotAvailable()) return false; requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" }); },
     toggle_sidebar: toggleSidebar,
   }, locked);
@@ -1183,6 +1178,7 @@ function AppInner() {
       <SecureInputRequestHost />
       <ImageEditorHost />
       <FreeLimitPlansModal />
+      <ScreenshotHost bindings={config.keybindings} tabs={state.tabs} workspaces={state.workspaces} focusedTabId={focusedTabId()} onActivateTab={(wsId, tabId) => { setActiveTab(wsId, tabId); handleNavigateToTab(); }} />
     </div>
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>
