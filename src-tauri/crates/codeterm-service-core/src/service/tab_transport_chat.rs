@@ -1106,6 +1106,9 @@ impl ServiceContext {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,
             );
+            super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                plugin_id, session_id,
+            );
             return Ok(());
         }
         let bound = self
@@ -1128,6 +1131,9 @@ impl ServiceContext {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,
             );
+            super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                plugin_id, session_id,
+            );
             match (expiry, result) {
                 (Err(expiry), Err(close)) => {
                     Err(format!("{expiry}; session close failed: {close}"))
@@ -1137,6 +1143,9 @@ impl ServiceContext {
             }
         } else {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
+                plugin_id, session_id,
+            );
+            super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
                 plugin_id, session_id,
             );
             Ok(())

@@ -357,6 +357,13 @@ pub fn start(
                         interrupted,
                     );
                 }
+            } else if session.context.lock().epoch == epoch {
+                if let Some(thread_id) = expired.thread_id.as_deref() {
+                    crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                        &session.provider,
+                        thread_id,
+                    );
+                }
             }
         }
     })

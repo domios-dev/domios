@@ -532,6 +532,9 @@ impl ServiceContext {
                 super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                     plugin_id, session_id,
                 );
+                super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                    plugin_id, session_id,
+                );
             }
         } else if let Some((plugin_id, session_id)) = chat_backing.as_ref() {
             if let Err(reason) = self.chatbackend_close(plugin_id, session_id) {
@@ -577,6 +580,10 @@ impl ServiceContext {
             if let Some((plugin_id, session_id)) = chat_backing {
                 let _ = tokio::task::spawn_blocking(move || {
                     super::tab_chat::chatbackend_history::ChatBackendHistory::release(
+                        &plugin_id,
+                        &session_id,
+                    );
+                    super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
                         &plugin_id,
                         &session_id,
                     );
