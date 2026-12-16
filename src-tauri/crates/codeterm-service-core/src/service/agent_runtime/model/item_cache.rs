@@ -239,8 +239,7 @@ impl ItemCache {
                             Some("runtime_warning" | "model_unavailable")
                         ))
                     .then(|| {
-                        chrono::DateTime::from_timestamp_millis(at as i64)
-                            .map(|t| t.to_rfc3339())
+                        chrono::DateTime::from_timestamp_millis(at as i64).map(|t| t.to_rfc3339())
                     })
                     .flatten()
                 });

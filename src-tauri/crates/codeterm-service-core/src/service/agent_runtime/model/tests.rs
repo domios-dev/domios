@@ -644,8 +644,7 @@ fn live_reconciliation_stamps_daemon_yellow_notices_from_host_clock() {
         },
         5_000,
     );
-    let expected_warning =
-        chrono::DateTime::from_timestamp_millis(5_000).map(|t| t.to_rfc3339());
+    let expected_warning = chrono::DateTime::from_timestamp_millis(5_000).map(|t| t.to_rfc3339());
     assert_eq!(warning.timestamp, expected_warning);
 
     // Updating the same notice preserves its initial host timestamp instead of jumping forward.
