@@ -1,7 +1,8 @@
 import { nativeBridge } from "./nativeBridge";
-import { configureHtmlFileLoader, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
 import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
 import { planSidePanelStore } from "../components/Canvas/planSidePanelStore";
+import { openImageEditor } from "../components/Terminal/imageEditorStore";
 import { invoke, recoverPreview } from "./bridge";
 import { recordClientHealth } from "./clientJournal";
 import { previewRefusal } from "./previewRecovery";
@@ -122,4 +123,5 @@ export function configureLocalPreviews(): void {
     nativeBridge.window ? (path) => nativeBridge.revealFile(path) : null,
     (tabId) => Boolean(nativeBridge.window) && relayTarget() === null && classifyTabTarget(tabId).kind === "local",
   );
+  configureImageEditor((target) => openImageEditor(target));
 }

@@ -1,7 +1,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { configureLocalArtifactLoader } from "@codeterm/chat-ui";
+import {
+  configureImageEditor,
+  configureLocalArtifactLoader,
+  ImageFullscreen,
+  LocalArtifactBlock,
+  LocalArtifactScope,
+} from "@codeterm/chat-ui";
+import { AttachmentStrip } from "../../../packages/chat-ui/src/AttachmentStrip";
 import { parseAttachmentMarkers } from "@codeterm/chat-core";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
 import { DraftStorageFixture } from "../../test/draftStorage.testdata";
@@ -11,6 +18,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { capsuleSpans } from "./composerCapsules";
 import { ChatComposer } from "./ChatComposer";
+import { closeImageEditor, getImageEditorRequest, openImageEditor } from "./imageEditorStore";
 
 const storage = vi.hoisted(() => ({ files: new Map<string, Blob>(), gate: undefined as Promise<void> | undefined }));
 vi.mock("./voice/audio", async (original) => ({
@@ -28,8 +36,11 @@ afterEach(() => {
   __setInvokeForTest(null);
   __setListenForTest(null);
   configureLocalArtifactLoader(null);
+  configureImageEditor(null);
+  closeImageEditor();
   storage.files.clear();
   storage.gate = undefined;
+  window.localStorage?.clear?.();
   vi.restoreAllMocks();
 });
 
@@ -81,13 +92,19 @@ const control = (name: string) => document.querySelector<HTMLElement>(`[aria-lab
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === text)!;
 const click = (target: HTMLElement) => act(async () => target.click());
 
-/** Opens the drawing dialog on a 400x200 image shown at half size, with a recording 2d context. */
+/** Opens the drawing editor on a 400x200 image shown at half size, with a recording 2d context. */
 async function openMarkup(view: Awaited<ReturnType<typeof mount>>) {
-  const ctx = { clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), rect: vi.fn(),
-    stroke: vi.fn(), strokeText: vi.fn(), fillText: vi.fn() };
+  await import("./ImageMarkupEditor");
+  const ctx = {
+    save: vi.fn(), restore: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(),
+    beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), closePath: vi.fn(),
+    arc: vi.fn(), rect: vi.fn(), fill: vi.fn(), stroke: vi.fn(), strokeText: vi.fn(), fillText: vi.fn(),
+  };
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["marked"], { type: "image/png" })));
   vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, width: 200, height: 100 } as DOMRect);
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(200);
   const reads: Array<[string, string]> = [];
   configureLocalArtifactLoader(async (path, kind) => {
     reads.push([path, kind]);
@@ -97,13 +114,16 @@ async function openMarkup(view: Awaited<ReturnType<typeof mount>>) {
   capsule.getClientRects = () => [{ left: 50, right: 90, top: 50, bottom: 70 }] as unknown as DOMRectList;
   await act(async () => view.editor.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: 60, clientY: 60 })));
   await click(control("Draw on image1"));
-  const image = document.querySelector<HTMLImageElement>('[data-testid="image-markup"] img')!;
-  Object.defineProperty(image, "naturalWidth", { value: 400 });
-  Object.defineProperty(image, "naturalHeight", { value: 200 });
-  await act(async () => image.dispatchEvent(new Event("load")));
+  for (let i = 0; i < 15 && !document.querySelector('[aria-label="Drawing area for image1"]'); i += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    const img = document.querySelector<HTMLImageElement>('[data-testid="image-markup"] img');
+    if (img && !document.querySelector('[aria-label="Drawing area for image1"]')) {
+      await act(async () => img.dispatchEvent(new Event("load")));
+    }
+  }
   const canvas = control("Drawing area for image1");
   const pointer = (type: string, x: number, y: number) =>
-    act(async () => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y })));
+    act(async () => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, pointerType: "mouse", clientX: x, clientY: y })));
   return { ctx, reads, canvas,
     async drag(from: [number, number], to: [number, number]) { await pointer("pointerdown", ...from); await pointer("pointermove", ...to); await pointer("pointerup", ...to); } };
 }
@@ -115,25 +135,25 @@ it("sends the marked copy of a screenshot and leaves the original file alone", a
     await view.pick(original);
     const markup = await openMarkup(view);
     expect(markup.reads).toContainEqual(["/uploads/0-shot.png", "image-original"]);
-    await click(button("Rectangle"));
+    await click(control("Rectangle"));
     await markup.drag([20, 30], [110, 70]);
-    await click(button("Arrow"));
+    await click(control("Arrow"));
     await markup.drag([20, 30], [60, 60]);
     await click(control("Undo"));
-    await click(button("Text"));
+    await click(control("Text"));
     await act(async () => markup.canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: 45 })));
-    const text = control("Text on image") as HTMLInputElement;
+    const text = control("Text on image") as HTMLTextAreaElement;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(text, "look here");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, "look here");
       text.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => text.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true, cancelable: true })));
     expect(document.querySelector('[data-testid="image-markup"]')).not.toBeNull();
 
     for (const call of [markup.ctx.drawImage, markup.ctx.rect, markup.ctx.fillText, markup.ctx.lineTo]) call.mockClear();
-    await act(async () => document.querySelector<HTMLFormElement>('[data-testid="image-markup"]')!.requestSubmit());
+    await click(button("Attach"));
     expect(markup.ctx.drawImage).toHaveBeenCalledTimes(1);
-    expect(markup.ctx.rect.mock.calls).toEqual([[20, 20, 180, 80]]);
+    expect(markup.ctx.rect.mock.calls).toEqual([[20, 20, 180, 80], [20, 20, 180, 80]]);
     expect(markup.ctx.fillText.mock.calls).toEqual([["look here", 100, 50]]);
     expect(markup.ctx.lineTo).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="image-markup"]')).toBeNull();
@@ -147,15 +167,21 @@ it("sends the marked copy of a screenshot and leaves the original file alone", a
   } finally { await view.dispose(); }
 });
 
-it("keeps the original attachment when drawing is cancelled while the copy is stored", async () => {
+it("asks once before discarding unsaved strokes and keeps the original attachment on cancel while saving", async () => {
   const view = await mount("markup-cancel");
   try {
     await view.pick(new File(["original"], "shot.png", { type: "image/png" }));
     const markup = await openMarkup(view);
     await markup.drag([20, 30], [110, 70]);
+
+    await click(button("Cancel"));
+    expect(button("Discard")).not.toBeUndefined();
+    await click(button("Keep drawing"));
+    expect(document.querySelector('[data-testid="image-markup"]')).not.toBeNull();
+
     let finish!: () => void;
     storage.gate = new Promise<void>((resolve) => { finish = resolve; });
-    await act(async () => document.querySelector<HTMLFormElement>('[data-testid="image-markup"]')!.requestSubmit());
+    await click(button("Attach"));
     await click(button("Cancel"));
     await act(async () => finish());
     await view.send();
@@ -182,4 +208,65 @@ it("cleans hidden characters from pasted text and says so until the draft is sen
     expect(await [...storage.files.values()][0].text()).toBe("long line\n".repeat(60));
     expect(notice()).toContain("1");
   } finally { await view.dispose(); }
+});
+
+it("shows a fresh Draw bubble above a newly attached image and dismisses on typing", async () => {
+  const view = await mount("fresh-bubble");
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+    await view.pick(new File(["original"], "shot.png", { type: "image/png" }));
+    const bubble = document.querySelector('[data-testid="composer-draw-bubble"]');
+    expect(bubble).not.toBeNull();
+    expect(bubble?.querySelector('[aria-label="Draw on image1"]')).not.toBeNull();
+    expect(bubble?.querySelector('[aria-label="Dismiss draw offer"]')).not.toBeNull();
+
+    // Typing in the composer dismisses the bubble immediately.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(view.editor, `${view.editor.value}hi`);
+      view.editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+  } finally { await view.dispose(); }
+});
+
+it("opens the shared image editor from Overpaint on gallery, user strip, and fullscreen viewer", async () => {
+  configureImageEditor((target) => openImageEditor(target));
+  configureLocalArtifactLoader(async (path) => ({
+    path, name: "render.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+  }) as never);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const anchorRef = { current: host };
+  try {
+    await act(async () => root.render(
+      <LocalArtifactScope tabId="tab-overpaint">
+        <LocalArtifactBlock directive={{ kind: "image", path: "/tmp/render.png" }} renderMarkdown={(s) => s} />
+        <AttachmentStrip
+          captioned={false}
+          files={[]}
+          images={[{ id: "att-1", path: "/tmp/user.png", mimeType: "image/png", data: "AA==" }]}
+        />
+        <ImageFullscreen
+          image={{ name: "viewer.png", src: "data:image/png;base64,AA==", path: "/tmp/viewer.png" }}
+          anchorRef={anchorRef}
+          onClose={() => {}}
+        />
+      </LocalArtifactScope>,
+    ));
+
+    await click(control("Overpaint render.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/render.png", label: "render.png", tabId: "tab-overpaint" });
+
+    await click(control("Overpaint user.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/user.png", label: "user.png", tabId: "tab-overpaint" });
+
+    await click(control("Overpaint viewer.png"));
+    expect(getImageEditorRequest()).toMatchObject({ path: "/tmp/viewer.png", label: "viewer.png", tabId: "tab-overpaint" });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });

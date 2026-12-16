@@ -52,6 +52,7 @@ import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
 import { SecureInputProvider } from "./components/SecureInput/SecureInputContext";
 import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequestHost";
+import { ImageEditorHost } from "./components/Terminal/ImageEditorHost";
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
 import { PlanSidePanelHost } from "./components/Canvas/PlanSidePanelHost";
@@ -1180,6 +1181,7 @@ function AppInner() {
       <NavigationBackBar onBack={handleBackToMemory} />
       <UpdateProgressLayer />
       <SecureInputRequestHost />
+      <ImageEditorHost />
       <FreeLimitPlansModal />
     </div>
     </ChatWallpaperContext.Provider>
