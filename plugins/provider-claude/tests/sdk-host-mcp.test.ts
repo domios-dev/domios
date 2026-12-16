@@ -175,7 +175,7 @@ try {
           config: { type: "http", url: "https://user:pass@config-secret.example.test/mcp?token=topsecret", headers: { Authorization: "Bearer secret-tok-123456" }, env: { MY_KEY: "super-secret" } },
           serverInfo: { name: "Alpha Server", version: "1.2.0" },
           tools: [{ name: "ping" }, { name: "read" }],
-          error: "Dial https://mcp.example.test:8443/mcp?email=a@b.com&sig=SECRET_12345 failed API_SECRET=xyz",
+          error: "Dial https://mcp.example.test:8443/mcp?email=a@example.test&sig=SECRET_12345 failed API_SECRET=xyz",
         },
         {
           name: "cmd-secret-fail",
@@ -326,7 +326,7 @@ try {
       "config-secret.example.test",
       "mcp.example.test",
       "SECRET_12345",
-      "a@b.com",
+      "a@example.test",
       "my-opaque-secret",
       "super-secret",
       "dXNlcjpwYXNz",
