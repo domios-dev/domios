@@ -69,7 +69,9 @@ import { remoteDictationUnavailable } from "../../lib/transport/dictation";
 import { relayTarget } from "../../lib/webApi";
 import { ExpandedDictationStatus } from "./voice/DictationStatus";
 import { createSpaceDictationHold, SPACE_DICTATION_POP_MS } from "./voice/spaceDictationHold";
-import { DICTATION_ACTION } from "../../lib/mentionSources/actions";
+import { DICTATION_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
+import { requestScreenshotCapture } from "../../lib/screenshot/screenshotCapability";
+import { useComposerActionEvents, useComposerMentionActionOptions } from "./useComposerActionEvents";
 import { canonicalMentionSlice, replaceMentionRange } from "./composerMentionTokens";
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { LIVE_TRANSCRIPT_FILES, useLiveTranscriptHost, type LiveTranscriptFiles } from "./useLiveTranscriptPanel";
@@ -460,7 +462,14 @@ function ChatComposerImpl({
     textareaRef.current?.focus({ preventScroll: true });
   }, []);
   const mentionPicker = useRef<ComposerMentionsHandle>(null);
+  const mentionActionOptions = useComposerMentionActionOptions(config.keybindings);
   function pickMention(mention: ComposerMention, query: MentionQuery) {
+    if (mention.id === SCREENSHOT_ACTION) {
+      const editor = textareaRef.current;
+      if (editor && editor.value === displayInput) replaceTextareaRange(editor, query.start, query.end, "", false);
+      requestScreenshotCapture({ tabId, source: "mention" });
+      return;
+    }
     if (mention.id !== DICTATION_ACTION) { mentionTokens.insert(mention, query); return; }
     if (dictationUnavailable) { flagComposerError(dictationUnavailable); return; }
     const editor = textareaRef.current;
@@ -474,6 +483,19 @@ function ChatComposerImpl({
       return true;
     });
   }
+  const attachScreenshotBlob = useLatestCallback((blob: Blob, filename: string) => {
+    promptSuggestion.consumeOnInput();
+    void capsules.uploads.add(blob, filename);
+  }, [capsules.uploads, promptSuggestion.consumeOnInput]);
+  const attachScreenshotPath = useLatestCallback((path: string) => attachInline([path]), []);
+  useComposerActionEvents({
+    tabId, isActive, replacement: Boolean(replacement), liveLocked,
+    dictationActive: () => dictationRef.current.active(),
+    startDictation: () => dictationRef.current.start(),
+    stopDictation: () => dictationRef.current.stop(),
+    dictationUnavailable, flagError: flagComposerError,
+    onAttachBlob: attachScreenshotBlob, onAttachPath: attachScreenshotPath, onRefocus: refocusComposer,
+  });
   const { expand: expandDsTasks, plansSink } = useDsTasksExpander(tabId);
 
   useLayoutEffect(() => { recordComposerPaint(); }, [input]);
@@ -857,7 +879,7 @@ function ChatComposerImpl({
         onPick={pickSlashCommand}
       />
       {!liveLocked && <ComposerMentions ref={mentionPicker} tabId={tabId} input={displayInput} setInput={mentionTokens.change} onInsert={pickMention} tokens={mentionTokens.draft.tokens}
-        onPicked={refocusComposer} onActiveChange={setMentionPickerOpen} textareaRef={textareaRef} anchorRef={shellRef} />}
+        actionOptions={mentionActionOptions} onPicked={refocusComposer} onActiveChange={setMentionPickerOpen} textareaRef={textareaRef} anchorRef={shellRef} />}
       {plansSink}
       {!sendPolicy.allowed && <span role="status">Connecting to chat — sending is unavailable</span>}
       <ComposerCapsuleField

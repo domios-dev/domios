@@ -68,7 +68,10 @@ export type NotificationConfig = Omit<import("../../gen/NotificationConfig").Not
 type NamedAgentLevelChoice = Pick<import("../../gen/AgentLevelChoice").AgentLevelChoice, "level" | "bell" | "desktop" | "sound">;
 export type AgentLevelChoice = NamedAgentLevelChoice & Record<string, NamedAgentLevelChoice[keyof NamedAgentLevelChoice]>;
 export type { PushChannelConfig } from "../../gen/PushChannelConfig";
-export type { KeybindingsConfig } from "../../gen/KeybindingsConfig";
+export type KeybindingsConfig = import("../../gen/KeybindingsConfig").KeybindingsConfig & {
+  dictation?: string;
+  screenshot?: string;
+};
 export type { SocketConfig as SocketConfigSettings } from "../../gen/SocketConfig";
 export type { AgentConfig } from "../../gen/AgentConfig";
 export type { GeneralAgentConfig } from "../../gen/GeneralAgentConfig";
@@ -86,7 +89,7 @@ export type { UiConfig } from "./configWireFallbacks";
 export type { ReplacedModelDefault } from "../../gen/ReplacedModelDefault";
 export type { ModelDefaultsConfig } from "../../gen/ModelDefaultsConfig";
 export type ApiConfig = import("../../gen/ApiConfig").ApiConfig & { token: string | null; peerId?: string };
-export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications"> & { api: ApiConfig; notifications: NotificationConfig };
+export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications" | "keybindings"> & { api: ApiConfig; notifications: NotificationConfig; keybindings: KeybindingsConfig };
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../packages/plugin-sdk/src/agentRuntime";
 import type { RemoteChannelAvailabilityMap } from "./remoteTabTransportState";
 import type {ProviderSignals} from "./providerSignals";

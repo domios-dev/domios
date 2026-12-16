@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { activeMentionQuery, applyComposerMention, mentionDismissed, type ComposerMention, type MentionQuery, type MentionDismissal, type MentionScope, type createMentionRegistry } from "../../lib/composerMentions";
-import { composerActionQuery, composerActions } from "../../lib/mentionSources/actions";
+import { composerActionQuery, composerActions, type ComposerActionOptions } from "../../lib/mentionSources/actions";
 
 export function useComposerMentions(input: string, setInput: (next: string) => void, onPicked: () => void,
   textarea: RefObject<HTMLTextAreaElement | null>, registry: ReturnType<typeof createMentionRegistry>, scope: MentionScope | (() => MentionScope),
-  onInsert?: (mention: ComposerMention, query: MentionQuery) => void, tokens?: readonly { start: number; end: number }[]) {
+  onInsert?: (mention: ComposerMention, query: MentionQuery) => void, tokens?: readonly { start: number; end: number }[],
+  actionOptions?: ComposerActionOptions) {
   const currentScope = typeof scope === "function" ? scope() : scope;
   const scopeRef = useRef(currentScope);
   scopeRef.current = currentScope;
@@ -16,7 +17,7 @@ export function useComposerMentions(input: string, setInput: (next: string) => v
   const [result, setResult] = useState<{ session: string; key: string; registry: typeof registry; rows: ComposerMention[]; loading?: boolean; error?: boolean } | null>(null);
   const pendingCaret = useRef<number | null>(null);
   const candidate = activeMentionQuery(input, selection.start, selection.end)
-    ?? (onInsert ? composerActionQuery(input, selection.start, selection.end) : null);
+    ?? (onInsert ? composerActionQuery(input, selection.start, selection.end, actionOptions) : null);
   const query = candidate && !tokens?.some(token => token.start < candidate.end && token.end > candidate.start) ? candidate : null;
   const partial = query ? input.slice(query.start + 1, query.end) : undefined;
   const queryStart = query?.start;
@@ -25,15 +26,15 @@ export function useComposerMentions(input: string, setInput: (next: string) => v
   const key = session ? JSON.stringify([session, partial]) : "";
   const active = !!key;
   const compatible = result?.session === session && result.registry === registry;
-  const actions = active && onInsert ? composerActions(partial ?? "") : [];
+  const actions = active && onInsert ? composerActions(partial ?? "", actionOptions) : [];
   const mentions = actions.concat(active && compatible ? result.rows : []);
   const highlighted = Math.max(0, mentions.findIndex((row) => selected?.session === session && row.id === selected.id));
   const loading = active && (!compatible || result.key !== key || result.loading === true);
   const error = compatible && result.key === key && result.error === true;
   const optionId = (mention: ComposerMention) => `${listboxId}-${encodeURIComponent(mention.id)}`;
   const activeDescendantId = mentions[highlighted] ? optionId(mentions[highlighted]) : null;
-  const latest = useRef({ key, session, registry, input, active, dismissed, onInsert });
-  latest.current = { key, session, registry, input, active, dismissed, onInsert };
+  const latest = useRef({ key, session, registry, input, active, dismissed, onInsert, actionOptions });
+  latest.current = { key, session, registry, input, active, dismissed, onInsert, actionOptions };
   const syncSelection = (element: HTMLTextAreaElement) => {
     const start = element.selectionStart;
     const end = element.selectionEnd;
@@ -42,7 +43,7 @@ export function useComposerMentions(input: string, setInput: (next: string) => v
     if (!state.active && !state.dismissed) {
       const value = element.value;
       const nextCandidate = activeMentionQuery(value, start, end)
-        ?? (state.onInsert ? composerActionQuery(value, start, end) : null);
+        ?? (state.onInsert ? composerActionQuery(value, start, end, state.actionOptions) : null);
       if (!nextCandidate) return;
     }
     setSelection((previous) => (previous.start === start && previous.end === end ? previous : { start, end }));

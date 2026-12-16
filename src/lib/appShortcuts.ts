@@ -1,6 +1,11 @@
 import { isControlCharacterChord, isMac, matchesBindingOn } from "./keybindings";
 import type { KeybindingsConfig } from "./types";
 
+/** Off-conflict default global screenshot chord per platform (never Save As, AltGr, or layout-switch). */
+export function defaultScreenshotShortcut(mac: boolean = isMac): string {
+  return mac ? "Cmd+Shift+2" : "Ctrl+PrintScreen";
+}
+
 /** Every app-level shortcut, with the default chord the daemon config declares for it. */
 export const APP_SHORTCUT_DEFAULTS = {
   new_tab: "Ctrl+T",
@@ -16,11 +21,16 @@ export const APP_SHORTCUT_DEFAULTS = {
   zoom_out: "Ctrl+-",
   zoom_reset: "Ctrl+0",
   open_settings: "Ctrl+,",
+  dictation: "Ctrl+Shift+Space",
+  screenshot: defaultScreenshotShortcut(),
   toggle_sidebar: "Ctrl+B",
 } as const satisfies Record<keyof KeybindingsConfig | "toggle_sidebar", string>;
 
 export type AppShortcutAction = keyof typeof APP_SHORTCUT_DEFAULTS;
 export const APP_SHORTCUT_ACTIONS = Object.keys(APP_SHORTCUT_DEFAULTS) as AppShortcutAction[];
+
+/** Actions whose shortcut can be cleared to `""` without snapping back to the default. */
+export const REMOVABLE_APP_SHORTCUTS: ReadonlySet<AppShortcutAction> = new Set(["dictation", "screenshot"]);
 
 /** `false` means the handler had nothing to act on, so the key keeps its native meaning. */
 export type AppShortcutHandler = () => boolean | void;
@@ -29,8 +39,19 @@ export type AppShortcutBindings = Partial<Record<AppShortcutAction, string>>;
 
 const TEXT_EDITING_ACTIONS: ReadonlySet<AppShortcutAction> = new Set(["copy", "paste"]);
 
-export function appShortcutBinding(action: AppShortcutAction, bindings: AppShortcutBindings): string {
-  return bindings[action]?.trim() || APP_SHORTCUT_DEFAULTS[action];
+export function appShortcutBinding(
+  action: AppShortcutAction,
+  bindings: AppShortcutBindings,
+  mac: boolean = isMac,
+): string {
+  const configured = bindings[action];
+  if (configured !== undefined) {
+    const trimmed = configured.trim();
+    if (trimmed.length > 0) return trimmed;
+    if (REMOVABLE_APP_SHORTCUTS.has(action)) return "";
+  }
+  if (action === "screenshot") return defaultScreenshotShortcut(mac);
+  return APP_SHORTCUT_DEFAULTS[action];
 }
 
 type ShortcutEvent = Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "target">;
@@ -40,7 +61,10 @@ export function resolveAppShortcut(
   bindings: AppShortcutBindings,
   mac: boolean = isMac,
 ): AppShortcutAction | null {
-  return APP_SHORTCUT_ACTIONS.find((action) => matchesBindingOn(event, appShortcutBinding(action, bindings), mac)) ?? null;
+  return APP_SHORTCUT_ACTIONS.find((action) => {
+    const binding = appShortcutBinding(action, bindings, mac);
+    return binding.length > 0 && matchesBindingOn(event, binding, mac);
+  }) ?? null;
 }
 
 function isTerminalInput(target: EventTarget | null): boolean {
@@ -73,7 +97,7 @@ export function dispatchAppShortcut(
 ): AppShortcutAction | null {
   const action = resolveAppShortcut(event, bindings, mac);
   if (!action) return null;
-  if (shortcutYieldsToTarget(action, appShortcutBinding(action, bindings), event.target, mac)) return null;
+  if (shortcutYieldsToTarget(action, appShortcutBinding(action, bindings, mac), event.target, mac)) return null;
   if (handlers[action]() === false) return null;
   event.preventDefault();
   event.stopPropagation();

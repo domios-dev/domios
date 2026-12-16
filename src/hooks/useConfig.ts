@@ -6,6 +6,7 @@ import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
 import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
+import { defaultScreenshotShortcut } from "../lib/appShortcuts";
 
 export function defaultConfig(): AppConfig {
   return {
@@ -56,6 +57,8 @@ export function defaultConfig(): AppConfig {
       copy: "Ctrl+Shift+C", paste: "Ctrl+Shift+V", search: "Ctrl+Shift+F", zoom_in: "Ctrl+=", zoom_out: "Ctrl+-", zoom_reset: "Ctrl+0", open_settings: "Ctrl+,",
       reopen_tab: "Ctrl+Shift+T",
       next_tab: "Ctrl+Tab",
+      dictation: "Ctrl+Shift+Space",
+      screenshot: defaultScreenshotShortcut(),
     },
     socket: { path: null },
     agent: {

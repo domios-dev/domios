@@ -543,6 +543,8 @@ pub struct KeybindingsConfig {
     pub zoom_out: String,
     pub zoom_reset: String,
     pub open_settings: String,
+    pub dictation: String,
+    pub screenshot: String,
 }
 
 impl Default for KeybindingsConfig {
@@ -561,6 +563,11 @@ impl Default for KeybindingsConfig {
             zoom_out: "Ctrl+-".to_string(),
             zoom_reset: "Ctrl+0".to_string(),
             open_settings: "Ctrl+,".to_string(),
+            dictation: "Ctrl+Shift+Space".to_string(),
+            #[cfg(target_os = "macos")]
+            screenshot: "Cmd+Shift+2".to_string(),
+            #[cfg(not(target_os = "macos"))]
+            screenshot: "Ctrl+PrintScreen".to_string(),
         }
     }
 }
