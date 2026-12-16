@@ -16,6 +16,7 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { deliverScreenshotToComposer } from "../../lib/screenshot/screenshotCapability";
 import { capsuleSpans } from "./composerCapsules";
 import { ChatComposer } from "./ChatComposer";
 import { closeImageEditor, getImageEditorRequest, openImageEditor } from "./imageEditorStore";
@@ -166,6 +167,7 @@ it("sends the marked copy of a screenshot and leaves the original file alone", a
     expect(markup.ctx.fillText.mock.calls).toEqual([["look here", 100, 50]]);
     expect(markup.ctx.lineTo).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="image-markup"]')).toBeNull();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
 
     await view.send();
     expect(view.sent).toHaveLength(1);
@@ -263,6 +265,46 @@ it("suppresses the portaled Draw bubble on inactive tabs and shows capsule + bub
     await hiddenTab.dispose();
     await visibleTab.dispose();
   }
+});
+
+it("shows the Draw bubble after screenshot delivery (path or blob) even after sending a previous image", async () => {
+  const view = await mount("screenshot-bubble");
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+
+    // 1. First pasted/picked image gets label image1 and shows the Draw bubble.
+    await view.pick(new File(["first"], "first.png", { type: "image/png" }));
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).not.toBeNull();
+
+    // 2. Sending empties the composer (capsulesActive becomes false).
+    await view.send();
+    expect(view.editor.value).toBe("");
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+
+    // 3. Native screenshot arrives by path and reuses label image1: Draw bubble must appear.
+    await act(async () => {
+      deliverScreenshotToComposer({ tabId: "screenshot-bubble", path: "/tmp/screenshot-1.png" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(capsuleSpans(view.editor.value).map((span) => span.label)).toEqual(["image1"]);
+    expect(document.querySelector('[data-testid="composer-draw-bubble"] [aria-label="Draw on image1"]')).not.toBeNull();
+
+    // 4. Send again, then web screenshot arrives by blob: Draw bubble must appear again.
+    await view.send();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+    await act(async () => {
+      deliverScreenshotToComposer({
+        tabId: "screenshot-bubble",
+        blob: new Blob(["shot2"], { type: "image/png" }),
+        filename: "screenshot-2.png",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(capsuleSpans(view.editor.value).map((span) => span.label)).toEqual(["image1"]);
+    expect(document.querySelector('[data-testid="composer-draw-bubble"] [aria-label="Draw on image1"]')).not.toBeNull();
+  } finally { await view.dispose(); }
 });
 
 it("opens the shared image editor from Overpaint on gallery, user strip, and fullscreen viewer", async () => {

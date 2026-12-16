@@ -17,6 +17,7 @@ import {
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
 import { ComposerDrawBubble, useFreshImageBubble } from "./ComposerDrawBubble";
+import { recordMarkedPath } from "./imageEditorStore";
 import { ImageMarkupDialog } from "./ImageMarkupDialog";
 import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
@@ -204,7 +205,10 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
     </div>
     {drawing && onReplacePath && (
       <ImageMarkupDialog tabId={tabId} path={drawing.path} label={drawing.label} onClose={() => setDrawing(null)}
-        onMarked={(path) => onReplacePath(drawing.label, drawing.path, path)} />
+        onMarked={(path) => {
+          recordMarkedPath(path);
+          onReplacePath(drawing.label, drawing.path, path);
+        }} />
     )}
   </>);
 }
