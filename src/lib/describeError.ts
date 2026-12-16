@@ -37,6 +37,11 @@ export function isSessionStoreUnavailable(input: unknown): boolean {
   return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
 }
 
+export function isNeighborRestoreGrantRequired(input: unknown): boolean {
+  const { raw, code } = unpack(input);
+  return code === "neighbor_restore_grant_required" || /(?:^|:\s)neighbor_restore_grant_required:/.test(raw);
+}
+
 /** The daemon's words for a start without Node.js, see `missing_host_runtime_diagnostic`. */
 const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
 /** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
@@ -409,6 +414,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   if (["provider_auth_lost", "auth_required", "unauthorized", "signed_out"].includes(kind) || inferred && (status === 401 || /\b(?:unauthorized|authentication required|signed.?out|token expired)\b/i.test(raw))) {
     return result("Sign in to continue", "The harness no longer accepts this session's credentials. Sign in again to restore access.", ["sign-in"]);
+  }
+  if (isNeighborRestoreGrantRequired(input)) {
+    return result(
+      "Waiting for neighbor permissions",
+      "This concierge waits for its neighbor's permission before it can start. Review its access in Neighbors, then try again.",
+      ["check-access", "retry"],
+    );
   }
   if (["provider_access_lost", "access_denied", "forbidden"].includes(kind) || inferred && (status === 403 || /access denied|permission denied|eacces|eperm|os error (?:5|13)\b/i.test(raw))) {
     return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);

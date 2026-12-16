@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ActivityDots } from "./ActivityDots";
+import { BusyBrand } from "./BusyBrand";
 import { SidebarDrawer } from "../Sidebar/SidebarDrawer";
 import { useDocumentPerfState } from "../../hooks/useDocumentPerfState";
 
@@ -148,6 +149,32 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(document.documentElement.dataset.motion).toBeUndefined();
+
+    act(() => { root.unmount(); });
+  });
+
+  it("pauses BusyBrand when scrolled out of view and disconnects when inactive", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+
+    act(() => { root.render(<BusyBrand size={14} active />); });
+    expect(observers).toHaveLength(1);
+    const brand = host.querySelector<HTMLElement>(".ct-busy-brand")!;
+    expect(brand.dataset.active).toBe("true");
+    expect(brand.dataset.motion).toBeUndefined();
+
+    act(() => {
+      observers[0].callback(
+        [{ target: brand, isIntersecting: false }] as unknown as IntersectionObserverEntry[],
+        observers[0] as unknown as IntersectionObserver,
+      );
+    });
+    expect(brand.dataset.motion).toBe("paused");
+
+    act(() => { root.render(<BusyBrand size={14} active={false} />); });
+    expect(brand.dataset.active).toBeUndefined();
+    expect(observers[0].disconnected).toBe(true);
 
     act(() => { root.unmount(); });
   });

@@ -106,6 +106,7 @@ it("keeps role and machine visible and never reveals the restoring subtitle on a
     });
     const waitingStatus = host.querySelector('[role="status"]');
     expect(waitingStatus?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(host.querySelector(".ct-busy-brand")?.getAttribute("data-active")).toBeNull();
     const visibleText = [...host.querySelectorAll("span")]
       .filter(el => el.children.length === 0 && !el.closest('[aria-hidden="true"]'))
       .map(el => el.textContent)

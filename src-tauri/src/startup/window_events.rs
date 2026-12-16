@@ -5,6 +5,7 @@ pub(crate) fn handle_window_event(
     window: &codeterm_client_shell::app_runtime::Window,
     event: &tauri::WindowEvent,
 ) {
+    crate::webview_visibility::handle_window_event(window, event);
     if crate::app_windows::app_id_from_label(window.label()).is_some() {
         crate::app_windows::handle_detached_window_event(window, event);
         return;

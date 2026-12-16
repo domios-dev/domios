@@ -31,12 +31,14 @@
   flex: none;
   align-items: center;
   justify-content: center;
+  contain: strict;
   color: var(--ct-accent);
 }
 
+/* Opacity-only avoids 60 fps SVG path re-rasterization on the renderer/GPU threads. */
 @keyframes ct-busy-brand-breathe {
-  0%, 100% { opacity: 0.65; transform: scale(0.94); }
-  50% { opacity: 1; transform: scale(1); }
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
