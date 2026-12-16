@@ -23,11 +23,16 @@ pub(crate) fn is_wayland() -> bool {
             .unwrap_or(false)
 }
 
+pub(crate) enum WaylandCaptureOutcome {
+    Captured { path: String, png_bytes: Vec<u8> },
+    Other(BeginCaptureResponse),
+}
+
 /// Interactive capture via `org.freedesktop.portal.Screenshot` on Wayland.
 /// Nothing is saved into Domios until the person confirms in the system portal dialog.
 pub(crate) async fn capture_wayland_portal(
     app: &AppHandle,
-) -> Result<BeginCaptureResponse, String> {
+) -> Result<WaylandCaptureOutcome, String> {
     let handle_token = format!("domios_shot_{}", uuid::Uuid::new_v4().simple());
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<Option<String>, String>>();
     let slot = Arc::new(Mutex::new(Some(tx)));
@@ -113,39 +118,56 @@ pub(crate) async fn capture_wayland_portal(
 
     let uri = match awaited {
         Ok(Ok(Ok(Some(uri)))) => uri,
-        Ok(Ok(Ok(None))) => return Ok(BeginCaptureResponse::Cancelled),
-        Ok(Ok(Err(message))) => return Ok(BeginCaptureResponse::Error { message }),
-        Ok(Err(_)) => return Ok(BeginCaptureResponse::Cancelled),
+        Ok(Ok(Ok(None))) => {
+            return Ok(WaylandCaptureOutcome::Other(
+                BeginCaptureResponse::Cancelled,
+            ))
+        }
+        Ok(Ok(Err(message))) => {
+            return Ok(WaylandCaptureOutcome::Other(BeginCaptureResponse::Error {
+                message,
+            }))
+        }
+        Ok(Err(_)) => {
+            return Ok(WaylandCaptureOutcome::Other(
+                BeginCaptureResponse::Cancelled,
+            ))
+        }
         Err(_) => {
-            return Ok(BeginCaptureResponse::Error {
+            return Ok(WaylandCaptureOutcome::Other(BeginCaptureResponse::Error {
                 message: "Timed out waiting for the screenshot portal.".into(),
-            })
+            }))
         }
     };
 
-    let saved = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let parsed = url::Url::parse(&uri).map_err(|err| format!("Invalid portal URI: {err}"))?;
-        let source_path = parsed
-            .to_file_path()
-            .map_err(|_| "Screenshot portal returned a non-file URI.".to_string())?;
-        let bytes = std::fs::read(&source_path)
-            .map_err(|err| format!("Could not read portal screenshot file: {err}"))?;
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        let dest = save_with_prefixed_name(
-            "chat",
-            &format!("screenshot-{ts}.png"),
-            &bytes,
-            EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
-        )?;
-        Ok(dest.to_string_lossy().into_owned())
-    })
-    .await
-    .map_err(|err| format!("Portal file import interrupted: {err}"))??;
+    let (saved, png_bytes) =
+        tokio::task::spawn_blocking(move || -> Result<(String, Vec<u8>), String> {
+            let parsed =
+                url::Url::parse(&uri).map_err(|err| format!("Invalid portal URI: {err}"))?;
+            let source_path = parsed
+                .to_file_path()
+                .map_err(|_| "Screenshot portal returned a non-file URI.".to_string())?;
+            let bytes = std::fs::read(&source_path)
+                .map_err(|err| format!("Could not read portal screenshot file: {err}"))?;
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let dest = save_with_prefixed_name(
+                "chat",
+                &format!("screenshot-{ts}.png"),
+                &bytes,
+                EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
+            )?;
+            Ok((dest.to_string_lossy().into_owned(), bytes))
+        })
+        .await
+        .map_err(|err| format!("Portal file import interrupted: {err}"))??;
 
-    Ok(BeginCaptureResponse::Captured { path: saved })
+    Ok(WaylandCaptureOutcome::Captured {
+        path: saved,
+        png_bytes,
+    })
 }
 
 struct X11MonitorGeometry {

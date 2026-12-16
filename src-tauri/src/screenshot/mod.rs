@@ -10,6 +10,7 @@ use codeterm_util::attachments::{
 use parking_lot::Mutex;
 use tauri::{Emitter, Manager};
 
+mod clipboard;
 pub(crate) mod hotkey;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux_capture;
@@ -27,8 +28,9 @@ mod windows_capture;
 mod windows_hotkey;
 
 use types::{
-    crop_rgba_to_png, BeginCaptureResponse, CapturedEventPayload, ClearPayload, DesktopSnapshot,
-    GlobalHotkeyResponse, OverlaySessionState, RevealPayload, SessionStartPayload,
+    crop_rgba_and_encode_png, BeginCaptureResponse, CapturedEventPayload, ClearPayload,
+    CroppedImage, DesktopSnapshot, GlobalHotkeyResponse, OverlaySessionState, RevealPayload,
+    SessionStartPayload,
 };
 
 const EVENT_CAPTURED: &str = "screenshot-captured";
@@ -257,11 +259,15 @@ pub(crate) async fn screenshot_begin(
         };
         let outcome = linux_capture::capture_wayland_portal(&app).await;
         match outcome {
-            Ok(BeginCaptureResponse::Captured { path }) => {
+            Ok(linux_capture::WaylandCaptureOutcome::Captured { path, png_bytes }) => {
                 crate::startup::desktop_lifecycle::activate(&app);
+                clipboard::copy_captured_image_async(
+                    &app,
+                    clipboard::ClipboardImage::EncodedPng(png_bytes),
+                );
                 return Ok(BeginCaptureResponse::Captured { path });
             }
-            Ok(other) => {
+            Ok(linux_capture::WaylandCaptureOutcome::Other(other)) => {
                 if hide_domios && was_visible {
                     let app_clone = app.clone();
                     let _ = app.run_on_main_thread(move || {
@@ -592,8 +598,8 @@ pub(crate) async fn screenshot_confirm(
         return Err(format!("Monitor '{monitor_id}' not found"));
     };
 
-    let saved = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let png_bytes = crop_rgba_to_png(
+    let saved = tokio::task::spawn_blocking(move || -> Result<(String, CroppedImage), String> {
+        let cropped = crop_rgba_and_encode_png(
             &monitor.rgba,
             monitor.descriptor.width,
             monitor.descriptor.height,
@@ -609,21 +615,30 @@ pub(crate) async fn screenshot_confirm(
         let path = save_with_prefixed_name(
             "chat",
             &format!("screenshot-{ts}.png"),
-            &png_bytes,
+            &cropped.png,
             EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
         )?;
-        Ok(path.to_string_lossy().into_owned())
+        Ok((path.to_string_lossy().into_owned(), cropped))
     })
     .await
     .map_err(|err| format!("Screenshot encode task failed: {err}"))?;
 
-    let saved_path = saved?;
+    let (saved_path, cropped) = saved?;
     let _ = app.emit(
         EVENT_CAPTURED,
         CapturedEventPayload {
             tab_id: session.tab_id,
             path: saved_path.clone(),
             from_global_hotkey: session.from_global_hotkey,
+        },
+    );
+    clipboard::copy_captured_image_async(
+        &app,
+        clipboard::ClipboardImage::RgbaAndPng {
+            rgba: cropped.rgba,
+            width: cropped.width,
+            height: cropped.height,
+            png: cropped.png,
         },
     );
     Ok(saved_path)

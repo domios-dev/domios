@@ -348,8 +348,16 @@ pub(crate) fn tonemap_scrgb_pixel(r: f32, g: f32, b: f32, sdr_white_scale: f32) 
     ]
 }
 
-/// Crops a physical pixel rectangle from an in-memory RGBA8 buffer and encodes a PNG.
-pub(crate) fn crop_rgba_to_png(
+pub(crate) struct CroppedImage {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+}
+
+/// Crops a physical pixel rectangle from an in-memory RGBA8 buffer and encodes a PNG,
+/// returning both the cropped RGBA8 pixels (for clipboard formats) and the PNG bytes.
+pub(crate) fn crop_rgba_and_encode_png(
     rgba: &[u8],
     img_w: u32,
     img_h: u32,
@@ -357,7 +365,7 @@ pub(crate) fn crop_rgba_to_png(
     y: u32,
     width: u32,
     height: u32,
-) -> Result<Vec<u8>, String> {
+) -> Result<CroppedImage, String> {
     if img_w == 0 || img_h == 0 || width == 0 || height == 0 {
         return Err("Capture region is empty".into());
     }
@@ -382,7 +390,27 @@ pub(crate) fn crop_rgba_to_png(
         let dst_start = row * dst_stride;
         cropped[dst_start..dst_start + dst_stride].copy_from_slice(&rgba[src_start..src_end]);
     }
-    encode_rgba_png(&cropped, cw, ch, png::Compression::Fast)
+    let png = encode_rgba_png(&cropped, cw, ch, png::Compression::Fast)?;
+    Ok(CroppedImage {
+        rgba: cropped,
+        width: cw,
+        height: ch,
+        png,
+    })
+}
+
+/// Crops a physical pixel rectangle from an in-memory RGBA8 buffer and encodes a PNG.
+#[cfg(test)]
+pub(crate) fn crop_rgba_to_png(
+    rgba: &[u8],
+    img_w: u32,
+    img_h: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    Ok(crop_rgba_and_encode_png(rgba, img_w, img_h, x, y, width, height)?.png)
 }
 
 fn encode_rgba_png(
