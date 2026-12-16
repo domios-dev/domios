@@ -3,7 +3,7 @@ import type { TabActivity } from "../../lib/tabActivity";
 
 import React from "react";
 import { ActivityDots, type ActivityDotsSize } from "./ActivityDots";
-import { BrandMark } from "../brand/BrandMark";
+import { BusyBrand } from "./BusyBrand";
 import { type BusyLabelKey, busyLabel } from "./busyStateLabels";
 
 type BusyPhase = "work" | "thinking" | "streaming";
@@ -51,9 +51,7 @@ export function BusyState({
       aria-label={text}
       style={style}
     >
-      {indicator === "brand" ? <span className="ct-busy-brand" aria-hidden="true" data-active={activity?.active ?? true}>
-        <BrandMark size={16} />
-      </span> : <ActivityDots
+      {indicator === "brand" ? <BusyBrand size={16} active={activity?.active ?? true} /> : <ActivityDots
         size={dotSize}
         tone={phase === "thinking" ? "thinking" : "accent"}
         rhythm={phase}
