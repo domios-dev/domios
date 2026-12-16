@@ -600,6 +600,9 @@ pub struct AgentConfig {
     pub native_prompt_suggestions: bool,
     /// Compact a long idle chat shortly before its reported prompt cache expires (off by default).
     pub compact_idle_chats: bool,
+    /// Run agent-started processes below normal priority so Domios and user terminals stay responsive (on by default).
+    #[serde(default = "default_true")]
+    pub lower_agent_child_priority: bool,
 }
 
 impl Default for AgentConfig {
@@ -613,6 +616,7 @@ impl Default for AgentConfig {
             sandbox_ceiling: None,
             native_prompt_suggestions: true,
             compact_idle_chats: false,
+            lower_agent_child_priority: true,
         }
     }
 }

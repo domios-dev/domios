@@ -73,7 +73,7 @@ export type KeybindingsConfig = import("../../gen/KeybindingsConfig").Keybinding
   screenshot?: string;
 };
 export type { SocketConfig as SocketConfigSettings } from "../../gen/SocketConfig";
-export type { AgentConfig } from "../../gen/AgentConfig";
+export type AgentConfig = import("../../gen/AgentConfig").AgentConfig & { lower_agent_child_priority?: boolean };
 export type { GeneralAgentConfig } from "../../gen/GeneralAgentConfig";
 export type { IntegrationsConfig } from "../../gen/IntegrationsConfig";
 export type { SecretsConfig } from "../../gen/SecretsConfig";
@@ -89,7 +89,7 @@ export type { UiConfig } from "./configWireFallbacks";
 export type { ReplacedModelDefault } from "../../gen/ReplacedModelDefault";
 export type { ModelDefaultsConfig } from "../../gen/ModelDefaultsConfig";
 export type ApiConfig = import("../../gen/ApiConfig").ApiConfig & { token: string | null; peerId?: string };
-export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications" | "keybindings"> & { api: ApiConfig; notifications: NotificationConfig; keybindings: KeybindingsConfig };
+export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "agent" | "api" | "notifications" | "keybindings"> & { agent: AgentConfig; api: ApiConfig; notifications: NotificationConfig; keybindings: KeybindingsConfig };
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../packages/plugin-sdk/src/agentRuntime";
 import type { RemoteChannelAvailabilityMap } from "./remoteTabTransportState";
 import type {ProviderSignals} from "./providerSignals";

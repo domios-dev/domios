@@ -262,6 +262,8 @@ pub struct CommandBuilder {
     controlling_tty: bool,
     #[cfg_attr(feature = "serde_support", serde(skip))]
     windows_job_policy: WindowsJobPolicy,
+    #[cfg_attr(feature = "serde_support", serde(skip))]
+    lower_priority: bool,
 }
 
 impl CommandBuilder {
@@ -276,6 +278,7 @@ impl CommandBuilder {
             umask: None,
             controlling_tty: true,
             windows_job_policy: WindowsJobPolicy::Contained,
+            lower_priority: false,
         }
     }
 
@@ -289,6 +292,7 @@ impl CommandBuilder {
             umask: None,
             controlling_tty: true,
             windows_job_policy: WindowsJobPolicy::Contained,
+            lower_priority: false,
         }
     }
 
@@ -298,6 +302,14 @@ impl CommandBuilder {
 
     pub fn windows_job_policy(&self) -> WindowsJobPolicy {
         self.windows_job_policy
+    }
+
+    pub fn set_lower_priority(&mut self, lower: bool) {
+        self.lower_priority = lower;
+    }
+
+    pub fn lower_priority(&self) -> bool {
+        self.lower_priority
     }
 
     /// Set whether we should set the pty as the controlling terminal.
@@ -325,6 +337,7 @@ impl CommandBuilder {
             umask: None,
             controlling_tty: true,
             windows_job_policy: WindowsJobPolicy::Contained,
+            lower_priority: false,
         }
     }
 

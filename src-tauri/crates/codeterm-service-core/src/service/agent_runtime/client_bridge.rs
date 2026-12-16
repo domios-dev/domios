@@ -157,6 +157,17 @@ impl Bridge {
 static BRIDGES: LazyLock<Mutex<HashMap<String, Arc<Bridge>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub(super) fn apply_priority(lower: bool) {
+    let bridges: Vec<Arc<Bridge>> = BRIDGES.lock().values().cloned().collect();
+    let mut terminals = Vec::new();
+    for bridge in bridges {
+        terminals.extend(bridge.state.lock().terminals.values().cloned());
+    }
+    for terminal in terminals {
+        terminal.apply_priority(lower);
+    }
+}
+
 pub(super) fn install(
     context: &RuntimeContext,
     declared: Option<RuntimeClientBridges>,
@@ -870,6 +881,7 @@ async fn execute(
                         );
                     }
                 });
+                let lower_priority = owner.configuration().agent.lower_agent_child_priority;
                 let terminal = terminal::Terminal::spawn_with_callbacks(
                     &command,
                     &cwd,
@@ -877,6 +889,7 @@ async fn execute(
                     &env,
                     on_exit.clone(),
                     Some(on_output),
+                    lower_priority,
                 )?;
                 state.terminals.insert(id.clone(), terminal);
                 drop(state);

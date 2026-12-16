@@ -70,6 +70,7 @@ export function defaultConfig(): AppConfig {
       resume_sessions: true,
       native_prompt_suggestions: true,
       compact_idle_chats: false,
+      lower_agent_child_priority: true,
     },
     api: {
       enabled: true,

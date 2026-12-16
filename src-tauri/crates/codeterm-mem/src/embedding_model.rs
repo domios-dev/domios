@@ -17,7 +17,7 @@ pub(crate) fn memory_diagnostics() -> serde_json::Value {
         "count": RESIDENT_MODELS.load(Ordering::Relaxed),
         "weight_file_bytes": WEIGHT_FILE_BYTES.load(Ordering::Relaxed),
         "mapped_vocabulary_bytes": MAPPED_VOCABULARY_BYTES.load(Ordering::Relaxed),
-        "residency": "lazy loaded; at most two models retained by the embedding worker",
+        "residency": "lazy loaded; unloaded after 5 min idle; at most two models retained while active",
         "estimate": "file sizes and mapped vocabulary capacity, independent of resident pages",
     })
 }

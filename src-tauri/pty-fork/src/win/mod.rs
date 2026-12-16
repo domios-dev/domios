@@ -116,6 +116,10 @@ impl Child for WinChild {
         Ok(belongs != 0)
     }
 
+    fn job_process_ids(&self) -> IoResult<Vec<u32>> {
+        job_exit::process_ids(&self.job)
+    }
+
     fn try_wait(&mut self) -> IoResult<Option<ExitStatus>> {
         self.is_complete()
     }
