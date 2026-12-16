@@ -11,7 +11,7 @@ pub(super) fn validate_restored_arguments(
         .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))
 }
 
-pub(in crate::service::agent_runtime) fn refused_start(
+pub(super) fn refused_start(
     tab: &str,
     thread: Option<&str>,
     state: Option<&serde_json::Value>,

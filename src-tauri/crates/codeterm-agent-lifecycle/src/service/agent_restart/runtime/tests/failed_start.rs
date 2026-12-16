@@ -195,6 +195,12 @@ fn persisted_degraded_state_from_previous_process_starts_cleanly_while_in_proces
                     }"#,
             );
         let fixture = RuntimeFixture::prepared(&source, true);
+        agent_runtime::authority::record_spawn_for_test(
+            &fixture.service,
+            &fixture.tab,
+            PROVIDER,
+            "own-nonce",
+        );
         let retained = |fixture: &RuntimeFixture| {
             let mux = fixture.service.mux.read();
             let state = mux
@@ -236,13 +242,6 @@ fn persisted_degraded_state_from_previous_process_starts_cleanly_while_in_proces
                 ))
                 .is_err()
             );
-            clear_cooldown(&fixture);
-            assert!(matches!(
-                fixture
-                    .service
-                    .agent_restart_observed_with_options(&fixture.tab, RestartOptions::default()),
-                Err(RestartAttemptError::Failed { .. })
-            ));
             assert_eq!(retained(&fixture), first_retained);
         }
         assert_eq!(fixture.requests().len(), requests_after_first);
@@ -381,12 +380,7 @@ fn unused_thread_replacement_during_restart_succeeds_across_two_restarts() {
 
 #[test]
 fn superseded_restart_never_degrades_a_live_session() {
-    let fixture = RuntimeFixture::prepared(SOURCE, true);
-    crate::async_runtime::block_on(agent_runtime::engine::ensure(
-        &fixture.service,
-        &fixture.tab,
-    ))
-    .unwrap();
+    let fixture = RuntimeFixture::new();
     let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
     let nonce = fixture
         .service

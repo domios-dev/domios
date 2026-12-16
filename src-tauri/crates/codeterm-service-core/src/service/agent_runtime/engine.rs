@@ -94,7 +94,7 @@ pub use icons::refresh_provider_profile_icons;
 #[path = "engine/launch.rs"]
 mod launch;
 mod resume;
-pub(super) use launch::{is_unused_thread, refused_start, verify_restarted_thread};
+pub(super) use launch::{is_unused_thread, verify_restarted_thread};
 use launch::{require_launch_authority, validate_loaded_settings, validate_restored_arguments};
 
 #[cfg(any(test, feature = "test-support"))]
