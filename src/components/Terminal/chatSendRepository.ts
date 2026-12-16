@@ -7,6 +7,8 @@ import {
   encodeChatSendTombstone,
   isChatSendDismissalMarker,
   isDurableRecord,
+  isSettledRecordExpired,
+  MAX_SETTLED_SENDS_PER_TAB,
   mergeChatSendDismissalMarker,
   mergeChatSendRecord,
   orderChatSendRecords,
@@ -24,7 +26,7 @@ const DATABASE_VERSION = 2;
 const RECORDS = "records";
 const TAB_STATE = "tabs";
 const DISMISSALS = "dismissals";
-const MAX_SETTLED_RECORDS = 64;
+const MAX_SETTLED_RECORDS = MAX_SETTLED_SENDS_PER_TAB;
 const OPEN_DEADLINE_MS = 4_000;
 const TRANSACTION_DEADLINE_MS = 5_000;
 const CHANNEL_NAME = "codeterm-chat-send-record-changes";
@@ -40,6 +42,7 @@ export interface ChatSendHydration {
 export interface ChatSendRecordLoad {
   records: ChatSendDurableRecord[];
   rowsRead: number;
+  expiredSettled?: boolean;
 }
 
 export interface ChatSendRecordDatabase {
@@ -50,6 +53,7 @@ export interface ChatSendRecordDatabase {
   read(tabId: string, sendId: string): Promise<ChatSendDurableRecord | undefined>;
   write(tabId: string, previous: DeliverySend | undefined, next: DeliverySend): Promise<ChatSendRecordWrite>;
   remove(tabId: string, sendId: string, previous: DeliverySend | undefined): Promise<ChatSendRecordWrite>;
+  pruneSettled?(tabId: string): Promise<void>;
   isUsable?(): boolean;
   close(): void;
 }
@@ -65,6 +69,7 @@ export interface ChatSendRepositoryPort {
   persistDismissal(tabId: string, send: DeliverySend): Promise<void>;
   persist(tabId: string, previous: DeliverySend | undefined, next: DeliverySend): Promise<void>;
   remove(tabId: string, sendId: string, previous: DeliverySend | undefined): Promise<void>;
+  pruneSettled?(tabId: string): Promise<void>;
   read(tabId: string, sendId: string): Promise<ChatSendDurableRecord | undefined>;
   readDismissal(tabId: string, sendId: string): Promise<ChatSendDismissalMarker | undefined>;
   subscribe(listener: (tabId: string, sendId: string) => void): () => void;
@@ -75,12 +80,14 @@ export interface ChatSendRepositoryPort {
 export interface ChatSendRepositoryDependencies {
   openDatabase?: () => Promise<ChatSendRecordDatabase | null>;
   createChannel?: () => ChangeChannel | null;
+  now?: () => number;
 }
 
 type ChangeChannel = Pick<BroadcastChannel, "postMessage" | "close" | "addEventListener">;
 
 export function createChatSendRepository(dependencies: ChatSendRepositoryDependencies = {}): ChatSendRepositoryPort {
-  const openDatabase = dependencies.openDatabase ?? openChatSendDatabase;
+  const now = dependencies.now ?? Date.now;
+  const openDatabase = dependencies.openDatabase ?? (() => openChatSendDatabase(now));
   const channel = createChangeChannel(dependencies.createChannel);
   const listeners = new Set<(tabId: string, sendId: string) => void>();
   let database: ChatSendRecordDatabase | null = null;
@@ -115,8 +122,9 @@ export function createChatSendRepository(dependencies: ChatSendRepositoryDepende
         return { records: [], state: persistenceState, rowsRead: 0 };
       }
       try {
-        const { records, rowsRead } = await db.loadTab(tabId);
+        const { records, rowsRead, expiredSettled } = await db.loadTab(tabId);
         persistenceState = "ready";
+        if (expiredSettled) void db.pruneSettled?.(tabId).catch(() => {});
         return { records, state: persistenceState, rowsRead };
       } catch {
         persistenceState = "error";
@@ -180,6 +188,16 @@ export function createChatSendRepository(dependencies: ChatSendRepositoryDepende
         persistenceState = "error";
       }
     },
+    async pruneSettled(tabId) {
+      const db = await connection();
+      if (!db?.pruneSettled) return;
+      try {
+        await db.pruneSettled(tabId);
+        persistenceState = "ready";
+      } catch {
+        persistenceState = "error";
+      }
+    },
     async read(tabId, sendId) {
       const db = await connection();
       if (!db) return;
@@ -215,22 +233,24 @@ export function createChatSendRepository(dependencies: ChatSendRepositoryDepende
 class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
   private closed = false;
 
-  constructor(private readonly database: IDBDatabase) {
+  constructor(private readonly database: IDBDatabase, private readonly now: () => number = Date.now) {
     database.onversionchange = () => this.close();
   }
 
   loadTab(tabId: string): Promise<ChatSendRecordLoad> {
     return this.run("readonly", (store, _tabs, _dismissals, complete, fail) => {
+      const currentNow = this.now();
       const index = store.index("byTabRetentionOrder");
       const activeRange = IDBKeyRange.bound([tabId, "active", 0], [tabId, "active", Number.MAX_SAFE_INTEGER]);
       const settledRange = IDBKeyRange.bound([tabId, "settled", 0], [tabId, "settled", Number.MAX_SAFE_INTEGER]);
       const records: ChatSendDurableRecord[] = [];
       let rowsRead = 0;
       let settledRead = 0;
+      let expiredSettled = false;
       let pending = 2;
       const finishOne = () => {
         pending -= 1;
-        if (pending === 0) complete({ records: orderChatSendRecords(records), rowsRead });
+        if (pending === 0) complete({ records: orderChatSendRecords(records), rowsRead, expiredSettled });
       };
       const activeRequest = index.getAll(activeRange);
       activeRequest.onsuccess = () => {
@@ -249,8 +269,18 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
           return;
         }
         rowsRead += 1;
-        if (isDurableRecord(cursor.value)) records.push(cursor.value);
-        settledRead += 1;
+        if (isDurableRecord(cursor.value)) {
+          if (isSettledRecordExpired(cursor.value, currentNow)) {
+            expiredSettled = true;
+            if (cursor.value.send?.dismissed) {
+              records.push(cursor.value);
+              settledRead += 1;
+            }
+          } else {
+            records.push(cursor.value);
+            settledRead += 1;
+          }
+        }
         if (settledRead >= MAX_SETTLED_RECORDS) {
           finishOne();
           return;
@@ -342,7 +372,11 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
         }
         const writeWithOrder = (order: number) => {
           const current = prior ? decodeChatSend(prior) ?? undefined : undefined;
-          const merged = mergeChatSendRecord(current, previous, next);
+          let merged = mergeChatSendRecord(current, previous, next);
+          if (chatSendRetention(merged) === "settled" && merged.settledAtMs === undefined
+            && (!prior || prior.retention !== "settled")) {
+            merged = { ...merged, settledAtMs: this.now() };
+          }
           const revision = (prior?.revision ?? -1) + 1;
           const compact = merged.dismissed && chatSendRetention(merged) === "settled";
           const durable = compact
@@ -358,7 +392,7 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
                   complete({ record: recordChanged ? durable : prior!, changed });
                   return;
                 }
-                this.compactSettledOverflow(store, dismissals, tabId,
+                this.compactSettled(store, dismissals, tabId,
                   () => complete({ record: recordChanged ? durable : prior!, changed }), fail);
               };
               compactIfNeeded();
@@ -459,6 +493,12 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
     }, true, true);
   }
 
+  pruneSettled(tabId: string): Promise<void> {
+    return this.run("readwrite", (store, _tabs, dismissals, complete, fail) => {
+      this.compactSettled(store, dismissals, tabId, () => complete(undefined), fail);
+    }, false, true);
+  }
+
   close(): void {
     this.closed = true;
     this.database.close();
@@ -508,63 +548,56 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
     });
   }
 
-  private compactSettledOverflow(
+  private compactSettled(
     store: IDBObjectStore,
     dismissals: IDBObjectStore | undefined,
     tabId: string,
     complete: () => void,
     fail: (error: Error) => void,
   ): void {
+    const currentNow = this.now();
     const index = store.index("byTabRetentionOrder");
     const range = IDBKeyRange.bound([tabId, "settled", 0], [tabId, "settled", Number.MAX_SAFE_INTEGER]);
-    const count = index.count(range);
-    count.onsuccess = () => {
-      if (count.result <= MAX_SETTLED_RECORDS) {
+    let retained = 0;
+    const cursorRequest = index.openCursor(range, "prev");
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) {
         complete();
         return;
       }
-      let retained = 0;
-      const cursorRequest = index.openCursor(range, "prev");
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result;
-        if (!cursor) {
-          complete();
-          return;
-        }
-        const prior = cursor.value as ChatSendDurableRecord;
-        if (!isDurableRecord(prior) || prior.retention !== "settled") {
-          cursor.continue();
-          return;
-        }
-        if (retained < MAX_SETTLED_RECORDS) {
-          retained += 1;
-          cursor.continue();
-          return;
-        }
-        const send = decodeChatSend(prior);
-        const tombstone = encodeChatSendTombstone(tabId, prior.sendId, prior.revision + 1, prior.order);
-        const compact = () => {
-          const update = cursor.update(tombstone);
-          update.onsuccess = () => cursor.continue();
-          update.onerror = () => fail(update.error ?? new Error("chat send settled compaction failed"));
-        };
-        if (!send?.dismissed || !dismissals) {
-          compact();
-          return;
-        }
-        const marker = encodeChatSendDismissalMarker(tabId, send, prior.revision + 1, prior.order);
-        const markerRead = dismissals.get([tabId, prior.sendId]);
-        markerRead.onsuccess = () => {
-          const existing = isChatSendDismissalMarker(markerRead.result) ? markerRead.result : undefined;
-          const markerPut = dismissals.put(mergeChatSendDismissalMarker(existing, marker));
-          markerPut.onsuccess = compact;
-          markerPut.onerror = () => fail(markerPut.error ?? new Error("chat send marker compaction failed"));
-        };
-        markerRead.onerror = () => fail(markerRead.error ?? new Error("chat send marker read failed"));
+      const prior = cursor.value as ChatSendDurableRecord;
+      if (!isDurableRecord(prior) || prior.retention !== "settled") {
+        cursor.continue();
+        return;
+      }
+      if (!isSettledRecordExpired(prior, currentNow) && retained < MAX_SETTLED_RECORDS) {
+        retained += 1;
+        cursor.continue();
+        return;
+      }
+      const send = decodeChatSend(prior);
+      const tombstone = encodeChatSendTombstone(tabId, prior.sendId, prior.revision + 1, prior.order);
+      const compact = () => {
+        const update = cursor.update(tombstone);
+        update.onsuccess = () => cursor.continue();
+        update.onerror = () => fail(update.error ?? new Error("chat send settled compaction failed"));
       };
-      cursorRequest.onerror = () => fail(cursorRequest.error ?? new Error("chat send settled scan failed"));
+      if (!send?.dismissed || !dismissals) {
+        compact();
+        return;
+      }
+      const marker = encodeChatSendDismissalMarker(tabId, send, prior.revision + 1, prior.order);
+      const markerRead = dismissals.get([tabId, prior.sendId]);
+      markerRead.onsuccess = () => {
+        const existing = isChatSendDismissalMarker(markerRead.result) ? markerRead.result : undefined;
+        const markerPut = dismissals.put(mergeChatSendDismissalMarker(existing, marker));
+        markerPut.onsuccess = compact;
+        markerPut.onerror = () => fail(markerPut.error ?? new Error("chat send marker compaction failed"));
+      };
+      markerRead.onerror = () => fail(markerRead.error ?? new Error("chat send marker read failed"));
     };
-    count.onerror = () => fail(count.error ?? new Error("chat send settled count failed"));
+    cursorRequest.onerror = () => fail(cursorRequest.error ?? new Error("chat send settled scan failed"));
   }
 
   private putDismissalMarkerIfChanged(
@@ -615,7 +648,7 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
   }
 }
 
-export function openChatSendDatabase(): Promise<ChatSendRecordDatabase | null> {
+export function openChatSendDatabase(now: () => number = Date.now): Promise<ChatSendRecordDatabase | null> {
   return new Promise((resolve) => {
     if (typeof indexedDB === "undefined") {
       resolve(null);
@@ -662,7 +695,7 @@ export function openChatSendDatabase(): Promise<ChatSendRecordDatabase | null> {
     };
     request.onblocked = () => finish(null);
     request.onerror = () => finish(null);
-    request.onsuccess = () => finish(new IndexedDbChatSendDatabase(request.result));
+    request.onsuccess = () => finish(new IndexedDbChatSendDatabase(request.result, now));
   });
 }
 

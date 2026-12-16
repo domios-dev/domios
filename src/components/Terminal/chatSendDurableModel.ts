@@ -54,8 +54,12 @@ interface DurableSend {
   queueEdit?: DeliverySend["queueEdit"];
   retiredSendIds?: readonly string[];
   retriedAtMs?: number;
+  settledAtMs?: number;
   draft?: DurableDraft;
 }
+
+export const MAX_SETTLED_SENDS_PER_TAB = 64;
+export const SETTLED_SEND_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface ChatSendDurableRecord {
   format: "codeterm.chat-send";
@@ -135,6 +139,7 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     ...(send.queueEdit !== undefined ? { queueEdit: send.queueEdit } : {}),
     ...(send.retiredSendIds?.length ? { retiredSendIds: send.retiredSendIds } : {}),
     ...(send.retriedAtMs !== undefined ? { retriedAtMs: send.retriedAtMs } : {}),
+    ...(send.settledAtMs !== undefined ? { settledAtMs: send.settledAtMs } : {}),
     ...(draft !== undefined ? { draft: {
       text: body(draft.text),
       attachments: draft.attachments,
@@ -291,6 +296,58 @@ export function chatSendRetention(send: DeliverySend): "active" | "settled" {
   return state === "delivered" || state === "failed" ? "settled" : "active";
 }
 
+export function settledSendTimestampMs(
+  send: Pick<DeliverySend, "sentAtMs" | "retriedAtMs" | "settledAtMs">,
+): number {
+  if (typeof send.settledAtMs === "number" && Number.isFinite(send.settledAtMs)) return send.settledAtMs;
+  const retried = typeof send.retriedAtMs === "number" && Number.isFinite(send.retriedAtMs) ? send.retriedAtMs : 0;
+  return Math.max(send.sentAtMs, retried);
+}
+
+export function isSettledSendExpired(send: DeliverySend, nowMs: number): boolean {
+  return chatSendRetention(send) === "settled"
+    && nowMs - settledSendTimestampMs(send) >= SETTLED_SEND_MAX_AGE_MS;
+}
+
+export function isSettledRecordExpired(record: ChatSendDurableRecord, nowMs: number): boolean {
+  return !record.deleted && record.retention === "settled" && record.send != null
+    && nowMs - settledSendTimestampMs(record.send) >= SETTLED_SEND_MAX_AGE_MS;
+}
+
+export function retainChatSends(
+  sends: readonly DeliverySend[],
+  nowMs: number,
+  maxSettled = MAX_SETTLED_SENDS_PER_TAB,
+): readonly DeliverySend[] {
+  const active = sends.filter((send) => chatSendRetention(send) === "active");
+  const settled = sends
+    .filter((send) => chatSendRetention(send) === "settled" && !isSettledSendExpired(send, nowMs))
+    .slice(-maxSettled);
+  const retainedIds = new Set([...active, ...settled].map((send) => send.id));
+  return sends.filter((send) => retainedIds.has(send.id));
+}
+
+export function stampSettledSends(
+  previous: readonly DeliverySend[],
+  next: readonly DeliverySend[],
+  nowMs: number,
+): readonly DeliverySend[] {
+  const priorById = new Map(previous.map((send) => [send.id, send]));
+  return next.map((send) => {
+    if (chatSendRetention(send) === "active") {
+      if (send.settledAtMs === undefined) return send;
+      const { settledAtMs: _cleared, ...active } = send;
+      return active;
+    }
+    if (send.settledAtMs !== undefined) return send;
+    const prior = priorById.get(send.id);
+    if (prior && chatSendRetention(prior) === "settled") {
+      return prior.settledAtMs !== undefined ? { ...send, settledAtMs: prior.settledAtMs } : send;
+    }
+    return { ...send, settledAtMs: nowMs };
+  });
+}
+
 export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | null {
   if (!isDurableRecord(record) || record.deleted || !record.send) return null;
   try {
@@ -325,6 +382,7 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
       ...(Array.isArray(value.retiredSendIds) && value.retiredSendIds.length
         ? { retiredSendIds: value.retiredSendIds.filter((entry): entry is string => typeof entry === "string") } : {}),
       ...(typeof value.retriedAtMs === "number" ? { retriedAtMs: value.retriedAtMs } : {}),
+      ...(typeof value.settledAtMs === "number" ? { settledAtMs: value.settledAtMs } : {}),
       ...(value.draft !== undefined ? { draft: {
         text: draftText!,
         attachments: value.draft.attachments,
@@ -370,10 +428,11 @@ export function mergeChatSendRecord(
       queueEdit: next.queueEdit,
       retiredSendIds: next.retiredSendIds,
       retriedAtMs: next.retriedAtMs,
+      settledAtMs: next.settledAtMs,
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
@@ -395,6 +454,8 @@ export function mergeChatSendRecord(
     merged.status = undefined;
   }
   if (next.dismissed === true || current.dismissed === true) merged.dismissed = true;
+  if (chatSendRetention(merged) === "active") merged.settledAtMs = undefined;
+  else merged.settledAtMs = current.settledAtMs ?? next.settledAtMs;
   return merged;
 }
 
