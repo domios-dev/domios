@@ -4,6 +4,8 @@ use crate::{
     service::ServiceContext,
 };
 
+mod missing_cache;
+
 pub(crate) struct TimelineSegment {
     pub session_id: String,
     pub boundary_before: Option<ContextEpochBoundary>,
@@ -438,6 +440,11 @@ fn archived_session_messages_scoped(
     if archive.empty && archive.visit.is_none() {
         return Vec::new();
     }
+    let missing_cache = svc.ext_or_init(missing_cache::MissingArchiveCache::default);
+    let missing_key = missing_cache::MissingKey::of(archive);
+    if let Some(error) = missing_cache.lookup(&missing_key) {
+        return unavailable_archive_message(&archive.session_id, &error);
+    }
     if let Err(error) = validate_visit_records(svc, archive) {
         return vec![ChatMsg {
             id: format!("archived-visit-unverified-{}", archive.session_id),
@@ -568,21 +575,28 @@ fn archived_session_messages_scoped(
             }],
         },
         Err(error) => {
-            log::warn!(
-                "[tab_chat.archive] provider={} session={} unavailable: {}",
-                archive.provider,
-                archive.session_id,
-                error
-            );
-            vec![ChatMsg {
-                id: format!("archived-session-unavailable-{}", archive.session_id),
-                kind: "system".into(),
-                content: format!("Archived provider conversation is unavailable: {error}"),
-                system_subtype: Some("archived_session_unavailable".into()),
-                ..Default::default()
-            }]
+            if missing_cache.record_if_missing(svc, archive, missing_key, &error) {
+                missing_cache.note_warning();
+                log::warn!(
+                    "[tab_chat.archive] provider={} session={} unavailable: {}",
+                    archive.provider,
+                    archive.session_id,
+                    error
+                );
+            }
+            unavailable_archive_message(&archive.session_id, &error)
         }
     }
+}
+
+fn unavailable_archive_message(session_id: &str, error: &str) -> Vec<ChatMsg> {
+    vec![ChatMsg {
+        id: format!("archived-session-unavailable-{session_id}"),
+        kind: "system".into(),
+        content: format!("Archived provider conversation is unavailable: {error}"),
+        system_subtype: Some("archived_session_unavailable".into()),
+        ..Default::default()
+    }]
 }
 
 pub(super) fn validate_visit_records(

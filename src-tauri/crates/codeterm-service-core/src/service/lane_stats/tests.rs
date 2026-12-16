@@ -441,3 +441,164 @@ fn lane_turn_still_checkpoints_a_domios_lane() {
         )));
     }
 }
+
+#[test]
+fn settled_transcript_turn_key_reads_only_current_transcript_ignoring_archived_epochs() {
+    use crate::agent::chat_types::{MessageBlock, RichMessage, SessionDelta};
+    use crate::agent::provider::{
+        AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery,
+    };
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::{
+        ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport,
+    };
+    use crate::service::test_fixture::ServiceFixture;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct JsonlFixtureProvider {
+        id: &'static str,
+        lookups: Arc<AtomicUsize>,
+    }
+
+    impl AgentProvider for JsonlFixtureProvider {
+        fn id(&self) -> &str {
+            self.id
+        }
+        fn display_name(&self) -> &str {
+            self.id
+        }
+        fn build_launch_command(&self, _: &AgentLaunchParams) -> String {
+            String::new()
+        }
+        fn readiness_strategy(&self) -> ReadinessStrategy {
+            ReadinessStrategy::FixedDelay {
+                duration: Duration::ZERO,
+            }
+        }
+        fn task_delivery(&self) -> TaskDelivery {
+            TaskDelivery::PtyInput
+        }
+        fn detect_from_title(&self, _: &str) -> bool {
+            false
+        }
+        fn detect_from_output(&self, _: &str) -> bool {
+            false
+        }
+        fn session_file_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            Some(Path::new(cwd).join(format!("{session}.jsonl")))
+        }
+        fn session_jsonl_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
+            self.session_file_path(cwd, session)
+        }
+        fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
+            None
+        }
+        fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
+            None
+        }
+        fn parse_session_delta_bounded(
+            &self,
+            path: &Path,
+            from: u64,
+            budget: u64,
+        ) -> Option<SessionDelta> {
+            let chunk =
+                codeterm_plugin::jsonl_window::read_records_from(path, from, budget.max(1)).ok()?;
+            let mut offset = from;
+            let mut messages = Vec::new();
+            for line in chunk.bytes.split_inclusive(|byte| *byte == b'\n') {
+                let record: serde_json::Value = serde_json::from_slice(line).ok()?;
+                messages.push(RichMessage {
+                    role: record["role"].as_str().unwrap_or("user").into(),
+                    uuid: record["uuid"].as_str().map(str::to_owned),
+                    blocks: vec![MessageBlock {
+                        kind: "text".into(),
+                        data: serde_json::json!({"text": record["text"]}),
+                    }],
+                    record_start: Some(offset),
+                    ..Default::default()
+                });
+                offset += line.len() as u64;
+            }
+            Some(SessionDelta {
+                new_offset: chunk.new_offset,
+                messages,
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_string_lossy().to_string();
+    fs::write(
+        dir.path().join("current.jsonl"),
+        "{\"role\":\"assistant\",\"uuid\":\"cur-a1\",\"text\":\"done\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("current-user-only.jsonl"),
+        "{\"role\":\"user\",\"uuid\":\"cur-u1\",\"text\":\"hello\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("archived.jsonl"),
+        "{\"role\":\"assistant\",\"uuid\":\"arc-a1\",\"text\":\"old\"}\n",
+    )
+    .unwrap();
+
+    let current_lookups = Arc::new(AtomicUsize::new(0));
+    let archive_lookups = Arc::new(AtomicUsize::new(0));
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("lane-current".into());
+        tab.agent_session_id = Some("current".into());
+        tab.cwd = Some(cwd.clone());
+        tab.context_epoch_archives = vec![ContextEpochArchive {
+            provider: "lane-archived".into(),
+            cwd: cwd.clone(),
+            session_id: "archived".into(),
+            transport: ContextEpochTransport::AgentProvider,
+            boundary: ContextEpochBoundary::ContextReset,
+            visit: None,
+            empty: false,
+        }];
+    }
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsonlFixtureProvider {
+            id: "lane-current",
+            lookups: current_lookups.clone(),
+        }));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsonlFixtureProvider {
+            id: "lane-archived",
+            lookups: archive_lookups.clone(),
+        }));
+
+    let key = settled_transcript_turn_key(&fixture.service, &tab_id);
+    assert!(key.is_some());
+    assert!(current_lookups.load(Ordering::SeqCst) > 0);
+    assert_eq!(
+        archive_lookups.load(Ordering::SeqCst),
+        0,
+        "lane turn key must not materialize archived context epochs"
+    );
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_session_id = Some("current-user-only".into());
+    assert_eq!(settled_transcript_turn_key(&fixture.service, &tab_id), None);
+    assert_eq!(archive_lookups.load(Ordering::SeqCst), 0);
+}

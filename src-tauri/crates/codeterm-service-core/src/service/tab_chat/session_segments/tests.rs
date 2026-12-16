@@ -484,3 +484,167 @@ fn empty_cleared_archive_shows_nothing_while_missing_non_empty_archive_still_war
         ]
     );
 }
+
+#[test]
+fn permanently_missing_archive_is_cached_logged_once_and_recovers_when_file_appears() {
+    use crate::agent::chat_types::{MessageBlock, RichMessage, SessionDelta};
+    use crate::agent::provider::{
+        AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery,
+    };
+    use std::path::{Path, PathBuf};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    struct CountingArchiveProvider {
+        lookups: Arc<AtomicUsize>,
+    }
+
+    impl AgentProvider for CountingArchiveProvider {
+        fn id(&self) -> &str {
+            "missing-archive-fixture"
+        }
+        fn display_name(&self) -> &str {
+            "Missing archive fixture"
+        }
+        fn build_launch_command(&self, _: &AgentLaunchParams) -> String {
+            String::new()
+        }
+        fn readiness_strategy(&self) -> ReadinessStrategy {
+            ReadinessStrategy::FixedDelay {
+                duration: Duration::ZERO,
+            }
+        }
+        fn task_delivery(&self) -> TaskDelivery {
+            TaskDelivery::PtyInput
+        }
+        fn detect_from_title(&self, _: &str) -> bool {
+            false
+        }
+        fn detect_from_output(&self, _: &str) -> bool {
+            false
+        }
+        fn session_file_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            Some(Path::new(cwd).join(format!("{session}.jsonl")))
+        }
+        fn session_jsonl_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
+            self.session_file_path(cwd, session)
+        }
+        fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
+            None
+        }
+        fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
+            None
+        }
+        fn parse_session_delta_bounded(
+            &self,
+            path: &Path,
+            from: u64,
+            budget: u64,
+        ) -> Option<SessionDelta> {
+            let chunk =
+                codeterm_plugin::jsonl_window::read_records_from(path, from, budget.max(1)).ok()?;
+            let mut offset = from;
+            let mut messages = Vec::new();
+            for line in chunk.bytes.split_inclusive(|byte| *byte == b'\n') {
+                let record: serde_json::Value = serde_json::from_slice(line).ok()?;
+                messages.push(RichMessage {
+                    role: "user".into(),
+                    uuid: record["uuid"].as_str().map(str::to_owned),
+                    blocks: vec![MessageBlock {
+                        kind: "text".into(),
+                        data: serde_json::json!({"text": record["text"]}),
+                    }],
+                    record_start: Some(offset),
+                    ..Default::default()
+                });
+                offset += line.len() as u64;
+            }
+            Some(SessionDelta {
+                new_offset: chunk.new_offset,
+                messages,
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_string_lossy().to_string();
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let (mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(CountingArchiveProvider {
+            lookups: lookups.clone(),
+        }));
+
+    let archives = vec![ContextEpochArchive {
+        provider: "missing-archive-fixture".into(),
+        cwd: cwd.clone(),
+        session_id: "gone-session".into(),
+        transport: ContextEpochTransport::AgentProvider,
+        boundary: ContextEpochBoundary::ContextReset,
+        visit: None,
+        empty: false,
+    }];
+
+    let first = project_with_archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        "current-session",
+        Vec::new(),
+    );
+    assert_eq!(
+        first[0].system_subtype.as_deref(),
+        Some("archived_session_unavailable")
+    );
+    let lookups_after_first = lookups.load(Ordering::SeqCst);
+    assert!(lookups_after_first > 0);
+    let cache = fixture
+        .service
+        .ext_or_init(missing_cache::MissingArchiveCache::default);
+    assert_eq!(cache.warnings_logged(), 1);
+
+    let second = project_with_archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        "current-session",
+        Vec::new(),
+    );
+    assert_eq!(
+        second[0].system_subtype.as_deref(),
+        Some("archived_session_unavailable")
+    );
+    assert_eq!(
+        lookups.load(Ordering::SeqCst),
+        lookups_after_first,
+        "missing archive must not re-query provider while its file stays absent"
+    );
+    assert_eq!(
+        cache.warnings_logged(),
+        1,
+        "permanently missing archive must log warning once"
+    );
+
+    let file = dir.path().join("gone-session.jsonl");
+    std::fs::write(&file, "{\"uuid\":\"restored-1\",\"text\":\"appeared later\"}\n").unwrap();
+    let third = project_with_archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        "current-session",
+        Vec::new(),
+    );
+    assert!(
+        lookups.load(Ordering::SeqCst) > lookups_after_first,
+        "appearing archive file must invalidate the missing cache"
+    );
+    assert_eq!(third[0].system_subtype, None);
+    assert_eq!(third[0].content, "appeared later");
+}
