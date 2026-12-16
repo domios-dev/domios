@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { neighborClient, type NeighborClient } from "./neighborClient";
 import type { NeighborCommand, NeighborList } from "./neighborModel";
 import { neighborReads } from "./neighborReads";
+import { pausedFriendsEpoch, reconcilePausedFriends } from "./neighborPause";
 
 interface LoadedNeighbors {
   identity: string | null;
@@ -14,11 +15,17 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
   const [pending, setPending] = useState(false);
   const [refreshingIdentity, setRefreshingIdentity] = useState<string | null>(null);
   const busy = useRef(false);
+  const wasSuspended = useRef(false);
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      wasSuspended.current = true;
+      return;
+    }
+    const forceRefresh = wasSuspended.current;
+    wasSuspended.current = false;
     const shared = neighborReads(client, identity);
     if (!shared) { setLoaded({ identity, list: null, error: null }); return; }
     let live = true;
@@ -33,7 +40,12 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
     const unsubscribe = shared.list.subscribe(show);
     const stopReloads = shared.subscribeReloads(client, showRead);
     if (shared.list.value) show(shared.list.value);
-    showRead(shared.list.read(() => client.list()));
+    const readEpoch = pausedFriendsEpoch();
+    const read = shared.list.read(() => client.list(), forceRefresh);
+    if (forceRefresh) {
+      void read.then(() => { if (live) reconcilePausedFriends(readEpoch); }, () => {});
+    }
+    showRead(read);
     return () => { live = false; unsubscribe(); stopReloads(); };
   }, [identity, client, enabled]);
 
@@ -42,7 +54,11 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
     const shared = neighborReads(client, identity);
     if (!shared) return;
     setRefreshingIdentity(identity);
-    try { await shared.list.read(() => client.list(undefined, true), true); }
+    try {
+      const readEpoch = pausedFriendsEpoch();
+      await shared.list.read(() => client.list(undefined, true), true);
+      reconcilePausedFriends(readEpoch);
+    }
     catch (failure: unknown) {
       if (currentIdentity.current === identity) setLoaded(previous => ({ ...previous,
         error: failure instanceof Error ? failure.message : "Neighbors unavailable" }));
