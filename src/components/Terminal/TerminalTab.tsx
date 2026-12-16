@@ -188,6 +188,7 @@ export const TerminalTab = memo(function TerminalTab({
     containerRef, theme, fontConfig, terminalConfig,
     priority: isVisible || isFocused,
     renderEnabled: renderTerminal,
+    initEnabled: terminalVisible,
     viewerLocalGeometry,
   });
   const stopManagedGeneration = useManagedTerminal(termRef, connectedPtyRef, termReady, managedView.locked, tabId);

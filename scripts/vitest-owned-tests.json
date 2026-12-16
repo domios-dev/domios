@@ -647,5 +647,6 @@
   "src/components/Terminal/ChatTabNameLive.test.tsx",
   "src/components/Terminal/useComposerLayout.test.tsx",
   "src/components/Terminal/chatCoalescedWork.test.tsx",
-  "src/components/shared/hiddenPanels.idle.test.tsx"
+  "src/components/shared/hiddenPanels.idle.test.tsx",
+  "src/hooks/terminal/useXterm.webglLifecycle.test.tsx"
 ]
