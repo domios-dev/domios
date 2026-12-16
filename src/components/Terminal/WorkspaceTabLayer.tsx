@@ -122,10 +122,6 @@ export function useWorkspaceTabPrewarm(input: {
       console.warn(`[prewarm] failed to activate backend for tab ${tabId}:`, error);
     });
   }, []);
-  const handleUnloadTab = useCallback((tabId: string) => {
-    chatChangesStore.evict(tabId);
-    chatDocumentsStore.evict(tabId);
-  }, []);
   return useTabPrewarm({
     ...workspacePrewarmInput(
       input.locked ? undefined : input.activeWorkspace,
@@ -136,7 +132,6 @@ export function useWorkspaceTabPrewarm(input: {
     prewarmTab: prewarmBackendTab,
     prewarmMode: "intent",
     tabMemoryWeight: estimateTabTranscriptChars,
-    onUnloadTab: handleUnloadTab,
   });
 }
 
@@ -221,6 +216,12 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   useEffect(() => {
     onFlushPendingFocus(key, mode, visibility.isVisible);
   }, [key, mode, visibility.isVisible, onFlushPendingFocus]);
+
+  // Evict per-tab derived caches only when this surface truly unmounts (never while docked/floating/main keeps it mounted).
+  useEffect(() => () => {
+    chatChangesStore.evict(tabId);
+    chatDocumentsStore.evict(tabId);
+  }, [tabId]);
 
   const handleRef = useCallback(
     (node: HTMLDivElement | null) => {

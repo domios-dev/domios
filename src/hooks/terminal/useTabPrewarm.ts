@@ -228,6 +228,7 @@ export function useTabPrewarm({
     if (prewarmMode !== "intent") return;
     return subscribeTabPrewarmIntent((tabId) => {
       if (tabId === activeTabIdRef.current) return;
+      if (mountedRef.current.includes(tabId)) return;
       if (!liveTabIdsRef.current.includes(tabId)) return;
       if (prewarmedIntentRef.current.has(tabId)) return;
       prewarmedIntentRef.current.add(tabId);
@@ -236,7 +237,11 @@ export function useTabPrewarm({
   }, [prewarmMode, prewarmTab]);
 
   useEffect(() => {
-    setMountedTabIds((current) => retainMountedTabs(current, null, liveTabIdsRef.current, isTabPinnedMounted, MOUNTED_TAB_CAPACITY, memoryOption));
+    setMountedTabIds((current) => {
+      const currentActive = activeTabIdRef.current;
+      const keepActive = currentActive && current.includes(currentActive) ? currentActive : null;
+      return retainMountedTabs(current, keepActive, liveTabIdsRef.current, isTabPinnedMounted, MOUNTED_TAB_CAPACITY, memoryOption);
+    });
     const live = new Set(liveTabIdsRef.current);
     for (const id of [...lastActiveAtRef.current.keys()]) {
       if (!live.has(id)) {

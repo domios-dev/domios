@@ -364,7 +364,6 @@ function ChatComposerImpl({
       || Boolean(tab?.agent_runtime_questions?.length);
   }, [tabId]), Object.is, { tabId });
   const capsulesActive = !composing && hasCapsuleTokens(input);
-  useTabUnloadPin(tabId, "draft", input.trim().length > 0 || attachments.length > 0 || hasCapsuleTokens(input));
   useTabUnloadPin(tabId, "upload", capsules.uploads.uploads.some((upload) => upload.state === "uploading"));
   useTabUnloadPin(tabId, "dictation", dictation.phase !== "idle" || voiceComposerHidden);
   useTabUnloadPin(tabId, "dialog", delayedModal !== null || expandedEditor || Boolean(secureInput.dock));
@@ -420,6 +419,7 @@ function ChatComposerImpl({
     || hasCapsuleTokens(input)
     || capsules.uploads.uploads.length > 0
     || reply.reply !== null;
+  useTabUnloadPin(tabId, "draft", hasDraftContent);
   const stopRef = useContext(ComposerStopRefContext);
   const promptSuggestion = usePromptSuggestion(tabId, {
     draftEmpty: input.length === 0,

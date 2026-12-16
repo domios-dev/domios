@@ -220,11 +220,42 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
     act(() => { vi.advanceTimersByTime(TAB_PREWARM_HOVER_DWELL_MS * 5); });
     expect(prewarmed).toEqual([]);
 
-    // Active tab intent is a no-op; hidden tab intent prewarms once.
+    // Active tab intent and already-mounted tab intent are no-ops; unmounted hidden tab intent prewarms once.
     act(() => { requestTabPrewarm("t1"); });
     expect(prewarmed).toEqual([]);
-    act(() => { requestTabPrewarm("t2"); });
-    act(() => { requestTabPrewarm("t2"); });
-    expect(prewarmed).toEqual(["t2"]);
+    act(() => { activeRoot!.render(<Probe activeTabId="t2" />); });
+    act(() => { requestTabPrewarm("t1"); });
+    expect(prewarmed).toEqual([]);
+    act(() => { requestTabPrewarm("t3"); });
+    act(() => { requestTabPrewarm("t3"); });
+    expect(prewarmed).toEqual(["t3"]);
+  });
+
+  it("preserves the active tab exemption when liveTabIds changes in another workspace", () => {
+    let mounted: ReadonlySet<string> = new Set();
+    function Probe({ activeTabId, liveTabIds }: { activeTabId: string; liveTabIds: string[] }) {
+      mounted = useTabPrewarm({
+        workspaceId: "ws-1",
+        activeTabId,
+        tabIds: ["t1", "t2", "t3", "t4"],
+        liveTabIds,
+        prewarmTab: async () => {},
+        prewarmMode: "intent",
+        tabMemoryWeight: () => 2_000_000,
+        memoryBudget: 1_500_000,
+      });
+      return null;
+    }
+
+    activeHost = document.createElement("div");
+    document.body.appendChild(activeHost);
+    activeRoot = createRoot(activeHost);
+
+    act(() => { activeRoot!.render(<Probe activeTabId="t1" liveTabIds={["t1", "t2", "t3", "t4", "other-1"]} />); });
+    expect(mounted.has("t1")).toBe(true);
+
+    // Another workspace closes a tab while t1 is heavy: t1 MUST stay mounted.
+    act(() => { activeRoot!.render(<Probe activeTabId="t1" liveTabIds={["t1", "t2", "t3", "t4"]} />); });
+    expect(mounted.has("t1")).toBe(true);
   });
 });
