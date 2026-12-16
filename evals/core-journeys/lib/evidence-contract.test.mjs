@@ -285,3 +285,37 @@ test("validator rejects cached verification without live proof or with a differe
     try { assert.equal(validateRun(dir).pass, false); } finally { rmSync(dir, { recursive: true }); }
   }
 });
+
+test("validator accepts Claude alias concrete resolution and rejects cross-family or mid-session concrete drift", () => {
+  const withClaudeAlias = (results) => {
+    const policy = results.state.model_policy;
+    policy.selections.claude = "haiku";
+    policy.catalogues.claude.selected = "haiku";
+    policy.catalogues.claude.model = { id: "haiku", display_name: "Haiku 5.5" };
+    for (const configuration of Object.values(policy.configurations)) {
+      configuration.general_model = "haiku";
+      configuration.defaults.claude = "haiku";
+    }
+    for (const launch of policy.launches) {
+      launch.model = "haiku";
+      launch.catalogue = structuredClone(policy.catalogues.claude);
+    }
+    const concrete = {
+      provider: "claude", selected: "haiku", requested: "haiku",
+      resolved: "claude-haiku-5-5", actual: "claude-haiku-5-5", concrete: "claude-haiku-5-5", session: "session1",
+    };
+    policy.identities.tab1 = structuredClone(concrete);
+    results.state.before_restart.tabs[0].model_identity = structuredClone(concrete);
+    policy.restored_identities.tab1 = { ...concrete, resolved: "haiku", actual: "haiku" };
+  };
+  const ok = run(withClaudeAlias);
+  try { assert.deepEqual(validateRun(ok).errors, []); } finally { rmSync(ok, { recursive: true }); }
+  for (const mutate of [
+    results => { results.state.model_policy.identities.tab1.resolved = "claude-sonnet-5-5"; results.state.model_policy.identities.tab1.actual = "claude-sonnet-5-5"; },
+    results => { results.state.model_policy.restored_identities.tab1.resolved = "claude-haiku-4-5"; results.state.model_policy.restored_identities.tab1.actual = "claude-haiku-4-5"; results.state.model_policy.restored_identities.tab1.concrete = "claude-haiku-4-5"; },
+    results => { results.state.model_policy.identities.tab1.resolved = "claude-haiku-4-5"; results.state.model_policy.identities.tab1.actual = "claude-haiku-4-5"; results.state.model_policy.identities.tab1.concrete = "claude-haiku-4-5"; },
+  ]) {
+    const bad = run(results => { withClaudeAlias(results); mutate(results); });
+    try { assert.equal(validateRun(bad).pass, false); } finally { rmSync(bad, { recursive: true }); }
+  }
+});
