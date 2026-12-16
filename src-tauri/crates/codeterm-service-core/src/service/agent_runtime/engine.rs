@@ -67,12 +67,10 @@ pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
 
 #[cfg(test)]
 pub(crate) use accounts::ensure_expected;
-pub use accounts::ensure_with_invocation;
-pub(crate) use accounts::ExpectedEnsureOutcome;
-pub(crate) use accounts::{account_boundary_ready, account_trial_idle};
+pub(crate) use accounts::{account_boundary_ready, account_trial_idle, ExpectedEnsureOutcome};
+pub use accounts::{ensure_with_invocation, launch_switch_target, reserve_switch_launch};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use accounts::{expected_launch_commit, ExpectedLaunchCommit};
-pub use accounts::{launch_switch_target, reserve_switch_launch};
 
 pub(super) fn login_pending_session(
     svc: &ServiceContext,
@@ -1178,9 +1176,8 @@ mod binding;
 use binding::bind;
 #[cfg(test)]
 use binding::commit_runtime_binding;
-pub use binding::validate_binding;
 pub(in crate::service) use binding::validate_restart_binding;
-pub use binding::{conversation_unavailable, session_load_refused};
+pub use binding::{conversation_unavailable, session_load_refused, validate_binding};
 
 mod status;
 pub use status::has_live_bound_session;
