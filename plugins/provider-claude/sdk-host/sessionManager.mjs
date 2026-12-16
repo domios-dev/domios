@@ -62,6 +62,7 @@ import {
   normalizeCommandsList,
   processTurnMessage,
   resolveTurnOutcome,
+  applyContextUsageSnapshot,
   validateAndBindRootSession,
 } from "./stream.mjs";
 import { createElicitationHandler } from "./elicitation.mjs";
@@ -711,6 +712,7 @@ export class ClaudeSdkSessionManager {
         }),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
+        onContextUsage: (raw) => { applyContextUsageSnapshot(ownerSession, raw, this.emit); },
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
           this.#endQuestionsOfEndedWork();
@@ -793,6 +795,7 @@ export class ClaudeSdkSessionManager {
         onObservedRuntimeState: reusable.noteObservedState,
         onAdoptedSettings: reusable.adoptSettings,
         isChangingSettings: reusable.isChanging,
+        onRefreshContextUsage: reusable.refreshContextUsage,
         onUnchosenFullAccess: () => { void leaveFullAccess(reusable, this.session, this.emit); },
       } : {}),
     };
@@ -1044,7 +1047,7 @@ export class ClaudeSdkSessionManager {
       emit: this.emit,
       timeoutMs: this.settingsTimeoutMs,
       dropQuery: () => { this.#cancelSuggestionTail(); },
-      onChanged: () => this.#emitSessionUpdated(),
+      onChanged: () => { this.#emitSessionUpdated(); void this.reusableQuery?.refreshContextUsage?.(); },
       fail: (code, message) => this.#fail(code, message),
     };
   }

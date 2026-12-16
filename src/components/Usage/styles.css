@@ -282,6 +282,16 @@
 }
 .ct-usage-gauge .bar::before { left: 60%; }
 .ct-usage-gauge .bar::after { left: 85%; }
+.ct-usage-gauge .ct-usage-threshold-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ct-fg) 62%, transparent);
+  pointer-events: none;
+}
 
 /* ---------- Projection markers (surveyor mark on bar) ---------- */
 .ct-usage-mark {

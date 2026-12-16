@@ -305,6 +305,7 @@ export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
         }));
       }
       applyLocalCommandSettings(ctx, raw);
+      void ctx.onRefreshContextUsage?.();
       return true;
     }
     case "status":

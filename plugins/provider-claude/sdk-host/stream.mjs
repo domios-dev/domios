@@ -1,13 +1,14 @@
 import { makeRpcNotification, redactText } from "./protocol.mjs";
 import {
-  compactionThresholdFromWindow,
   computeToolDiffs,
+  extractAutoCompactInfo,
   extractContextTokens,
   extractModelUsageTotals,
   extractToolResultText,
   isImageDisplayMetadata,
   mapRateLimitEvent,
   promptCacheTtlMs,
+  resolveSessionCompactionThreshold,
   summarizeToolCall,
   extractMsgSessionId,
 } from "./messages.mjs";
@@ -136,13 +137,14 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       const used = extractContextTokens(msg.usage);
       if (used !== null) {
         streamState.latestContextTokens = used;
+        if (session) session.lastUsedTokens = used;
+        const windowTokens = session?.lastContextWindow || 0;
+        const threshold = resolveSessionCompactionThreshold(session, windowTokens);
         emit(makeRpcNotification("context/updated", {
           threadId,
           used_tokens: used,
-          window_tokens: session?.lastContextWindow || 0,
-          ...(session?.lastAutoCompactWindow
-            ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
-            : {}),
+          window_tokens: windowTokens,
+          ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
         }));
       }
     }
@@ -364,13 +366,14 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
     const used = extractContextTokens(inner.usage);
     if (used !== null) {
       streamState.latestContextTokens = used;
+      if (session) session.lastUsedTokens = used;
+      const windowTokens = session?.lastContextWindow || 0;
+      const threshold = resolveSessionCompactionThreshold(session, windowTokens);
       emit(makeRpcNotification("context/updated", {
         threadId,
         used_tokens: used,
-        window_tokens: session?.lastContextWindow || 0,
-        ...(session?.lastAutoCompactWindow
-          ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
-          : {}),
+        window_tokens: windowTokens,
+        ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
       }));
     }
   }
@@ -586,10 +589,14 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       ? Math.max(0, Math.round(meta.post_tokens))
       : 0;
     emit(makeRpcNotification("compaction/completed", { threadId, itemId }));
+    const windowTokens = session?.lastContextWindow || 0;
+    const threshold = resolveSessionCompactionThreshold(session, windowTokens);
+    if (session) session.lastUsedTokens = postTokens;
     emit(makeRpcNotification("context/updated", {
       threadId,
       used_tokens: postTokens,
-      window_tokens: session?.lastContextWindow || 0,
+      window_tokens: windowTokens,
+      ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
     }));
     if (streamState) streamState.latestContextTokens = postTokens;
     return;
@@ -654,8 +661,30 @@ export function createSessionRecord(launchScope, {
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
     systemPrompt, persisted, identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
-    lastContextWindow: 0, lastAutoCompactWindow: null, promptCache: null, scope: { ...launchScope },
+    lastContextWindow: 0, lastAutoCompactWindow: null, lastCompactionThreshold: null, lastUsedTokens: null,
+    promptCache: null, scope: { ...launchScope },
   };
+}
+
+/** Updates a session's reported auto-compact window/threshold from Query.getContextUsage() without guessing. */
+export function applyContextUsageSnapshot(session, contextUsage, emit = null) {
+  if (!session) return false;
+  const info = extractAutoCompactInfo(contextUsage);
+  if (!info) return false;
+  const prevThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
+  session.lastAutoCompactWindow = info.autoCompactWindow;
+  session.lastCompactionThreshold = info.compactionThreshold;
+  const nextThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
+  if (emit && session.lastUsedTokens !== null && session.lastContextWindow > 0
+    && nextThreshold !== prevThreshold && nextThreshold !== undefined) {
+    emit(makeRpcNotification("context/updated", {
+      threadId: session.sessionId,
+      used_tokens: session.lastUsedTokens,
+      window_tokens: session.lastContextWindow,
+      compaction_threshold_tokens: nextThreshold,
+    }));
+  }
+  return true;
 }
 
 export function resolveTurnOutcome(streamState, aborted, hostCloseReason = null) {
@@ -812,10 +841,9 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         session.lastContextWindow = totals.window_tokens;
       }
       const usedTokens = resultContextTokens(msg.usage, streamState);
+      if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;
       const windowTokens = totals.window_tokens || session?.lastContextWindow || 0;
-      const threshold = session?.lastAutoCompactWindow
-        ? compactionThresholdFromWindow(session.lastAutoCompactWindow, windowTokens)
-        : undefined;
+      const threshold = resolveSessionCompactionThreshold(session, windowTokens);
       if (usedTokens !== null) {
         emit(makeRpcNotification("context/updated", {
           threadId,
