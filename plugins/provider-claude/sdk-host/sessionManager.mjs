@@ -75,7 +75,7 @@ import {
   markTranscript,
   readHistoryPage,
 } from "./transcriptWindow.mjs";
-import { createNoticeLedger, recordMcpProvenance } from "./claudeNotices.mjs";
+import { createNoticeLedger } from "./claudeNotices.mjs";
 import { runCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
@@ -1123,7 +1123,6 @@ export class ClaudeSdkSessionManager {
       },
       onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
       onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
-      onMcpInventory: (session, rawServers) => recordMcpProvenance(session, rawServers),
       emit: this.emit, withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       fail: (code, message, data) => this.#fail(code, message, data),
     });
@@ -1143,7 +1142,6 @@ export class ClaudeSdkSessionManager {
       },
       onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
       onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
-      onMcpInventory: (session, rawServers) => recordMcpProvenance(session, rawServers),
       withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       fail: (code, message, data) => this.#fail(code, message, data),
     });

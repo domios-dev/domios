@@ -34,6 +34,18 @@ export interface SetupWarning {
   words: string;
 }
 
+export interface McpStartupFailure {
+  name: string;
+  needsAuth: boolean;
+  why: string;
+}
+
+export type McpStartupUpdate =
+  | { name: string; status: "starting" | "settled" }
+  | { name: string; status: "failed"; failure: McpStartupFailure };
+
+export const MCP_STARTUP_STATUS = "mcpServer/startupStatus/updated";
+
 /** Words for a settings or rules file Codex could not read; its routine notes about settings stay silent. */
 function configWarningWords(params: Record<string,unknown>): string | undefined {
   const summary = oneLine(params.summary);
@@ -48,7 +60,7 @@ function configWarningWords(params: Record<string,unknown>): string | undefined 
   return [effect,`Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`,details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
 
-/** Setup warning with a stable per-chat deduplication key (per MCP server name, or per warning text). */
+/** Setup warning with a stable per-chat deduplication key. */
 export function setupWarning(method: string, params: Record<string,unknown>): SetupWarning | undefined {
   if (method === "configWarning") {
     const words = configWarningWords(params);
@@ -65,23 +77,50 @@ export function setupWarning(method: string, params: Record<string,unknown>): Se
     const words = summary ? [`Codex will stop supporting something you use: ${summary}`,details].filter(Boolean).join(" ") : undefined;
     return words ? {key:`deprecation:${words}`,words} : undefined;
   }
+  return undefined;
+}
+
+export function parseMcpStartupUpdate(params: Record<string,unknown>): McpStartupUpdate | undefined {
   const name = oneLine(params.name,128);
-  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return undefined;
-  const words = params.failureReason === "reauthenticationRequired"
-    ? `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`
-    : (() => {
-      const why = mcpReason(params.error);
-      return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/,"")}` : ""}. You can check it under MCP servers in the tab menu.`;
-    })();
-  return {key:`mcp:${name}`,words};
+  if (!name) return undefined;
+  if (params.status === "starting") return {name,status:"starting"};
+  if (params.status === "ready" || params.status === "cancelled") return {name,status:"settled"};
+  if (params.status !== "failed") return undefined;
+  const needsAuth = params.failureReason === "reauthenticationRequired";
+  return {name,status:"failed",failure:{name,needsAuth,why:needsAuth ? "" : mcpReason(params.error)}};
+}
+
+/** One combined row per chat for failed MCP servers (names all that failed, sorted). */
+export function mcpStartupWarningRow(sessionId: string, failures: readonly McpStartupFailure[], seq: number): Row | undefined {
+  const byName = new Map<string,McpStartupFailure>();
+  for (const failure of failures) if (!byName.has(failure.name)) byName.set(failure.name,failure);
+  const sorted = [...byName.values()].sort((a,b) => a.name.localeCompare(b.name));
+  if (!sorted.length) return undefined;
+  let words: string;
+  if (sorted.length === 1) {
+    const [only] = sorted;
+    words = only.needsAuth
+      ? `The MCP server ${only.name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`
+      : `The MCP server ${only.name} did not start, so its tools are missing${only.why ? `: ${only.why.replace(/\.$/,"")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  } else {
+    const names = sorted.map(item => item.name).join(", ");
+    words = sorted.every(item => item.needsAuth)
+      ? `These MCP servers need you to sign in again, so their tools are missing: ${names}. Open MCP servers in the tab menu and choose Sign in.`
+      : `These MCP servers did not start, so their tools are missing: ${names}. You can check them under MCP servers in the tab menu.`;
+  }
+  return warning(`${sessionId}:setup-warning:mcp-failed`,seq,words);
 }
 
 /** Words for a warning about the setup, which can come before there is a chat to show it in. */
 export function setupWarningWords(method: string, params: Record<string,unknown>): string | undefined {
+  if (method === MCP_STARTUP_STATUS) {
+    const parsed = parseMcpStartupUpdate(params);
+    return parsed?.status === "failed" ? mcpStartupWarningRow("preview",[parsed.failure],0)?.content : undefined;
+  }
   return setupWarning(method, params)?.words;
 }
 
-export const SETUP_WARNINGS: readonly string[] = ["configWarning","windows/worldWritableWarning","deprecationNotice","mcpServer/startupStatus/updated"];
+export const SETUP_WARNINGS: readonly string[] = ["configWarning","windows/worldWritableWarning","deprecationNotice"];
 
 export function setupWarningRow(sessionId: string, keyHash: string, words: string, seq: number): Row {
   return warning(`${sessionId}:setup-warning:${keyHash}`,seq,words);

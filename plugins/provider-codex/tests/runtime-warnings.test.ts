@@ -28,33 +28,51 @@ assert.equal(reduce(context("root"),first.state,["turn/completed",{threadId:"roo
 
 const startup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
   ["mcpServer/startupStatus/updated",{threadId:"root",name,environmentId:null,status,error:null,failureReason:null,...extra}];
+// While `slow` is still starting, failed MCP servers wait instead of emitting partial rows.
 const setup = reduce(context("root"),null,turn("a"),
   ["windows/worldWritableWarning",{samplePaths:["C:\\shared"],extraCount:2,failedScan:false}],["windows/worldWritableWarning",{samplePaths:[],extraCount:0,failedScan:true}],
   ["deprecationNotice",{summary:"`old` is deprecated.",details:"Use `new`."}],
   startup("slow","starting"),startup("fine","ready"),startup("gone","cancelled"),startup("child","failed",{threadId:"other"}),
   startup("broken","failed",{error:"spawn npx ENOENT"}),startup("broken","failed",{error:"spawn npx ENOENT"}),startup("login","failed",{failureReason:"reauthenticationRequired"}));
-assert.equal(setup.rows.length,4);
-for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/,/broken did not start.*ENOENT/,/login needs you to sign in again/].entries()) assert.match(String(setup.rows[index].content),words);
+assert.equal(setup.rows.length,2,"MCP failure notice must wait while slow is still starting");
+for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/].entries()) assert.match(String(setup.rows[index].content),words);
 
-// Flapping MCP server or changing error reason for the same server never emits a second row,
-// and a restarted process on a later turn produces the exact same session-scoped row id (no turnId / toolFlowId)
-// so the host ItemCache keeps the existing row in place without duplicating or bumping it.
-const flap = reduce(context("root"),setup.state,
+// Once `slow` settles, ONE combined row names all failed servers for this chat.
+const settled = reduce(context("root"),setup.state,startup("slow","ready"));
+assert.equal(settled.rows.length,1,"multiple failing MCP servers must emit one combined row per chat");
+assert.equal(settled.rows[0].id,"root:setup-warning:mcp-failed");
+assert.match(String(settled.rows[0].content),/These MCP servers did not start.*broken, login/);
+assert.equal(settled.rows[0].toolFlowId,undefined,"setup warning row must not bind to a turnId");
+assert.equal(settled.rows[0].timestamp,undefined,"setup warning row must not carry a fresh turn timestamp");
+
+// After that, the chat stays silent for flapping, changing reasons, or newly failing servers.
+const afterTold = reduce(context("root"),settled.state,
   startup("broken","ready"),
   startup("broken","failed",{error:"ECONNREFUSED"}),
-  startup("broken","failed",{failureReason:"reauthenticationRequired"}));
-assert.equal(flap.rows.length,0,"flapping or changing error reason for the same MCP server must not emit another row");
+  startup("extra","failed",{error:"timeout"}));
+assert.equal(afterTold.rows.length,0,"chat must never emit another MCP failure row after telling once");
+
+// Wait is bounded: if a server stays `starting` forever, turn completion still emits ONE row naming what failed.
+const stuckWait = reduce(context("root"),null,turn("a"),
+  startup("stuck","starting"),
+  startup("broken","failed",{error:"spawn npx ENOENT"}));
+assert.equal(stuckWait.rows.length,0);
+const bounded = reduce(context("root"),stuckWait.state,["turn/completed",{threadId:"root",turn:{id:"a",status:"completed"}}]);
+assert.equal(bounded.rows.length,1);
+assert.match(String(bounded.rows[0].content),/broken did not start.*ENOENT/);
+assert.equal(reduce(context("root"),bounded.state,turn("b"),startup("stuck","failed",{error:"timeout"})).rows.length,0);
+
+// A single needs-auth failure keeps the Sign in wording; a restarted process with the same failed servers keeps the identical session-scoped row id.
+const singleAuth = reduce(context("root"),null,startup("login","failed",{failureReason:"reauthenticationRequired"}),turn("a"));
+assert.equal(singleAuth.rows.length,1);
+assert.match(String(singleAuth.rows[0].content),/login needs you to sign in again/);
 const restartedTurn = reduce(context("root"),null,
   startup("broken","failed",{error:"spawn npx ENOENT"}),
+  startup("login","failed",{failureReason:"reauthenticationRequired"}),
   turn("b"));
 assert.equal(restartedTurn.rows.length,1);
-assert.equal(restartedTurn.rows[0].id,setup.rows[2].id,"same MCP server across process restart must keep identical session-scoped id");
-assert.equal(restartedTurn.rows[0].content,setup.rows[2].content);
-assert.equal(restartedTurn.rows[0].toolFlowId,undefined,"setup warning row must not bind to a turnId");
-assert.equal(restartedTurn.rows[0].timestamp,undefined,"setup warning row must not carry a fresh turn timestamp");
-const secondServer = reduce(context("root"),flap.state,startup("extra","failed",{error:"timeout"}));
-assert.equal(secondServer.rows.length,1);
-assert.notEqual(secondServer.rows[0].id,setup.rows[2].id,"distinct MCP servers must keep distinct row ids");
+assert.equal(restartedTurn.rows[0].id,settled.rows[0].id,"restarted process must keep identical session-scoped MCP row id");
+assert.equal(restartedTurn.rows[0].content,settled.rows[0].content);
 
 const run = (status: string, eventName: string): Note => ["hook/completed",{threadId:"root",turnId:"a",run:{id:"h",eventName,status,statusMessage:null,sourcePath:"/home/me/hooks.json",entries:[{kind:"error",text:"exit code 1"}]}}];
 assert.deepEqual(reduce(context("root"),null,run("failed","postToolUse")).rows.map(row => row.content),

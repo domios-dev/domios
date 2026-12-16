@@ -30,6 +30,93 @@ const mcpNotices = (events: any[]) => events.filter((e) => e.method === "session
 const cases: Array<[string, () => Promise<void>]> = [];
 const test = (name: string, run: () => Promise<void>) => cases.push([name, run]);
 
+test("real sequence: A,B failed + C,D pending -> all four failed -> 3 more messages -> restart + 1 more emits ONE notice total", async () => {
+  const padDir = makePad("real-sequence");
+  const t = await startWithPad(padDir);
+  await t.acceptUser();
+  // Message 1: local-alpha and local-beta already failed, plugin servers still pending -> wait, emit nothing.
+  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
+    { name: "local-alpha", status: "failed" },
+    { name: "local-beta", status: "failed" },
+    { name: "plugin:kit:gamma", status: "pending" },
+    { name: "plugin:kit:delta", status: "pending" },
+  ] });
+  await tick();
+  assert.equal(mcpNotices(t.events).length, 0, "must wait while any server is still pending on init 1");
+  t.ownResult();
+  await t.turn;
+
+  // Message 2: all four now failed (nothing pending) -> emit ONCE naming all four.
+  const runTurn = async (idx: number, servers: Array<{ name: string; status: string }>) => {
+    const next = t.nextUser();
+    const pending = t.mgr.handle("turn/start", {
+      prompt: `msg ${idx}`, turnId: `t${idx}`, sendId: `s${idx}`, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    const u = await next;
+    const q = t.queries.at(-1);
+    q.emit({ type: "user", isReplay: true, uuid: u.uuid, parent_tool_use_id: null, message: u.message });
+    q.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: servers });
+    q.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: u.uuid, user_message_uuids: [u.uuid] });
+    await pending;
+  };
+  const allFourFailed = [
+    { name: "local-alpha", status: "failed" },
+    { name: "local-beta", status: "failed" },
+    { name: "plugin:kit:gamma", status: "failed" },
+    { name: "plugin:kit:delta", status: "failed" },
+  ];
+  await runTurn(2, allFourFailed);
+  const shown = mcpNotices(t.events).map((e) => e.params.message as string);
+  assert.equal(shown.length, 1, `expected 1 combined notice on message 2, got ${JSON.stringify(shown)}`);
+  assert.match(shown[0], /local-alpha, local-beta, plugin:kit:delta, plugin:kit:gamma/);
+
+  // Three more messages (including a 5th server failing later) -> NEVER emit again.
+  await runTurn(3, allFourFailed);
+  await runTurn(4, [...allFourFailed, { name: "late-epsilon", status: "failed" }]);
+  await runTurn(5, [...allFourFailed, { name: "late-epsilon", status: "failed" }]);
+  assert.equal(mcpNotices(t.events).length, 1, "subsequent messages and newly failing servers must stay silent");
+  await t.mgr.close();
+
+  // Restart host on same padDir + one more message (even with another new server) -> STILL silent.
+  const restarted = await startWithPad(padDir);
+  await restarted.acceptUser();
+  restarted.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
+    ...allFourFailed,
+    { name: "after-restart-zeta", status: "failed" },
+  ] });
+  await tick();
+  assert.equal(mcpNotices(restarted.events).length, 0, "restarted chat must never emit another MCP failure notice");
+  restarted.ownResult();
+  await restarted.turn;
+  await restarted.mgr.close();
+});
+
+test("pending wait is bounded: third init emits once without waiting longer, and chat stays silent afterward", async () => {
+  const t = await startWithPad(makePad("pending-bound"));
+  await t.acceptUser();
+  const stuckPending = [
+    { name: "local-alpha", status: "failed" },
+    { name: "stuck-beta", status: "pending" },
+  ];
+  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: stuckPending });
+  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: stuckPending });
+  await tick();
+  assert.equal(mcpNotices(t.events).length, 0, "init 1 and init 2 must wait while stuck-beta is pending");
+  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: stuckPending });
+  await tick();
+  assert.equal(mcpNotices(t.events).length, 1, "init 3 must stop waiting and emit once");
+  assert.match(mcpNotices(t.events)[0].params.message, /local-alpha/);
+  assert.doesNotMatch(mcpNotices(t.events)[0].params.message, /stuck-beta/);
+  // Init 4: stuck-beta finally fails -> chat already told once, stays silent.
+  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
+    { name: "local-alpha", status: "failed" },
+    { name: "stuck-beta", status: "failed" },
+  ] });
+  await tick();
+  assert.equal(mcpNotices(t.events).length, 1, "after emitting on init 3, chat must never emit again");
+  await t.mgr.close();
+});
+
 test("same failed set on repeated init emits once", async () => {
   const t = await startWithPad(makePad("same-set"));
   await t.acceptUser();
@@ -53,7 +140,7 @@ test("flapping server (failed -> pending -> connected -> failed) is told at most
   await t.mgr.close();
 });
 
-test("changing failed set tells each server at most once without repeating prior servers", async () => {
+test("changing failed set tells at most once per chat even when another server fails later", async () => {
   const t = await startWithPad(makePad("changing-set"));
   await t.acceptUser();
   t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
@@ -67,23 +154,12 @@ test("changing failed set tells each server at most once without repeating prior
   t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
     { name: "docs", status: "failed", source: "user" },
     { name: "github", status: "failed", source: "user" },
-  ] });
-  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
-    { name: "docs", status: "failed", source: "user" },
-    { name: "github", status: "failed", source: "user" },
-    { name: "jira", status: "failed", source: "user" },
-  ] });
-  t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
-    { name: "docs", status: "failed", source: "user" },
-    { name: "github", status: "failed", source: "user" },
     { name: "jira", status: "failed", source: "user" },
   ] });
   await tick();
   const shown = mcpNotices(t.events).map((e) => e.params.message as string);
-  assert.equal(shown.length, 2, `expected 2 notices (docs+github, then jira only), got ${JSON.stringify(shown)}`);
+  assert.equal(shown.length, 1, `expected 1 notice per chat even after jira fails later, got ${JSON.stringify(shown)}`);
   assert.match(shown[0], /docs, github/);
-  assert.match(shown[1], /jira/);
-  assert.doesNotMatch(shown[1], /docs|github/);
   await t.mgr.close();
 });
 
@@ -179,19 +255,12 @@ test("model switch and account switch between turns never repeat told servers", 
 test("claude.ai connectors suppressed strictly by structural provenance, never by server name", async () => {
   const t = await startWithPad(makePad("connectors"));
   await t.acceptUser();
-  // Seed live mcpServerStatus with a claudeai connector so a later bare init entry can use cached provenance.
-  t.live.query.mcpServerStatus = async () => [
-    { name: "CachedConnector", status: "pending", scope: "claudeai", config: { type: "claudeai-proxy" } },
-  ];
-  await t.mgr.handle("session/mcpStatus", { threadId: SID, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-
   t.live.emit({ type: "system", subtype: "init", model: "m", permissionMode: "default", mcp_servers: [
     { name: "Notion", status: "failed", source: "claudeai" },
     { name: "Docs", status: "failed", scope: "claudeai" },
+    { name: "PendingConnector", status: "pending", source: "claudeai" },
     { name: "RemoteProxy", status: "failed", config: { type: "claudeai-proxy" } },
-    { name: "CachedConnector", status: "failed" },
     { name: "Google Docs", status: "needs-auth", source: "claudeai" },
-    { name: "slow-local", status: "pending", source: "user" },
     { name: "ok-local", status: "connected", source: "user" },
     { name: "claude.ai bare-user-server", status: "failed" },
     { name: "claude.ai scoped-user-server", status: "failed", scope: "user" },
@@ -199,11 +268,11 @@ test("claude.ai connectors suppressed strictly by structural provenance, never b
   ] });
   await tick();
   const shown = mcpNotices(t.events).map((e) => e.params.message as string);
-  assert.equal(shown.length, 1, `expected 1 grouped notice for non-connector servers, got ${JSON.stringify(shown)}`);
+  assert.equal(shown.length, 1, `expected 1 grouped notice for non-connector servers without waiting on pending claudeai connector, got ${JSON.stringify(shown)}`);
   assert.match(shown[0], /claude\.ai bare-user-server/);
   assert.match(shown[0], /claude\.ai scoped-user-server/);
   assert.match(shown[0], /claude\.ai stdio-user-server/);
-  assert.doesNotMatch(shown[0], /Notion|Docs|RemoteProxy|CachedConnector|Google Docs|slow-local|ok-local/);
+  assert.doesNotMatch(shown[0], /Notion|Docs|PendingConnector|RemoteProxy|Google Docs|ok-local/);
   await t.mgr.close();
 });
 
@@ -282,21 +351,19 @@ test("ledger emits before persisting, stays strictly below byte cap without self
   assert.equal(emittedAfterCrash[0].params.standing, true);
   assert.equal(fs.existsSync(path.join(crashPad, ".domios-claude-notices.json")), true);
 
-  // 2. Maximum sessions x servers stays strictly below 32 KiB, stores no raw names/ids, and reloads without self-wiping.
+  // 2. Maximum sessions stays strictly below 8 KiB, stores only session hashes (no raw ids), and reloads without self-wiping.
   const fullPad = makePad("full-cap");
   const fullEnv = { CODETERM_PAD_DIR: fullPad };
   const fullLedger = createNoticeLedger({ env: fullEnv });
-  for (let s = 0; s < 20; s += 1) {
-    const names = Array.from({ length: 80 }, (_, i) => `secret-server-${s}-${i}`);
-    fullLedger.recordServers(`secret-session-uuid-${s}`, names);
+  for (let s = 0; s < 200; s += 1) {
+    fullLedger.recordSession(`secret-session-uuid-${s}`);
   }
   const ledgerPath = path.join(fullPad, ".domios-claude-notices.json");
   const rawJson = fs.readFileSync(ledgerPath, "utf8");
-  assert.ok(Buffer.byteLength(rawJson, "utf8") <= 32 * 1024, `ledger exceeded 32 KiB: ${Buffer.byteLength(rawJson, "utf8")}`);
-  assert.ok(!rawJson.includes("secret-server-"), "raw server names must not be written to ledger");
+  assert.ok(Buffer.byteLength(rawJson, "utf8") <= 8 * 1024, `ledger exceeded 8 KiB: ${Buffer.byteLength(rawJson, "utf8")}`);
   assert.ok(!rawJson.includes("secret-session-uuid-"), "raw session ids must not be written to ledger");
   const reloaded = createNoticeLedger({ env: fullEnv });
-  assert.deepEqual(reloaded.unseenServers("secret-session-uuid-19", ["secret-server-19-79"]), [], "full ledger must reload without self-wiping");
+  assert.equal(reloaded.hasSession("secret-session-uuid-199"), true, "full ledger must reload without self-wiping");
 
   // 3. Exclusive temp creation (flag: "wx", mode: 0o600), no statSync, and symlink refusal on padDir / target file.
   const writeOpts: any[] = [];
@@ -319,19 +386,19 @@ test("ledger emits before persisting, stays strictly below byte cap without self
     unlinkSync: () => {},
   };
   const checkedLedger = createNoticeLedger({ env: fullEnv, fsPort: mockFs as any });
-  checkedLedger.recordServers("s1", ["docs"]);
+  checkedLedger.recordSession("s1");
   assert.equal(statCalls, 0, "ledger must use lstatSync only");
   assert.equal(writeOpts.length, 1);
   assert.equal(writeOpts[0]?.flag, "wx");
   assert.equal(writeOpts[0]?.mode, 0o600);
 
   symlinkTarget = true;
-  checkedLedger.recordServers("s1", ["github"]);
+  checkedLedger.recordSession("s2");
   assert.equal(writeOpts.length, 1, "symlink target file must refuse writes");
 
   symlinkTarget = false;
   symlinkDir = true;
-  checkedLedger.recordServers("s1", ["jira"]);
+  checkedLedger.recordSession("s3");
   assert.equal(writeOpts.length, 1, "symlink padDir must refuse writes");
 });
 

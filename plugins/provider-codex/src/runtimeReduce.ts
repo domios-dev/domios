@@ -14,7 +14,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
-import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, hookWarningRow, setupWarning, setupWarningHash, setupWarningRow, signInRow, windowsStoreShellWarningRow } from "./runtimeWarnings";
+import { MCP_STARTUP_STATUS, SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, hookWarningRow, mcpStartupWarningRow, parseMcpStartupUpdate, setupWarning, setupWarningHash, setupWarningRow, signInRow, windowsStoreShellWarningRow, type McpStartupFailure } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -49,6 +49,7 @@ interface ReduceState {
   reviewModeTurnId?: string;
   reviewInnerTurnId?: string;
   configWarnings?:{seen:string[]; pending:Array<{hash:string; words:string}>};
+  mcpStartup?:{starting:string[]; failed:McpStartupFailure[]; told:boolean};
   windowsStoreShellWarned?: boolean;
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -67,6 +68,7 @@ function copyReducerState(state: ReduceState): ReduceState {
   if (state.review) copy.review = {...state.review};
   if (state.childActive) copy.childActive = {...state.childActive};
   if (state.configWarnings) copy.configWarnings = {seen:[...(state.configWarnings.seen ?? [])],pending:(state.configWarnings.pending ?? []).map(entry => ({...entry}))};
+  if (state.mcpStartup) copy.mcpStartup = {starting:[...(state.mcpStartup.starting ?? [])],failed:(state.mcpStartup.failed ?? []).map(entry => ({...entry})),told:state.mcpStartup.told === true};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning)
     .map(([id,parts]) => [id,{summary:[...parts.summary],content:[...parts.content]}]));
@@ -80,7 +82,12 @@ function initial(ctx: RuntimeContext, raw: JsonValue): ReduceState {
   const fresh: ReduceState = {epoch:ctx.epoch,bindingNonce:ctx.bindingNonce,threadId:ctx.threadId,seq:0,items:Object.create(null),completed:[],compacted:[],evidenced:[],activeTurnId:ctx.activeTurnId};
   // Codex reports broken settings before it opens the chat that has to show them.
   const early = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).configWarnings : undefined;
-  return early ? {...fresh,configWarnings:{seen:[...(early.seen ?? [])],pending:(early.pending ?? []).map(entry => ({...entry}))}} : fresh;
+  const earlyMcp = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).mcpStartup : undefined;
+  return {
+    ...fresh,
+    ...(early ? {configWarnings:{seen:[...(early.seen ?? [])],pending:(early.pending ?? []).map(entry => ({...entry}))}} : {}),
+    ...(earlyMcp ? {mcpStartup:{starting:[...(earlyMcp.starting ?? [])],failed:(earlyMcp.failed ?? []).map(entry => ({...entry})),told:earlyMcp.told === true}} : {}),
+  };
 }
 function timing(params: Record<string,unknown>): {startedAt?:number; completedAt?:number} {
   const turn = object(params.turn);
@@ -254,6 +261,28 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (row) events.push({kind:"chatItem",threadId:ctx.threadId!,item:stamp(state,row,{})});
       continue;
     }
+    if (frame.kind === "notification" && frame.method === MCP_STARTUP_STATUS) {
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      if (own) {
+        const mcp = state.mcpStartup ??= {starting:[],failed:[],told:false};
+        if (!mcp.told) {
+          const update = parseMcpStartupUpdate(params);
+          if (update?.status === "starting") {
+            if (!mcp.starting.includes(update.name) && !mcp.failed.some(item => item.name === update.name) && mcp.starting.length < 64) {
+              mcp.starting.push(update.name);
+            }
+          } else if (update?.status === "settled") {
+            mcp.starting = mcp.starting.filter(name => name !== update.name);
+          } else if (update?.status === "failed") {
+            mcp.starting = mcp.starting.filter(name => name !== update.name);
+            if (!mcp.failed.some(item => item.name === update.name) && mcp.failed.length < 64) {
+              mcp.failed.push(update.failure);
+            }
+          }
+        }
+      }
+      continue;
+    }
     if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
       const entry = own ? setupWarning(frame.method,params) : undefined;
@@ -324,6 +353,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         if (Object.keys(settings).length) events.push({kind:"controlsConfirmed",threadId,settings});
         events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)});
         events.push(...heldWarnings(state,threadId));
+        if (state.completed.length > 0 || (state.abandoned?.length ?? 0) > 0) events.push(...flushMcpStartup(state,threadId,true));
         break;
       }
       case "turn/completed": {
@@ -353,6 +383,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,failure,false,ctx.settings.model),params)});
         }
         const outcome = turnOutcome(params.turn);
+        events.push(...flushMcpStartup(state,threadId,true));
         events.push({kind:"turnState",threadId,turnId,state:"idle",...(outcome ? {detail:outcome} : {}),...timing(params)}); break;
       }
       case "thread/status/changed": {
@@ -546,8 +577,19 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       }
     }
   }
+  if (ctx.threadId && state.activeTurnId) events.push(...flushMcpStartup(state,ctx.threadId,false));
   compactState(state);
   return budgetReduction(state,events);
+}
+
+function flushMcpStartup(state: ReduceState, threadId: string, force: boolean): AgentEvent[] {
+  const mcp = state.mcpStartup;
+  if (!mcp || mcp.told || !mcp.failed.length) return [];
+  if (!force && mcp.starting.length > 0) return [];
+  mcp.told = true;
+  mcp.starting = [];
+  const row = mcpStartupWarningRow(threadId,mcp.failed.splice(0),state.seq+1);
+  return row ? [{kind:"chatItem",threadId,item:stamp(state,row,{})}] : [];
 }
 
 function heldWarnings(state: ReduceState, threadId: string): AgentEvent[] {
