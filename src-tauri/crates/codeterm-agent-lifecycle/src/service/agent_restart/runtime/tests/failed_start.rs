@@ -141,18 +141,60 @@ fn restored_unbound_start_remints_fresh_restart_authority() {
 }
 
 #[test]
-fn explicit_restart_retries_a_restored_refused_resume_that_automatic_restarts_leave_blocked() {
-    for via_runtime_retry in [false, true] {
-        const CAUSE: &str = "Fixture could not resume the session: opaque install refusal";
+fn persisted_degraded_state_from_previous_process_starts_cleanly_while_in_process_refusals_require_explicit_retry(
+) {
+    // 1. Persisted degraded state from a previous process must never block a working new start.
+    {
         let fixture = RuntimeFixture::prepared(SOURCE, true);
         {
             let mut mux = fixture.service.mux.write();
             let tab = mux.get_tab_mut(&fixture.tab).unwrap();
             tab.restored_from_snapshot = true;
-            tab.agent_runtime_state = Some(json!({"state":"degraded","epoch":1,
-            "failureCode":"provider_refused","reason":format!("Provider refused: Provider refused: {CAUSE}")}));
+            tab.boot_stage = Some(codeterm_types::pty::BootStage::SpawnFailed);
+            tab.agent_runtime_state = Some(json!({
+                "state": "degraded",
+                "epoch": 1,
+                "failureCode": "provider_refused",
+                "reason": "Provider refused: stale previous-process refusal"
+            }));
+            assert!(crate::service::lazy_restore::automatic_restore_refusal(tab).is_none());
         }
         assert!(agent_runtime::engine::for_tab(&fixture.tab).is_none());
+        crate::async_runtime::block_on(agent_runtime::engine::ensure(
+            &fixture.service,
+            &fixture.tab,
+        ))
+        .unwrap();
+        let tab = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            tab.agent_runtime_state.as_ref().unwrap()["state"],
+            json!("loaded")
+        );
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::AgentReady)
+        );
+    }
+
+    // 2. An in-process provider_refused keeps automatic retries blocked until explicit retry/restart.
+    for via_runtime_retry in [false, true] {
+        let source = SOURCE
+            .replace("module.exports = {", "let refusedOnce = false; module.exports = {")
+            .replace(
+                "runtimeResponse(ctx, op, state, reply) {",
+                r#"runtimeResponse(ctx, op, state, reply) {
+                    if (op.kind === 'resumeThread' && !refusedOnce) {
+                        refusedOnce = true;
+                        return {kind:'refused',reason:{code:'provider_refused',message:'opaque install refusal'},beforeAcceptance:true};
+                    }"#,
+            );
+        let fixture = RuntimeFixture::prepared(&source, true);
         let retained = |fixture: &RuntimeFixture| {
             let mux = fixture.service.mux.read();
             let state = mux
@@ -175,6 +217,17 @@ fn explicit_restart_retries_a_restored_refused_resume_that_automatic_restarts_le
                 .last_restart
                 .remove(&fixture.tab);
         };
+        assert!(
+            crate::async_runtime::block_on(agent_runtime::engine::ensure(
+                &fixture.service,
+                &fixture.tab
+            ))
+            .is_err()
+        );
+        let first_retained = retained(&fixture);
+        assert_eq!(first_retained.0, json!("degraded"));
+        assert_eq!(first_retained.1, json!("provider_refused"));
+        let requests_after_first = fixture.requests().len();
         for _ in 0..2 {
             assert!(
                 crate::async_runtime::block_on(agent_runtime::engine::ensure(
@@ -185,19 +238,14 @@ fn explicit_restart_retries_a_restored_refused_resume_that_automatic_restarts_le
             );
             clear_cooldown(&fixture);
             assert!(matches!(
-                fixture.service.agent_restart_observed_with_options(&fixture.tab, RestartOptions::default()),
-                Err(RestartAttemptError::Failed { ref reason, .. }) if *reason == format!("Provider refused: {CAUSE}")
+                fixture
+                    .service
+                    .agent_restart_observed_with_options(&fixture.tab, RestartOptions::default()),
+                Err(RestartAttemptError::Failed { .. })
             ));
-            assert_eq!(
-                retained(&fixture),
-                (
-                    json!("degraded"),
-                    json!("provider_refused"),
-                    json!(format!("Provider refused: {CAUSE}"))
-                )
-            );
+            assert_eq!(retained(&fixture), first_retained);
         }
-        assert!(fixture.requests().is_empty());
+        assert_eq!(fixture.requests().len(), requests_after_first);
         clear_cooldown(&fixture);
         if via_runtime_retry {
             let snapshot = crate::async_runtime::block_on(agent_runtime::retry(
@@ -225,8 +273,8 @@ fn explicit_restart_retries_a_restored_refused_resume_that_automatic_restarts_le
             .iter()
             .filter(|frame| frame["method"] == "resumeThread")
             .collect();
-        assert_eq!(resumed.len(), 1);
-        assert_eq!(resumed[0]["params"]["threadId"], "own-thread");
+        assert_eq!(resumed.len(), 2);
+        assert_eq!(resumed[1]["params"]["threadId"], "own-thread");
         assert!(requests.iter().all(|frame| frame["method"] != "openThread"));
         let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
         assert!(session
@@ -234,6 +282,153 @@ fn explicit_restart_retries_a_restored_refused_resume_that_automatic_restarts_le
             .load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(retained(&fixture).0, json!("loaded"));
     }
+}
+
+#[test]
+fn unused_thread_replacement_during_restart_succeeds_across_two_restarts() {
+    let source = SOURCE
+        .replace("module.exports = {", "let opens = 0; module.exports = {")
+        .replace(
+            "runtimeResponse(ctx, op, state, reply) {",
+            r#"runtimeResponse(ctx, op, state, reply) {
+                if (op.kind === 'resumeThread') {
+                    return {kind:'refused',reason:{code:'thread_not_found',message:'absent unused thread'},beforeAcceptance:false};
+                }
+                if (op.kind === 'openThread') {
+                    opens += 1;
+                    return {kind:'complete',result:{kind:'threadLoaded',threadId:'fresh-thread-' + opens,settings:op.settings}};
+                }
+                if (op.kind === 'readHistory') {
+                    return {kind:'complete',result:{kind:'historyPage',threadId:op.threadId,items:[],openItems:[]}};
+                }"#,
+        );
+    let fixture = RuntimeFixture::prepared(&source, true);
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&fixture.tab).unwrap();
+        tab.restored_from_snapshot = true;
+        tab.boot_stage = Some(codeterm_types::pty::BootStage::SpawnFailed);
+        tab.agent_runtime_config.get_or_insert_with(|| json!({}))["unusedThreadId"] =
+            json!("own-thread");
+        tab.agent_runtime_state = Some(json!({
+            "state": "degraded",
+            "epoch": 1,
+            "failureCode": "provider_refused",
+            "reason": "Provider refused: stale previous-process refusal"
+        }));
+    }
+    let clear_cooldown = |fixture: &RuntimeFixture| {
+        fixture
+            .service
+            .ext::<crate::service::agent_restart::RestartTracker>()
+            .lock()
+            .last_restart
+            .remove(&fixture.tab);
+    };
+
+    // First restart via runtime/retry: replaces unused own-thread with fresh-thread-1 cleanly (no binding_mismatch).
+    let snapshot =
+        crate::async_runtime::block_on(agent_runtime::retry(&fixture.service, &fixture.tab))
+            .unwrap();
+    assert_eq!(snapshot.state, "loaded");
+    {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&fixture.tab).unwrap();
+        assert_eq!(tab.agent_session_id.as_deref(), Some("fresh-thread-1"));
+        assert_eq!(
+            tab.agent_runtime_config.as_ref().unwrap()["unusedThreadId"],
+            json!("fresh-thread-1")
+        );
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::AgentReady)
+        );
+        assert_eq!(
+            tab.agent_runtime_state.as_ref().unwrap()["state"],
+            json!("loaded")
+        );
+    }
+
+    // Second non-fresh restart: replaces unused fresh-thread-1 with fresh-thread-2 cleanly.
+    clear_cooldown(&fixture);
+    let outcome = fixture
+        .service
+        .agent_restart_observed_with_options(&fixture.tab, RestartOptions::default())
+        .unwrap();
+    assert!(outcome.agent_ready);
+    assert_eq!(outcome.session_id.as_deref(), Some("fresh-thread-2"));
+    let tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&fixture.tab)
+        .unwrap()
+        .clone();
+    assert_eq!(tab.agent_session_id.as_deref(), Some("fresh-thread-2"));
+    assert_eq!(
+        tab.agent_runtime_config.as_ref().unwrap()["unusedThreadId"],
+        json!("fresh-thread-2")
+    );
+    assert_eq!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
+    assert_eq!(
+        tab.agent_runtime_state.as_ref().unwrap()["state"],
+        json!("loaded")
+    );
+}
+
+#[test]
+fn superseded_restart_never_degrades_a_live_session() {
+    let fixture = RuntimeFixture::prepared(SOURCE, true);
+    crate::async_runtime::block_on(agent_runtime::engine::ensure(
+        &fixture.service,
+        &fixture.tab,
+    ))
+    .unwrap();
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    let nonce = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&fixture.tab)
+        .unwrap()
+        .session_binding_nonce
+        .clone()
+        .unwrap();
+    session.gate.close();
+    let attempt = crate::async_runtime::block_on(agent_runtime::restart::restart_with_selection(
+        &fixture.service,
+        &fixture.tab,
+        PROVIDER,
+        &nonce,
+        None,
+        false,
+        None,
+    ));
+    assert!(matches!(
+        attempt.session,
+        Err(agent_runtime::model::RuntimeFailure::Superseded)
+    ));
+    assert!(session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire));
+    let tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&fixture.tab)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
+    assert_eq!(
+        tab.agent_runtime_state.as_ref().unwrap()["state"],
+        json!("loaded")
+    );
 }
 
 #[test]

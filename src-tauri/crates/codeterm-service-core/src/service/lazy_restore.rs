@@ -63,6 +63,7 @@ pub fn automatic_restore_refusal(tab: &Tab) -> Option<&'static str> {
     if !agent_launch
         || !tab.restored_from_snapshot
         || tab.boot_stage != Some(BootStage::SpawnFailed)
+        || matches!(tab.backing, TabBacking::ChatBackend { .. })
     {
         return None;
     }
