@@ -1,9 +1,9 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
-import type { Notification } from "../../lib/types";
+import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
-import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
+import { canAutoResend, deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
@@ -46,6 +46,9 @@ export interface MountedChatRowsProps {
   deliverySends: readonly DeliverySend[];
   claimedSendIds: readonly string[];
   hostStatuses?: HostSendLedger;
+  autoResendEnabled?: boolean;
+  currentRecipient?: ExpectedChatRecipient;
+  lastStopAt?: number;
   agentActivityKind: TabActivity["kind"];
   openingLargeChat?: boolean;
   runtimeStoppedQuietly?: boolean;
@@ -82,6 +85,9 @@ export const MountedChatRows = memo(function MountedChatRows({
   deliverySends,
   claimedSendIds,
   hostStatuses,
+  autoResendEnabled = false,
+  currentRecipient,
+  lastStopAt,
   agentActivityKind,
   openingLargeChat = false,
   runtimeStoppedQuietly = false,
@@ -146,7 +152,10 @@ export const MountedChatRows = memo(function MountedChatRows({
             asks={followingAsks.length ? followingAsks.map((index) => asks[index]).filter(Boolean) : NO_ASKS}
             deliverySend={deliverySend}
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
-              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)), deliveryNowMs) : undefined}
+              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)),
+              deliveryNowMs, autoResendEnabled && canAutoResend(deliverySend, {
+                currentRecipient, nowMs: deliveryNowMs, sends: deliverySends, lastStopAt,
+              })) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
             waitsForStoppedAgent={runtimeStoppedQuietly && waiting[0] === msg.id}

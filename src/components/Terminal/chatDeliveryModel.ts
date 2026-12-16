@@ -11,6 +11,12 @@ import {
   type RemoteChatState,
 } from "../../lib/remoteChatState";
 import type { ExpectedChatRecipient } from "../../lib/types";
+import {
+  AUTO_RESEND_WINDOW_MS,
+  isAutoResendableError,
+  MAX_AUTO_RESEND_ATTEMPTS,
+  resolveAutoResendTarget,
+} from "./chatAutoResendModel";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -34,6 +40,12 @@ export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: 
   retriedAtMs?: number;
   /** When this send reached a settled state (delivered, failed, or dismissed), used to prune old settled records by age. */
   settledAtMs?: number;
+  /** Number of automatic resend attempts already started for this send; strictly bounded and durable across reloads. */
+  autoResendCount?: number;
+  /** True only when a local pre-write request failure was proven transient and zero-write. */
+  autoResendable?: boolean;
+  /** Set in memory only on the window that originated or retried this send; never persisted. */
+  ownedLocally?: boolean;
   /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
   restored?: boolean };
 
@@ -153,8 +165,11 @@ export function nextUnconfirmedGraceEnd(sends: readonly DeliverySend[], nowMs: n
   return next;
 }
 
-export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?: number): DeliveryState {
+export function deliveryPresentation(
+  send: DeliverySend, claimed = false, nowMs?: number, autoResendActive = false,
+): DeliveryState {
   const state = deliveryState(send);
+  if (state === "failed" && autoResendActive && canAutoResend(send, { nowMs })) return "sending";
   if (state === "queued" && claimed) return "sending";
   if (state === "uncertain" && nowMs !== undefined) {
     const graceEnd = unconfirmedGraceEndsAt(send);
@@ -245,6 +260,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
     ...(send.requestError !== undefined || nextStatus.state === "failed"
       ? { requestError: nextStatus.state === "failed" ? chatSendFailureReason(nextStatus.error || send.requestError) : undefined } : {}),
     requestUncertain: false,
+    autoResendable: undefined,
     remoteFailure: undefined,
     echo: nextStatus.state === "failed" || requeuedFromMidTurn ? undefined : send.echo,
     ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
@@ -264,8 +280,9 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
   if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };
   const failed = evidence === "absent" && send.requestHadResponse === false;
   const uncertain = !failed;
-  if (send.requestFailed === failed && send.requestUncertain === uncertain) return send;
+  if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;
   return { ...send, requestFailed: failed, requestUncertain: uncertain,
+    ...(failed ? { autoResendable: true } : {}),
     ...(failed && !send.requestError ? { requestError: "No admission was recorded for the failed send request; no further failure reason is available." } : {}) };
 }
 
@@ -471,4 +488,44 @@ export function canRetryChatSend(send: DeliverySend): boolean {
   if (send.dismissed || send.status?.system_send || deliveryState(send) !== "failed") return false;
   const draft = send.draft;
   return !draft || Boolean(draft.text.trim() || draft.attachments.length || draft.recordedVoiceAttachments.length || draft.reply);
+}
+
+export interface AutoResendContext {
+  currentRecipient?: ExpectedChatRecipient | null;
+  nowMs?: number;
+  sends?: readonly DeliverySend[];
+  lastStopAt?: number;
+}
+
+/** True when a newer non-dismissed user send exists in the tab after this send's latest attempt. */
+export function isSupersededByNewerSend(send: DeliverySend, sends: readonly DeliverySend[]): boolean {
+  const attemptAtMs = send.retriedAtMs ?? send.sentAtMs;
+  const sendIndex = sends.findIndex((item) => item.id === send.id);
+  return sends.some((other, index) => {
+    if (other.id === send.id || other.dismissed || other.status?.system_send) return false;
+    const otherAtMs = other.retriedAtMs ?? other.sentAtMs;
+    return otherAtMs > attemptAtMs || (otherAtMs === attemptAtMs && sendIndex >= 0 && index > sendIndex);
+  });
+}
+
+/** True only for proven, non-permanent zero-write failures owned by this window within freshness and retry bounds. */
+export function canAutoResend(send: DeliverySend, context?: AutoResendContext): boolean {
+  if (send.ownedLocally !== true || send.restored) return false;
+  if (!canRetryChatSend(send) || send.remoteFailure != null) return false;
+  if (send.draft?.voiceTranscribing || isRemoteMessageAttachmentRefusal(send.remoteFailure)) return false;
+  if (send.draft && send.droppedUploads?.length && !send.draft.text.trim() && !send.draft.attachments.length && !send.draft.reply) return false;
+  if ((send.autoResendCount ?? 0) >= MAX_AUTO_RESEND_ATTEMPTS) return false;
+  const attemptAtMs = send.retriedAtMs ?? send.sentAtMs;
+  const now = context?.nowMs ?? Date.now();
+  if (now - attemptAtMs > AUTO_RESEND_WINDOW_MS) return false;
+  if (context?.lastStopAt != null && context.lastStopAt >= attemptAtMs) return false;
+  if (context?.sends && isSupersededByNewerSend(send, context.sends)) return false;
+  const provenTransient = send.status?.state === "failed"
+    ? isAutoResendableError(send.status.error)
+    : send.autoResendable === true && (send.requestError == null || !send.requestError.includes("admission_unknown:"));
+  if (!provenTransient) return false;
+  if (context?.currentRecipient !== undefined) {
+    return resolveAutoResendTarget(send, context.currentRecipient ?? undefined).allowed;
+  }
+  return true;
 }

@@ -55,6 +55,8 @@ interface DurableSend {
   retiredSendIds?: readonly string[];
   retriedAtMs?: number;
   settledAtMs?: number;
+  autoResendCount?: number;
+  autoResendable?: boolean;
   draft?: DurableDraft;
 }
 
@@ -140,6 +142,8 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     ...(send.retiredSendIds?.length ? { retiredSendIds: send.retiredSendIds } : {}),
     ...(send.retriedAtMs !== undefined ? { retriedAtMs: send.retriedAtMs } : {}),
     ...(send.settledAtMs !== undefined ? { settledAtMs: send.settledAtMs } : {}),
+    ...(typeof send.autoResendCount === "number" && send.autoResendCount > 0 ? { autoResendCount: send.autoResendCount } : {}),
+    ...(send.autoResendable !== undefined ? { autoResendable: send.autoResendable } : {}),
     ...(draft !== undefined ? { draft: {
       text: body(draft.text),
       attachments: draft.attachments,
@@ -383,6 +387,8 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
         ? { retiredSendIds: value.retiredSendIds.filter((entry): entry is string => typeof entry === "string") } : {}),
       ...(typeof value.retriedAtMs === "number" ? { retriedAtMs: value.retriedAtMs } : {}),
       ...(typeof value.settledAtMs === "number" ? { settledAtMs: value.settledAtMs } : {}),
+      ...(typeof value.autoResendCount === "number" && value.autoResendCount > 0 ? { autoResendCount: value.autoResendCount } : {}),
+      ...(value.autoResendable !== undefined ? { autoResendable: value.autoResendable } : {}),
       ...(value.draft !== undefined ? { draft: {
         text: draftText!,
         attachments: value.draft.attachments,
@@ -429,15 +435,16 @@ export function mergeChatSendRecord(
       retiredSendIds: next.retiredSendIds,
       retriedAtMs: next.retriedAtMs,
       settledAtMs: next.settledAtMs,
+      autoResendable: next.autoResendable,
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
   };
-  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "queueEdit", "retiredSendIds", "retriedAtMs", "draft"] as const) patch(key);
+  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
   if (!retry) patch("correlationId");
   if (!retry) patch("matchedRow");
   if (current.echo == null && next.echo != null && deliveryState(current) !== "failed"
@@ -453,6 +460,9 @@ export function mergeChatSendRecord(
     && sameValue(current.status, previous.status) && current.status?.state === "failed") {
     merged.status = undefined;
   }
+  const maxAutoResend = Math.max(current.autoResendCount ?? 0, next.autoResendCount ?? 0);
+  merged.autoResendCount = maxAutoResend > 0 ? maxAutoResend : undefined;
+  if (current.ownedLocally || next.ownedLocally) merged.ownedLocally = true;
   if (next.dismissed === true || current.dismissed === true) merged.dismissed = true;
   if (chatSendRetention(merged) === "active") merged.settledAtMs = undefined;
   else merged.settledAtMs = current.settledAtMs ?? next.settledAtMs;
