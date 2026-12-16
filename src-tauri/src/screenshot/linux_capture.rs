@@ -246,6 +246,7 @@ fn query_gdk_monitors() -> Result<(Vec<X11MonitorGeometry>, String), String> {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 struct XImageFuncs {
     create_image: *const c_void,
     destroy_image: Option<unsafe extern "C" fn(*mut XImage) -> c_int>,
@@ -256,6 +257,7 @@ struct XImageFuncs {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 struct XImage {
     width: c_int,
     height: c_int,
@@ -277,6 +279,7 @@ struct XImage {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 struct XWindowAttributes {
     x: c_int,
     y: c_int,

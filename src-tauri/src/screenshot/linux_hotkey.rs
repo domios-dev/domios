@@ -30,6 +30,7 @@ struct PollFd {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 struct XKeyEvent {
     kind: c_int,
     serial: c_ulong,
@@ -49,6 +50,7 @@ struct XKeyEvent {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 union XEvent {
     kind: c_int,
     key: XKeyEvent,
@@ -56,6 +58,7 @@ union XEvent {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 struct XErrorEvent {
     kind: c_int,
     display: *mut c_void,

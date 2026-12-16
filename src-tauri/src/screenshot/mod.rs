@@ -7,7 +7,7 @@ use codeterm_util::attachments::{
     save_with_prefixed_name, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES,
 };
 use parking_lot::Mutex;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 pub(crate) mod hotkey;
 #[cfg(all(unix, not(target_os = "macos")))]
