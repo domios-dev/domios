@@ -41,7 +41,7 @@ import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
 import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
-import { failChatSendRequest, readChatSends, setChatSendDraft } from "./chatSendStore";
+import { failChatSendRequest, readChatSends, removeChatSend, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { attachmentHostTarget, composeAttachmentDraft, remoteOptimisticContent } from "./meshAttachmentHandoff";
 import { composerAttachmentHandoff } from "./composerAttachmentHandoff";
@@ -85,61 +85,16 @@ import { useComposerPrewriteRefusal, type DraftExtras } from "./useComposerPrewr
 import { OpenQuestionContext, useComposerQuestion } from "./useComposerQuestion";
 import { SlashPicker } from "./SlashPicker";
 import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
+import { isComposerDraftOverLimit } from "./composerMessageLimit";
+import { useComposerMessageLimit } from "./useComposerMessageLimit";
+import { recordComposerBeforeInput, recordComposerIgnoredKey, recordComposerPaint, recordComposerRender } from "./composerPerf";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
-
-declare global {
-  interface Window {
-    __composerPerf?: {
-      inputMarks: Array<{ id: number; at: number; inputType: string }>;
-      paintLatencies: number[];
-      renderCounts: Record<string, number>;
-      compositionEvents: string[];
-      ignoredKeys: string[];
-    };
-  }
-}
-
 
 const NO_SUGGESTIONS: SlashCommandSuggestion[] = [];
 
 export function composerHint(hasCommands: boolean, phone: boolean): string {
   if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
   return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
-}
-
-function recordComposerRender(tabId: string): void {
-  if (typeof window === "undefined") return;
-  const perf = window.__composerPerf;
-  if (!perf) return;
-  perf.renderCounts[tabId] = (perf.renderCounts[tabId] ?? 0) + 1;
-}
-
-let composerInputMarkId = 0;
-
-function recordComposerBeforeInput(inputType: string): void {
-  if (typeof window === "undefined") return;
-  const perf = window.__composerPerf;
-  if (!perf) return;
-  perf.inputMarks.push({
-    id: composerInputMarkId += 1,
-    at: performance.now(),
-    inputType,
-  });
-}
-
-function recordComposerPaint(): void {
-  if (typeof window === "undefined") return;
-  const perf = window.__composerPerf;
-  const mark = perf?.inputMarks.shift();
-  if (!perf || !mark) return;
-  requestAnimationFrame(() => {
-    perf.paintLatencies.push(performance.now() - mark.at);
-  });
-}
-
-function recordComposerIgnoredKey(key: string): void {
-  if (typeof window === "undefined") return;
-  window.__composerPerf?.ignoredKeys.push(key);
 }
 
 function ChatComposerImpl({
@@ -416,6 +371,11 @@ function ChatComposerImpl({
   const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreText, prepend: setInput, holdsMore: () => attachments.length > 0 || reply.replyRef.current !== null, remember: recall.remember, resend: (text) => void send([], text) });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
+  const messageLimit = useComposerMessageLimit({
+    tabId, tabProvider, provider, input, displayInput, capsules: capsules.registry,
+    attachments, reply: reply.reply, keepReplyInline, textareaRef,
+    attachTextAsFile: capsules.attachTextAsFile, refocusComposer,
+  });
   const hasDraftContent = input.length > 0
     || attachments.length > 0
     || hasCapsuleTokens(input)
@@ -618,6 +578,13 @@ function ChatComposerImpl({
     const routed = openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, command.kind !== "none");
     if (routed === "taken") { setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer(); }
     if (routed !== "message") return;
+    if (command.kind === "none" && isComposerDraftOverLimit(
+      { text, capsules: capsules.registryRef.current, attachments: allAttachments, reply: quoted, keepReplyInline },
+      messageLimit.maxBytes,
+    )) {
+      messageLimit.revealNotice();
+      return;
+    }
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
@@ -692,6 +659,15 @@ function ChatComposerImpl({
         pendingDraftsRef.current.delete(dupKey);
         return;
       }
+      if (messageLimit.exceedsLimit(composed)) {
+        releaseAdmission();
+        removeChatSend(tabId, optimisticId);
+        pendingDraftsRef.current.delete(dupKey);
+        if (lastSendRef.current.text === dupKey) lastSendRef.current = { text: "", at: 0 };
+        restoreRefusedDraft(portable, { attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted });
+        messageLimit.revealNotice();
+        return;
+      }
       updateOptimistic(optimisticId, composed);
     } catch (error) {
       releaseAdmission();
@@ -737,6 +713,11 @@ function ChatComposerImpl({
       if (transcribeFailed) {
         setDelayedModal(null);
         setTranscriptionFailure(VOICE_TRANSCRIBE_ERROR);
+        return;
+      }
+      if (messageLimit.exceedsLimit(composed)) {
+        setDelayedModal(null);
+        messageLimit.revealNotice();
         return;
       }
 
@@ -864,6 +845,7 @@ function ChatComposerImpl({
       spaceArming={spaceArming}
       spacePop={spacePop}
       hasText={liveLocked || input.trim().length > 0 || attachments.length > 0 || reply.reply !== null}
+      cardNotice={!liveLocked ? messageLimit.notice : undefined}
       cardHeader={(reply.reply || attachments.length > 0) && <>
         {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}

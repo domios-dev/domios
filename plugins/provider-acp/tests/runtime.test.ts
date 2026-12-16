@@ -120,6 +120,8 @@ assert.equal(declaration.capabilities.agentRuntime.launchProfiles["gemini-cli"],
 // dsh pins workspace-write + ask into each session and offers no permission control over ACP, so it
 // asks only to escalate past that sandbox. Re-read its permission model when this package moves.
 assert.equal(declaration.capabilities.agentRuntime.launchProfiles["deepseek-harness"].askScope,"outsideWorkspace");
+assert.equal(declaration.capabilities.agentRuntime.launchProfiles.antigravity.maxMessageBytes,180000);
+assert.equal(declaration.capabilities.agentRuntime.launchProfiles["deepseek-harness"].maxMessageBytes,undefined);
 for (const [,profile] of Object.entries(declaration.capabilities.agentRuntime.launchProfiles)) {
   assert.equal((profile as {clientCapabilities?:unknown}).clientCapabilities,undefined);
 }

@@ -28,6 +28,7 @@ interface Props {
   sendUnavailableReason?: string | null;
   hasText: boolean;
   children: ReactNode;
+  cardNotice?: ReactNode;
   cardHeader?: ReactNode;
   cardFooter?: ReactNode;
   inputOverlay?: ReactNode;
@@ -55,6 +56,7 @@ export function ComposerActions({
   sendUnavailableReason,
   hasText,
   children,
+  cardNotice,
   cardHeader,
   cardFooter,
   inputOverlay,
@@ -110,7 +112,7 @@ export function ComposerActions({
       {uploads.status}
       {voiceUploads.status}
       <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
-        <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
+        <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} notice={cardNotice} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
           toolbar={compact ? <div className="ct-composer-toolbar__end">
             <ComposerToolbarStop hidden={hasText} />
             {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}

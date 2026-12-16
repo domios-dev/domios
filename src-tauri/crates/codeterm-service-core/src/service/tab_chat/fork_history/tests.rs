@@ -212,6 +212,7 @@ impl AgentProvider for StoredRuntimeProvider {
             login: None,
             turn_scoped_requests: Vec::new(),
             unwritten_refusal_codes: Vec::new(),
+            max_message_bytes: None,
             request_methods: Default::default(),
             notification_methods: Vec::new(),
         })
