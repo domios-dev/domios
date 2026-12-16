@@ -3,8 +3,9 @@ import { clearTabUnloadPins, isTabPinnedMounted, subscribeTabUnloadPins } from "
 import { subscribeTabPrewarmIntent } from "./tabPrewarmIntent";
 
 export const TAB_PREWARM_LIMIT = 2;
-/** Keep the active tab plus up to two recently visited tabs warm; pinned tabs stay mounted regardless. */
-export const MOUNTED_TAB_CAPACITY = 3;
+/** Keep up to 6 light recent tabs mounted; hidden memory pressure trims down to the 3-tab floor, and idle unload clears the rest. */
+export const MOUNTED_TAB_CAPACITY = 6;
+export const MOUNTED_TAB_MEMORY_FLOOR = 3;
 /** Character budget across hidden mounted tabs (~3 MB UTF-16 raw transcript text). */
 export const MOUNTED_TAB_MEMORY_BUDGET = 1_500_000;
 /** Unload hidden unpinned tabs after 3 minutes away so memory drops on idle desks. */
@@ -49,6 +50,7 @@ export function selectPrewarmTabIds(
 export interface TabMemoryBudget {
   weight: (tabId: string) => number;
   budget: number;
+  floor?: number;
 }
 
 interface TabPrewarmInput {
@@ -134,7 +136,8 @@ export function retainMountedTabs(
     if (budget <= 0) continue;
     if (memory) {
       const weight = Math.max(0, memory.weight(id));
-      if (hiddenWeight + weight > memory.budget) continue;
+      const floor = memory.floor ?? MOUNTED_TAB_MEMORY_FLOOR;
+      if (kept.length >= floor && hiddenWeight + weight > memory.budget) continue;
       hiddenWeight += weight;
     }
     budget -= 1;

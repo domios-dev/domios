@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   IDLE_TAB_UNLOAD_MS,
   MOUNTED_TAB_CAPACITY,
+  MOUNTED_TAB_MEMORY_FLOOR,
   retainMountedTabs,
   useTabPrewarm,
 } from "./useTabPrewarm";
@@ -57,20 +58,31 @@ afterEach(() => {
 });
 
 describe("idle tab unload, memory budget, pin guards, and intent prewarm", () => {
-  it("caps mounted tabs at MOUNTED_TAB_CAPACITY (3) and enforces hidden memory budget", () => {
-    expect(MOUNTED_TAB_CAPACITY).toBe(3);
-    const live = ["t1", "t2", "t3", "t4"];
-    const weights: Record<string, number> = { t1: 1_000_000, t2: 800_000, t3: 900_000, t4: 100_000 };
-    // Even with capacity 3, hidden weight (t3=900k + t2=800k > 1.5M) drops t2 so hidden memory stays bounded.
-    const kept = retainMountedTabs(
-      ["t3", "t2", "t1"],
-      "t4",
+  it("keeps up to 6 light recent tabs mounted and trims heavy tabs down to the 3-tab floor under memory pressure", () => {
+    expect(MOUNTED_TAB_CAPACITY).toBe(6);
+    expect(MOUNTED_TAB_MEMORY_FLOOR).toBe(3);
+    const live = ["t1", "t2", "t3", "t4", "t5", "t6"];
+    // Light chats: all 6 stay within the 1.5M hidden char budget.
+    const light = retainMountedTabs(
+      ["t5", "t4", "t3", "t2", "t1"],
+      "t6",
       live,
       () => false,
       MOUNTED_TAB_CAPACITY,
-      { weight: (id) => weights[id] ?? 0, budget: 1_500_000 },
+      { weight: () => 200_000, budget: 1_500_000 },
     );
-    expect(kept).toEqual(["t4", "t3"]);
+    expect(light).toEqual(["t6", "t5", "t4", "t3", "t2", "t1"]);
+
+    // Heavy chats: hidden memory exceeds budget, so slots 4..6 unload down to the 3-tab floor.
+    const heavy = retainMountedTabs(
+      ["t5", "t4", "t3", "t2", "t1"],
+      "t6",
+      live,
+      () => false,
+      MOUNTED_TAB_CAPACITY,
+      { weight: () => 900_000, budget: 1_500_000 },
+    );
+    expect(heavy).toEqual(["t6", "t5", "t4"]);
   });
 
   it("unloads idle hidden tabs after timeout, evicts secondary stores, and keeps transcript tail ready on return", async () => {
@@ -145,7 +157,7 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
 
   it("never unloads tabs pinned by draft, upload, dictation, dialog, or terminal history, then unloads when cleared", () => {
     let nowMs = 1_000;
-    const live = ["t1", "t2", "t3", "t4", "t5"];
+    const live = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
     let mounted: ReadonlySet<string> = new Set();
 
     function Probe({ activeTabId }: { activeTabId: string }) {
@@ -170,11 +182,11 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
     for (const reason of reasons) {
       act(() => { activeRoot!.render(<Probe activeTabId="t1" />); });
       act(() => { setTabUnloadPin("t1", reason, true); });
-      for (const next of ["t2", "t3", "t4", "t5"]) {
+      for (const next of ["t2", "t3", "t4", "t5", "t6", "t7", "t8"]) {
         nowMs += 1_000;
         act(() => { activeRoot!.render(<Probe activeTabId={next} />); });
       }
-      // Exceed both capacity (3) and idle timeout (60s): t1 MUST stay mounted.
+      // Exceed both capacity (6) and idle timeout (60s): t1 MUST stay mounted.
       nowMs += 120_000;
       act(() => { vi.advanceTimersByTime(120_000); });
       expect(mounted.has("t1")).toBe(true);
