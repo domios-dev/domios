@@ -823,13 +823,8 @@ fn pre_unfreeze_wake_refusal_clears_agent_booting_and_allows_retry_after_fix() {
     );
 
     // Restoring a valid folder lets explicit retry unfreeze and clear the failure.
-    fixture.service.mux.write().get_tab_mut(&id).unwrap().cwd = Some(
-        fixture
-            .temp
-            .path()
-            .to_string_lossy()
-            .into_owned(),
-    );
+    fixture.service.mux.write().get_tab_mut(&id).unwrap().cwd =
+        Some(fixture.temp.path().to_string_lossy().into_owned());
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = calls.clone();
     let _port = test_boundary::Boundary::install(

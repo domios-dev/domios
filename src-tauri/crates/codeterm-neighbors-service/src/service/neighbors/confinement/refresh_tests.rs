@@ -151,13 +151,8 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     }
     let fixture = crate::test_support::fixture(mux);
     let svc = &fixture.service;
-    svc.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
-        fixture
-            .temp
-            .path()
-            .to_string_lossy()
-            .into_owned(),
-    );
+    svc.mux.write().get_tab_mut(&root).unwrap().cwd =
+        Some(fixture.temp.path().to_string_lossy().into_owned());
 
     // Without a restore grant, wake must settle as SpawnFailed instead of leaving the tab restoring.
     let err = svc.wake_tab_on_request(&root).unwrap_err();
@@ -170,7 +165,10 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen, "refused wake must not unfreeze the tab");
         assert!(!tab.agent_booting, "refused wake must clear agent_booting");
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert_eq!(tab.boot_failure_reason.as_deref(), Some(err.as_str()));
     }
 
@@ -191,7 +189,10 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     let mux = svc.mux.read();
     let tab = mux.get_tab(&root).unwrap();
     assert!(!tab.frozen, "retry after grant must unfreeze the tab");
-    assert_ne!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    assert_ne!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
     assert!(
         tab.boot_failure_reason.is_none(),
         "retry after grant must clear the prior restore-grant failure"

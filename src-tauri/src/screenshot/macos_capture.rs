@@ -278,12 +278,8 @@ fn capture_display_rgba(
         let mut image: CGImageRef = ptr::null_mut();
         if let Some(ids) = non_domios_window_ids {
             if !ids.is_empty() {
-                let array = CFArrayCreate(
-                    ptr::null(),
-                    ids.as_ptr(),
-                    ids.len() as isize,
-                    ptr::null(),
-                );
+                let array =
+                    CFArrayCreate(ptr::null(), ids.as_ptr(), ids.len() as isize, ptr::null());
                 if !array.is_null() {
                     image = CGWindowListCreateImageFromArray(
                         bounds,

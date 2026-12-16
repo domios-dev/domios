@@ -5,18 +5,27 @@ fn minimize_and_restore_transitions_are_exact_and_idempotent() {
     let mut tracker = MinimizedWebviewTracker::default();
 
     // Ordinary non-minimized resizes never toggle controller visibility.
-    assert_eq!(tracker.on_resize("main", false), VisibilityTransition::NoChange);
+    assert_eq!(
+        tracker.on_resize("main", false),
+        VisibilityTransition::NoChange
+    );
     assert!(!tracker.is_hidden("main"));
 
     // First minimize hides; repeated minimized resizes are no-ops.
     assert_eq!(tracker.on_resize("main", true), VisibilityTransition::Hide);
     assert!(tracker.is_hidden("main"));
-    assert_eq!(tracker.on_resize("main", true), VisibilityTransition::NoChange);
+    assert_eq!(
+        tracker.on_resize("main", true),
+        VisibilityTransition::NoChange
+    );
 
     // Restore shows once; subsequent resizes are no-ops.
     assert_eq!(tracker.on_resize("main", false), VisibilityTransition::Show);
     assert!(!tracker.is_hidden("main"));
-    assert_eq!(tracker.on_resize("main", false), VisibilityTransition::NoChange);
+    assert_eq!(
+        tracker.on_resize("main", false),
+        VisibilityTransition::NoChange
+    );
 }
 
 #[test]
@@ -27,7 +36,10 @@ fn restore_before_show_prevents_duplicate_show_on_subsequent_resize() {
     assert!(tracker.restore_if_hidden("main"));
     assert!(!tracker.is_hidden("main"));
     assert!(!tracker.restore_if_hidden("main"));
-    assert_eq!(tracker.on_resize("main", false), VisibilityTransition::NoChange);
+    assert_eq!(
+        tracker.on_resize("main", false),
+        VisibilityTransition::NoChange
+    );
 }
 
 #[test]

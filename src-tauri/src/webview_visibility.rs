@@ -10,11 +10,11 @@ use std::collections::HashSet;
 #[cfg(windows)]
 use std::sync::OnceLock;
 
-#[cfg(windows)]
-use codeterm_client_shell::app_runtime::{Runtime, WebviewWindow};
 #[cfg(not(windows))]
 use codeterm_client_shell::app_runtime::WebviewWindow;
 use codeterm_client_shell::app_runtime::Window;
+#[cfg(windows)]
+use codeterm_client_shell::app_runtime::{Runtime, WebviewWindow};
 #[cfg(windows)]
 use parking_lot::Mutex;
 #[cfg(windows)]

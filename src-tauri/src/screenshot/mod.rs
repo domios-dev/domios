@@ -435,11 +435,9 @@ pub(crate) fn screenshot_session_state(
             .ok_or_else(|| format!("Monitor '{monitor_id}' not found in capture session"))?
     } else if let Some(slot_index) = slot {
         // A newly created overlay that booted after session replacement adopts the live session for its slot.
-        session
-            .snapshot
-            .monitors
-            .get(slot_index)
-            .ok_or_else(|| format!("Monitor slot {slot_index} not found in active capture session"))?
+        session.snapshot.monitors.get(slot_index).ok_or_else(|| {
+            format!("Monitor slot {slot_index} not found in active capture session")
+        })?
     } else {
         return Err("Screenshot session is no longer active".to_string());
     };
