@@ -17,8 +17,10 @@ mod windows_tests {
     fn parse_u32_field(stdout: &str, prefix: &str) -> u32 {
         stdout
             .lines()
-            .find_map(|line| line.strip_prefix(prefix))
-            .and_then(|value| value.trim().parse::<u32>().ok())
+            .find_map(|line| {
+                let (_, value) = line.split_once(prefix)?;
+                value.trim().parse::<u32>().ok()
+            })
             .unwrap_or_else(|| panic!("missing `{prefix}` in output:\n{stdout}"))
     }
 
@@ -53,10 +55,11 @@ mod windows_tests {
         let role = std::env::var(PROBE_ROLE_ENV).unwrap_or_default();
         let current = unsafe { GetPriorityClass(GetCurrentProcess()) };
         if role == "grandchild" {
-            println!("GRANDCHILD={current}");
+            println!("\nGRANDCHILD={current}");
+            let _ = std::io::stdout().flush();
             return;
         }
-        println!("SELF={current}");
+        println!("\nSELF={current}");
         let mut grandchild = Command::new(std::env::current_exe().expect("current_exe"));
         grandchild
             .args([
@@ -82,18 +85,20 @@ mod windows_tests {
         let after_raise = unsafe { GetPriorityClass(GetCurrentProcess()) };
         println!("RAISED_OK={}", u32::from(raised_ok));
         println!("RAISED={after_raise}");
+        let _ = std::io::stdout().flush();
     }
 
     #[test]
     #[ignore = "subprocess helper invoked by priority tests"]
     fn priority_wait_child() {
         let initial = unsafe { GetPriorityClass(GetCurrentProcess()) };
-        println!("READY={initial}");
+        println!("\nREADY={initial}");
         let _ = std::io::stdout().flush();
         let mut buf = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut buf);
         let final_prio = unsafe { GetPriorityClass(GetCurrentProcess()) };
-        println!("FINAL={final_prio}");
+        println!("\nFINAL={final_prio}");
+        let _ = std::io::stdout().flush();
     }
 
     #[test]
@@ -143,7 +148,7 @@ mod windows_tests {
             line.clear();
             let read = reader.read_line(&mut line).expect("read READY");
             assert!(read > 0, "wait child exited before READY");
-            if let Some(initial) = line.strip_prefix("READY=") {
+            if let Some((_, initial)) = line.split_once("READY=") {
                 assert_eq!(
                     initial.trim().parse::<u32>().unwrap(),
                     BELOW_NORMAL_PRIORITY_CLASS
@@ -180,8 +185,10 @@ mod unix_tests {
     fn parse_i32_field(stdout: &str, prefix: &str) -> i32 {
         stdout
             .lines()
-            .find_map(|line| line.strip_prefix(prefix))
-            .and_then(|value| value.trim().parse::<i32>().ok())
+            .find_map(|line| {
+                let (_, value) = line.split_once(prefix)?;
+                value.trim().parse::<i32>().ok()
+            })
             .unwrap_or_else(|| panic!("missing `{prefix}` in output:\n{stdout}"))
     }
 
@@ -221,10 +228,11 @@ mod unix_tests {
         let role = std::env::var(PROBE_ROLE_ENV).unwrap_or_default();
         let current = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
         if role == "grandchild" {
-            println!("GRANDCHILD={current}");
+            println!("\nGRANDCHILD={current}");
+            let _ = std::io::stdout().flush();
             return;
         }
-        println!("SELF={current}");
+        println!("\nSELF={current}");
         let output = Command::new(std::env::current_exe().expect("current_exe"))
             .args([
                 "--exact",
@@ -243,18 +251,20 @@ mod unix_tests {
         let gc_out = String::from_utf8_lossy(&output.stdout);
         let gc_nice = parse_i32_field(&gc_out, "GRANDCHILD=");
         println!("GRANDCHILD={gc_nice}");
+        let _ = std::io::stdout().flush();
     }
 
     #[test]
     #[ignore = "subprocess helper invoked by priority tests"]
     fn priority_wait_child() {
         let initial = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
-        println!("READY={initial}");
+        println!("\nREADY={initial}");
         let _ = std::io::stdout().flush();
         let mut buf = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut buf);
         let final_nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
-        println!("FINAL={final_nice}");
+        println!("\nFINAL={final_nice}");
+        let _ = std::io::stdout().flush();
     }
 
     #[test]
@@ -297,7 +307,7 @@ mod unix_tests {
             line.clear();
             let read = reader.read_line(&mut line).expect("read READY");
             assert!(read > 0, "wait child exited before READY");
-            if line.starts_with("READY=") {
+            if line.contains("READY=") {
                 break;
             }
         }
