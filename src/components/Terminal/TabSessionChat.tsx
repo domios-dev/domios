@@ -369,7 +369,14 @@ function TabSessionChatBody({
   const accessRecovery = !readOnly && !remoteChat.peerId && !staleRecheck && composerError?.access && recheckBinding?.eligible;
   const signInState = !showRemoteState && !accessRecovery && runtimeSignInRequired(runtime.state) ? runtime.state : null;
   const authBlockedState = !showRemoteState && !accessRecovery && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
-  const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
+  const authProviderName = runtime.state?.loginProviderName?.trim() || runtime.state?.agentName?.trim() || provider?.displayName?.split(" · ")[0].trim() || null;
+  const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState, { isConcierge: Boolean(tab?.neighbor_authority), providerName: authProviderName });
+  const authBlocked = Boolean(authBlockedState);
+  const wasAuthBlockedRef = useRef(authBlocked);
+  useEffect(() => {
+    if (wasAuthBlockedRef.current && !authBlocked) composerErrorNotice.recover();
+    wasAuthBlockedRef.current = authBlocked;
+  }, [authBlocked, composerErrorNotice]);
   const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" ? recheckBinding.key : undefined;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
@@ -848,7 +855,6 @@ function TabSessionChatBody({
     if (closedChatReadOnly || !workspaceId) return;
     void createTab(workspaceId, cwd ?? undefined).then((created) => { if (created) setPendingCommand(created.id, command); });
   }, [tabId]);
-  const authBlocked = Boolean(authBlockedState);
   const rowContext = useMemo<ChatTranscriptRowContext>(() => ({
     tabId,
     promptAnswers,
@@ -1154,10 +1160,11 @@ function TabSessionChatBody({
       {signInState && !tabLock.locked && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="dock" tabId={tabId} state={signInState}
         iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
       {authBlockedState && !tabLock.locked && <RuntimeLoginActions key={`${tabId}:auth:${authBlockedState.epoch}`} variant="dock" tabId={tabId} state={authBlockedState}
-        isGeneralAgent={isGeneralAgent(tab)} iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
+        isGeneralAgent={isGeneralAgent(tab)} neighborFriendshipId={tab?.neighbor_authority?.friendship_id} providerDisplayName={authProviderName}
+        iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
-        composerError={staleRecheck ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
+        composerError={staleRecheck || authBlocked ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
         accountRecovery={accessRecovery && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state, active: isActive } : undefined}
         bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={tabProviderPlainName(tab, provider)}
         onResend={readOnly ? undefined : resendRecovery} />
