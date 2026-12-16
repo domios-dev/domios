@@ -283,11 +283,7 @@ impl NeighborsExt for ServiceContext {
         if self.neighbor_stop_local_pending(generation) {
             self.drain_neighbor_stop_local(generation).await?;
         }
-        let Some(account) = self
-            .ext::<crate::service::account::AccountCell>()
-            .0
-            .get()
-        else {
+        let Some(account) = self.ext::<crate::service::account::AccountCell>().0.get() else {
             self.settle_neighbor_restore_startup(None, Some(Error::SessionRevoked.to_string()));
             return Err("Neighbor account unavailable".into());
         };
@@ -433,7 +429,10 @@ impl NeighborsExt for ServiceContext {
         )
         .await?;
         if list["access"] != "paid" {
-            self.settle_neighbor_restore_startup(Some(&transport.uid), Some(Error::Locked.to_string()));
+            self.settle_neighbor_restore_startup(
+                Some(&transport.uid),
+                Some(Error::Locked.to_string()),
+            );
             self.stop_neighbor_listeners();
             return Ok(());
         }

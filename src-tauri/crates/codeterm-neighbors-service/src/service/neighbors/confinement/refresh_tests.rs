@@ -127,11 +127,7 @@ fn account_refresh_cannot_retag_foreign_roots_or_bypass_receiver_and_nonce_check
     assert!(svc.require_neighbor_restore_grant(&root, false).is_err());
 }
 
-fn configure_frozen_concierge_tab(
-    mux: &mut MultiplexerState,
-    tab_id: &str,
-    friend: &str,
-) {
+fn configure_frozen_concierge_tab(mux: &mut MultiplexerState, tab_id: &str, friend: &str) {
     let tab = mux.get_tab_mut(tab_id).unwrap();
     tab.protected = false;
     tab.frozen = true;
@@ -161,13 +157,8 @@ fn frozen_concierge_fixture(
     let friend = friend_char.to_string().repeat(64);
     configure_frozen_concierge_tab(&mut mux, &root, &friend);
     let fixture = crate::test_support::fixture(mux);
-    fixture.service.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
-        fixture
-            .temp
-            .path()
-            .to_string_lossy()
-            .into_owned(),
-    );
+    fixture.service.mux.write().get_tab_mut(&root).unwrap().cwd =
+        Some(fixture.temp.path().to_string_lossy().into_owned());
     (fixture, root, friend)
 }
 
@@ -216,7 +207,10 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen, "refused wake must not unfreeze the tab");
         assert!(!tab.agent_booting, "refused wake must clear agent_booting");
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert_eq!(tab.boot_failure_reason.as_deref(), Some(err.as_str()));
     }
 
@@ -228,7 +222,10 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     let mux = svc.mux.read();
     let tab = mux.get_tab(&root).unwrap();
     assert!(!tab.frozen, "retry after grant must unfreeze the tab");
-    assert_ne!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    assert_ne!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
     assert!(
         tab.boot_failure_reason.is_none(),
         "retry after grant must clear the prior restore-grant failure"
@@ -251,7 +248,10 @@ fn concierge_wake_queues_on_unknown_status_and_wakes_when_late_status_arrives() 
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
-        assert_ne!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_ne!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert!(tab.boot_failure_reason.is_none());
     }
 
@@ -354,7 +354,10 @@ fn sign_out_while_waiting_settles_concierge_immediately() {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert!(tab
             .boot_failure_reason
             .as_deref()
@@ -385,7 +388,10 @@ fn disabling_neighbors_while_waiting_settles_concierge_with_disabled() {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert!(tab
             .boot_failure_reason
             .as_deref()
@@ -411,7 +417,10 @@ fn unfriended_concierge_settles_when_startup_ends_and_never_requeues() {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&root).unwrap();
         assert!(tab.frozen);
-        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+        assert_eq!(
+            tab.boot_stage,
+            Some(codeterm_types::pty::BootStage::SpawnFailed)
+        );
         assert!(tab
             .boot_failure_reason
             .as_deref()
@@ -439,5 +448,8 @@ fn concierge_wake_refuses_immediately_when_receiving_elsewhere() {
     let mux = svc.mux.read();
     let tab = mux.get_tab(&root).unwrap();
     assert!(tab.frozen);
-    assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    assert_eq!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
 }

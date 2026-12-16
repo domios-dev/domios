@@ -101,9 +101,9 @@ fn reconcile_neighbor_restore_waiters(svc: &ServiceContext) {
                     continue;
                 }
                 let effective = if settled && reason.starts_with("receiver_status_unknown:") {
-                    settled_reason
-                        .clone()
-                        .unwrap_or_else(|| codeterm_neighbors::Error::RestoreGrantRequired.to_string())
+                    settled_reason.clone().unwrap_or_else(|| {
+                        codeterm_neighbors::Error::RestoreGrantRequired.to_string()
+                    })
                 } else {
                     reason
                 };

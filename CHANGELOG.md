@@ -14,7 +14,7 @@ lives in `git log` with no aggregated narrative.
 - On phones, typing, switching chats, opening images and scrolling stay much more responsive while agents are working, and open pages receive live text only for the chats you currently have open (cutting live traffic by about 75% when four agents are writing at once).
 - On desktop, hidden panels, off-screen tabs, minimized windows and inactive terminal or canvas views pause background work and release graphics memory until you return, and activity indicators use lighter animations that stop when hidden or when reduced motion is enabled. Idle background tabs unload after a few minutes while keeping tabs with drafts, uploads or active work pinned, and background tab status updates no longer redraw the whole window.
 - The background service stays lighter under load: memory indexing and file watching run at lower system priority, agent-started processes run below normal priority by default (toggleable in **Settings > Agents**), the idle embedding model unloads after five minutes until needed again, streaming replies show first characters and turn boundaries right away while batching bursts smoothly, routine workspace saves pace themselves without delaying direct actions, and closed or sleeping chats release their history files promptly.
-- Capture a screenshot straight from the `@` menu or a global keyboard shortcut on Windows, macOS and Linux with clean, flicker-free overlay reveal and live shortcut labels in the `@` menu and shortcut settings.
+- Capture a screenshot straight from the `@` menu or a global keyboard shortcut (`Alt+4` on Windows and Linux, `Option+4` on macOS) with clean, flicker-free overlay reveal and live shortcut labels in the `@` menu and shortcut settings.
 - Mark up images in a full-window drawing editor with three pressure-sensitive brushes, seamless highlighter strokes, color and size controls, and smoother ink rendering. A **Draw** bubble appears briefly above newly pasted images, and Overpaint lets you annotate images already in a chat or in full-screen view without overwriting the original file.
 - When a message is too long for a provider's message size limit, the message field warns you before sending and offers **Attach as file** to send it as an attachment instead; direct sends over the limit return a clear size error, and oversized routed messages between agents spill automatically into a linked file.
 - In Claude chats, the context gauge shows a tick mark at the session's real automatic compaction point and notes roughly when the conversation will summarize.
@@ -27,7 +27,8 @@ lives in `git log` with no aggregated narrative.
 - Closing a full-screen view returns focus to where you were before opening it.
 - A chat now tells you only once that an MCP server did not start, instead of repeating it, and startup setup warnings in Codex no longer reappear at the bottom of a chat after waking from sleep.
 - The MCP servers menu of a Claude chat shows a short reason when a server failed.
-- Waking a sleeping tab whose start is refused (such as a concierge waiting for neighbor permissions) now settles immediately with a plain-language recovery notice instead of staying stuck on **Restoring…**.
+- Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, and any tab whose start is refused settles immediately with a plain-language recovery notice.
+- The `@` menu in the message field scrolls in one clean list with a single active row highlight.
 
 ## [1.24.7]
 
