@@ -465,6 +465,8 @@ async fn apply_config_patch(
         cfg.prompt_suggestions_enabled && !new_cfg.prompt_suggestions_enabled;
     let native_prompt_suggestions_disabled =
         cfg.agent.native_prompt_suggestions && !new_cfg.agent.native_prompt_suggestions;
+    let agent_child_priority_changed =
+        cfg.agent.lower_agent_child_priority != new_cfg.agent.lower_agent_child_priority;
     let new_name = new_cfg.mesh.instance_name.clone();
     let new_mesh_enabled = new_cfg.mesh.enabled;
     let renamed = !new_name.is_empty() && new_name != prev_name;
@@ -539,6 +541,18 @@ async fn apply_config_patch(
         state.svc.clear_all_prompt_suggestions();
     } else if native_prompt_suggestions_disabled {
         state.svc.clear_native_prompt_suggestions();
+    }
+    if agent_child_priority_changed {
+        let lower = new_cfg.agent.lower_agent_child_priority;
+        let pty = state.svc.pty.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            codeterm_service_core::service::agent_runtime::apply_child_priority(lower);
+            let agent_ptys = pty.lock().agent_sessions();
+            for session in agent_ptys {
+                session.apply_below_normal_priority(lower);
+            }
+        })
+        .await;
     }
 
     if !prev_telegram_enabled && new_cfg.integrations.telegram_enabled {

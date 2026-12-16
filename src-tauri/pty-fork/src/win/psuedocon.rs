@@ -28,6 +28,7 @@ use winapi::um::winnt::{
 use winapi::um::winuser::SW_HIDE;
 
 pub type HPCON = HANDLE;
+const BELOW_NORMAL_PRIORITY_CLASS: DWORD = 0x0000_4000;
 
 #[allow(dead_code)]
 pub const PSUEDOCONSOLE_INHERIT_CURSOR: DWORD = 0x1;
@@ -176,6 +177,12 @@ impl PsuedoCon {
 
         let cwd = cmd.current_directory();
 
+        // Suspension closes the race where a provider descendant escapes its tab job.
+        let mut creation_flags =
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+        if cmd.lower_priority() {
+            creation_flags |= BELOW_NORMAL_PRIORITY_CLASS;
+        }
         let res = unsafe {
             CreateProcessW(
                 exe.as_mut_slice().as_mut_ptr(),
@@ -183,8 +190,7 @@ impl PsuedoCon {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 0,
-                // Suspension closes the race where a provider descendant escapes its tab job.
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                creation_flags,
                 cmd.environment_block().as_mut_slice().as_mut_ptr() as *mut _,
                 cwd.as_ref()
                     .map(|c| c.as_slice().as_ptr())

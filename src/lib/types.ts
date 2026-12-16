@@ -70,7 +70,7 @@ export type AgentLevelChoice = NamedAgentLevelChoice & Record<string, NamedAgent
 export type { PushChannelConfig } from "../../gen/PushChannelConfig";
 export type { KeybindingsConfig } from "../../gen/KeybindingsConfig";
 export type { SocketConfig as SocketConfigSettings } from "../../gen/SocketConfig";
-export type { AgentConfig } from "../../gen/AgentConfig";
+export type AgentConfig = import("../../gen/AgentConfig").AgentConfig & { lower_agent_child_priority?: boolean };
 export type { GeneralAgentConfig } from "../../gen/GeneralAgentConfig";
 export type { IntegrationsConfig } from "../../gen/IntegrationsConfig";
 export type { SecretsConfig } from "../../gen/SecretsConfig";
@@ -86,7 +86,7 @@ export type { UiConfig } from "./configWireFallbacks";
 export type { ReplacedModelDefault } from "../../gen/ReplacedModelDefault";
 export type { ModelDefaultsConfig } from "../../gen/ModelDefaultsConfig";
 export type ApiConfig = import("../../gen/ApiConfig").ApiConfig & { token: string | null; peerId?: string };
-export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications"> & { api: ApiConfig; notifications: NotificationConfig };
+export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "agent" | "api" | "notifications"> & { agent: AgentConfig; api: ApiConfig; notifications: NotificationConfig };
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../packages/plugin-sdk/src/agentRuntime";
 import type { RemoteChannelAvailabilityMap } from "./remoteTabTransportState";
 import type {ProviderSignals} from "./providerSignals";

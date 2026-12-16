@@ -184,6 +184,12 @@ impl Process {
             .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
     }
 
+    pub(super) fn apply_priority(&self, lower: bool) {
+        if let Some(boundary) = self.boundary.as_ref() {
+            boundary.apply_priority(lower);
+        }
+    }
+
     pub(super) async fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
         #[cfg(windows)]
         if let Some(boundary) = self
@@ -276,7 +282,7 @@ pub(super) fn spawn(
     env: HashMap<String, String>,
     tab: &str,
 ) -> Result<Process, RuntimeFailure> {
-    spawn_with_env_removals(launch, tab_cwd, env, &[], tab)
+    spawn_with_env_removals(launch, tab_cwd, env, &[], tab, false)
 }
 
 pub(super) fn spawn_with_env_removals(
@@ -285,6 +291,7 @@ pub(super) fn spawn_with_env_removals(
     mut env: HashMap<String, String>,
     env_removals: &[String],
     _tab: &str,
+    lower_priority: bool,
 ) -> Result<Process, RuntimeFailure> {
     for key in env_removals {
         env.retain(|existing, _| {
@@ -311,7 +318,7 @@ pub(super) fn spawn_with_env_removals(
             .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?,
     );
     #[cfg(windows)]
-    crate::process_util::no_window_tokio_suspended(&mut command);
+    crate::process_util::no_window_tokio_suspended_with_priority(&mut command, lower_priority);
     for key in codeterm_pty::pty::manager::INHERITED_ORCHESTRATION_ENV {
         command.env_remove(key);
     }
@@ -394,11 +401,10 @@ pub(super) fn spawn_with_env_removals(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
-    let lease = super::lease::Lease::configure(&mut command).map_err(|error| {
-        RuntimeFailure::SpawnFailed {
+    let lease = super::lease::Lease::configure_with_priority(&mut command, lower_priority)
+        .map_err(|error| RuntimeFailure::SpawnFailed {
             reason: error.to_string(),
-        }
-    })?;
+        })?;
     let mut child = command
         .spawn()
         .map_err(|error| RuntimeFailure::SpawnFailed {

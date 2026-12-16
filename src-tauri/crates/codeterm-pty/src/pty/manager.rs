@@ -42,9 +42,32 @@ pub fn take_spawn_time(pty_id: &str) -> Option<SpawnMark> {
     spawn_times().lock().remove(pty_id)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PtyPriorityPolicy {
+    pub agent_started: bool,
+    pub lower_priority: bool,
+}
+
+impl PtyPriorityPolicy {
+    pub const fn agent(lower_priority: bool) -> Self {
+        Self {
+            agent_started: true,
+            lower_priority,
+        }
+    }
+
+    pub const fn user() -> Self {
+        Self {
+            agent_started: false,
+            lower_priority: false,
+        }
+    }
+}
+
 /// A PTY session — stores the pair, reader, writer, child.
 pub struct PtySession {
     pub generation: u64,
+    pub agent_started: bool,
     pub pair: StdMutex<Option<PtyPair>>,
     pub size: StdMutex<(u16, u16)>,
     pub reader: StdMutex<Option<Box<dyn Read + Send>>>,
@@ -154,6 +177,27 @@ impl PtySession {
     pub fn mark_backend_reader_finished(&self) {
         self.backend_reader_active.store(false, Ordering::Release);
         self.teardown.mark_reader_finished();
+    }
+
+    pub fn apply_below_normal_priority(&self, lower: bool) {
+        #[cfg(windows)]
+        let pids = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|child| child.job_process_ids().ok())
+            .unwrap_or_default();
+        #[cfg(not(windows))]
+        let pids: Vec<u32> = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|child| child.process_id())
+            .into_iter()
+            .collect();
+        for pid in pids {
+            codeterm_util::process_util::apply_process_priority(pid, lower);
+        }
     }
 }
 
@@ -451,7 +495,7 @@ pub fn build_session_with_profile(
     env_vars: HashMap<String, String>,
     profile: Option<&super::shell_profiles::ShellProfile>,
 ) -> Result<BuiltSession, String> {
-    build_shell_session_with_policy(
+    build_session_with_profile_and_priority(
         spawn_gate,
         command,
         cwd,
@@ -459,7 +503,31 @@ pub fn build_session_with_profile(
         rows,
         env_vars,
         profile,
+        PtyPriorityPolicy::user(),
+    )
+}
+
+pub fn build_session_with_profile_and_priority(
+    spawn_gate: PtySpawnGate,
+    command: Option<String>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+    env_vars: HashMap<String, String>,
+    profile: Option<&super::shell_profiles::ShellProfile>,
+    priority: PtyPriorityPolicy,
+) -> Result<BuiltSession, String> {
+    build_session_for_launch(
+        spawn_gate,
+        command,
+        cwd,
+        cols,
+        rows,
+        env_vars,
+        profile,
+        None,
         WindowsJobPolicy::Contained,
+        priority,
     )
 }
 
@@ -474,7 +542,16 @@ pub fn build_shell_session_with_policy(
     job_policy: WindowsJobPolicy,
 ) -> Result<BuiltSession, String> {
     build_session_for_launch(
-        spawn_gate, command, cwd, cols, rows, env_vars, profile, None, job_policy,
+        spawn_gate,
+        command,
+        cwd,
+        cols,
+        rows,
+        env_vars,
+        profile,
+        None,
+        job_policy,
+        PtyPriorityPolicy::user(),
     )
 }
 
@@ -486,6 +563,26 @@ pub fn build_direct_session(
     env_vars: HashMap<String, String>,
     env_unset: &[String],
 ) -> Result<BuiltSession, String> {
+    build_direct_session_with_priority(
+        spawn_gate,
+        launch,
+        cols,
+        rows,
+        env_vars,
+        env_unset,
+        PtyPriorityPolicy::user(),
+    )
+}
+
+pub fn build_direct_session_with_priority(
+    spawn_gate: PtySpawnGate,
+    launch: super::shell_profiles::ShellLaunch,
+    cols: u16,
+    rows: u16,
+    env_vars: HashMap<String, String>,
+    env_unset: &[String],
+    priority: PtyPriorityPolicy,
+) -> Result<BuiltSession, String> {
     build_session_for_launch(
         spawn_gate,
         None,
@@ -496,6 +593,7 @@ pub fn build_direct_session(
         None,
         Some((launch, env_unset)),
         WindowsJobPolicy::Contained,
+        priority,
     )
 }
 
@@ -509,6 +607,7 @@ fn build_session_for_launch(
     profile: Option<&super::shell_profiles::ShellProfile>,
     direct: Option<(super::shell_profiles::ShellLaunch, &[String])>,
     job_policy: WindowsJobPolicy,
+    priority: PtyPriorityPolicy,
 ) -> Result<BuiltSession, String> {
     let is_direct = direct.is_some();
     let started = std::time::Instant::now();
@@ -564,6 +663,7 @@ fn build_session_for_launch(
     };
 
     cmd.set_windows_job_policy(job_policy);
+    cmd.set_lower_priority(priority.agent_started && priority.lower_priority);
     let launch_cwd = launch.as_ref().map(|l| l.cwd.clone()).unwrap_or(cwd);
 
     cmd.env("CODETERM", "1");
@@ -628,6 +728,7 @@ fn build_session_for_launch(
     let write_queue = WriteQueue::new_cancellable(writer);
     let session = Arc::new(PtySession {
         generation: next_session_generation(),
+        agent_started: priority.agent_started,
         pair: StdMutex::new(Some(pair)),
         size: StdMutex::new((cols, rows)),
         reader: StdMutex::new(Some(reader)),
@@ -721,6 +822,14 @@ impl PtyManager {
 
     pub fn get_session(&self, pty_id: &str) -> Option<Arc<PtySession>> {
         self.sessions.get(pty_id).cloned()
+    }
+
+    pub fn agent_sessions(&self) -> Vec<Arc<PtySession>> {
+        self.sessions
+            .values()
+            .filter(|session| session.agent_started)
+            .cloned()
+            .collect()
     }
 
     pub fn session_generation_matches(&self, pty_id: &str, generation: u64) -> bool {
