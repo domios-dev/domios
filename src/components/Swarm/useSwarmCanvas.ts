@@ -201,7 +201,6 @@ export function useSwarmCanvas(
         }
         if (now - node.spawnTime < 500) activeMotion = true;
         if (node.deadTime !== null && now - node.deadTime < 400) activeMotion = true;
-        if (node.flashColor && now - node.flashStart < 300) activeMotion = true;
       }
 
       for (const edge of swarmState.edges.values()) {
@@ -211,6 +210,9 @@ export function useSwarmCanvas(
 
       for (const node of swarmState.nodes.values()) {
         drawNode(ctx, node, now, colors);
+        // Check flash after drawEdge + drawNode so a particle arriving on this frame
+        // keeps drawing until the 300ms flash clears.
+        if (node.flashColor && now - node.flashStart < 300) activeMotion = true;
       }
 
       ctx.restore();

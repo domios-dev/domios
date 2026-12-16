@@ -178,6 +178,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
       let currentAction: ThreeTypes.AnimationAction | null = null;
       let playing = true;
       let rafId = 0;
+      let inRender = false;
       let onScreen = true;
       let controlsActive = false;
       const clock = new THREE.Clock();
@@ -190,22 +191,28 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
       const renderFrame = () => {
         rafId = 0;
         if (!canDraw()) return;
-        const delta = clock.getDelta();
-        if (hasContinuousClip()) mixer!.update(delta);
-        prevPos.copy(camera.position);
-        prevQuat.copy(camera.quaternion);
-        controls.update();
-        const cameraMoved =
-          prevPos.distanceToSquared(camera.position) > 1e-8 ||
-          Math.abs(prevQuat.dot(camera.quaternion)) < 0.9999999;
-        renderer.render(scene, camera);
-        if (hasContinuousClip() || controlsActive || cameraMoved) {
+        let cameraMoved = false;
+        inRender = true;
+        try {
+          const delta = clock.getDelta();
+          if (hasContinuousClip()) mixer!.update(delta);
+          prevPos.copy(camera.position);
+          prevQuat.copy(camera.quaternion);
+          controls.update();
+          cameraMoved =
+            prevPos.distanceToSquared(camera.position) > 1e-8 ||
+            Math.abs(prevQuat.dot(camera.quaternion)) < 0.9999999;
+          renderer.render(scene, camera);
+        } finally {
+          inRender = false;
+        }
+        if (rafId === 0 && canDraw() && (hasContinuousClip() || controlsActive || cameraMoved)) {
           rafId = requestAnimationFrame(renderFrame);
         }
       };
 
       const requestRender = () => {
-        if (!canDraw() || rafId !== 0) return;
+        if (inRender || !canDraw() || rafId !== 0) return;
         clock.getDelta();
         rafId = requestAnimationFrame(renderFrame);
       };

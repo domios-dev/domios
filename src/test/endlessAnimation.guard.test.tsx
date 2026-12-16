@@ -188,6 +188,34 @@ describe("endless animation guard", () => {
       expect(queued).toHaveLength(1);
       queued.shift()!(performance.now());
       expect(queued).toHaveLength(0);
+
+      // Particle arrival triggers a 300ms parent flash: must keep drawing until flash clears, then stop.
+      const parent = state.nodes.get("n1")!;
+      state.nodes.set("n2", {
+        ...parent,
+        id: "n2",
+        parentId: "n1",
+        y: 260,
+        targetY: 260,
+      });
+      let clockNow = 20_000;
+      vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+      state.edges.set("n1->n2", {
+        from: "n1",
+        to: "n2",
+        particles: [{ id: "p1", progress: 0, startTime: clockNow - 700 }],
+      });
+      wakeRef.current?.();
+      expect(queued).toHaveLength(1);
+      // Frame 1: last particle finishes, sets parent.flashColor + flashStart = 20_000 -> must schedule next frame.
+      queued.shift()!(clockNow);
+      expect(parent.flashColor).not.toBeNull();
+      expect(queued).toHaveLength(1);
+      // Frame 2 (350ms later): flash clears and stops scheduling rAF.
+      clockNow += 350;
+      queued.shift()!(clockNow);
+      expect(parent.flashColor).toBeNull();
+      expect(queued).toHaveLength(0);
     } finally {
       act(() => { root.unmount(); });
     }
