@@ -33,6 +33,7 @@ function keyCode(part: string): string {
   const lower = part.toLowerCase();
   if (lower === "esc") return "Escape";
   if (lower === "space") return "Space";
+  if (lower === "prtsc" || lower === "printscreen" || lower === "print") return "PrintScreen";
   return part.charAt(0).toUpperCase() + part.slice(1);
 }
 
@@ -100,6 +101,60 @@ export function matchesBinding(e: KeyboardEvent, binding: string): boolean {
 export function isControlCharacterChord(binding: string): boolean {
   const p = getParsed(binding);
   return p.mod && !p.shift && !p.alt && /^Key[A-Z]$/.test(p.code ?? "");
+}
+
+const CODE_CAP_LABELS: Record<string, { mac: string; other: string }> = {
+  Equal: { mac: "=", other: "=" },
+  Minus: { mac: "-", other: "-" },
+  Comma: { mac: ",", other: "," },
+  Period: { mac: ".", other: "." },
+  Slash: { mac: "/", other: "/" },
+  Semicolon: { mac: ";", other: ";" },
+  Quote: { mac: "'", other: "'" },
+  Backquote: { mac: "`", other: "`" },
+  BracketLeft: { mac: "[", other: "[" },
+  BracketRight: { mac: "]", other: "]" },
+  Backslash: { mac: "\\", other: "\\" },
+  Tab: { mac: "⇥", other: "Tab" },
+  Enter: { mac: "↩", other: "Enter" },
+  Backspace: { mac: "⌫", other: "Bksp" },
+  Delete: { mac: "⌦", other: "Del" },
+  Escape: { mac: "⎋", other: "Esc" },
+  Space: { mac: "Space", other: "Space" },
+  PrintScreen: { mac: "PrtSc", other: "PrtSc" },
+  ArrowLeft: { mac: "←", other: "←" },
+  ArrowRight: { mac: "→", other: "→" },
+  ArrowUp: { mac: "↑", other: "↑" },
+  ArrowDown: { mac: "↓", other: "↓" },
+};
+
+function capLabelForCode(code: string, mac: boolean): string {
+  const named = CODE_CAP_LABELS[code];
+  if (named) return mac ? named.mac : named.other;
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  return code;
+}
+
+/** Platform-aware key cap labels matching the exact chord `matchesBindingOn` acts on. */
+export function formatBindingCaps(binding: string, mac: boolean = IS_MAC): string[] {
+  const trimmed = binding.trim();
+  if (!trimmed) return [];
+  const p = getParsed(trimmed);
+  if (!p.code) return [];
+  const caps: string[] = [];
+  if (mac) {
+    if (p.mod) caps.push("⌘");
+    if (p.ctrl) caps.push("⌃");
+    if (p.alt) caps.push("⌥");
+    if (p.shift) caps.push("⇧");
+  } else {
+    if (p.mod || p.ctrl) caps.push("Ctrl");
+    if (p.alt) caps.push("Alt");
+    if (p.shift) caps.push("Shift");
+  }
+  caps.push(capLabelForCode(p.code, mac));
+  return caps;
 }
 
 /** Check if we're on macOS. */

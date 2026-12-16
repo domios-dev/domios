@@ -646,5 +646,6 @@
   "src/store/multiplexer/requestTabClose.test.ts",
   "src/components/Terminal/ChatTabNameLive.test.tsx",
   "src/components/Terminal/useComposerLayout.test.tsx",
-  "src/components/Terminal/chatCoalescedWork.test.tsx"
+  "src/components/Terminal/chatCoalescedWork.test.tsx",
+  "src/components/Terminal/ComposerMentionPicker.actions.test.tsx"
 ]

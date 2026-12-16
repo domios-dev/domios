@@ -23,6 +23,8 @@ import { Loader } from "../shared/Loader";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPage, SettingsPill, Toggle } from "./shared";
 import { useSettingsConfig, useSettingsRemoteTarget } from "./useSettingsTarget";
 import { KeybindGroup } from "./KeybindGroup";
+import { REMOVABLE_APP_SHORTCUTS } from "../../lib/appShortcuts";
+import { globalHotkeyNoticeForState, useGlobalHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
 import { AboutPage } from "./AboutPage";
 import { ShellDiagnosticsBanner } from "./ShellDiagnosticsBanner";
 import { AgentsOverview, AgentProviderScreen } from "./AgentsTab";
@@ -137,6 +139,8 @@ export function SettingsPanel({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const globalHotkeyState = useGlobalHotkeyState();
+  const screenshotHotkeyNotice = globalHotkeyNoticeForState(globalHotkeyState);
   const remoteTarget = useSettingsRemoteTarget();
   const settingsConfig = useSettingsConfig(config, onUpdateConfig, remoteTarget);
   const activeConfig = settingsConfig.config;
@@ -561,6 +565,21 @@ export function SettingsPanel({
                     ["zoom_reset", "Reset Zoom"],
                     ["open_settings", "Settings"],
                   ]} config={localConfig} onUpdate={saveDraft} />
+                  <KeybindGroup
+                    title="Actions"
+                    bindings={[
+                      ["screenshot", "Take screenshot (global)"],
+                      ["dictation", "Start dictation"],
+                    ]}
+                    descriptions={{
+                      screenshot: "Works even when another app is focused",
+                      dictation: "Also triggered by holding Space in an empty composer",
+                    }}
+                    config={localConfig}
+                    onUpdate={saveDraft}
+                    removable={REMOVABLE_APP_SHORTCUTS}
+                    notices={{ screenshot: screenshotHotkeyNotice }}
+                  />
                 </SettingsCard>
               </SettingsPage>
             )}
