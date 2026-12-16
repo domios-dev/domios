@@ -90,7 +90,7 @@ it("retains compact pending and error status without adding action targets", asy
   expect(host.querySelectorAll('[role="status"]')).toHaveLength(2);
   for (const status of ["pending", "error"]) {
     const indicator = host.querySelector(`[role="status"][aria-label="${status}"]`);
-    expect(indicator?.querySelector("svg")).toBeTruthy();
+    expect(indicator?.querySelector(status === "pending" ? ".ct-motion-spinner" : "svg")).toBeTruthy();
     expect(indicator?.closest("button")).toBeNull();
     await act(async () => indicator?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   }

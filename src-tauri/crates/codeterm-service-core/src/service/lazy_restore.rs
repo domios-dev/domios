@@ -318,6 +318,10 @@ impl ServiceContext {
         super::agent_runtime::engine::clear_person_stop(&resolved);
     }
 
+    pub fn record_wake_failure(&self, tab_id: &str, reason: &str) {
+        record_wake_failure(self, tab_id, reason);
+    }
+
     pub fn thaw_tab_for_restart(&self, tab_id: &str) -> Result<(), String> {
         self.clear_runtime_person_stop(tab_id);
         wake_with_intent(self, tab_id, false, WakeIntent::Restart, |_, _| Ok(()))
@@ -557,9 +561,15 @@ fn wake_with_intent(
         .read()
         .get_tab(&id)
         .is_some_and(|tab| tab.restorable_launch.permission_bypass_requested);
-    if let Err(reason) = svc.neighbors().require_neighbor_restore_grant(&id, bypass) {
-        record_wake_failure(svc, &id, &reason);
-        return Err(reason);
+    match svc.neighbors().admit_neighbor_restore_wake(&id, bypass) {
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::Ready) => {}
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::WaitingForNeighbors(reason)) => {
+            return Err(reason);
+        }
+        Err(reason) => {
+            record_wake_failure(svc, &id, &reason);
+            return Err(reason);
+        }
     }
     {
         let cwd = {

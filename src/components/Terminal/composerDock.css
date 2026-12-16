@@ -292,6 +292,9 @@
 .ct-composer-toolbar-status .ct-agent-msg { font-size: 0.75rem; color: var(--ct-muted-fg); }
 /* With nothing to say (no text, no activity), the strip takes no room above the bubble. */
 .ct-composer-status:not(:has(.ct-agent-msg:not(:empty), [data-testid="agent-activity-slot"], button)) { display: none; }
+/* One state, one row: when a recovery notice is active above the bottom bar, never float status chips over it. */
+.ct-chat-shell:has(.ct-recovery[data-active]) .ct-composer-status,
+.ct-tab-content-body:has(> .ct-recovery[data-active]) .ct-composer-status { display: none; }
 [data-composer-height-surface]:has(.ct-composer-dock[data-composer-mode="docked"]) {
   --ct-composer-stack-gutter: 0.5rem;
   --ct-composer-bubble-inset: 0.5rem;

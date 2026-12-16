@@ -37,9 +37,83 @@ export function isSessionStoreUnavailable(input: unknown): boolean {
   return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
 }
 
-export function isNeighborRestoreGrantRequired(input: unknown): boolean {
+interface NeighborWakeRefusal {
+  title: string;
+  cause: string;
+  section: "permissions" | "concierge" | null;
+  primaryLabel: string;
+  primaryAriaLabel: string;
+  pending?: boolean;
+}
+
+export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal | null {
   const { raw, code } = unpack(input);
-  return code === "neighbor_restore_grant_required" || /(?:^|:\s)neighbor_restore_grant_required:/.test(raw);
+  const matches = (token: string) => code === token || new RegExp(`(?:^|:\\s)${token}:`).test(raw);
+  if (matches("neighbor_restore_grant_required")) {
+    return {
+      title: "Waiting for neighbor permissions",
+      cause: "This concierge waits for its neighbor's permission before it can start.",
+      section: "permissions",
+      primaryLabel: "Review access",
+      primaryAriaLabel: "Review concierge access",
+    };
+  }
+  if (matches("receiver_status_unknown") || matches("receiver_revision_stale")) {
+    return {
+      title: "Waiting for Neighbors status",
+      cause: "This concierge will resume on its own as soon as Neighbors finishes loading.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+      pending: true,
+    };
+  }
+  if (matches("receiving_elsewhere") || matches("receiver_elsewhere") || matches("not_receiver")) {
+    return {
+      title: "Receiving on another machine",
+      cause: "This friend's concierge is assigned to another machine. Switch receiving to this machine in Neighbors to run it here.",
+      section: "concierge",
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  if (matches("receiver_not_chosen")) {
+    return {
+      title: "No machine is receiving this friend",
+      cause: "Choose this machine to receive this friend in Neighbors before starting the concierge.",
+      section: "concierge",
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  if (matches("neighbors_disabled")) {
+    return {
+      title: "Neighbors is turned off",
+      cause: "Turn Neighbors back on in settings to resume this concierge.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  if (matches("friends_locked")) {
+    return {
+      title: "Neighbors channel is unavailable",
+      cause: "Check your Neighbors plan to resume this concierge.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  if (matches("session_revoked")) {
+    return {
+      title: "Signed out of Domios",
+      cause: "Sign in to your Domios account, then try again to resume this concierge.",
+      section: null,
+      primaryLabel: "Open Neighbors",
+      primaryAriaLabel: "Open Neighbors",
+    };
+  }
+  return null;
 }
 
 /** The daemon's words for a start without Node.js, see `missing_host_runtime_diagnostic`. */
@@ -412,15 +486,17 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (["attachment_too_large", "payload_too_large"].includes(kind) || inferred && (status === 413 || /HTTP 413\b/.test(raw))) {
     return result("The attachment is too large", "This file exceeds the attachment limit and could not be sent. Choose a smaller file.", ["choose-smaller-file"]);
   }
+  const neighborRefusal = describeNeighborWakeRefusal(input);
+  if (neighborRefusal) {
+    return result(
+      neighborRefusal.title,
+      neighborRefusal.cause,
+      ["check-access", "retry"],
+      neighborRefusal.pending === true,
+    );
+  }
   if (["provider_auth_lost", "auth_required", "unauthorized", "signed_out"].includes(kind) || inferred && (status === 401 || /\b(?:unauthorized|authentication required|signed.?out|token expired)\b/i.test(raw))) {
     return result("Sign in to continue", "The harness no longer accepts this session's credentials. Sign in again to restore access.", ["sign-in"]);
-  }
-  if (isNeighborRestoreGrantRequired(input)) {
-    return result(
-      "Waiting for neighbor permissions",
-      "This concierge waits for its neighbor's permission before it can start. Review its access in Neighbors, then try again.",
-      ["check-access", "retry"],
-    );
   }
   if (["provider_access_lost", "access_denied", "forbidden"].includes(kind) || inferred && (status === 403 || /access denied|permission denied|eacces|eperm|os error (?:5|13)\b/i.test(raw))) {
     return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);

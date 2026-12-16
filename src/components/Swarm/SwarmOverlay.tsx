@@ -120,6 +120,7 @@ export function SwarmOverlay({ visible, onClose }: SwarmOverlayProps) {
         startTime: performance.now(),
       };
       edge.particles.push(particle);
+      requestSwarmDrawRef.current();
     }).then((u) => { if (!cancelled) unsubs.push(u); });
 
     return () => {
@@ -141,7 +142,9 @@ export function SwarmOverlay({ visible, onClose }: SwarmOverlayProps) {
     return () => window.removeEventListener("keydown", handleKey, { capture: true });
   }, [visible, onClose]);
 
-  useSwarmCanvas(canvasRef, swarmState, visible && animState !== "hidden");
+  const requestSwarmDraw = useSwarmCanvas(canvasRef, swarmState, visible && animState !== "hidden");
+  const requestSwarmDrawRef = useRef(requestSwarmDraw);
+  requestSwarmDrawRef.current = requestSwarmDraw;
 
   const handleBackdropClick = useCallback((e: React.MouseEvent) => {
     if (e.target === e.currentTarget) onClose();

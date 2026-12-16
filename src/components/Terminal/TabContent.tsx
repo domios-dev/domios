@@ -249,8 +249,9 @@ export function TabContent({
     />
   );
 
+  const frozenChatWakeFailure = chatOwnsStartup && Boolean(tab.frozen) && restore.phase === "failed";
   const sessionStatusVisible = !remoteChat.state && !dockedFailure && !loadRefused && isVisible
-    && (sleepingTranscript || restoreInline || hasCachedTranscript)
+    && (sleepingTranscript || restoreInline || hasCachedTranscript || frozenChatWakeFailure)
     && (restoreActivityVisible(tab, wake, restore, bodyPainted) || wake.pending || (hasCachedTranscript && !bodyPainted));
   const showSessionFailure = sessionStatusVisible && restore.phase === "failed";
   const headerRestore = sessionStatusVisible && restore.phase !== "failed"

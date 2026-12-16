@@ -1,17 +1,12 @@
-.ct-live-pulse { position: relative; }
-.ct-live-pulse::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: inherit;
-  pointer-events: none;
-  animation: ct-live-pulse-ring 1.8s var(--ct-live-pulse-easing, ease-out) infinite;
-}
-@keyframes ct-live-pulse-ring {
-  0% { transform: scale(1); opacity: 0.6; }
-  70%, 100% { transform: scale(3); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ct-live-pulse::after { animation: none; opacity: 0; }
+/* Shared 12 fps APNG pulse mask for live status dots. */
+.ct-live-pulse {
+  position: relative;
+  -webkit-mask-image: var(--ct-motion-dots-1);
+  mask-image: var(--ct-motion-dots-1);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
 }

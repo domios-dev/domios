@@ -61,6 +61,7 @@ impl NeighborsExt for ServiceContext {
             .neighbors
             .enabled;
         if enabled {
+            self.rearm_neighbor_restore_startup();
             self.restore_neighbor_updates_once();
             #[cfg(not(any(test, feature = "test-support")))]
             self.restore_neighbors_once();

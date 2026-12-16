@@ -274,6 +274,7 @@ impl NeighborsExt for ServiceContext {
         recover_keys: bool,
     ) -> Result<(), String> {
         if self.neighbor_access_locked().await {
+            self.settle_neighbor_restore_startup(None, Some(Error::Locked.to_string()));
             return Err(Error::Locked.to_string());
         }
         self.require_neighbors_enabled()
@@ -282,15 +283,18 @@ impl NeighborsExt for ServiceContext {
         if self.neighbor_stop_local_pending(generation) {
             self.drain_neighbor_stop_local(generation).await?;
         }
-        let account = self
+        let Some(account) = self
             .ext::<crate::service::account::AccountCell>()
             .0
             .get()
-            .ok_or("Neighbor account unavailable")?;
-        let session = account
-            .session()
-            .await
-            .ok_or("Neighbor account signed out")?;
+        else {
+            self.settle_neighbor_restore_startup(None, Some(Error::SessionRevoked.to_string()));
+            return Err("Neighbor account unavailable".into());
+        };
+        let Some(session) = account.session().await else {
+            self.settle_neighbor_restore_startup(None, Some(Error::SessionRevoked.to_string()));
+            return Err("Neighbor account signed out".into());
+        };
         if session.identity.uid != transport.uid {
             return Err(Error::LocalFence {
                 phase: "account_session",
@@ -374,11 +378,18 @@ impl NeighborsExt for ServiceContext {
                     && service.require_neighbor_activation_ticket(&ticket).is_ok()
                 {
                     service.record_neighbor_activation(generation, Some(error));
+                    let settle_reason = match error.kind {
+                        "revoked" => Error::SessionRevoked.to_string(),
+                        "key_unavailable" => Error::LocalKeyUnavailable.to_string(),
+                        _ => Error::ReceiverStatusUnknown.to_string(),
+                    };
                     if error.transient {
+                        service.settle_neighbor_restore_startup(None, Some(settle_reason));
                         return Ok(());
                     }
                     let version = service.forget_neighbor_friend_receivers();
                     service.stop_neighbor_listeners();
+                    service.settle_neighbor_restore_startup(None, Some(settle_reason));
                     service.ui.emit("neighbor-runtime-status", json!(codeterm_neighbors::responses::NeighborListenerEvent::Unavailable { receiver_unavailable: true, friendship_id: None, friend_receivers_version: Some(version), reason: None, message: None }));
                 }
                 return Err(Error::Gateway);
@@ -408,6 +419,7 @@ impl NeighborsExt for ServiceContext {
                 &metadata, &registry, &list, None, generation,
             )
             .await?;
+            self.settle_neighbor_restore_startup(Some(&transport.uid), None);
             self.stop_neighbor_listeners();
             return Ok(());
         }
@@ -421,6 +433,7 @@ impl NeighborsExt for ServiceContext {
         )
         .await?;
         if list["access"] != "paid" {
+            self.settle_neighbor_restore_startup(Some(&transport.uid), Some(Error::Locked.to_string()));
             self.stop_neighbor_listeners();
             return Ok(());
         }
@@ -448,6 +461,10 @@ impl NeighborsExt for ServiceContext {
             {
                 self.forget_neighbor_friend_receivers();
                 self.stop_neighbor_listeners();
+                self.settle_neighbor_restore_startup(
+                    Some(&transport.uid),
+                    Some(Error::LocalKeyUnavailable.to_string()),
+                );
                 return Err(Error::LocalKeyUnavailable.into());
             }
             self.reconcile_neighbor_concierge_receiver(
@@ -461,6 +478,7 @@ impl NeighborsExt for ServiceContext {
             .await?;
             self.require_neighbor_generation(generation)?;
         }
+        self.settle_neighbor_restore_startup(Some(&transport.uid), None);
         settings = metadata.settings().await.map_err(ActivationFailure::from)?;
         for id in settings.bindings.keys() {
             self.settle_neighbor_pause(&metadata, id)

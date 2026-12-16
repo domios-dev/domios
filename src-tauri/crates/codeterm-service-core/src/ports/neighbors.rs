@@ -17,6 +17,12 @@ use std::{
 };
 pub type NeighborFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NeighborWakeAdmission {
+    Ready,
+    WaitingForNeighbors(String),
+}
+
 pub trait NeighborsPort: Send + Sync {
     fn account<'a>(&'a self) -> NeighborFuture<'a, Result<Arc<codeterm_account::Account>, String>>;
     fn account_mesh<'a>(&'a self) -> NeighborFuture<'a, Result<Arc<AccountMesh>, String>>;
@@ -99,6 +105,12 @@ pub trait NeighborsPort: Send + Sync {
         tab_id: &str,
         bypass: bool,
     ) -> std::result::Result<(), String>;
+    fn admit_neighbor_restore_wake(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<NeighborWakeAdmission, String>;
+    fn forget_neighbor_restore_wake(&self, tab_id: &str);
     fn session_revocations(
         &self,
     ) -> Arc<dyn codeterm_account::session_revocation::SessionRevocationObserver>;
@@ -339,6 +351,20 @@ impl NeighborsPort for RecordingNeighbors {
         let _ = tab_id;
         let _ = bypass;
         Ok(())
+    }
+    fn admit_neighbor_restore_wake(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<NeighborWakeAdmission, String> {
+        self.calls.lock().push("admit_neighbor_restore_wake");
+        let _ = tab_id;
+        let _ = bypass;
+        Ok(NeighborWakeAdmission::Ready)
+    }
+    fn forget_neighbor_restore_wake(&self, tab_id: &str) {
+        self.calls.lock().push("forget_neighbor_restore_wake");
+        let _ = tab_id;
     }
     fn session_revocations(
         &self,

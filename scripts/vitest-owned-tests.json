@@ -660,5 +660,7 @@
   "src/lib/screenshot/captureModel.test.ts",
   "src/components/Screenshot/ScreenshotOverlay.test.tsx",
   "src/components/Terminal/ChatComposer.messageLimit.test.tsx",
-  "src/components/Terminal/composerMessageLimit.test.ts"
+  "src/components/Terminal/composerMessageLimit.test.ts",
+  "src/test/endlessAnimation.guard.test.tsx",
+  "src/components/Terminal/conciergeRecoveryFooter.test.tsx"
 ]

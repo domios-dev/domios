@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { SwarmState, SwarmNode, SwarmEdge } from "./types";
 import { NODE_W, NODE_H } from "./layout";
 
@@ -134,9 +134,10 @@ export function useSwarmCanvas(
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
   swarmState: SwarmState,
   visible: boolean,
-) {
+): () => void {
   const rafRef = useRef<number>(0);
   const colorsRef = useRef<ThemeColors>(readThemeColors());
+  const scheduleRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (visible) {
@@ -146,7 +147,11 @@ export function useSwarmCanvas(
 
   useEffect(() => {
     if (!visible) {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      scheduleRef.current = () => {};
       return;
     }
 
@@ -157,7 +162,8 @@ export function useSwarmCanvas(
     if (!ctx) return;
 
     function draw() {
-      if (!ctx || !canvas) return;
+      rafRef.current = 0;
+      if (!ctx || !canvas || document.hidden) return;
       const now = performance.now();
       const colors = colorsRef.current;
       const dpr = window.devicePixelRatio || 1;
@@ -181,30 +187,75 @@ export function useSwarmCanvas(
 
       drawDotGrid(ctx, w, h, vp, colors);
 
+      let activeMotion = false;
       for (const node of swarmState.nodes.values()) {
-        node.x += (node.targetX - node.x) * 0.12;
-        node.y += (node.targetY - node.y) * 0.12;
+        const dx = node.targetX - node.x;
+        const dy = node.targetY - node.y;
+        if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+          node.x += dx * 0.12;
+          node.y += dy * 0.12;
+          activeMotion = true;
+        } else {
+          node.x = node.targetX;
+          node.y = node.targetY;
+        }
+        if (now - node.spawnTime < 500) activeMotion = true;
+        if (node.deadTime !== null && now - node.deadTime < 400) activeMotion = true;
       }
 
       for (const edge of swarmState.edges.values()) {
         drawEdge(ctx, edge, swarmState, now, colors);
+        if (edge.particles.length > 0) activeMotion = true;
       }
 
       for (const node of swarmState.nodes.values()) {
         drawNode(ctx, node, now, colors);
+        // Check flash after drawEdge + drawNode so a particle arriving on this frame
+        // keeps drawing until the 300ms flash clears.
+        if (node.flashColor && now - node.flashStart < 300) activeMotion = true;
       }
 
       ctx.restore();
 
-      rafRef.current = requestAnimationFrame(draw);
+      if (activeMotion && !document.hidden) {
+        rafRef.current = requestAnimationFrame(draw);
+      }
     }
 
-    rafRef.current = requestAnimationFrame(draw);
+    const schedule = () => {
+      if (document.hidden || rafRef.current) return;
+      rafRef.current = requestAnimationFrame(draw);
+    };
+    scheduleRef.current = schedule;
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = 0;
+        }
+      } else {
+        schedule();
+      }
+    };
+    window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", onVisibility);
+    schedule();
 
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      scheduleRef.current = () => {};
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
     };
   }, [visible, canvasRef, swarmState]);
+
+  return useCallback(() => {
+    scheduleRef.current();
+  }, []);
 }
 
 function drawDotGrid(
@@ -338,10 +389,8 @@ function drawNode(
   ctx.globalAlpha = finalOpacity;
 
   if (node.status === "Working" && node.deadTime === null) {
-    const pulse = (Math.sin(now / 800 * Math.PI) + 1) / 2; // 0 to 1, 1.6s cycle
-    const glowSize = pulse * 4;
-    ctx.shadowColor = rgba(roleBorder, 0.5);
-    ctx.shadowBlur = glowSize;
+    ctx.shadowColor = rgba(roleBorder, 0.45);
+    ctx.shadowBlur = 3;
   }
 
   // Flash effect (on report arrival)
