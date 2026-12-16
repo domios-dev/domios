@@ -60,13 +60,13 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
       }
       if (send.afterTurn === "before_interrupt") {
         if (dividers.length === 0) return turnEnd;
-        if (dividers.length === 1 || flowAtMs == null) return dividers[0];
+        if (boundary.anchored || dividers.length === 1 || flowAtMs == null) return dividers[0];
         return dividers.find(at => {
           const time = rowTimeMs(committed[at]);
           return time == null || time >= flowAtMs;
         }) ?? dividers[0];
       }
-      if (dividers.length >= 2) return dividers[dividers.length - 1];
+      if (dividers.length >= 2) return dividers[1];
       return turnEnd;
     }
     return committed.length;

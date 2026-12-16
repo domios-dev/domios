@@ -189,4 +189,38 @@ test("an unread turn-starter stands above its own Interrupted divider and betwee
     placePendingSends([...twoStops, user("u2", 1000)], [promoted, siblingHeld]).map(r => r.id),
     ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2", "m-still-held", "u2"],
   );
+
+  // 3. A third Stop before the next committed user row must keep m-turn2 above int-2 (not jump to int-3).
+  const thirdStarter = {
+    ...send("m-turn3", 800),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("int-2"),
+  };
+  const threeStops = [...twoStops, interrupted("int-3", 900)];
+  assert.deepEqual(
+    placePendingSends(threeStops, [promoted, thirdStarter]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2", "m-turn3", "int-3"],
+  );
+
+  // 4. Two back-to-back stopped idle turn-starters stay above their own dividers even under clock skew on the first.
+  const firstSkewed = {
+    ...send("m-idle-1", 500),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("ans-1"),
+  };
+  const secondIdle = {
+    ...send("m-idle-2", 700),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("int-1"),
+  };
+  assert.deepEqual(
+    placePendingSends(
+      [user("u1", 0), answer("ans-1", 100), interrupted("int-1", 400), interrupted("int-2", 800)],
+      [firstSkewed, secondIdle],
+    ).map(r => r.id),
+    ["u1", "ans-1", "m-idle-1", "int-1", "m-idle-2", "int-2"],
+  );
 });
