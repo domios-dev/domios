@@ -33,17 +33,24 @@ function documentTitle(document: ChatDocument): string {
   return `${document.path}${document.shownAt == null ? "" : `\nLast shown: ${new Date(document.shownAt).toLocaleString()}`}`;
 }
 
-export function DocumentsView({ tabId, open, cwd }: { tabId: string; open: boolean; cwd?: string | null }) {
+export function DocumentsView({ tabId, open, cwd, directDocument, onCloseDirect }: { tabId: string; open: boolean; cwd?: string | null; directDocument?: ChatDocument; onCloseDirect?: () => void }) {
   const { documents, home } = useChatDocumentSnapshot(tabId);
-  useEffect(() => { if (open) void chatDocumentsStore.refresh(tabId); }, [tabId, open]);
+  useEffect(() => { if (open && tabId) void chatDocumentsStore.refresh(tabId); }, [tabId, open]);
   const [navigation, dispatch] = useTabPanelNavigation(tabId);
   const returnTo = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<DocumentFilter>("all");
   const [groupOpen, setGroupOpen] = useState<Partial<Record<DocumentGroupId, boolean>>>({});
   const detail = resolveDetail(navigation.documents.detail, documents.map((document) => document.path));
-  const active = documents.find((document) => document.path === detail);
-  const back = () => { returnTo.current = detail; dispatch({ type: "back", view: "documents" }); };
+  const active = directDocument ?? documents.find((document) => document.path === detail);
+  const back = () => {
+    if (directDocument && onCloseDirect) {
+      onCloseDirect();
+      return;
+    }
+    returnTo.current = detail;
+    dispatch({ type: "back", view: "documents" });
+  };
   const pins = usePinnedBlocks(tabId);
   if (active) return <DocumentDetail key={active.path} tabId={tabId} document={active} cwd={cwd} home={home} onBack={back} />;
   if (!documents.length && !pins.length) return <PanelPage><PanelEmpty icon={FileText}>Documents the agent shows in this tab appear here.</PanelEmpty></PanelPage>;

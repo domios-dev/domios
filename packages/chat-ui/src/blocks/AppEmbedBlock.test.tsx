@@ -195,8 +195,8 @@ test("AppEmbedBlock renders two distinct apps with strict sandbox and never remo
     });
     const frames = Array.from(view.host.querySelectorAll<HTMLIFrameElement>("iframe[data-ds-app-embed]"));
     assert.equal(frames.length, 2);
-    assert.equal(frames[0].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms");
-    assert.equal(frames[1].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms");
+    assert.equal(frames[0].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
+    assert.equal(frames[1].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
     assert.ok(frames[0].src.includes("/apps/app_canvas_1/embed/board?"));
     assert.ok(frames[1].src.includes("/apps/app_metrics_1/embed/sparkline?"));
 

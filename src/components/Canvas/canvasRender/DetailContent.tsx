@@ -2,7 +2,7 @@ import { plainModelId } from "../../../lib/agentModelName";
 import type { PlanSectionView as Section } from "../planProjection";
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import { RichMarkdown } from "@codeterm/chat-ui/MarkdownBody";
-import { DsRenderContext } from "@codeterm/chat-ui";
+import { DsRenderContext, isOpenableMarkdownLink, MarkdownLink } from "@codeterm/chat-ui";
 import { useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { AgentIcon } from "../../AgentIcon";
@@ -293,7 +293,11 @@ function TaskDetail({ api, task, taskContext, plan, planId, tabs = {}, onOpenTab
       {task.links?.length ? (
         <Block label="Links">
           <div className="ct-detail__list">
-            {task.links.map((l, i) => <span key={i} className="ct-detail__href">{l}</span>)}
+            {task.links.map((l, i) => (
+              isOpenableMarkdownLink(l)
+                ? <MarkdownLink key={i} href={l} className="ct-detail__href">{l}</MarkdownLink>
+                : <span key={i} className="ct-detail__href">{l}</span>
+            ))}
           </div>
         </Block>
       ) : null}

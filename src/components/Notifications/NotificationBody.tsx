@@ -1,6 +1,6 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { describeError } from "../../lib/describeError";
-import { DsText, LocalArtifactScope } from "@codeterm/chat-ui";
+import { DsText, LinkifiedText, LocalArtifactScope } from "@codeterm/chat-ui";
 
 export function NotificationBody({ text, tabId, failure = false, operation, preview = false }: { text: string; tabId: string | null; failure?: boolean; operation?: string; preview?: boolean }) {
   if (failure) {
@@ -9,6 +9,6 @@ export function NotificationBody({ text, tabId, failure = false, operation, prev
   }
   if (preview) return <span>{text}</span>;
   return tabId
-    ? <LocalArtifactScope tabId={tabId}><DsText text={text} renderText={source => <span className="whitespace-pre-wrap">{source}</span>} /></LocalArtifactScope>
-    : <span className="whitespace-pre-wrap">{text}</span>;
+    ? <LocalArtifactScope tabId={tabId}><DsText text={text} renderText={source => <span className="whitespace-pre-wrap"><LinkifiedText text={source} /></span>} /></LocalArtifactScope>
+    : <span className="whitespace-pre-wrap"><LinkifiedText text={text} /></span>;
 }

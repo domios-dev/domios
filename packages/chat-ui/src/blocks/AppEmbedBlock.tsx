@@ -37,7 +37,7 @@ import {
   type ResolvedChatEmbed,
 } from "./chatEmbedResolver";
 
-const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms";
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox";
 
 export interface AppEmbedBlockHost {
   tabScope: EmbedTabScope;

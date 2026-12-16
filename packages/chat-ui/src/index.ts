@@ -16,7 +16,14 @@ export {
 export { LocalArtifactBlock, parseLocalArtifactDirective } from "./LocalArtifactBlock";
 export { RichMarkdown, parseVoiceMessage } from "./MarkdownBody";
 export { YoutubeEmbedCard, type YoutubeEmbedCardProps } from "./YoutubeEmbedCard";
-export { MarkdownLink, configureMarkdownLinkOpener, openMarkdownLink } from "./MarkdownLink";
+export {
+  LinkifiedText,
+  MarkdownLink,
+  configureMarkdownLinkOpener,
+  configureMarkdownLocalFileOpener,
+  isOpenableMarkdownLink,
+  openMarkdownLink,
+} from "./MarkdownLink";
 export { GuideNavigationProvider, useGuideNavigation } from "./GuideDirective";
 export { HtmlPreviewBlock, buildHtmlPreviewDocument, readThemeVars, type ThemeVars } from "./HtmlPreviewBlock";
 export { configureHtmlFileLoader } from "./htmlFileLoader";

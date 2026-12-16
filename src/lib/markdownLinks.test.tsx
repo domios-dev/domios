@@ -1,7 +1,18 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { configureMarkdownLinkOpener, MarkdownLink, openMarkdownLink, RichMarkdown } from "@codeterm/chat-ui";
+import {
+  configureHtmlFileLoader,
+  configureMarkdownLinkOpener,
+  configureMarkdownLocalFileOpener,
+  LocalArtifactScope,
+  MarkdownLink,
+  MessageBubble,
+  openMarkdownLink,
+  RichMarkdown,
+} from "@codeterm/chat-ui";
+import { PlainOutput } from "../../packages/chat-ui/src/MarkdownBody";
+import { CanvasPreview } from "../../packages/chat-ui/src/blocks/CanvasPreview";
 import { MarkdownDescription } from "../components/Extensions/MarkdownDescription";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -32,6 +43,8 @@ afterEach(async () => {
   root = undefined;
   host?.remove();
   configureMarkdownLinkOpener(null);
+  configureMarkdownLocalFileOpener(null);
+  configureHtmlFileLoader(null);
   vi.restoreAllMocks();
   native.invoke.mockReset();
 });
@@ -81,7 +94,7 @@ it("supports middle clicks and keeps opener failures from navigating the app", a
   expect(open).toHaveBeenCalledExactlyOnceWith("https://example.test/run");
 });
 
-it.each(["javascript:alert(1)", "data:text/html,hello", "vbscript:bad", "file:///tmp/report", "mailto:owner@example.test", "//example.test/path", "/relative", "#section"])("refuses implicit navigation and unsafe schemes: %s", async (href) => {
+it.each(["javascript:alert(1)", "data:text/html,hello", "vbscript:bad", "file:///tmp/report", "//example.test/path", "/relative"])("refuses implicit navigation and unsafe schemes: %s", async (href) => {
   const open = vi.fn();
   const browser = vi.spyOn(window, "open");
   configureMarkdownLinkOpener(open);
@@ -90,6 +103,137 @@ it.each(["javascript:alert(1)", "data:text/html,hello", "vbscript:bad", "file://
   await activate(host.querySelector("a")!);
   expect(open).not.toHaveBeenCalled();
   expect(browser).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["[mail](mailto:owner@example.com)", "mailto:owner@example.com"],
+  ["[call](tel:+15551234567)", "tel:+15551234567"],
+  ["[site](example.com/docs)", "https://example.com/docs"],
+  ["www.example.com/www-link", "https://www.example.com/www-link"],
+])("opens mailto, tel, scheme-less domains, and www links as https: %s", async (markdown, expectedUrl) => {
+  const bridge = createNativeBridge(true);
+  configureMarkdownLinkOpener((href) => bridge.openUrl(href));
+  await render(<RichMarkdown text={markdown} />);
+  const link = host.querySelector("a")!;
+  expect(link.getAttribute("href")).toBe(expectedUrl);
+  await activate(link);
+  expect(native.invoke).toHaveBeenCalledExactlyOnceWith("open_url", { url: expectedUrl });
+});
+
+it.each(["mailto:owner@example.com", "tel:+15551234567"])("opens %s on web via anchor click without a blank popup", async (url) => {
+  const bridge = createNativeBridge(false);
+  configureMarkdownLinkOpener((href) => bridge.openUrl(href));
+  const browser = vi.spyOn(window, "open");
+  const clicked: string[] = [];
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.getAttribute("href") ?? "");
+  });
+  await render(<MarkdownLink href={url}>open</MarkdownLink>);
+  await activate(host.querySelector("a")!);
+  expect(clicked).toEqual([url]);
+  expect(browser).not.toHaveBeenCalled();
+  clickSpy.mockRestore();
+});
+
+it("routes local file links to the Domios file viewer on web or mesh tabs", async () => {
+  const openExternal = vi.fn(async () => {});
+  const openViewer = vi.fn(() => true);
+  configureMarkdownLinkOpener(openExternal);
+  configureMarkdownLocalFileOpener(openViewer);
+  await render(
+    <LocalArtifactScope tabId="mesh:remote-peer/tab-1">
+      <RichMarkdown text="[notes](/work/notes.md)" />
+    </LocalArtifactScope>,
+  );
+  await activate(host.querySelector("a")!);
+  expect(openViewer).toHaveBeenCalledExactlyOnceWith("/work/notes.md", "mesh:remote-peer/tab-1");
+  expect(openExternal).not.toHaveBeenCalled();
+});
+
+it("makes http(s), www, and mailto links clickable in user messages without Markdown formatting", async () => {
+  const open = vi.fn(async () => {});
+  configureMarkdownLinkOpener(open);
+  const content = "Check **raw** https://example.com/a, www.example.com/b and mailto:owner@example.com";
+  await render(<MessageBubble message={{ id: "u1", type: "user", content }} />);
+  expect(host.querySelector("strong")).toBeNull();
+  expect(host.textContent).toContain("**raw**");
+  const links = Array.from(host.querySelectorAll("a"));
+  expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    ["https://example.com/a", "https://example.com/a"],
+    ["www.example.com/b", "https://www.example.com/b"],
+    ["mailto:owner@example.com", "mailto:owner@example.com"],
+  ]);
+  await activate(links[1]);
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://www.example.com/b");
+});
+
+it("makes links clickable in command output and inline canvas notes without stealing clicks beside the link", async () => {
+  const open = vi.fn(async () => {});
+  configureMarkdownLinkOpener(open);
+  await render(<PlainOutput text="Visit https://example.com/out or www.example.com/docs." />);
+  const outLinks = Array.from(host.querySelectorAll("a"));
+  expect(outLinks.map((a) => a.getAttribute("href"))).toEqual([
+    "https://example.com/out",
+    "https://www.example.com/docs",
+  ]);
+  await activate(outLinks[0]);
+  expect(open).toHaveBeenCalledWith("https://example.com/out");
+  await act(async () => root?.unmount());
+  root = undefined;
+  host.remove();
+
+  open.mockClear();
+  const onOpenCanvas = vi.fn();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    width: 400, height: 240, top: 0, left: 0, right: 400, bottom: 240, x: 0, y: 0, toJSON: () => {},
+  });
+  const priorClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 400 });
+  try {
+    await render(
+      <CanvasPreview
+        canvas={{
+          title: "Board",
+          revision: 1,
+          views: [],
+          regions: [],
+          items: [{ id: "n1", kind: "note", x: 0, y: 0, w: 220, h: 120, markdown: "See [doc](https://example.com/canvas-note)" }],
+        }}
+        onOpen={onOpenCanvas}
+      />,
+    );
+    const noteLink = host.querySelector("a[href='https://example.com/canvas-note']") as HTMLAnchorElement;
+    expect(noteLink).not.toBeNull();
+    await activate(noteLink);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/canvas-note");
+    expect(onOpenCanvas).not.toHaveBeenCalled();
+
+    const previewButton = host.querySelector("[role='button']") as HTMLElement;
+    await act(async () => { previewButton.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(onOpenCanvas).toHaveBeenCalledOnce();
+  } finally {
+    if (priorClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", priorClientWidth);
+    else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  }
+});
+
+it("keeps links openable in ds-html cards and ds-page local files", async () => {
+  configureHtmlFileLoader(async () => '<a href="https://example.com/page-link">Page</a><a href="javascript:alert(1)">Bad</a>');
+  await render(
+    <RichMarkdown
+      text={`<ds-html><a href="https://example.com/card-link">Card</a></ds-html>\n\n<ds-page src="/tmp/demo.html" />`}
+    />,
+  );
+  await act(async () => { await Promise.resolve(); });
+  const frames = Array.from(host.querySelectorAll("iframe[data-testid='chat-html-preview-frame']"));
+  expect(frames).toHaveLength(2);
+  for (const frame of frames) {
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  }
+  const pageSrcdoc = frames[1].getAttribute("srcdoc") ?? "";
+  expect(pageSrcdoc).toContain('href="https://example.com/page-link"');
+  expect(pageSrcdoc).toContain('target="_blank"');
+  expect(pageSrcdoc).not.toContain("javascript:");
 });
 
 it("preserves explicit link handlers", async () => {

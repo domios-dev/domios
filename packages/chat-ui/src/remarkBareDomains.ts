@@ -49,6 +49,17 @@ function withChildren(node: MarkdownNode, children: MarkdownNode[]): MarkdownNod
 export function remarkBareDomains() {
   return (tree: MarkdownNode) => {
     function walk(node: MarkdownNode): MarkdownNode {
+      // Upgrade GFM bare `www.` autolinks from http:// to https:// while preserving explicit http:// links.
+      if (
+        node.type === "link"
+        && typeof node.url === "string"
+        && node.url.startsWith("http://www.")
+        && node.children?.length === 1
+        && node.children[0].type === "text"
+        && /^www\./i.test(node.children[0].value ?? "")
+      ) {
+        return { ...node, url: `https://${node.url.slice("http://".length)}` };
+      }
       if (["link", "linkReference", "code", "inlineCode"].includes(node.type) || !node.children) return node;
       let rawProtected = 0;
       return withChildren(node, node.children.flatMap((child) => {

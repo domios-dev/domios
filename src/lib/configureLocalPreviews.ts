@@ -1,7 +1,9 @@
 import { nativeBridge } from "./nativeBridge";
-import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { isDsCanvasFilePath, type LocalArtifactKind } from "@codeterm/chat-core";
+import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMarkdownLocalFileOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
 import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
 import { planSidePanelStore } from "../components/Canvas/planSidePanelStore";
+import type { ChatDocument } from "../components/Terminal/chatDocuments";
 import { openImageEditor } from "../components/Terminal/imageEditorStore";
 import { invoke, recoverPreview } from "./bridge";
 import { recordClientHealth } from "./clientJournal";
@@ -98,6 +100,31 @@ async function measuredPreview<T>(tabId: string | undefined, load: () => Promise
   }
 }
 
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+const AUDIO_EXT = /\.(?:mp3|wav|ogg|oga|m4a|weba|flac)$/i;
+const VIDEO_EXT = /\.(?:mp4|m4v|webm|mov)$/i;
+const PAGE_EXT = /\.html?$/i;
+
+function artifactKindForFilePath(path: string): LocalArtifactKind {
+  if (isDsCanvasFilePath(path)) return "canvas";
+  if (PAGE_EXT.test(path)) return "page";
+  if (IMAGE_EXT.test(path)) return "image";
+  if (AUDIO_EXT.test(path)) return "audio";
+  if (VIDEO_EXT.test(path)) return "video";
+  if (/\.glb$/i.test(path)) return "model3d";
+  return "document";
+}
+
+function directChatDocumentForPath(path: string): ChatDocument {
+  const normalized = path.replace(/\\/g, "/");
+  return {
+    path,
+    kind: artifactKindForFilePath(path),
+    name: normalized.split("/").pop() || path,
+    shownAt: null,
+  };
+}
+
 export function configureLocalPreviews(): void {
   if (!watchingImages && typeof document !== "undefined") {
     watchingImages = true;
@@ -119,9 +146,21 @@ export function configureLocalPreviews(): void {
       mediaInspector: target,
     });
   });
+  const canOpenOnThisMachine = (tabId?: string) =>
+    Boolean(nativeBridge.window) && relayTarget() === null && classifyTabTarget(tabId).kind === "local";
   configureLocalArtifactOpener(
     nativeBridge.window ? (path) => nativeBridge.revealFile(path) : null,
-    (tabId) => Boolean(nativeBridge.window) && relayTarget() === null && classifyTabTarget(tabId).kind === "local",
+    canOpenOnThisMachine,
   );
+  configureMarkdownLocalFileOpener((path, tabId) => {
+    if (canOpenOnThisMachine(tabId)) return false;
+    planSidePanelStore.open({
+      planId: "",
+      documentsTabId: tabId ?? "",
+      tabView: "documents",
+      directDocument: directChatDocumentForPath(path),
+    });
+    return true;
+  });
   configureImageEditor((target) => openImageEditor(target));
 }

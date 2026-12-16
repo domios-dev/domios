@@ -69,15 +69,15 @@ export function PlanSidePanelLayer({ plans, loading = false, api, tabs, onOpenTa
     target?.taskId && !target.remoteTeam ? target.planId : null,
     !target?.remoteTeam ? target?.taskId ?? null : null,
   );
-  const unlisted = useUnlistedPlan(api, target && !target.remoteTeam && !target.taskId && (Boolean(api) || !listed) && !target.documentsTabId && !target.mediaInspector ? target.planId : null);
+  const unlisted = useUnlistedPlan(api, target && !target.remoteTeam && !target.taskId && (Boolean(api) || !listed) && !target.documentsTabId && !target.mediaInspector && !target.directDocument ? target.planId : null);
   if (!target || !presence.state) return null;
   return (
     <div className="plan-side-panel-layer" data-testid="plan-side-panel-layer">
       {target.remoteTeam && api
         ? <RemoteTeamPlanDrawer key={JSON.stringify([target.remoteTeam.peerId, target.remoteTeam.teamId])}
           api={api} target={{ ...target, remoteTeam: target.remoteTeam }} state={presence.state} panelRef={presence.ref} onClose={dismiss} onOpenCanvas={onOpenCanvas} />
-        : target.documentsTabId || target.mediaInspector
-        ? <TabSidePanel key={target.documentsTabId || "inspector"} tabId={target.documentsTabId ?? ""} view={target.tabView ?? (target.mediaInspector ? "inspector" : "documents")} mediaInspector={target.mediaInspector} cwd={target.documentsTabId ? tabs?.[target.documentsTabId]?.cwd : undefined} state={presence.state} panelRef={presence.ref} onClose={dismiss} /> : <PlanSidePanel
+        : target.documentsTabId || target.mediaInspector || target.directDocument
+        ? <TabSidePanel key={target.documentsTabId || (target.directDocument ? `doc:${target.directDocument.path}` : "inspector")} tabId={target.documentsTabId ?? ""} view={target.tabView ?? (target.mediaInspector ? "inspector" : "documents")} mediaInspector={target.mediaInspector} directDocument={target.directDocument} cwd={target.documentsTabId ? tabs?.[target.documentsTabId]?.cwd : undefined} state={presence.state} panelRef={presence.ref} onClose={dismiss} /> : <PlanSidePanel
         target={target}
         plan={target.taskId ? (!api ? listed : null) : api ? unlisted.plan : listed ?? unlisted.plan}
         taskDetail={taskDetail.detail}

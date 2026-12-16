@@ -298,6 +298,16 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     async openUrl(url, application) {
       if (handleNeighborLink(url)) return;
       if (native) return invoke("open_url", { url, ...(application && { application }) });
+      if (/^(?:mailto|tel):/i.test(url) && typeof document !== "undefined" && document.body) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.rel = "noopener noreferrer";
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        return;
+      }
       globalThis.window.open(url, "_blank", "noopener,noreferrer");
     },
     async openFolder(path) { if (!native) return unavailable("open folder"); return invoke("open_folder", { path }); },

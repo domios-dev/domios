@@ -9,7 +9,7 @@ import type { SlashCommand, EditPair, DsFenceSpan } from "@codeterm/chat-core";
 import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } from "@codeterm/chat-core";
 import { File, Image, Info, Mic, Play, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
+import { LinkifiedText, MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
 import remarkGfm from "remark-gfm";
 import { remarkBlockCachedParse, remarkCachedParse } from "./markdownParse";
 import { remarkBareDomains, remarkCodeMetadata } from "./remarkBareDomains";
@@ -721,7 +721,7 @@ export function PlainOutput({ text, maxHeight = "12rem" }: { text: string; maxHe
         borderColor: "color-mix(in srgb, var(--ct-muted-fg, #8b949e) 20%, transparent)",
       }}
     >
-      {text}
+      <LinkifiedText text={text} />
     </BoundedMessageContent>
   );
 }
