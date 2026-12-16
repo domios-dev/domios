@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUpRight, Maximize2, Minimize2, Minus, Plus, Redo2, Square, Trash2, Type, Undo2, X } from "lucide-react";
+import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { FloatingTooltip } from "../shared/FloatingTooltip";
 import { ImageMarkupColorPopover } from "./ImageMarkupColorPopover";
 import {
@@ -110,6 +111,7 @@ export interface ImageMarkupToolbarProps {
   onToggleEyedropper: () => void;
   onSizeChange: (size: number, showBubble?: boolean) => void;
   onSizeDragEnd: () => void;
+  onHideSizeBubble: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
@@ -151,6 +153,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
   } = props;
 
   const swatchRef = useRef<HTMLButtonElement>(null);
+  const previewWellRef = useRef<HTMLDivElement>(null);
   const [sliderDragging, setSliderDragging] = useState(false);
 
   useEffect(() => {
@@ -434,15 +437,22 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
             </div>
             <span className="ct-glass-sep" aria-hidden="true" />
             <div className="ct-markup-size-wrap">
-              <div className="ct-markup-preview-well">
+              <div ref={previewWellRef} className="ct-markup-preview-well">
                 <BrushPreviewDab tool={activeDrawingTool} color={color} size={size} />
               </div>
-              {showBubble && (
+              <AnchoredPopover
+                open={showBubble}
+                anchor={previewWellRef}
+                placement="top-center"
+                gap={12}
+                onClose={() => { setSliderDragging(false); props.onHideSizeBubble(); }}
+                style={{ pointerEvents: "none" }}
+              >
                 <div className="ct-markup-size-bubble" aria-hidden="true">
                   <BrushPreviewDab tool={activeDrawingTool} color={color} size={size} maxDiameter={28} />
                   <span className="ct-markup-size-bubble__value">{size} px</span>
                 </div>
-              )}
+              </AnchoredPopover>
               <ToolTip name="Size" shortcut="[ ]" disabled={drawingChromeHidden || sliderDragging}>
                 <input
                   type="range"

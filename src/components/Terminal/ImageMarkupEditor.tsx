@@ -180,6 +180,14 @@ export default function ImageMarkupEditor({
     if (closePopover) setColorOpen(false);
   }, [persistPrefs]);
 
+  const hideSizeBubble = useCallback(() => {
+    if (sizeBubbleTimerRef.current) {
+      clearTimeout(sizeBubbleTimerRef.current);
+      sizeBubbleTimerRef.current = null;
+    }
+    setSizeBubbleVisible(false);
+  }, []);
+
   const showSizeBubbleBriefly = useCallback(() => {
     setSizeBubbleVisible(true);
     if (sizeBubbleTimerRef.current) clearTimeout(sizeBubbleTimerRef.current);
@@ -704,6 +712,7 @@ export default function ImageMarkupEditor({
             onToggleEyedropper={() => setTool((prev) => (prev === "eyedropper" ? prefs.tool : "eyedropper"))}
             onSizeChange={updateSize}
             onSizeDragEnd={showSizeBubbleBriefly}
+            onHideSizeBubble={hideSizeBubble}
             onUndo={handleUndo}
             onRedo={handleRedo}
             onClear={handleClear}
