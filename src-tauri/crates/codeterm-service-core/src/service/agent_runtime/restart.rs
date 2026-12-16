@@ -483,11 +483,6 @@ async fn restart_inner(
         {
             return Ok(None);
         }
-        if !fresh && !idle_only && account.is_none() && trigger != Trigger::RetryRefused {
-            let thread = session.context.lock().thread_id.clone();
-            let saved = serde_json::to_value(session.state.lock().snapshot()).ok();
-            engine::refused_start(tab, thread.as_deref(), saved.as_ref())?;
-        }
     }
     let account_process = match transition.as_mut() {
         Some(AccountTransition::Requested { target, source }) => {
