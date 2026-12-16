@@ -14,7 +14,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
-import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, hookWarningRow, setupWarningWords, signInRow, windowsStoreShellWarningRow } from "./runtimeWarnings";
+import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, hookWarningRow, setupWarning, setupWarningHash, setupWarningRow, signInRow, windowsStoreShellWarningRow } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -48,7 +48,7 @@ interface ReduceState {
   review?:{turnId:string;id:string;findings:string};
   reviewModeTurnId?: string;
   reviewInnerTurnId?: string;
-  configWarnings?:{words:string[]; shown:number};
+  configWarnings?:{seen:string[]; pending:Array<{hash:string; words:string}>};
   windowsStoreShellWarned?: boolean;
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -66,7 +66,7 @@ function copyReducerState(state: ReduceState): ReduceState {
   if (state.compactions) copy.compactions = {...state.compactions};
   if (state.review) copy.review = {...state.review};
   if (state.childActive) copy.childActive = {...state.childActive};
-  if (state.configWarnings) copy.configWarnings = {...state.configWarnings,words:[...state.configWarnings.words]};
+  if (state.configWarnings) copy.configWarnings = {seen:[...(state.configWarnings.seen ?? [])],pending:(state.configWarnings.pending ?? []).map(entry => ({...entry}))};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning)
     .map(([id,parts]) => [id,{summary:[...parts.summary],content:[...parts.content]}]));
@@ -80,7 +80,7 @@ function initial(ctx: RuntimeContext, raw: JsonValue): ReduceState {
   const fresh: ReduceState = {epoch:ctx.epoch,bindingNonce:ctx.bindingNonce,threadId:ctx.threadId,seq:0,items:Object.create(null),completed:[],compacted:[],evidenced:[],activeTurnId:ctx.activeTurnId};
   // Codex reports broken settings before it opens the chat that has to show them.
   const early = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).configWarnings : undefined;
-  return early ? {...fresh,configWarnings:{...early,words:[...early.words]}} : fresh;
+  return early ? {...fresh,configWarnings:{seen:[...(early.seen ?? [])],pending:(early.pending ?? []).map(entry => ({...entry}))}} : fresh;
 }
 function timing(params: Record<string,unknown>): {startedAt?:number; completedAt?:number} {
   const turn = object(params.turn);
@@ -256,10 +256,16 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     }
     if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
-      const words = own ? setupWarningWords(frame.method,params) : undefined;
-      const held = state.configWarnings ??= {words:[],shown:0};
-      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
-      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state,ctx.threadId,state.activeTurnId,{}));
+      const entry = own ? setupWarning(frame.method,params) : undefined;
+      const held = state.configWarnings ??= {seen:[],pending:[]};
+      if (entry) {
+        const hash = setupWarningHash(entry.key);
+        if (!held.seen.includes(hash) && held.seen.length < 64) {
+          held.seen.push(hash);
+          if (held.pending.length < 16) held.pending.push({hash,words:entry.words});
+        }
+      }
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state,ctx.threadId));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -317,7 +323,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
         if (Object.keys(settings).length) events.push({kind:"controlsConfirmed",threadId,settings});
         events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)});
-        events.push(...heldWarnings(state,threadId,turnId,params));
+        events.push(...heldWarnings(state,threadId));
         break;
       }
       case "turn/completed": {
@@ -544,10 +550,11 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
   return budgetReduction(state,events);
 }
 
-function heldWarnings(state: ReduceState, threadId: string, turnId: string, params: Record<string,unknown>): AgentEvent[] {
+function heldWarnings(state: ReduceState, threadId: string): AgentEvent[] {
   const held = state.configWarnings, events: AgentEvent[] = [];
-  for (; held && held.shown < held.words.length; held.shown++)
-    events.push({kind:"chatItem",threadId,item:stamp(state,configWarningRow(held.words[held.shown],turnId,held.shown,state.seq+1),{...params,turnId})});
+  if (!held || !held.pending.length) return events;
+  for (const entry of held.pending.splice(0))
+    events.push({kind:"chatItem",threadId,item:stamp(state,setupWarningRow(threadId,entry.hash,entry.words,state.seq+1),{})});
   return events;
 }
 

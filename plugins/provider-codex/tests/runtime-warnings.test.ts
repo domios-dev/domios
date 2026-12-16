@@ -36,6 +36,26 @@ const setup = reduce(context("root"),null,turn("a"),
 assert.equal(setup.rows.length,4);
 for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/,/broken did not start.*ENOENT/,/login needs you to sign in again/].entries()) assert.match(String(setup.rows[index].content),words);
 
+// Flapping MCP server or changing error reason for the same server never emits a second row,
+// and a restarted process on a later turn produces the exact same session-scoped row id (no turnId / toolFlowId)
+// so the host ItemCache keeps the existing row in place without duplicating or bumping it.
+const flap = reduce(context("root"),setup.state,
+  startup("broken","ready"),
+  startup("broken","failed",{error:"ECONNREFUSED"}),
+  startup("broken","failed",{failureReason:"reauthenticationRequired"}));
+assert.equal(flap.rows.length,0,"flapping or changing error reason for the same MCP server must not emit another row");
+const restartedTurn = reduce(context("root"),null,
+  startup("broken","failed",{error:"spawn npx ENOENT"}),
+  turn("b"));
+assert.equal(restartedTurn.rows.length,1);
+assert.equal(restartedTurn.rows[0].id,setup.rows[2].id,"same MCP server across process restart must keep identical session-scoped id");
+assert.equal(restartedTurn.rows[0].content,setup.rows[2].content);
+assert.equal(restartedTurn.rows[0].toolFlowId,undefined,"setup warning row must not bind to a turnId");
+assert.equal(restartedTurn.rows[0].timestamp,undefined,"setup warning row must not carry a fresh turn timestamp");
+const secondServer = reduce(context("root"),flap.state,startup("extra","failed",{error:"timeout"}));
+assert.equal(secondServer.rows.length,1);
+assert.notEqual(secondServer.rows[0].id,setup.rows[2].id,"distinct MCP servers must keep distinct row ids");
+
 const run = (status: string, eventName: string): Note => ["hook/completed",{threadId:"root",turnId:"a",run:{id:"h",eventName,status,statusMessage:null,sourcePath:"/home/me/hooks.json",entries:[{kind:"error",text:"exit code 1"}]}}];
 assert.deepEqual(reduce(context("root"),null,run("failed","postToolUse")).rows.map(row => row.content),
   ["A hook failed after a tool ran. You can change it in /home/me/hooks.json. It says: exit code 1"]);

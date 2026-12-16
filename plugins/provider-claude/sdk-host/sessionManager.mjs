@@ -75,6 +75,7 @@ import {
   markTranscript,
   readHistoryPage,
 } from "./transcriptWindow.mjs";
+import { createNoticeLedger } from "./claudeNotices.mjs";
 import { runCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
@@ -143,6 +144,7 @@ export class ClaudeSdkSessionManager {
     this.settingsTimeoutMs = SETTINGS_TIMEOUT_MS;
     this.settingsQueue = Promise.resolve();
     this.liveHandleMeta = new WeakMap();
+    this.noticeLedger = createNoticeLedger({ env: this.env, fsPort: this.fsPort });
   }
 
   #fail(code, message, data) {
@@ -782,6 +784,7 @@ export class ClaudeSdkSessionManager {
   #streamContext(reusable = null, handleGeneration = 0) {
     return {
       emit: this.emit, session: this.session, secrets: this.secrets,
+      noticeLedger: this.noticeLedger,
       handleGeneration, knownCommands: () => this.cachedCommands,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
       liveModels: () => this.liveModels,

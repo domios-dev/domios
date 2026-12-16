@@ -17,6 +17,23 @@ function warning(id: string, seq: number, content: string): Row {
   return {id,seq,type:"system",systemSubtype:"runtime_warning",content};
 }
 
+/** Deterministic 64-bit FNV-1a pair (QuickJS-safe, no Node crypto). */
+export function setupWarningHash(value: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+export interface SetupWarning {
+  key: string;
+  words: string;
+}
+
 /** Words for a settings or rules file Codex could not read; its routine notes about settings stay silent. */
 function configWarningWords(params: Record<string,unknown>): string | undefined {
   const summary = oneLine(params.summary);
@@ -31,29 +48,43 @@ function configWarningWords(params: Record<string,unknown>): string | undefined 
   return [effect,`Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`,details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
 
-/** Words for a warning about the setup, which can come before there is a chat to show it in. */
-export function setupWarningWords(method: string, params: Record<string,unknown>): string | undefined {
-  if (method === "configWarning") return configWarningWords(params);
+/** Setup warning with a stable per-chat deduplication key (per MCP server name, or per warning text). */
+export function setupWarning(method: string, params: Record<string,unknown>): SetupWarning | undefined {
+  if (method === "configWarning") {
+    const words = configWarningWords(params);
+    return words ? {key:`config:${words}`,words} : undefined;
+  }
   if (method === "windows/worldWritableWarning") {
     const folders = list(params.samplePaths).map(path => oneLine(path,200)).filter(Boolean).slice(0,3);
     const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
-    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : undefined;
+    const words = folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : undefined;
+    return words ? {key:`worldWritable:${words}`,words} : undefined;
   }
   if (method === "deprecationNotice") {
     const summary = oneLine(params.summary,300), details = oneLine(params.details,300);
-    return summary ? [`Codex will stop supporting something you use: ${summary}`,details].filter(Boolean).join(" ") : undefined;
+    const words = summary ? [`Codex will stop supporting something you use: ${summary}`,details].filter(Boolean).join(" ") : undefined;
+    return words ? {key:`deprecation:${words}`,words} : undefined;
   }
   const name = oneLine(params.name,128);
   if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return undefined;
-  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
-  const why = mcpReason(params.error);
-  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/,"")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  const words = params.failureReason === "reauthenticationRequired"
+    ? `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`
+    : (() => {
+      const why = mcpReason(params.error);
+      return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/,"")}` : ""}. You can check it under MCP servers in the tab menu.`;
+    })();
+  return {key:`mcp:${name}`,words};
+}
+
+/** Words for a warning about the setup, which can come before there is a chat to show it in. */
+export function setupWarningWords(method: string, params: Record<string,unknown>): string | undefined {
+  return setupWarning(method, params)?.words;
 }
 
 export const SETUP_WARNINGS: readonly string[] = ["configWarning","windows/worldWritableWarning","deprecationNotice","mcpServer/startupStatus/updated"];
 
-export function configWarningRow(words: string, turnId: string, index: number, seq: number): Row {
-  return warning(`${turnId}:config-warning:${index}`,seq,words);
+export function setupWarningRow(sessionId: string, keyHash: string, words: string, seq: number): Row {
+  return warning(`${sessionId}:setup-warning:${keyHash}`,seq,words);
 }
 
 /** A hook that broke, or that ended the work; a hook that only refused one tool is already told by that tool's row. */

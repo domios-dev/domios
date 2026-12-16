@@ -2533,6 +2533,7 @@ function projectClaudeRecords(sessionId, records) {
 }
 
 // plugins/provider-claude/src/runtimeReduce.ts
+var SEEN_NOTICES_CAP = 128;
 var STREAM_ITEM_CAP = 256;
 var TURN_MARKER_CAP = 128;
 var ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
@@ -2644,6 +2645,16 @@ function initState(ctx, raw) {
         children[id] = { parentThreadId: c.parentThreadId, ordinal: c.ordinal };
       }
     }
+    const seenNotices = /* @__PURE__ */ Object.create(null);
+    for (const [k, rawNotice] of Object.entries(asObject4(prev.seenNotices))) {
+      const entry = asObject4(rawNotice);
+      if (typeof entry.message === "string" && entry.message) {
+        seenNotices[k] = {
+          message: entry.message,
+          ...typeof entry.timestamp === "string" && entry.timestamp ? { timestamp: entry.timestamp } : {}
+        };
+      }
+    }
     return {
       epoch: ctx.epoch,
       bindingNonce: ctx.bindingNonce,
@@ -2658,7 +2669,8 @@ function initState(ctx, raw) {
       withdrawnSends: Array.isArray(prev.withdrawnSends) ? [...prev.withdrawnSends] : [],
       children,
       ...prev.retryRow ? { retryRow: prev.retryRow } : {},
-      ...prev.turnErrors ? { turnErrors: prev.turnErrors } : {}
+      ...prev.turnErrors ? { turnErrors: prev.turnErrors } : {},
+      ...Object.keys(seenNotices).length > 0 ? { seenNotices } : {}
     };
   }
   return {
@@ -3452,10 +3464,21 @@ function runtimeReduce(ctx, raw, frames) {
       case "session/notice": {
         const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
+        const key = asText4(params.key);
+        const prior = key ? state.seenNotices?.[key] : void 0;
+        if (prior && prior.message === message) break;
+        const timestamp2 = prior?.timestamp ?? asText4(params.timestamp);
+        if (key) {
+          const seen = state.seenNotices ?? (state.seenNotices = /* @__PURE__ */ Object.create(null));
+          if (!(key in seen)) {
+            const keys = Object.keys(seen);
+            if (keys.length >= SEEN_NOTICES_CAP) delete seen[keys[0]];
+          }
+          seen[key] = { message, ...timestamp2 ? { timestamp: timestamp2 } : {} };
+        }
         events.push({ kind: "notice", threadId, message });
-        const timestamp2 = asText4(params.timestamp);
         const row = stampSettled(state, {
-          id: `notice:${asText4(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          id: `notice:${key ?? `${ctx.epoch}:${state.seq + 1}`}`,
           seq: state.seq + 1,
           type: "system",
           systemSubtype: "runtime_warning",

@@ -43,7 +43,10 @@ interface ClaudeReduceState {
   // The line of the retry Claude makes by itself; it goes away with the next sign of the answer.
   retryRow?: { id: string; turnId?: string };
   turnErrors?: { turnId: string; shown: string[] };
+  seenNotices?: Record<string, { message: string; timestamp?: string }>;
 }
+
+const SEEN_NOTICES_CAP = 128;
 
 // The host rejects a reducer state above 256 KiB, so every retained collection has a bound.
 const STREAM_ITEM_CAP = 256;
@@ -186,6 +189,16 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
         children[id] = { parentThreadId: c.parentThreadId, ordinal: c.ordinal };
       }
     }
+    const seenNotices: Record<string, { message: string; timestamp?: string }> = Object.create(null);
+    for (const [k, rawNotice] of Object.entries(asObject(prev.seenNotices))) {
+      const entry = asObject(rawNotice);
+      if (typeof entry.message === "string" && entry.message) {
+        seenNotices[k] = {
+          message: entry.message,
+          ...(typeof entry.timestamp === "string" && entry.timestamp ? { timestamp: entry.timestamp } : {}),
+        };
+      }
+    }
     return {
       epoch: ctx.epoch,
       bindingNonce: ctx.bindingNonce,
@@ -201,6 +214,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       children,
       ...(prev.retryRow ? { retryRow: prev.retryRow as ClaudeReduceState["retryRow"] } : {}),
       ...(prev.turnErrors ? { turnErrors: prev.turnErrors as ClaudeReduceState["turnErrors"] } : {}),
+      ...(Object.keys(seenNotices).length > 0 ? { seenNotices } : {}),
     };
   }
   return {
@@ -1110,11 +1124,22 @@ export function runtimeReduce(
         // At most three bytes a character, and the host takes 4096 bytes.
         const message = asText(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
         if (!message) break;
+        const key = asText(params.key);
+        const prior = key ? state.seenNotices?.[key] : undefined;
+        if (prior && prior.message === message) break;
+        const timestamp = prior?.timestamp ?? asText(params.timestamp);
+        if (key) {
+          const seen = (state.seenNotices ??= Object.create(null));
+          if (!(key in seen)) {
+            const keys = Object.keys(seen);
+            if (keys.length >= SEEN_NOTICES_CAP) delete seen[keys[0]];
+          }
+          seen[key] = { message, ...(timestamp ? { timestamp } : {}) };
+        }
         events.push({ kind: "notice", threadId, message });
-        const timestamp = asText(params.timestamp);
         // The notice above is one slot that the next one takes; the row stays in the conversation.
         const row = stampSettled(state, {
-          id: `notice:${asText(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          id: `notice:${key ?? `${ctx.epoch}:${state.seq + 1}`}`,
           seq: state.seq + 1,
           type: "system",
           systemSubtype: "runtime_warning",
