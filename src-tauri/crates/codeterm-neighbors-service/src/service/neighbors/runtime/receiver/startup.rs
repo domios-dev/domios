@@ -408,6 +408,7 @@ impl NeighborsExt for ServiceContext {
                 &metadata, &registry, &list, None, generation,
             )
             .await?;
+            self.notify_neighbor_restore_ready(Some(&transport.uid));
             self.stop_neighbor_listeners();
             return Ok(());
         }
@@ -421,6 +422,7 @@ impl NeighborsExt for ServiceContext {
         )
         .await?;
         if list["access"] != "paid" {
+            self.notify_neighbor_restore_ready(Some(&transport.uid));
             self.stop_neighbor_listeners();
             return Ok(());
         }

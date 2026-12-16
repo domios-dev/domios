@@ -1,7 +1,7 @@
 import type { Tab, Workspace } from "../../lib/types";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { tabFailureDescription, type TabFailure } from "../../lib/tabFailure";
-import { describeError, findMissingFolderFailure, isNeighborRestoreGrantRequired, parseMissingFolderFailure } from "../../lib/describeError";
+import { describeError, describeNeighborWakeRefusal, findMissingFolderFailure, parseMissingFolderFailure } from "../../lib/describeError";
 import { useMuxSelector } from "../../store/multiplexer/selectorStore";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { paneStateModel } from "../shared/paneStateModel";
@@ -24,10 +24,10 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   const workspace = useMuxSelector(state => state.workspaces.find(candidate => candidate.id === workspaceId));
   const description = tabFailureDescription(failure, detail);
   const described = describeError(detail, { operation: "resuming this session" });
-  const neighborGrant = isNeighborRestoreGrantRequired(detail);
+  const neighborRefusal = describeNeighborWakeRefusal(detail);
   const view = restartRecovery("Restart", {
-    title: (neighborGrant ? described.title : description?.cause.split(". ")[0] ?? described.title).replace(/\.$/, ""),
-    detail: neighborGrant ? described.cause : "Your conversation is saved.",
+    title: (neighborRefusal ? neighborRefusal.title : description?.cause.split(". ")[0] ?? described.title).replace(/\.$/, ""),
+    detail: neighborRefusal ? neighborRefusal.cause : "Your conversation is saved.",
     details: detail,
   }, restart, fresh);
   const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
@@ -39,14 +39,14 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
       missingPath={missingFolder.path} readOnly={readOnly} fresh={failure.recovery === "start_new_session"}
       restart={actions.primary ? { ...actions.primary, label: "Try again" } : undefined} />;
   }
-  if (neighborGrant && tab.neighbor_authority) {
+  if (neighborRefusal && tab.neighbor_authority) {
     const friendship = tab.neighbor_authority.friendship_id;
     return <RecoveryNotice cause="access" severity="yellow" rank={2} testId="tab-neighbor-access-required"
-      title={view.busy ? view.title : described.title}
-      detail={view.busy ? view.detail : "This concierge waits for its neighbor's permission before it can start."}
+      title={view.busy ? view.title : neighborRefusal.title}
+      detail={view.busy ? view.detail : neighborRefusal.cause}
       details={view.details}
       busy={view.busy}
-      primary={{ label: "Review access", ariaLabel: "Review concierge access", run: () => openNeighborPage(friendship, "permissions") }}
+      primary={{ label: neighborRefusal.primaryLabel, ariaLabel: neighborRefusal.primaryAriaLabel, run: () => openNeighborPage(friendship, neighborRefusal.section) }}
       secondary={actions.primary ? { ...actions.primary, label: "Try again", ariaLabel: "Try again" } : undefined} />;
   }
   return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}

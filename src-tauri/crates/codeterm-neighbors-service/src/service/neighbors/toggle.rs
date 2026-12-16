@@ -68,6 +68,7 @@ impl NeighborsExt for ServiceContext {
             self.pause_neighbor_reception();
             self.stop_neighbor_updates();
             self.queue_neighbor_stop_local();
+            self.notify_neighbor_restore_ready(None);
         }
         self.ui
             .emit("neighbors-state-changed", json!({"enabled":enabled}));

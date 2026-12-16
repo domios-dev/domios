@@ -127,10 +127,15 @@ fn account_refresh_cannot_retag_foreign_roots_or_bypass_receiver_and_nonce_check
     assert!(svc.require_neighbor_restore_grant(&root, false).is_err());
 }
 
-#[test]
-fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
+fn frozen_concierge_fixture(
+    friend_char: char,
+) -> (
+    codeterm_service_core::service::test_fixture::ServiceFixture,
+    String,
+    String,
+) {
     let (mut mux, root) = MultiplexerState::new();
-    let friend = "c".repeat(64);
+    let friend = friend_char.to_string().repeat(64);
     {
         let tab = mux.get_tab_mut(&root).unwrap();
         tab.protected = false;
@@ -150,16 +155,48 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
         });
     }
     let fixture = crate::test_support::fixture(mux);
-    let svc = &fixture.service;
-    svc.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
+    fixture.service.mux.write().get_tab_mut(&root).unwrap().cwd = Some(
         fixture
             .temp
             .path()
             .to_string_lossy()
             .into_owned(),
     );
+    (fixture, root, friend)
+}
 
-    // Without a restore grant, wake must settle as SpawnFailed instead of leaving the tab restoring.
+fn granted_settings(friend: &str, root: &str) -> Settings {
+    let mut settings = Settings::default();
+    settings.bindings.insert(friend.into(), root.into());
+    settings.permissions.insert(
+        friend.into(),
+        Permission {
+            machine_access: MachineAccess::ReadOnly,
+            ..Default::default()
+        },
+    );
+    settings
+}
+
+fn wait_until(deadline: std::time::Duration, mut ready: impl FnMut() -> bool) -> bool {
+    let end = std::time::Instant::now() + deadline;
+    while std::time::Instant::now() < end {
+        if ready() {
+            return true;
+        }
+        std::thread::yield_now();
+    }
+    ready()
+}
+
+#[test]
+fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
+    let (fixture, root, friend) = frozen_concierge_fixture('c');
+    let svc = &fixture.service;
+    // Receiver is known here and grants are loaded, so a missing grant is a known refusal.
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
+    svc.remember_neighbor_concierge_accounts("owner", &Settings::default());
+
     let err = svc.wake_tab_on_request(&root).unwrap_err();
     assert!(
         err.starts_with("neighbor_restore_grant_required:"),
@@ -175,16 +212,7 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     }
 
     // Restoring permissions lets explicit retry pass the grant check and unfreeze the tab.
-    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
-    let mut settings = Settings::default();
-    settings.bindings.insert(friend.clone(), root.clone());
-    settings.permissions.insert(
-        friend,
-        Permission {
-            machine_access: MachineAccess::ReadOnly,
-            ..Default::default()
-        },
-    );
+    let settings = granted_settings(&friend, &root);
     svc.remember_neighbor_concierge_accounts("owner", &settings);
     svc.wake_tab_on_request(&root)
         .expect("retry after grant must succeed");
@@ -195,5 +223,123 @@ fn refused_concierge_wake_records_failure_and_recovers_on_retry_after_grant() {
     assert!(
         tab.boot_failure_reason.is_none(),
         "retry after grant must clear the prior restore-grant failure"
+    );
+}
+
+#[test]
+fn concierge_wake_waits_for_startup_receiver_and_grant_then_wakes_without_error() {
+    let (fixture, root, friend) = frozen_concierge_fixture('d');
+    let svc = &fixture.service;
+    let wake_svc = svc.clone();
+    let wake_root = root.clone();
+    let handle = std::thread::spawn(move || wake_svc.wake_tab_on_request(&wake_root));
+
+    assert!(
+        wait_until(std::time::Duration::from_secs(2), || {
+            svc.neighbor_restore_waiter_count_for_test() == 1
+        }),
+        "concierge wake should wait while receiving status is not known yet"
+    );
+
+    // Startup publishes receiver rows before concierge accounts finish loading.
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
+    assert!(
+        wait_until(std::time::Duration::from_secs(2), || {
+            svc.neighbor_restore_check_count_for_test() >= 2
+                && svc.neighbor_restore_waiter_count_for_test() == 1
+        }),
+        "concierge wake must re-check and keep waiting until restore grants load for the account"
+    );
+    assert!(!handle.is_finished(), "wake must not fail before grants load");
+
+    // Once grants arrive, the blocked wake finishes cleanly with no user action.
+    let settings = granted_settings(&friend, &root);
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
+    handle
+        .join()
+        .expect("wake thread panicked")
+        .expect("concierge wake must succeed once startup status arrives");
+    let mux = svc.mux.read();
+    let tab = mux.get_tab(&root).unwrap();
+    assert!(!tab.frozen, "concierge must unfreeze automatically");
+    assert!(
+        tab.boot_failure_reason.is_none(),
+        "automatic startup wake must not record a failure"
+    );
+}
+
+#[test]
+fn concierge_wake_auto_retries_when_status_arrives_after_wait_bound() {
+    let (fixture, root, friend) = frozen_concierge_fixture('e');
+    let svc = &fixture.service;
+    svc.set_neighbor_restore_wait_bound_for_test(Some(std::time::Duration::from_millis(10)));
+
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(
+        err.starts_with("receiver_status_unknown:"),
+        "expected pending-status timeout error, got: {err}"
+    );
+    {
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&root).unwrap();
+        assert!(tab.frozen);
+        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    }
+
+    // Late arrival of receiver status and restore grants must trigger an automatic wake.
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(true), 1);
+    let settings = granted_settings(&friend, &root);
+    svc.remember_neighbor_concierge_accounts("owner", &settings);
+
+    assert!(
+        wait_until(std::time::Duration::from_secs(2), || {
+            let mux = svc.mux.read();
+            mux.get_tab(&root)
+                .is_some_and(|tab| !tab.frozen && tab.boot_failure_reason.is_none())
+        }),
+        "deferred concierge must wake automatically once Neighbors status arrives"
+    );
+}
+
+#[test]
+fn concierge_wake_refuses_immediately_for_known_no_reasons() {
+    // 1. Receiving on another machine is a known refusal, not a pending startup wait.
+    let (fixture, root, friend) = frozen_concierge_fixture('f');
+    let svc = &fixture.service;
+    svc.set_neighbor_friend_receiver_for_test(&friend, Some(false), 1);
+    let started = std::time::Instant::now();
+    let err = svc.wake_tab_on_request(&root).unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "known refusal must not wait on the startup gate"
+    );
+    assert!(
+        err.starts_with("receiving_elsewhere:"),
+        "expected receiving_elsewhere refusal, got: {err}"
+    );
+    {
+        let mux = svc.mux.read();
+        let tab = mux.get_tab(&root).unwrap();
+        assert!(tab.frozen);
+        assert_eq!(tab.boot_stage, Some(codeterm_types::pty::BootStage::SpawnFailed));
+    }
+
+    // 2. Neighbors disabled on this machine is also a known refusal.
+    let (disabled_fixture, disabled_root, _) = frozen_concierge_fixture('0');
+    let disabled_svc = &disabled_fixture.service;
+    disabled_svc
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .neighbors
+        .enabled = false;
+    let started = std::time::Instant::now();
+    let err = disabled_svc.wake_tab_on_request(&disabled_root).unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "disabled Neighbors must refuse immediately without waiting"
+    );
+    assert!(
+        err.starts_with("neighbors_disabled:"),
+        "expected neighbors_disabled refusal, got: {err}"
     );
 }

@@ -557,7 +557,7 @@ fn wake_with_intent(
         .read()
         .get_tab(&id)
         .is_some_and(|tab| tab.restorable_launch.permission_bypass_requested);
-    if let Err(reason) = svc.neighbors().require_neighbor_restore_grant(&id, bypass) {
+    if let Err(reason) = svc.neighbors().wait_for_neighbor_restore_grant(&id, bypass) {
         record_wake_failure(svc, &id, &reason);
         return Err(reason);
     }

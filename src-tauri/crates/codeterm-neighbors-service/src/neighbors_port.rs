@@ -200,6 +200,13 @@ impl NeighborsPort for NeighborPortImpl {
     ) -> std::result::Result<(), String> {
         self.svc().require_neighbor_restore_grant(tab_id, bypass)
     }
+    fn wait_for_neighbor_restore_grant(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<(), String> {
+        self.svc().wait_for_neighbor_restore_grant(tab_id, bypass)
+    }
     fn session_revocations(
         &self,
     ) -> Arc<dyn codeterm_account::session_revocation::SessionRevocationObserver> {

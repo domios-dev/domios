@@ -99,6 +99,11 @@ pub trait NeighborsPort: Send + Sync {
         tab_id: &str,
         bypass: bool,
     ) -> std::result::Result<(), String>;
+    fn wait_for_neighbor_restore_grant(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<(), String>;
     fn session_revocations(
         &self,
     ) -> Arc<dyn codeterm_account::session_revocation::SessionRevocationObserver>;
@@ -336,6 +341,16 @@ impl NeighborsPort for RecordingNeighbors {
         bypass: bool,
     ) -> std::result::Result<(), String> {
         self.calls.lock().push("require_neighbor_restore_grant");
+        let _ = tab_id;
+        let _ = bypass;
+        Ok(())
+    }
+    fn wait_for_neighbor_restore_grant(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<(), String> {
+        self.calls.lock().push("wait_for_neighbor_restore_grant");
         let _ = tab_id;
         let _ = bypass;
         Ok(())

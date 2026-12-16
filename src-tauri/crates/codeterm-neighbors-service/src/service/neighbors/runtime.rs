@@ -53,6 +53,7 @@ pub struct NeighborRuntimeCell {
     pub handling: super::handling::Cell,
     pub concierge_accounts: parking_lot::Mutex<HashMap<String, String>>,
     pub restore_grants: parking_lot::Mutex<HashMap<String, super::confinement::RestoreGrant>>,
+    pub restore_wake_gate: super::confinement::RestoreWakeGate,
     pub restore_access_notices: parking_lot::Mutex<std::collections::HashSet<String>>,
     registry_snapshot: parking_lot::Mutex<Option<Value>>,
     owner: parking_lot::Mutex<Option<tokio::sync::mpsc::Sender<owner::Request>>>,

@@ -228,25 +228,33 @@ impl NeighborsExt for ServiceContext {
 
     fn forget_neighbor_friend_receivers(&self) -> u64 {
         let cell = self.extensions.get_or_init(Cell::default);
-        let mut known = cell.known.lock();
-        known.clear();
-        cell.version.fetch_add(1, Ordering::AcqRel) + 1
+        let version = {
+            let mut known = cell.known.lock();
+            known.clear();
+            cell.version.fetch_add(1, Ordering::AcqRel) + 1
+        };
+        self.reset_neighbor_restore_grants_loaded();
+        version
     }
 
     fn retire_neighbor_friend_receivers(&self) -> Vec<String> {
         let cell = self.extensions.get_or_init(Cell::default);
-        let mut known = cell.known.lock();
-        let generation = self.retire_neighbor_runtime_generation();
-        cell.version.fetch_add(1, Ordering::AcqRel);
-        std::mem::take(&mut *known)
-            .into_iter()
-            .filter(|(id, entry)| {
-                hex_id(id, 64)
-                    && entry.generation == generation
-                    && entry.receiver.status.receiving_here()
-            })
-            .map(|(id, _)| id)
-            .collect()
+        let retired = {
+            let mut known = cell.known.lock();
+            let generation = self.retire_neighbor_runtime_generation();
+            cell.version.fetch_add(1, Ordering::AcqRel);
+            std::mem::take(&mut *known)
+                .into_iter()
+                .filter(|(id, entry)| {
+                    hex_id(id, 64)
+                        && entry.generation == generation
+                        && entry.receiver.status.receiving_here()
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        self.reset_neighbor_restore_grants_loaded();
+        retired
     }
 
     #[cfg(test)]
@@ -281,6 +289,8 @@ impl NeighborsExt for ServiceContext {
             },
         );
         let version = cell.version.fetch_add(1, Ordering::AcqRel) + 1;
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
         Ok(vec![Change {
             version,
             friendship_id: friendship.into(),
@@ -336,6 +346,8 @@ impl NeighborsExt for ServiceContext {
                 change.version = version;
             }
         }
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
         Ok(changes)
     }
 
@@ -377,6 +389,8 @@ impl NeighborsExt for ServiceContext {
             known.remove(friendship);
         }
         cell.version.fetch_add(1, Ordering::AcqRel);
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
     }
 
     #[cfg(any(test, feature = "test-support"))]
