@@ -42,7 +42,7 @@ export function createSharedCacheBudget(budgetChars = SHARED_CACHE_BUDGET_CHARS)
       }
       if (!victim || !Number.isFinite(oldest)) break;
       const freed = victim.evictOldest();
-      if (freed <= 0) break;
+      if (freed <= 0 && victim.oldestTick() === oldest) break;
     }
   };
 

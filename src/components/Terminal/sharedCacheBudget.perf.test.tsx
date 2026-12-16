@@ -55,6 +55,19 @@ describe("shared cache memory budget and transcript unloading", () => {
     expect(getCachedMermaidRender("graph TD\nA49-->B49")).toBeDefined();
   });
 
+  it("continues evicting past 0-char oldest entries until totalChars is back within budget", () => {
+    parsedMarkdown("");
+    messageParts("empty", "");
+    cachedMarkdownRender("empty-render", "", () => createElement("span"));
+
+    for (let i = 0; i < 30; i++) {
+      setCachedMermaidRender(`graph LR\nX${i}-->Y${i}`, {
+        svg: `<svg>${"m".repeat(60_000)}</svg>`,
+      });
+    }
+    expect(sharedCacheBudget.totalChars()).toBeLessThanOrEqual(SHARED_CACHE_BUDGET_CHARS);
+  });
+
   it("trims backfilled history on tail unmount, preserves anchored history, and bounds unsubscribed transcript chars", () => {
     const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
     const makeRows = (start: number, count: number, size: number) =>
