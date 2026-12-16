@@ -1,4 +1,4 @@
-import { IS_WEB } from "../webApi";
+import { nativeBridge } from "../nativeBridge";
 
 export const DICTATION_TOGGLE_EVENT = "codeterm-toggle-dictation";
 export const SCREENSHOT_REQUEST_EVENT = "codeterm-screenshot-request";
@@ -28,13 +28,24 @@ interface RoutedScreenshotAttachDetail extends ScreenshotAttachDetail {
 const pendingDeliveriesByTab = new Map<string, ScreenshotAttachDetail[]>();
 
 /** Desktop always has native capture; web/phone exposes Screenshot only where getDisplayMedia exists. */
-export function isScreenshotAvailable(
-  isWeb: boolean = IS_WEB,
-  mediaDevices: Pick<MediaDevices, "getDisplayMedia"> | undefined =
-    typeof navigator !== "undefined" ? navigator.mediaDevices : undefined,
-): boolean {
-  if (!isWeb) return true;
-  return typeof mediaDevices?.getDisplayMedia === "function";
+export function isScreenshotAvailable(options?: {
+  native?: boolean;
+  mediaDevices?: Pick<MediaDevices, "getDisplayMedia"> | undefined;
+}): boolean {
+  const hasNative = options?.native ?? Boolean(nativeBridge.screenshot);
+  if (hasNative) return true;
+  const devices = options && "mediaDevices" in options
+    ? options.mediaDevices
+    : typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+  return typeof devices?.getDisplayMedia === "function";
+}
+
+/** Dispatches in-app dictation toggle to a tab's composer and returns whether a composer handled it. */
+export function dispatchDictationToggle(tabId: string | null): boolean {
+  if (!tabId || typeof window === "undefined") return false;
+  const detail: DictationToggleDetail = { tabId, handled: false };
+  window.dispatchEvent(new CustomEvent<DictationToggleDetail>(DICTATION_TOGGLE_EVENT, { detail }));
+  return detail.handled;
 }
 
 export function requestScreenshotCapture(detail: ScreenshotRequestDetail): void {

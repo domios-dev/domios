@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IS_WEB } from "../../lib/bridge";
 import { appShortcutBinding, type AppShortcutBindings } from "../../lib/appShortcuts";
 import { nativeBridge } from "../../lib/nativeBridge";
 import {
@@ -65,7 +64,7 @@ export function ScreenshotHost({
 
   useEffect(() => {
     const api = nativeBridge.screenshot;
-    if (IS_WEB || !api) {
+    if (!api) {
       setGlobalHotkeyState({ status: "disabled", shortcut: effectiveScreenshotBinding, message: null });
       return;
     }
@@ -107,7 +106,7 @@ export function ScreenshotHost({
     }
 
     const api = nativeBridge.screenshot;
-    if (IS_WEB || !api) {
+    if (!api) {
       try {
         const frame = await captureWebDisplayFrame();
         if (!frame) return;
@@ -155,7 +154,7 @@ export function ScreenshotHost({
 
   useEffect(() => {
     const api = nativeBridge.screenshot;
-    if (IS_WEB || !api) return;
+    if (!api) return;
     let disposed = false;
     const unsubs: Array<() => void> = [];
     void api.onGlobalHotkey(() => {

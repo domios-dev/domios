@@ -87,7 +87,7 @@ import { appShellStateEqual } from "./store/multiplexer/selectors";
 import type { ExtendedState } from "./store/multiplexer/tree";
 import { zoomedFontSize } from "./lib/appShortcuts";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
-import { DICTATION_TOGGLE_EVENT, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
+import { dispatchDictationToggle, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
 import { useFolderPicker } from "./hooks/useFolderPicker";
 import { copyFromTab, pasteToTab } from "./lib/tabClipboardRegistry";
 import { buildSidebarCycleItems, cycleStep } from "./components/Sidebar/sidebarCycle";
@@ -787,13 +787,7 @@ function AppInner() {
     zoom_out: () => zoom("zoom_out"),
     zoom_reset: () => zoom("zoom_reset"),
     open_settings: () => openSettings(),
-    dictation: () => {
-      const tabId = focusedTabId();
-      if (!tabId) return false;
-      const detail = { tabId, handled: false };
-      window.dispatchEvent(new CustomEvent(DICTATION_TOGGLE_EVENT, { detail }));
-      return detail.handled;
-    },
+    dictation: () => dispatchDictationToggle(focusedTabId()),
     screenshot: () => { if (!isScreenshotAvailable()) return false; requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" }); },
     toggle_sidebar: toggleSidebar,
   }, locked);

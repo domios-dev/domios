@@ -272,9 +272,9 @@ test("dictation and screenshot are actions in order with live platform shortcut 
 
   assert.equal(composerActions("", { screenshotAvailable: false }).map((r) => r.id).includes(SCREENSHOT_ACTION), false);
   assert.equal(composerActionQuery("hello@scr", 9, 9, { screenshotAvailable: false }), null);
-  assert.equal(isScreenshotAvailable(false, undefined), true);
-  assert.equal(isScreenshotAvailable(true, undefined), false);
-  assert.equal(isScreenshotAvailable(true, { getDisplayMedia: async () => ({} as MediaStream) }), true);
+  assert.equal(isScreenshotAvailable({ native: true, mediaDevices: undefined }), true);
+  assert.equal(isScreenshotAvailable({ native: false, mediaDevices: undefined }), false);
+  assert.equal(isScreenshotAvailable({ native: false, mediaDevices: { getDisplayMedia: async () => ({} as MediaStream) } }), true);
 });
 test("fast mention sources publish progressively via onUpdate while slower sources are pending", async () => {
   let resolveSlow!: (rows: ComposerMention[]) => void;
