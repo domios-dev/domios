@@ -19,6 +19,7 @@ pub struct RestoreWakeQueue {
 
 #[derive(Default)]
 struct RestoreWakeState {
+    seq: u64,
     waiting: std::collections::BTreeSet<String>,
     in_flight: std::collections::HashSet<String>,
     grants_loaded_uids: std::collections::HashSet<String>,
@@ -456,39 +457,43 @@ impl NeighborsExt for ServiceContext {
         }
         let authority_uid = {
             let mux = self.mux.read();
-            let Some(tab) = mux.get_tab(tab_id) else {
-                queue.state.lock().waiting.remove(tab_id);
-                return Ok(NeighborWakeAdmission::Ready);
-            };
-            let Some(authority) = &tab.neighbor_authority else {
-                queue.state.lock().waiting.remove(tab_id);
-                return Ok(NeighborWakeAdmission::Ready);
-            };
-            authority.uid.clone()
+            mux.get_tab(tab_id)
+                .and_then(|tab| tab.neighbor_authority.as_ref())
+                .map(|authority| authority.uid.clone())
         };
-        match self.require_neighbor_restore_grant(tab_id, bypass) {
-            Ok(()) => {
-                queue.state.lock().waiting.remove(tab_id);
-                Ok(NeighborWakeAdmission::Ready)
-            }
-            Err(reason) => {
-                let current_gen = self.neighbor_history_generation();
-                let mut state = queue.state.lock();
-                let settled = state.settled_generation == Some(current_gen);
-                let grants_loaded = state.grants_loaded_uids.contains(&authority_uid);
-                if !settled && is_pending_neighbor_status(&reason, grants_loaded) {
-                    state.waiting.insert(tab_id.to_owned());
-                    return Ok(NeighborWakeAdmission::WaitingForNeighbors(reason));
+        let Some(authority_uid) = authority_uid else {
+            queue.state.lock().waiting.remove(tab_id);
+            return Ok(NeighborWakeAdmission::Ready);
+        };
+        loop {
+            let seq_before = queue.state.lock().seq;
+            match self.require_neighbor_restore_grant(tab_id, bypass) {
+                Ok(()) => {
+                    queue.state.lock().waiting.remove(tab_id);
+                    return Ok(NeighborWakeAdmission::Ready);
                 }
-                state.waiting.remove(tab_id);
-                let effective = if settled && reason.starts_with("receiver_status_unknown:") {
-                    state.settled_reason.clone().unwrap_or_else(|| {
-                        codeterm_neighbors::Error::RestoreGrantRequired.to_string()
-                    })
-                } else {
-                    reason
-                };
-                Err(effective)
+                Err(reason) => {
+                    let current_gen = self.neighbor_history_generation();
+                    let mut state = queue.state.lock();
+                    if state.seq != seq_before {
+                        continue;
+                    }
+                    let settled = state.settled_generation == Some(current_gen);
+                    let grants_loaded = state.grants_loaded_uids.contains(&authority_uid);
+                    if !settled && is_pending_neighbor_status(&reason, grants_loaded) {
+                        state.waiting.insert(tab_id.to_owned());
+                        return Ok(NeighborWakeAdmission::WaitingForNeighbors(reason));
+                    }
+                    state.waiting.remove(tab_id);
+                    let effective = if settled && reason.starts_with("receiver_status_unknown:") {
+                        state.settled_reason.clone().unwrap_or_else(|| {
+                            codeterm_neighbors::Error::RestoreGrantRequired.to_string()
+                        })
+                    } else {
+                        reason
+                    };
+                    return Err(effective);
+                }
             }
         }
     }
@@ -509,13 +514,12 @@ impl NeighborsExt for ServiceContext {
     }
 
     fn notify_neighbor_restore_ready(&self, uid: Option<&str>) {
-        if let Some(uid) = uid {
-            self.neighbor_cell()
-                .restore_wake_queue
-                .state
-                .lock()
-                .grants_loaded_uids
-                .insert(uid.to_owned());
+        {
+            let mut state = self.neighbor_cell().restore_wake_queue.state.lock();
+            state.seq = state.seq.wrapping_add(1);
+            if let Some(uid) = uid {
+                state.grants_loaded_uids.insert(uid.to_owned());
+            }
         }
         reconcile_neighbor_restore_waiters(self);
     }
@@ -524,6 +528,7 @@ impl NeighborsExt for ServiceContext {
         let current_gen = self.neighbor_history_generation();
         {
             let mut state = self.neighbor_cell().restore_wake_queue.state.lock();
+            state.seq = state.seq.wrapping_add(1);
             if let Some(uid) = uid {
                 state.grants_loaded_uids.insert(uid.to_owned());
             }
@@ -536,6 +541,7 @@ impl NeighborsExt for ServiceContext {
     fn settle_neighbor_restore_on_identity_change(&self) {
         let drained: Vec<String> = {
             let mut state = self.neighbor_cell().restore_wake_queue.state.lock();
+            state.seq = state.seq.wrapping_add(1);
             state.grants_loaded_uids.clear();
             state.settled_generation = None;
             state.settled_reason = None;
@@ -559,6 +565,7 @@ impl NeighborsExt for ServiceContext {
 
     fn rearm_neighbor_restore_startup(&self) {
         let mut state = self.neighbor_cell().restore_wake_queue.state.lock();
+        state.seq = state.seq.wrapping_add(1);
         state.settled_generation = None;
         state.settled_reason = None;
     }
