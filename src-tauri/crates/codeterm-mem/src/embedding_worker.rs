@@ -3,11 +3,18 @@ use crate::embedding_model::EmbeddingModel;
 use parking_lot::Mutex;
 use std::cell::Cell;
 use std::sync::{mpsc, Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const QUEUE_CAPACITY: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const QUERY_BURST: usize = 8;
+const IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(300);
+
+enum NextEvent {
+    Request(Request),
+    WakeOnly,
+    IdleTimeout,
+}
 
 mod priority;
 type Reply = mpsc::SyncSender<Result<Vec<f32>, String>>;
@@ -130,27 +137,45 @@ impl Receivers {
         request
     }
 
-    fn next_event(&self) -> Result<Option<Request>, mpsc::RecvError> {
+    fn next_event(&self, idle_timeout: Option<Duration>) -> Result<NextEvent, mpsc::RecvError> {
         let woke = self.wake.try_recv().is_ok();
         if let Some(request) = self.try_next() {
-            return Ok(Some(request));
+            return Ok(NextEvent::Request(request));
         }
         self.queries.set(0);
         if woke {
-            return Ok(None);
+            return Ok(NextEvent::WakeOnly);
         }
         #[cfg(test)]
         if let Some(waiting) = &self.waiting {
             let _ = waiting.send(());
         }
-        self.wake.recv()?;
-        Ok(self.try_next())
+        match idle_timeout {
+            None => {
+                self.wake.recv()?;
+                Ok(match self.try_next() {
+                    Some(request) => NextEvent::Request(request),
+                    None => NextEvent::WakeOnly,
+                })
+            }
+            Some(timeout) => match self.wake.recv_timeout(timeout) {
+                Ok(()) => Ok(match self.try_next() {
+                    Some(request) => NextEvent::Request(request),
+                    None => NextEvent::WakeOnly,
+                }),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(match self.try_next() {
+                    Some(request) => NextEvent::Request(request),
+                    None => NextEvent::IdleTimeout,
+                }),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(mpsc::RecvError),
+            },
+        }
     }
 
     #[cfg(test)]
     fn next(&self) -> Result<Request, mpsc::RecvError> {
         loop {
-            if let Some(request) = self.next_event()? {
+            if let NextEvent::Request(request) = self.next_event(None)? {
                 return Ok(request);
             }
         }
@@ -213,19 +238,51 @@ fn run<M: Sync>(
     load: impl Fn(&'static LocalModel) -> Result<M, String>,
     forward: impl Fn(&M, &str) -> Result<Vec<f32>, String> + Sync,
 ) {
+    run_with_idle_timeout(receivers, IDLE_UNLOAD_AFTER, pool, load, forward);
+}
+
+fn run_with_idle_timeout<M: Sync>(
+    receivers: Receivers,
+    idle_unload_after: Duration,
+    pool: impl Fn() -> rayon::ThreadPoolBuilder,
+    load: impl Fn(&'static LocalModel) -> Result<M, String>,
+    forward: impl Fn(&M, &str) -> Result<Vec<f32>, String> + Sync,
+) {
     let mut model = ModelCache {
         entries: Vec::new(),
     };
+    let mut last_activity: Option<Instant> = None;
     loop {
         model.retain(&receivers.residency.lock());
-        let Ok(request) = receivers.next_event() else {
+        if model.entries.is_empty() {
+            last_activity = None;
+        }
+        let wait_limit = if model.entries.is_empty() {
+            None
+        } else {
+            let since = *last_activity.get_or_insert_with(Instant::now);
+            Some(idle_unload_after.saturating_sub(since.elapsed()))
+        };
+        let Ok(event) = receivers.next_event(wait_limit) else {
             break;
         };
         model.retain(&receivers.residency.lock());
-        let mut pending = request;
-        if pending.is_none() {
-            continue;
-        }
+        let mut pending = match event {
+            NextEvent::Request(request) => Some(request),
+            NextEvent::WakeOnly => continue,
+            NextEvent::IdleTimeout => {
+                if !model.entries.is_empty() {
+                    let count = model.entries.len();
+                    model.entries.clear();
+                    log::debug!(
+                        "[embed] unloaded {count} idle candle model(s) after {:?}",
+                        idle_unload_after
+                    );
+                }
+                last_activity = None;
+                continue;
+            }
+        };
         // Scoped workers are joined before the coordinator can block on its channel.
         let result = pool().build_scoped(
             |thread| thread.run(),
@@ -248,6 +305,9 @@ fn run<M: Sync>(
                     .reply
                     .send(Err(format!("start embedding CPU pool: {error}")));
             }
+        }
+        if !model.entries.is_empty() {
+            last_activity = Some(Instant::now());
         }
     }
 }
