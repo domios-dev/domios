@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
 const listeners = new Set<() => void>();
 let nowMs = Date.now();
@@ -66,13 +66,16 @@ function subscribe(listener: () => void): () => void {
 
 const NOOP_SUBSCRIBE = () => () => {};
 const getSnapshot = () => nowMs;
-const getStaticSnapshot = () => Date.now();
 
 /** Shared 1-second clock across all live timers: one interval while visible, zero while hidden. */
 export function useVisibleSecondClock(active: boolean): number {
+  const idleNowRef = useRef<number | null>(null);
+  if (active) idleNowRef.current = null;
+  else if (idleNowRef.current === null) idleNowRef.current = Date.now();
+  const getIdleSnapshot = useCallback(() => idleNowRef.current ?? nowMs, []);
   return useSyncExternalStore(
     active ? subscribe : NOOP_SUBSCRIBE,
-    active ? getSnapshot : getStaticSnapshot,
-    getStaticSnapshot,
+    active ? getSnapshot : getIdleSnapshot,
+    getSnapshot,
   );
 }

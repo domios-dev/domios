@@ -129,4 +129,26 @@ describe("hidden/minimized window idle behavior (visible-but-unfocused stays liv
     expect(clockRenders).toBeGreaterThan(clockAtHide);
     expect(planRenders).toBeGreaterThan(planAtHide);
   });
+
+  it("keeps useVisibleSecondClock(false) snapshot cached across renders without starting an interval", () => {
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const values: number[] = [];
+    function CompletedCard({ rev }: { rev: number }) {
+      const stamp = useVisibleSecondClock(false);
+      values.push(stamp);
+      return <span data-rev={rev}>{stamp}</span>;
+    }
+
+    activeHost = document.createElement("div");
+    document.body.appendChild(activeHost);
+    activeRoot = createRoot(activeHost);
+
+    act(() => { activeRoot!.render(<CompletedCard rev={1} />); });
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(5_000);
+    act(() => { activeRoot!.render(<CompletedCard rev={2} />); });
+    expect(values.length).toBe(2);
+    expect(values[1]).toBe(values[0]);
+  });
 });
