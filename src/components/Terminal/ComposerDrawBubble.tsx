@@ -16,15 +16,15 @@ export interface FreshImageOffer {
   valueSnapshot: string;
 }
 
-function readyImageLabels(value: string, registry: CapsuleRegistry): Set<string> {
-  const labels = new Set<string>();
+function readyImagePaths(value: string, registry: CapsuleRegistry): Map<string, string> {
+  const paths = new Map<string, string>();
   for (const span of capsuleSpans(value)) {
     const capsule = registry[span.label];
     if (capsule?.kind === "image" && capsule.uploadId === undefined && capsule.path) {
-      labels.add(span.label);
+      paths.set(span.label, capsule.path);
     }
   }
-  return labels;
+  return paths;
 }
 
 export function useFreshImageBubble({
@@ -32,6 +32,7 @@ export function useFreshImageBubble({
   value,
   registry,
   active,
+  tabActive = true,
   enabled,
   suppressed,
   mirrorRef,
@@ -40,13 +41,14 @@ export function useFreshImageBubble({
   value: string;
   registry: CapsuleRegistry;
   active: boolean;
+  tabActive?: boolean;
   enabled: boolean;
   suppressed: boolean;
   mirrorRef: RefObject<HTMLDivElement | null>;
 }) {
-  const seenRef = useRef<{ tabId: string; labels: Set<string> } | null>(null);
+  const seenRef = useRef<{ tabId: string; paths: Map<string, string> } | null>(null);
   if (!seenRef.current || seenRef.current.tabId !== tabId) {
-    seenRef.current = { tabId, labels: readyImageLabels(value, registry) };
+    seenRef.current = { tabId, paths: readyImagePaths(value, registry) };
   }
 
   const [offer, setOffer] = useState<FreshImageOffer | null>(null);
@@ -62,23 +64,25 @@ export function useFreshImageBubble({
   }, [suppressed, offer]);
 
   useEffect(() => {
-    if (!enabled || !active) {
-      if (offer) setOffer(null);
-      return;
-    }
-    const seen = seenRef.current!.labels;
+    const seen = seenRef.current!.paths;
     const spans = capsuleSpans(value);
     const liveLabels = new Set(spans.map((span) => span.label));
-    for (const label of [...seen]) {
+    // Prune removed labels even while inactive (e.g. after sending empties the draft) so reused labels like image1 still trigger.
+    for (const label of [...seen.keys()]) {
       if (!liveLabels.has(label)) seen.delete(label);
+    }
+
+    if (!enabled || !active || !tabActive) {
+      if (offer) setOffer(null);
+      return;
     }
 
     let newest: { span: CapsuleSpan; capsule: ComposerCapsule } | null = null;
     for (const span of spans) {
       const capsule = registry[span.label];
       if (capsule?.kind !== "image" || capsule.uploadId !== undefined || !capsule.path) continue;
-      if (seen.has(span.label)) continue;
-      seen.add(span.label);
+      if (seen.get(span.label) === capsule.path) continue;
+      seen.set(span.label, capsule.path);
       if (!consumeRecentlyMarkedPath(capsule.path)) {
         newest = { span, capsule };
       }
@@ -99,7 +103,7 @@ export function useFreshImageBubble({
     if (offer && value !== offer.valueSnapshot) {
       setOffer(null);
     }
-  }, [active, enabled, mirrorRef, offer, registry, suppressed, value]);
+  }, [active, enabled, mirrorRef, offer, registry, suppressed, tabActive, value]);
 
   useEffect(() => {
     if (!offer || paused) return;

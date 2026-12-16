@@ -141,44 +141,122 @@ function drawChiselNib(ctx: CanvasRenderingContext2D, x: number, y: number, widt
   ctx.fill();
 }
 
-function drawSweptStrip(
+interface MarkerRibbonSample {
+  x: number;
+  y: number;
+  half: number;
+  thick: number;
+}
+
+const MARKER_JOIN_OVERLAP_PX = 1.5;
+
+function fillMonotonicRibbons(
   ctx: CanvasRenderingContext2D,
-  x0: number,
-  y0: number,
-  half0: number,
-  x1: number,
-  y1: number,
-  half1: number,
+  samples: readonly MarkerRibbonSample[],
   ux: number,
   uy: number,
+  useThickness: boolean,
 ): void {
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const ax0 = x0 - ux * half0;
-  const ay0 = y0 - uy * half0;
-  const bx0 = x0 + ux * half0;
-  const by0 = y0 + uy * half0;
-  const ax1 = x1 - ux * half1;
-  const ay1 = y1 - uy * half1;
-  const bx1 = x1 + ux * half1;
-  const by1 = y1 + uy * half1;
-  // Pick consistent winding so a swept quad never self-intersects into a bowtie.
-  const cross = dx * uy - dy * ux;
-  if (Math.abs(cross) < 1e-4) return;
-  ctx.beginPath();
-  if (cross > 0) {
-    ctx.moveTo(ax0, ay0);
-    ctx.lineTo(bx0, by0);
-    ctx.lineTo(bx1, by1);
-    ctx.lineTo(ax1, ay1);
-  } else {
-    ctx.moveTo(bx0, by0);
-    ctx.lineTo(ax0, ay0);
-    ctx.lineTo(ax1, ay1);
-    ctx.lineTo(bx1, by1);
+  if (samples.length < 2) return;
+  let runStart = 0;
+  let runSign = 0;
+
+  const flushRun = (start: number, end: number, sign: number) => {
+    if (end <= start) return;
+    ctx.beginPath();
+    const s0 = samples[start];
+    const r0 = useThickness ? s0.thick : s0.half;
+    if (sign > 0) {
+      ctx.moveTo(s0.x - ux * r0, s0.y - uy * r0);
+      for (let k = start; k <= end; k += 1) {
+        const s = samples[k];
+        const r = useThickness ? s.thick : s.half;
+        ctx.lineTo(s.x + ux * r, s.y + uy * r);
+      }
+      for (let k = end; k >= start; k -= 1) {
+        const s = samples[k];
+        const r = useThickness ? s.thick : s.half;
+        ctx.lineTo(s.x - ux * r, s.y - uy * r);
+      }
+    } else {
+      ctx.moveTo(s0.x + ux * r0, s0.y + uy * r0);
+      for (let k = start; k <= end; k += 1) {
+        const s = samples[k];
+        const r = useThickness ? s.thick : s.half;
+        ctx.lineTo(s.x - ux * r, s.y - uy * r);
+      }
+      for (let k = end; k >= start; k -= 1) {
+        const s = samples[k];
+        const r = useThickness ? s.thick : s.half;
+        ctx.lineTo(s.x + ux * r, s.y + uy * r);
+      }
+    }
+    ctx.closePath?.();
+    ctx.fill();
+  };
+
+  for (let i = 1; i < samples.length; i += 1) {
+    const prev = samples[i - 1];
+    const curr = samples[i];
+    const dx = curr.x - prev.x;
+    const dy = curr.y - prev.y;
+    const stepLen = Math.hypot(dx, dy);
+    if (stepLen < 1e-4) continue;
+    // Consistent winding across monotonic runs keeps the swept ribbon simple (no self-intersecting bowties).
+    const cross = dx * uy - dy * ux;
+    if (Math.abs(cross) < stepLen * 1e-3) {
+      if (runSign !== 0) {
+        flushRun(runStart, i - 1, runSign);
+        if (!useThickness) drawChiselNib(ctx, prev.x, prev.y, prev.half * 2);
+        runSign = 0;
+      }
+      continue;
+    }
+    const sign = cross > 0 ? 1 : -1;
+    if (runSign === 0) {
+      runStart = i - 1;
+      runSign = sign;
+    } else if (sign !== runSign) {
+      flushRun(runStart, i - 1, runSign);
+      if (!useThickness) drawChiselNib(ctx, prev.x, prev.y, prev.half * 2);
+      runStart = i - 1;
+      runSign = sign;
+    }
   }
-  ctx.closePath?.();
-  ctx.fill();
+  if (runSign !== 0) {
+    flushRun(runStart, samples.length - 1, runSign);
+  }
+}
+
+function appendMarkerQuadSamples(
+  out: MarkerRibbonSample[],
+  p0: MarkupPoint,
+  cp: MarkupPoint,
+  p1: MarkupPoint,
+  w0: number,
+  w1: number,
+): void {
+  const approxLen = Math.hypot(cp.x - p0.x, cp.y - p0.y) + Math.hypot(p1.x - cp.x, p1.y - cp.y);
+  const steps = Math.max(2, Math.min(28, Math.ceil(approxLen / 3)));
+  if (out.length === 0) {
+    out.push({ x: p0.x, y: p0.y, half: w0 / 2, thick: Math.max(1.2, w0 * 0.1) });
+  }
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    const pt = quadPoint(p0, cp, p1, t);
+    const width = w0 + (w1 - w0) * t;
+    out.push({ x: pt.x, y: pt.y, half: width / 2, thick: Math.max(1.2, width * 0.1) });
+  }
+}
+
+function fillMarkerRibbonSamples(ctx: CanvasRenderingContext2D, samples: readonly MarkerRibbonSample[]): void {
+  if (typeof ctx.fill !== "function" || samples.length < 2) return;
+  const cos = Math.cos(MARKER_CHISEL_ANGLE);
+  const sin = Math.sin(MARKER_CHISEL_ANGLE);
+  // Fill one continuous polygon per monotonic run so anti-aliasing never creates diagonal seams between steps.
+  fillMonotonicRibbons(ctx, samples, cos, sin, false);
+  // Sweep the perpendicular nib thickness too so drags parallel to the chisel angle stay visible.
+  fillMonotonicRibbons(ctx, samples, -sin, cos, true);
 }
 
 function drawMarkerSegment(
@@ -188,32 +266,52 @@ function drawMarkerSegment(
   p1: MarkupPoint,
   w0: number,
   w1: number,
+  overlapStart = false,
 ): void {
   if (typeof ctx.fill !== "function") return;
-  const cos = Math.cos(MARKER_CHISEL_ANGLE);
-  const sin = Math.sin(MARKER_CHISEL_ANGLE);
-  const nx = -sin;
-  const ny = cos;
-  const approxLen = Math.hypot(cp.x - p0.x, cp.y - p0.y) + Math.hypot(p1.x - cp.x, p1.y - cp.y);
-  const steps = Math.max(2, Math.min(28, Math.ceil(approxLen / 3)));
-  let prevX = p0.x;
-  let prevY = p0.y;
-  let prevHalf = w0 / 2;
-  let prevThick = Math.max(1.2, w0 * 0.1);
-  for (let i = 1; i <= steps; i += 1) {
-    const t = i / steps;
-    const pt = quadPoint(p0, cp, p1, t);
-    const width = w0 + (w1 - w0) * t;
-    const half = width / 2;
-    const thick = Math.max(1.2, width * 0.1);
-    drawSweptStrip(ctx, prevX, prevY, prevHalf, pt.x, pt.y, half, cos, sin);
-    // Sweep the perpendicular nib thickness too so drags parallel to the chisel angle stay visible.
-    drawSweptStrip(ctx, prevX, prevY, prevThick, pt.x, pt.y, thick, nx, ny);
-    prevX = pt.x;
-    prevY = pt.y;
-    prevHalf = half;
-    prevThick = thick;
+  const samples: MarkerRibbonSample[] = [];
+  appendMarkerQuadSamples(samples, p0, cp, p1, w0, w1);
+  if (overlapStart && samples.length >= 2) {
+    const dx = samples[1].x - samples[0].x;
+    const dy = samples[1].y - samples[0].y;
+    const len = Math.hypot(dx, dy);
+    if (len > 1e-4) {
+      samples.unshift({
+        x: samples[0].x - (dx / len) * MARKER_JOIN_OVERLAP_PX,
+        y: samples[0].y - (dy / len) * MARKER_JOIN_OVERLAP_PX,
+        half: samples[0].half,
+        thick: samples[0].thick,
+      });
+    }
   }
+  fillMarkerRibbonSamples(ctx, samples);
+}
+
+function renderCompleteMarker(
+  ctx: CanvasRenderingContext2D,
+  pts: readonly StrokeSample[],
+  baseWidth: number,
+): void {
+  const samples: MarkerRibbonSample[] = [];
+  let lastMid: MarkupPoint = { x: pts[0].x, y: pts[0].y };
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const isLast = i === pts.length - 1;
+    const end: MarkupPoint = isLast
+      ? { x: curr.x, y: curr.y }
+      : { x: (prev.x + curr.x) / 2, y: (prev.y + curr.y) / 2 };
+    appendMarkerQuadSamples(
+      samples,
+      lastMid,
+      { x: prev.x, y: prev.y },
+      end,
+      markerWidth(baseWidth, prev.pressure),
+      markerWidth(baseWidth, curr.pressure),
+    );
+    lastMid = end;
+  }
+  fillMarkerRibbonSamples(ctx, samples);
 }
 
 function drawBrushSegment(
@@ -379,13 +477,21 @@ export function renderCompleteFreehand(
     return;
   }
 
+  if (mark.tool === "marker") {
+    if (totalArc < 0.5) {
+      drawChiselNib(ctx, pts[0].x, pts[0].y, markerWidth(baseWidth, pts[0].pressure));
+    } else {
+      renderCompleteMarker(ctx, pts, baseWidth);
+    }
+    ctx.restore?.();
+    return;
+  }
+
   let carry = 0;
   let lastMid: MarkupPoint = { x: pts[0].x, y: pts[0].y };
   const firstTaper = penTaperFactor(0, totalArc, totalArc, baseWidth);
   if (mark.tool === "pen") {
     fillCircle(ctx, pts[0].x, pts[0].y, penRadius(baseWidth, pts[0].pressure, firstTaper));
-  } else if (mark.tool === "marker") {
-    drawChiselNib(ctx, pts[0].x, pts[0].y, markerWidth(baseWidth, pts[0].pressure));
   } else if (mark.tool === "eraser") {
     fillCircle(ctx, pts[0].x, pts[0].y, eraserRadius(baseWidth, pts[0].pressure));
   }
@@ -409,15 +515,6 @@ export function renderCompleteFreehand(
         end,
         penRadius(baseWidth, prev.pressure, t0),
         penRadius(baseWidth, curr.pressure, t1),
-      );
-    } else if (mark.tool === "marker") {
-      drawMarkerSegment(
-        ctx,
-        lastMid,
-        cp,
-        end,
-        markerWidth(baseWidth, prev.pressure),
-        markerWidth(baseWidth, curr.pressure),
       );
     } else if (mark.tool === "brush") {
       carry = drawBrushSegment(
@@ -529,6 +626,7 @@ export function renderFreehandStep(
         end,
         markerWidth(baseWidth, prev.pressure),
         markerWidth(baseWidth, curr.pressure),
+        i > 1,
       );
     } else if (mark.tool === "brush") {
       cursor.brushCarry = drawBrushSegment(
@@ -583,6 +681,7 @@ export function renderFreehandStep(
           last,
           markerWidth(baseWidth, prev.pressure),
           markerWidth(baseWidth, last.pressure),
+          true,
         );
       } else if (mark.tool === "brush") {
         cursor.brushCarry = drawBrushSegment(
@@ -735,8 +834,8 @@ export class MarkupCanvasEngine {
     }
     const activeCtx = active.getContext("2d");
     if (activeCtx) {
-      // Pen and brush get a single final tapered pass on pointerup so exit tips match replay/export exactly.
-      if (cursor.mark.tool === "pen" || cursor.mark.tool === "brush") {
+      // Re-render pen, brush, and marker in one unified pass on pointerup so committed strokes match replay/export cleanly.
+      if (cursor.mark.tool === "pen" || cursor.mark.tool === "brush" || cursor.mark.tool === "marker") {
         activeCtx.clearRect(0, 0, active.width, active.height);
         renderCompleteFreehand(activeCtx, cursor.mark, scale, this.getDab);
       } else {

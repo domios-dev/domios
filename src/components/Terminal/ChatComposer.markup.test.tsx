@@ -16,6 +16,7 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { deliverScreenshotToComposer } from "../../lib/screenshot/screenshotCapability";
 import { capsuleSpans } from "./composerCapsules";
 import { ChatComposer } from "./ChatComposer";
 import { closeImageEditor, getImageEditorRequest, openImageEditor } from "./imageEditorStore";
@@ -44,13 +45,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount(tabId: string) {
+async function mount(tabId: string, options?: { isActive?: boolean }) {
   configureDaemonFixture();
   const sent: string[] = [];
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_send_text") {
       sent.push(String(args?.text));
       return { send_id: "sent", tab_id: tabId, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (command === "attachment_path_kinds") {
+      return ((args?.paths as string[] | undefined) ?? []).map(() => "file") as T;
     }
     if (["chat_send_status", "chat_send_dismissals", "delayed_send_list", "cron_list", "list_agent_providers"].includes(command)) return [] as T;
     return { items: [], receiverTargets: {} } as T;
@@ -63,14 +67,20 @@ async function mount(tabId: string) {
   document.body.append(host);
   const root = createRoot(host);
   const store = createMuxStateStore(() => state);
-  await act(async () => root.render(<DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
-    <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
-      clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "sent"} updateOptimistic={() => {}}
-      observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
-  </MuxStateStoreContext.Provider></DraftStorageFixture>));
+  const renderComposer = (isActive = true) => (
+    <DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
+      <ChatComposer tabId={tabId} isActive={isActive} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
+        clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "sent"} updateOptimistic={() => {}}
+        observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
+    </MuxStateStoreContext.Provider></DraftStorageFixture>
+  );
+  await act(async () => root.render(renderComposer(options?.isActive ?? true)));
   const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
   return {
     host, sent, editor,
+    async setActive(isActive: boolean) {
+      await act(async () => root.render(renderComposer(isActive)));
+    },
     async pick(file: File) {
       const picker = host.querySelector<HTMLInputElement>('[data-testid="composer-attach-input"]')!;
       Object.defineProperty(picker, "files", { configurable: true, value: [file] });
@@ -157,6 +167,7 @@ it("sends the marked copy of a screenshot and leaves the original file alone", a
     expect(markup.ctx.fillText.mock.calls).toEqual([["look here", 100, 50]]);
     expect(markup.ctx.lineTo).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="image-markup"]')).toBeNull();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
 
     await view.send();
     expect(view.sent).toHaveLength(1);
@@ -228,6 +239,71 @@ it("shows a fresh Draw bubble above a newly attached image and dismisses on typi
       view.editor.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+  } finally { await view.dispose(); }
+});
+
+it("suppresses the portaled Draw bubble on inactive tabs and shows capsule + bubble once active", async () => {
+  const hiddenTab = await mount("hidden-tab", { isActive: false });
+  const visibleTab = await mount("visible-tab", { isActive: true });
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+
+    // An image landing in a hidden background tab must never portal a Draw bubble over the visible empty composer.
+    await hiddenTab.pick(new File(["bg"], "bg.png", { type: "image/png" }));
+    expect(visibleTab.editor.value).toBe("");
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+
+    // Once that tab becomes active, its capsule and Draw bubble appear together.
+    await visibleTab.setActive(false);
+    await hiddenTab.setActive(true);
+    expect(hiddenTab.editor.value.length).toBeGreaterThan(0);
+    expect(hiddenTab.host.querySelector('[data-testid="composer-capsule-mirror"] [data-capsule-start]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).not.toBeNull();
+  } finally {
+    await hiddenTab.dispose();
+    await visibleTab.dispose();
+  }
+});
+
+it("shows the Draw bubble after screenshot delivery (path or blob) even after sending a previous image", async () => {
+  const view = await mount("screenshot-bubble");
+  try {
+    configureLocalArtifactLoader(async (path) => ({
+      path, name: "shot.png", media_type: "image/png", data: "data:image/png;base64,AA==",
+    }) as never);
+
+    // 1. First pasted/picked image gets label image1 and shows the Draw bubble.
+    await view.pick(new File(["first"], "first.png", { type: "image/png" }));
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).not.toBeNull();
+
+    // 2. Sending empties the composer (capsulesActive becomes false).
+    await view.send();
+    expect(view.editor.value).toBe("");
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+
+    // 3. Native screenshot arrives by path and reuses label image1: Draw bubble must appear.
+    await act(async () => {
+      deliverScreenshotToComposer({ tabId: "screenshot-bubble", path: "/tmp/screenshot-1.png" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(capsuleSpans(view.editor.value).map((span) => span.label)).toEqual(["image1"]);
+    expect(document.querySelector('[data-testid="composer-draw-bubble"] [aria-label="Draw on image1"]')).not.toBeNull();
+
+    // 4. Send again, then web screenshot arrives by blob: Draw bubble must appear again.
+    await view.send();
+    expect(document.querySelector('[data-testid="composer-draw-bubble"]')).toBeNull();
+    await act(async () => {
+      deliverScreenshotToComposer({
+        tabId: "screenshot-bubble",
+        blob: new Blob(["shot2"], { type: "image/png" }),
+        filename: "screenshot-2.png",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(capsuleSpans(view.editor.value).map((span) => span.label)).toEqual(["image1"]);
+    expect(document.querySelector('[data-testid="composer-draw-bubble"] [aria-label="Draw on image1"]')).not.toBeNull();
   } finally { await view.dispose(); }
 });
 

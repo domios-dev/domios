@@ -366,7 +366,27 @@ describe("incremental canvas renderer", () => {
     engine.finishFreehand(committed.canvas, active.canvas, scale);
     expect(committed.ctx.drawImage).toHaveBeenCalledTimes(1);
     expect(alphasAtDrawImage).toEqual([MARKER_OPACITY]);
-    expect(active.ctx.clearRect).toHaveBeenCalledTimes(2);
+    expect(active.ctx.clearRect).toHaveBeenCalledTimes(3);
+    engine.dispose();
+  });
+
+  it("fills a smooth marker stroke as a single unified ribbon pass with no per-step quad seams", () => {
+    const engine = new MarkupCanvasEngine();
+    const committed = mockCanvas(800, 300);
+    const active = mockCanvas(800, 300);
+    const scale = markupScale(800, 300);
+    const mark = startMark("marker", { x: 40, y: 150, pressure: 0.5, t: 0 }, "#ffd60a", 22);
+    if (mark.tool !== "marker") throw new Error("expected marker");
+    for (let i = 1; i <= 18; i += 1) {
+      const t = i / 18;
+      mark.points.push({ x: 40 + 680 * t, y: 150 + Math.cos(t * Math.PI * 2) * 18, pressure: 0.5, t: i * 16 });
+    }
+    engine.beginFreehand(committed.canvas, active.canvas, mark, scale);
+    active.ctx.fill.mockClear();
+    engine.finishFreehand(committed.canvas, active.canvas, scale);
+    // One chisel-width polygon + at most a few perpendicular thickness runs (never 100+ per-step sub-quads).
+    expect(active.ctx.fill.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(active.ctx.fill.mock.calls.length).toBeLessThanOrEqual(6);
     engine.dispose();
   });
 
