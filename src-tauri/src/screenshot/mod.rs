@@ -10,6 +10,14 @@ use parking_lot::Mutex;
 use tauri::Emitter;
 
 pub(crate) mod hotkey;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux_capture;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux_hotkey;
+#[cfg(target_os = "macos")]
+mod macos_capture;
+#[cfg(target_os = "macos")]
+mod macos_hotkey;
 mod overlay;
 pub(crate) mod types;
 #[cfg(windows)]
@@ -64,14 +72,29 @@ pub(crate) fn handle_overlay_window_event(window: &Window, event: &tauri::Window
     }
 }
 
-fn capture_platform_desktop() -> Result<DesktopSnapshot, String> {
+async fn capture_platform_desktop(app: &AppHandle) -> Result<DesktopSnapshot, String> {
     #[cfg(windows)]
     {
-        windows_capture::capture_desktop_snapshot()
+        let _ = app;
+        tokio::task::spawn_blocking(windows_capture::capture_desktop_snapshot)
+            .await
+            .map_err(|err| format!("Capture task interrupted: {err}"))?
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        Err("Native screen capture is not yet enabled on this platform.".into())
+        let _ = app;
+        tokio::task::spawn_blocking(macos_capture::capture_desktop_snapshot)
+            .await
+            .map_err(|err| format!("Capture task interrupted: {err}"))?
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        linux_capture::capture_x11_desktop(app).await
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = app;
+        Err("Native screen capture is unavailable on this platform.".into())
     }
 }
 
@@ -139,6 +162,52 @@ pub(crate) async fn screenshot_begin(
     // Cancel any previous unfinished session before starting a new one.
     cancel_active_session(&app, None);
 
+    #[cfg(target_os = "macos")]
+    if !macos_capture::has_screen_recording_permission() {
+        return Ok(BeginCaptureResponse::PermissionRequired {
+            settings_url: macos_capture::SCREEN_RECORDING_SETTINGS_URL.to_owned(),
+        });
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if linux_capture::is_wayland() {
+        let was_visible = if hide_domios {
+            let app_clone = app.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = app.run_on_main_thread(move || {
+                let _ = tx.send(set_main_window_visible(&app_clone, false));
+            });
+            rx.await.unwrap_or(false)
+        } else {
+            false
+        };
+        let outcome = linux_capture::capture_wayland_portal(&app).await;
+        match outcome {
+            Ok(BeginCaptureResponse::Captured { path }) => {
+                crate::startup::desktop_lifecycle::activate(&app);
+                return Ok(BeginCaptureResponse::Captured { path });
+            }
+            Ok(other) => {
+                if hide_domios && was_visible {
+                    let app_clone = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        set_main_window_visible(&app_clone, true);
+                    });
+                }
+                return Ok(other);
+            }
+            Err(err) => {
+                if hide_domios && was_visible {
+                    let app_clone = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        set_main_window_visible(&app_clone, true);
+                    });
+                }
+                return Err(err);
+            }
+        }
+    }
+
     let main_was_visible = {
         let app_clone = app.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -161,9 +230,9 @@ pub(crate) async fn screenshot_begin(
         was
     };
 
-    let snapshot = match tokio::task::spawn_blocking(capture_platform_desktop).await {
-        Ok(Ok(snap)) => snap,
-        Ok(Err(message)) => {
+    let snapshot = match capture_platform_desktop(&app).await {
+        Ok(snap) => snap,
+        Err(message) => {
             if hide_domios && main_was_visible {
                 let app_clone = app.clone();
                 let _ = app.run_on_main_thread(move || {
@@ -172,21 +241,14 @@ pub(crate) async fn screenshot_begin(
             }
             return Ok(BeginCaptureResponse::Error { message });
         }
-        Err(err) => {
-            if hide_domios && main_was_visible {
-                let app_clone = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    set_main_window_visible(&app_clone, true);
-                });
-            }
-            return Ok(BeginCaptureResponse::Error {
-                message: format!("Capture task interrupted: {err}"),
-            });
-        }
     };
 
     let session_id = uuid::Uuid::new_v4().simple().to_string();
-    let monitor_descriptors: Vec<_> = snapshot.monitors.iter().map(|m| m.descriptor.clone()).collect();
+    let monitor_targets: Vec<_> = snapshot
+        .monitors
+        .iter()
+        .map(|m| (m.descriptor.clone(), m.overlay_logical_rect))
+        .collect();
     let cursor_monitor_id = snapshot.cursor_monitor_id.clone();
 
     *session_slot().lock() = Some(ActiveSession {
@@ -206,7 +268,7 @@ pub(crate) async fn screenshot_begin(
         let outcome = overlay::open_overlays(
             &app_clone,
             &open_session_id,
-            &monitor_descriptors,
+            &monitor_targets,
             &cursor_monitor_id,
         );
         let _ = tx.send(outcome);
@@ -306,7 +368,7 @@ pub(crate) async fn screenshot_set_hide_domios(
     session_id: String,
     hide_domios: bool,
 ) -> Result<(), String> {
-    let main_was_visible = {
+    let (main_was_visible, previous_hide_domios) = {
         let guard = session_slot().lock();
         let Some(session) = guard.as_ref().filter(|s| s.session_id == session_id) else {
             return Ok(());
@@ -314,7 +376,7 @@ pub(crate) async fn screenshot_set_hide_domios(
         if session.hide_domios == hide_domios {
             return Ok(());
         }
-        session.main_was_visible
+        (session.main_was_visible, session.hide_domios)
     };
 
     let app_hide = app.clone();
@@ -328,12 +390,22 @@ pub(crate) async fn screenshot_set_hide_domios(
     });
     let _ = rx.await;
 
-    let snapshot = tokio::task::spawn_blocking(move || {
-        sync_compositor_after_window_change();
-        capture_platform_desktop()
-    })
-    .await
-    .map_err(|err| format!("Recapture interrupted: {err}"))??;
+    tokio::task::spawn_blocking(sync_compositor_after_window_change)
+        .await
+        .ok();
+    let snapshot = match capture_platform_desktop(&app).await {
+        Ok(snap) => snap,
+        Err(err) => {
+            let app_restore = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if main_was_visible {
+                    set_main_window_visible(&app_restore, !previous_hide_domios);
+                }
+                overlay::set_overlays_visible(&app_restore, true);
+            });
+            return Err(err);
+        }
+    };
 
     let revision = {
         let mut guard = session_slot().lock();
@@ -385,14 +457,19 @@ pub(crate) async fn screenshot_confirm(
         close_overlays_cleanly(&app_close);
     });
 
-    let monitor = session
+    let Some(monitor) = session
         .snapshot
         .monitors
         .into_iter()
         .find(|m| m.descriptor.id == monitor_id)
-        .ok_or_else(|| format!("Monitor '{monitor_id}' not found"))?;
+    else {
+        if session.hide_domios && session.main_was_visible {
+            crate::startup::desktop_lifecycle::activate(&app);
+        }
+        return Err(format!("Monitor '{monitor_id}' not found"));
+    };
 
-    let saved_path = tokio::task::spawn_blocking(move || -> Result<String, String> {
+    let saved = tokio::task::spawn_blocking(move || -> Result<String, String> {
         let png_bytes = crop_rgba_to_png(
             &monitor.rgba,
             monitor.descriptor.width,
@@ -415,7 +492,17 @@ pub(crate) async fn screenshot_confirm(
         Ok(path.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|err| format!("Screenshot encode task failed: {err}"))??;
+    .map_err(|err| format!("Screenshot encode task failed: {err}"));
+
+    let saved_path = match saved {
+        Ok(Ok(path)) => path,
+        Ok(Err(err)) | Err(err) => {
+            if session.hide_domios && session.main_was_visible {
+                crate::startup::desktop_lifecycle::activate(&app);
+            }
+            return Err(err);
+        }
+    };
 
     // Bring Domios forward so the target chat composer receives focus and the Draw bubble appears.
     crate::startup::desktop_lifecycle::activate(&app);
@@ -437,14 +524,23 @@ pub(crate) fn screenshot_cancel(app: AppHandle, session_id: String) -> Result<()
 }
 
 #[tauri::command]
-pub(crate) fn screenshot_set_global_hotkey(
+pub(crate) async fn screenshot_set_global_hotkey(
     app: AppHandle,
     shortcut: String,
 ) -> Result<GlobalHotkeyResponse, String> {
-    Ok(hotkey::set_global_hotkey(&app, &shortcut))
+    tokio::task::spawn_blocking(move || hotkey::set_global_hotkey(&app, &shortcut))
+        .await
+        .map_err(|err| format!("Global hotkey update interrupted: {err}"))
 }
 
 #[tauri::command]
 pub(crate) fn screenshot_request_permission() -> Result<bool, String> {
-    Ok(true)
+    #[cfg(target_os = "macos")]
+    {
+        Ok(macos_capture::request_screen_recording_permission())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(true)
+    }
 }

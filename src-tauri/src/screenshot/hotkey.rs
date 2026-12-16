@@ -57,20 +57,12 @@ pub(crate) fn set_global_hotkey(app: &AppHandle, shortcut: &str) -> GlobalHotkey
 
     #[cfg(target_os = "macos")]
     {
-        let _ = (app, parsed);
-        // Replaced by Carbon RegisterEventHotKey in the macOS/Linux commit.
-        ok_response(trimmed)
+        super::macos_hotkey::set_hotkey(app.clone(), trimmed, parsed)
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = (app, parsed);
-        // Replaced by Wayland notice / X11 XGrabKey in the macOS/Linux commit.
-        if trimmed.is_empty() {
-            disabled_response()
-        } else {
-            ok_response(trimmed)
-        }
+        super::linux_hotkey::set_hotkey(app.clone(), trimmed, parsed)
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -83,9 +75,17 @@ pub(crate) fn set_global_hotkey(app: &AppHandle, shortcut: &str) -> GlobalHotkey
 pub(crate) fn unregister_platform_hotkey() {
     #[cfg(windows)]
     super::windows_hotkey::unregister();
+    #[cfg(target_os = "macos")]
+    super::macos_hotkey::unregister();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::linux_hotkey::unregister();
 }
 
 pub(crate) fn shutdown() {
     #[cfg(windows)]
     super::windows_hotkey::shutdown();
+    #[cfg(target_os = "macos")]
+    super::macos_hotkey::shutdown();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::linux_hotkey::shutdown();
 }

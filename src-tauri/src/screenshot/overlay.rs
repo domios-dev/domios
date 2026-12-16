@@ -1,5 +1,5 @@
 use codeterm_client_shell::app_runtime::AppHandle;
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder};
+use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder};
 use url::Url;
 
 use super::types::{MonitorDescriptor, OVERLAY_LABEL_PREFIX};
@@ -95,7 +95,7 @@ pub(crate) fn focus_monitor_overlay(app: &AppHandle, monitor_index: usize) {
 pub(crate) fn open_overlays(
     app: &AppHandle,
     session_id: &str,
-    monitors: &[MonitorDescriptor],
+    monitors: &[(MonitorDescriptor, Option<(f64, f64, f64, f64)>)],
     cursor_monitor_id: &str,
 ) -> Result<(), String> {
     close_all_overlays(app);
@@ -105,7 +105,7 @@ pub(crate) fn open_overlays(
         session_id,
         monitors
             .first()
-            .map(|m| m.id.as_str())
+            .map(|(m, _)| m.id.as_str())
             .unwrap_or("monitor-0"),
     );
     crate::app_windows::ensure_runtime_capabilities(
@@ -118,7 +118,7 @@ pub(crate) fn open_overlays(
     let browser_args = crate::startup::frontend_shell::resolved_window_browser_arguments(app);
     let mut focus_label: Option<String> = None;
 
-    for (index, monitor) in monitors.iter().enumerate() {
+    for (index, (monitor, logical_rect)) in monitors.iter().enumerate() {
         let label = overlay_window_label(index);
         let target_url = build_overlay_url(&base_url, session_id, &monitor.id);
         let webview_url = crate::app_windows::webview_url_for_detached(&target_url);
@@ -127,14 +127,17 @@ pub(crate) fn open_overlays(
         } else {
             1.0
         };
+        let (init_x, init_y, init_w, init_h) = logical_rect.unwrap_or((
+            monitor.x as f64 / scale,
+            monitor.y as f64 / scale,
+            (monitor.width as f64 / scale).max(1.0),
+            (monitor.height as f64 / scale).max(1.0),
+        ));
         let is_cursor = monitor.id == cursor_monitor_id;
         let mut builder = WebviewWindowBuilder::new(app, &label, webview_url)
             .title("Domios Screenshot")
-            .inner_size(
-                (monitor.width as f64 / scale).max(1.0),
-                (monitor.height as f64 / scale).max(1.0),
-            )
-            .position(monitor.x as f64 / scale, monitor.y as f64 / scale)
+            .inner_size(init_w.max(1.0), init_h.max(1.0))
+            .position(init_x, init_y)
             .decorations(false)
             .shadow(false)
             .resizable(false)
@@ -150,9 +153,14 @@ pub(crate) fn open_overlays(
         let created = builder
             .build()
             .map_err(|err| format!("Failed to open capture overlay '{label}': {err}"))?;
-        // Snap to exact physical monitor pixels so mixed-DPI setups never clip or drift.
-        let _ = created.set_position(PhysicalPosition::new(monitor.x, monitor.y));
-        let _ = created.set_size(PhysicalSize::new(monitor.width, monitor.height));
+        if let Some((lx, ly, lw, lh)) = logical_rect {
+            let _ = created.set_position(LogicalPosition::new(*lx, *ly));
+            let _ = created.set_size(LogicalSize::new(lw.max(1.0), lh.max(1.0)));
+        } else {
+            // Snap to exact physical monitor pixels so Windows mixed-DPI setups never clip or drift.
+            let _ = created.set_position(PhysicalPosition::new(monitor.x, monitor.y));
+            let _ = created.set_size(PhysicalSize::new(monitor.width, monitor.height));
+        }
         if is_cursor {
             focus_label = Some(label);
         }

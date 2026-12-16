@@ -37,6 +37,8 @@ pub(crate) struct CapturedMonitor {
     pub rgba: Vec<u8>,
     /// Fast-encoded PNG bytes for displaying the frozen frame inside the monitor's overlay window.
     pub preview_png: Vec<u8>,
+    /// Logical window placement `(x, y, width, height)` for platforms whose window coords are logical points (macOS/X11 GDK).
+    pub overlay_logical_rect: Option<(f64, f64, f64, f64)>,
 }
 
 #[derive(Debug, Clone)]

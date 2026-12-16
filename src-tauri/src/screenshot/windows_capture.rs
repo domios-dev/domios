@@ -79,6 +79,7 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
             descriptor: raw.descriptor,
             rgba,
             preview_png,
+            overlay_logical_rect: None,
         });
     }
 
@@ -416,9 +417,15 @@ fn decode_mapped_surface(
     let base = mapped.pData as *const u8;
 
     if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+        let row_len = w
+            .checked_mul(8)
+            .ok_or_else(|| "DXGI FP16 surface row length overflow".to_string())?;
+        if pitch < row_len {
+            return Err("DXGI FP16 surface row pitch smaller than width".into());
+        }
         for y in 0..h {
             let row_ptr = unsafe { base.add(y * pitch) };
-            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, w * 8) };
+            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, row_len) };
             for x in 0..w {
                 let s = x * 8;
                 let r = f16_to_f32(u16::from_le_bytes([row_bytes[s], row_bytes[s + 1]]));
@@ -433,9 +440,15 @@ fn decode_mapped_surface(
     }
 
     if format == DXGI_FORMAT_B8G8R8A8_UNORM {
+        let row_len = w
+            .checked_mul(4)
+            .ok_or_else(|| "DXGI BGRA surface row length overflow".to_string())?;
+        if pitch < row_len {
+            return Err("DXGI BGRA surface row pitch smaller than width".into());
+        }
         for y in 0..h {
             let row_ptr = unsafe { base.add(y * pitch) };
-            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, w * 4) };
+            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, row_len) };
             for x in 0..w {
                 let s = x * 4;
                 let d = (y * w + x) * 4;
@@ -449,9 +462,15 @@ fn decode_mapped_surface(
     }
 
     if format == DXGI_FORMAT_R8G8B8A8_UNORM {
+        let row_len = w
+            .checked_mul(4)
+            .ok_or_else(|| "DXGI RGBA surface row length overflow".to_string())?;
+        if pitch < row_len {
+            return Err("DXGI RGBA surface row pitch smaller than width".into());
+        }
         for y in 0..h {
             let row_ptr = unsafe { base.add(y * pitch) };
-            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, w * 4) };
+            let row_bytes = unsafe { std::slice::from_raw_parts(row_ptr, row_len) };
             for x in 0..w {
                 let s = x * 4;
                 let d = (y * w + x) * 4;

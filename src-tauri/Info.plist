@@ -7,5 +7,7 @@
   <string>Domios</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Domios records voice notes so they can be attached to chat messages.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Domios captures screenshots so you can attach them to chat messages.</string>
 </dict>
 </plist>
