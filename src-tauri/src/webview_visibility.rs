@@ -112,7 +112,7 @@ impl MinimizedWebviewTracker {
         }
     }
 
-    pub(crate) fn on_show_failed(&mut self, label: &str, generation: u64) {
+    pub(crate) fn on_show_failed(&mut self, label: &str, generation: u64) -> bool {
         if let Some(WindowState::NeedsRestore {
             generation: current,
             pending,
@@ -120,8 +120,10 @@ impl MinimizedWebviewTracker {
         {
             if *current == generation {
                 *pending = false;
+                return true;
             }
         }
+        false
     }
 
     pub(crate) fn on_hide_cancelled_not_iconic(&mut self, label: &str, generation: u64) {
@@ -179,12 +181,20 @@ struct PendingShowGuard {
 }
 
 #[cfg(windows)]
+impl PendingShowGuard {
+    fn settle(&mut self) {
+        self.settled = true;
+    }
+}
+
+#[cfg(windows)]
 impl Drop for PendingShowGuard {
     fn drop(&mut self) {
-        if !self.settled {
-            tracker()
+        if !self.settled
+            && tracker()
                 .lock()
-                .on_show_failed(&self.label, self.generation);
+                .on_show_failed(&self.label, self.generation)
+        {
             log::warn!(
                 "[webview-visibility] SetIsVisible(true) closure dropped before running for '{}' (reason={}, gen={}); will retry on next activation",
                 self.label,
@@ -238,15 +248,17 @@ fn dispatch_hide(window: &WebviewWindow<Runtime>, generation: u64, reason: &'sta
 #[cfg(windows)]
 fn dispatch_show(window: &WebviewWindow<Runtime>, generation: u64, reason: &'static str) {
     let label = window.label().to_string();
-    let mut guard = PendingShowGuard {
+    let guard = PendingShowGuard {
         label: label.clone(),
         generation,
         reason,
         settled: false,
     };
     if let Err(error) = window.with_webview(move |wv| {
+        // Move the whole guard into the closure (avoid Rust 2021 disjoint capture of `settled`).
+        let mut guard = guard;
         if !tracker().lock().is_current_show(&label, generation) {
-            guard.settled = true;
+            guard.settle();
             log::debug!(
                 "[webview-visibility] skipped stale SetIsVisible(true) for '{label}' (reason={reason}, gen={generation})"
             );
@@ -255,21 +267,21 @@ fn dispatch_show(window: &WebviewWindow<Runtime>, generation: u64, reason: &'sta
         match unsafe { wv.controller().SetIsVisible(true) } {
             Ok(()) => {
                 tracker().lock().on_show_succeeded(&label, generation);
-                guard.settled = true;
+                guard.settle();
                 log::debug!(
                     "[webview-visibility] SetIsVisible(true) ok for '{label}' (reason={reason}, gen={generation})"
                 );
             }
             Err(err) => {
                 tracker().lock().on_show_failed(&label, generation);
-                guard.settled = true;
+                guard.settle();
                 log::warn!(
                     "[webview-visibility] SetIsVisible(true) failed for '{label}' (reason={reason}, gen={generation}): {err}; will retry on next activation"
                 );
             }
         }
     }) {
-        // `guard` was moved into the closure and dropped on Err, which already recorded the failure.
+        // `guard` moved into the closure and dropped on Err, which already marked the failure.
         log::warn!(
             "[webview-visibility] dispatch SetIsVisible(true) failed for '{}' (reason={reason}, gen={generation}): {error}; will retry on next activation",
             window.label()
