@@ -42,7 +42,7 @@ const host = document.createElement("div");
 const root = createRoot(host);
 try {
   await act(async () => root.render(<RichMarkdown text={'https://something.com/x http://example.com www.example.org mailto:owner@example.com something.com sub.domain.dev/x?y=1\n\n`code.dev`\n\n```\nfence.dev\n```\n\n[already.dev](https://target.dev)\n\n<a href="https://raw.dev">inside.dev</a> <code>rawcode.dev</code>'} />));
-  assert.deepEqual(Array.from(host.querySelectorAll("a"), (link) => link.getAttribute("href")), ["https://something.com/x", "http://example.com", "http://www.example.org", "mailto:owner@example.com", "https://something.com", "https://sub.domain.dev/x?y=1", "https://target.dev", "https://raw.dev"]);
+  assert.deepEqual(Array.from(host.querySelectorAll("a"), (link) => link.getAttribute("href")), ["https://something.com/x", "http://example.com", "https://www.example.org", "mailto:owner@example.com", "https://something.com", "https://sub.domain.dev/x?y=1", "https://target.dev", "https://raw.dev"]);
   assert.equal(host.querySelector("a a, code a"), null);
   passed++;
 } finally {
