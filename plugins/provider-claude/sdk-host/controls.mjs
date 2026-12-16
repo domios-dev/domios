@@ -822,7 +822,6 @@ export async function executeLiveMcpControl({
   assertAuthority,
   onAuthorityLoss,
   onDeadReusable,
-  onMcpInventory,
   withTimeout,
   timeoutMs,
   fail,
@@ -939,7 +938,6 @@ export async function executeLiveMcpControl({
 
   const rawBefore = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
   assertAnchorOwned("inspecting MCP servers");
-  onMcpInventory?.(anchor.sessionRef, rawBefore);
   const beforeInventory = inspectRawMcpInventory(rawBefore, {
     secrets: getState().secrets,
     reconnectSupported,
@@ -979,7 +977,6 @@ export async function executeLiveMcpControl({
 
   const rawAfter = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
   assertAnchorOwned(`verifying MCP ${action}`);
-  onMcpInventory?.(anchor.sessionRef, rawAfter);
   const afterInventory = inspectRawMcpInventory(rawAfter, {
     secrets: getState().secrets,
     reconnectSupported,
