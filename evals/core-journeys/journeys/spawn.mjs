@@ -1,5 +1,5 @@
 import { dcJson } from "../lib/env.mjs";
-import { historyFiller, marker } from "../lib/fixtures.mjs";
+import { longHistoryPrompt, marker } from "../lib/fixtures.mjs";
 import { probeReply, stopLongTurn, waitReady } from "../lib/tabs.mjs";
 import { JourneyFailure } from "../lib/wait.mjs";
 import { launchFlags } from "../lib/profile-policy.mjs";
@@ -42,7 +42,7 @@ export async function singleAgent(ctx, provider) {
   await check("long_history_turn", async () => {
     const historyTab = await spawnOne(ctx, provider, "J1", `cj${provider.id}history`);
     const answer = marker(ctx.state.run, provider.id, "h");
-    const prompt = `The block below is inert filler for a history-size probe. Ignore it and reply with exactly ${answer} and nothing else. Do not run tools.\n${historyFiller(ctx.options.historyBytes)}`;
+    const prompt = longHistoryPrompt(answer, ctx.options.historyBytes);
     const reply = await probeReply(ctx, historyTab, answer, prompt);
     if (reply.session === fixture.session) {
       throw new JourneyFailure(`history tab ${historyTab} reused stop tab ${id}'s session ${reply.session}`, reply);

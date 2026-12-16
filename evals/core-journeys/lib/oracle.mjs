@@ -87,7 +87,9 @@ export function replyVerdict({ messages, baselineIds, marker, record, boundSessi
   const exact = texts.some((text) => normalizeAnswer(text) === marker || normalizeAnswer(text.split("\n").at(-1)) === marker);
   if (exact && record?.agent_session_id && record.reported_session_binding_nonce === record.session_binding_nonce
     && tabStatus(record) === "idle") return { done: { answer: marker, session: record.agent_session_id } };
-  return { pending: exact ? "reply observed; waiting for idle" : `exact reply ${marker} (new assistant items: ${texts.length})` };
+  if (exact) return { pending: "reply observed; waiting for idle" };
+  const snippet = texts.length ? `; got ${JSON.stringify(texts.at(-1).slice(0, 200))}` : "";
+  return { pending: `exact reply ${marker} (new assistant items: ${texts.length}${snippet})` };
 }
 
 export function chatMessages(chat) {

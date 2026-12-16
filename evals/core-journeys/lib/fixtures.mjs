@@ -22,6 +22,16 @@ export function historyFiller(bytes) {
   return lines.join("").slice(0, bytes);
 }
 
+export function longHistoryPrompt(checkCode, bytes) {
+  return [
+    "This is an automated test checking that a long message arrives whole in Domios. No tools are needed.",
+    "--- START SAMPLE LINES ---",
+    historyFiller(bytes),
+    "--- END SAMPLE LINES ---",
+    `That is the end of the sample lines. To confirm the whole message arrived, reply with only this check code: ${checkCode}`,
+  ].join("\n");
+}
+
 export function workerBrief(run) {
   return [
     `Release journey probe ${run}. This task is read-only: change no files, run no builds or tests, and spawn nothing.`,
