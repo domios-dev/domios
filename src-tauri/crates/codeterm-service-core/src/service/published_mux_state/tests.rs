@@ -512,3 +512,32 @@ fn status_delta_stays_compact_for_snapshots_with_hoisted_runtime_assets() {
     assert!(signal["runtime_assets"]["commands"].is_object());
     assert!(signal["runtime_assets"]["configOptions"].is_object());
 }
+
+#[test]
+fn publish_frame_compares_snapshot_once_per_rcu_pass() {
+    let calls = || EQUAL_EXCEPT_CALLS.with(|count| count.get());
+    let initial = status_snapshot(1);
+    let published = PublishedMuxState::new(1, &initial).unwrap();
+
+    let before = calls();
+    assert!(published
+        .publish_frame(2, &status_snapshot(2))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        calls() - before,
+        1,
+        "unchanged publish must compare full snapshot once, not twice"
+    );
+
+    let mut next = status_snapshot(3);
+    next["tabs"]["a"]["agent_state"] = json!({"state": "idle"});
+    next["tab_statuses"]["a"] = json!("Idle");
+    let before = calls();
+    assert!(published.publish_frame(3, &next).unwrap().is_some());
+    assert_eq!(
+        calls() - before,
+        1,
+        "changed publish must compare full snapshot once, not twice"
+    );
+}

@@ -220,7 +220,8 @@ fn settled_transcript_turn_key(service: &ServiceContext, tab_id: &str) -> Option
         let tab = mux.get_tab(tab_id)?;
         (tab.agent_type.clone()?, tab.agent_session_id.clone()?)
     };
-    let (messages, _) = crate::service::tab_chat::tab_chat_snapshot(service, tab_id, 0).ok()?;
+    let (messages, _) =
+        crate::service::tab_chat::tab_current_transcript_snapshot(service, tab_id, 0).ok()?;
     transcript_turn_key(&provider, &session_id, &messages)
 }
 

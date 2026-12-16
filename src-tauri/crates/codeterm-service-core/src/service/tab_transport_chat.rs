@@ -1103,9 +1103,7 @@ impl ServiceContext {
             for tab in runtime_tabs {
                 super::agent_runtime::engine::stop_blocking(self, &tab)?;
             }
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             return Ok(());
         }
         let bound = self
@@ -1125,9 +1123,7 @@ impl ServiceContext {
                 .provider
                 .close_session(session_id)
                 .map_err(|e| e.to_string());
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             match (expiry, result) {
                 (Err(expiry), Err(close)) => {
                     Err(format!("{expiry}; session close failed: {close}"))
@@ -1136,9 +1132,7 @@ impl ServiceContext {
                 _ => Ok(()),
             }
         } else {
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             Ok(())
         }
     }
@@ -1186,6 +1180,13 @@ impl ServiceContext {
         );
         Ok(info)
     }
+}
+
+fn release_history(plugin_id: &str, session_id: &str) {
+    super::tab_chat::chatbackend_history::ChatBackendHistory::release(plugin_id, session_id);
+    super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+        plugin_id, session_id,
+    );
 }
 
 #[cfg(test)]

@@ -888,15 +888,11 @@ pub fn validate_state_size(state: &serde_json::Value) -> Result<(), RuntimeFailu
 }
 
 pub(super) fn validated_state_bytes(state: &serde_json::Value) -> Result<usize, RuntimeFailure> {
-    let bytes = serde_json::to_vec(state)
-        .map_err(|error| RuntimeFailure::InvalidFrame(error.to_string()))?
-        .len();
-    if bytes > codeterm_plugin::agent_runtime::MAX_RUNTIME_STATE_BYTES {
-        return Err(RuntimeFailure::Refused(
-            "Runtime hook state size limit".into(),
-        ));
-    }
-    Ok(bytes)
+    codeterm_plugin::agent_runtime::measured_runtime_size(
+        state,
+        codeterm_plugin::agent_runtime::MAX_RUNTIME_STATE_BYTES,
+    )
+    .map_err(|_| RuntimeFailure::Refused("Runtime hook state size limit".into()))
 }
 pub fn validate_prompt_answer(
     prompt: &codeterm_types::pty::PendingPrompt,

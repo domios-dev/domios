@@ -66,6 +66,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("mem-embed".into())
             .spawn(move || {
+                let _ = codeterm_util::thread_priority::lower_current("mem-embed");
                 run(
                     receivers,
                     cpu_pool,
