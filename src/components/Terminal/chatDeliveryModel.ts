@@ -32,6 +32,8 @@ export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: 
   retiredSendIds?: readonly string[];
   /** When the owner clicked Retry/Resend, so the fresh attempt flows as a new message at the tail. */
   retriedAtMs?: number;
+  /** When this send reached a settled state (delivered, failed, or dismissed), used to prune old settled records by age. */
+  settledAtMs?: number;
   /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
   restored?: boolean };
 

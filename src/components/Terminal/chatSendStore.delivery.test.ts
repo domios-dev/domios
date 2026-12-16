@@ -7,6 +7,7 @@ import {
   addChatSend, beginChatSendRetry, failChatSendRequest, forgetChatSendsInMemory, removeChatSend,
   observeChatSendDismissal, observeDeliveryStatus, readChatSends, reconcileChatSendAdmission,
   reconcileDeliveryStatuses, recordChatSendAdmissionFailure, setChatSendDraft, useChatSends,
+  __setChatSendClockForTest,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState, isChatSendTabHydrated,
   retryChatSendTabHydration,
   useChatSendSnapshot,
@@ -15,7 +16,7 @@ import { deliveryState } from "./chatDeliveryModel";
 import type { MessageSegment } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { MemoryChatSendDatabase, MemoryChatSendRepository } from "./chatSendRepository.testSupport";
-import { encodeChatSend, encodeChatSendTombstone } from "./chatSendDurableModel";
+import { encodeChatSend, encodeChatSendTombstone, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import { createChatSendRepository, type ChatSendRepositoryPort } from "./chatSendRepository";
 
 test("the snapshot counts held sends this window has no record of, once its ledger has loaded", async () => {
@@ -643,6 +644,44 @@ test("restoring a system_send publishes atomically with status and accepts same-
     assert.equal(observed.length, 2, "replayed identical same-sequence enrichment does not republish");
   } finally {
     await act(async () => root.unmount());
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
+test("settled local sends are pruned by age across reconnect and reload while unresolved sends survive", async () => {
+  const tabId = "age-prune-store";
+  let clock = 1_800_000_000_000;
+  const repository = new MemoryChatSendRepository(() => clock);
+  __setChatSendClockForTest(() => clock);
+  __setChatSendRepositoryForTest(repository);
+  try {
+    await ensureChatSendTabHydrated(tabId);
+    addChatSend(tabId, { id: "done-send", correlationId: "tok-done", content: "delivered text", sentAtMs: clock });
+    addChatSend(tabId, { id: "uncertain-send", correlationId: "tok-unc", content: "uncertain text", sentAtMs: clock });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "tx-done", correlationId: "tok-done", state: "delivered",
+      sequence: 1, ledger_id: "ledger", retained_from: 1, error: null,
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "tx-unc", correlationId: "tok-unc", state: "submit_unconfirmed",
+      sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
+    });
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+
+    clock += SETTLED_SEND_MAX_AGE_MS - 1;
+    reconcileDeliveryStatuses(tabId, []);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+
+    clock += 1;
+    reconcileDeliveryStatuses(tabId, []);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+    assert.equal(repository.records.get(JSON.stringify([tabId, "done-send"]))?.deleted, true);
+  } finally {
+    __setChatSendClockForTest(null);
     __setChatSendRepositoryForTest(null);
   }
 });
