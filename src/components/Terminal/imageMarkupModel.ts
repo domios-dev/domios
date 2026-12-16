@@ -106,8 +106,8 @@ export const MAX_ZOOM_SCALE = 8;
 
 const SIZE_STOPS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 22, 26, 30, 36, 44, 52, 64] as const;
 
-export const DESKTOP_FIT_INSETS: FitInsets = { top: 52, right: 16, bottom: 72, left: 16 };
-export const PHONE_FIT_INSETS: FitInsets = { top: 58, right: 8, bottom: 108, left: 8 };
+export const DESKTOP_FIT_INSETS: FitInsets = { top: 16, right: 16, bottom: 16, left: 16 };
+export const PHONE_FIT_INSETS: FitInsets = { top: 12, right: 8, bottom: 12, left: 8 };
 
 export function isBrushTool(tool: MarkupTool): tool is BrushTool {
   return tool === "pen" || tool === "marker" || tool === "brush";
@@ -277,11 +277,37 @@ export function isLightColor(hex: string): boolean {
   const r = Number.parseInt(normalized.slice(1, 3), 16);
   const g = Number.parseInt(normalized.slice(3, 5), 16);
   const b = Number.parseInt(normalized.slice(5, 7), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 >= 0.55;
 }
 
 export function contrastEdgeColor(hex: string): string {
-  return isLightColor(hex) ? "rgba(10, 14, 20, 0.92)" : "rgba(255, 255, 255, 0.94)";
+  return isLightColor(hex) ? "rgba(13, 17, 23, 0.88)" : "rgba(255, 255, 255, 0.92)";
+}
+
+export function dockQuickColors(activeColor: string, recentColors: readonly string[]): PaletteSwatch[] {
+  const byHex = new Map(MARKUP_PALETTE_ITEMS.map((item) => [item.hex, item.name]));
+  const result: PaletteSwatch[] = [];
+  const seen = new Set<string>();
+  const add = (hex: string) => {
+    const clean = normalizeHexColor(hex);
+    if (!clean || seen.has(clean) || result.length >= 5) return;
+    seen.add(clean);
+    result.push({ hex: clean, name: byHex.get(clean) ?? clean.toUpperCase() });
+  };
+  for (const item of QUICK_MARKUP_PALETTE) {
+    if (result.length >= 5) break;
+    add(item.hex);
+  }
+  const active = normalizeHexColor(activeColor);
+  if (active && !seen.has(active)) {
+    result[4] = { hex: active, name: byHex.get(active) ?? active.toUpperCase() };
+    seen.add(active);
+  }
+  for (const recent of recentColors) {
+    const clean = normalizeHexColor(recent);
+    if (clean && !seen.has(clean) && result.length < 5) add(clean);
+  }
+  return result;
 }
 
 export function recordRecentColor(

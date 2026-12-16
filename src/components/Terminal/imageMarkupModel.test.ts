@@ -23,6 +23,7 @@ import {
   isPenEraserEvent,
   markedCopyName,
   markedCopyType,
+  MARKER_CHISEL_ANGLE,
   MARKER_OPACITY,
   markerWidth,
   MARKUP_PALETTE,
@@ -226,7 +227,7 @@ describe("colours, size steps, viewport, and prefs", () => {
     expect(rgbToHex(255, 0, 15)).toBe("#ff000f");
     expect(isLightColor("#ffffff")).toBe(true);
     expect(isLightColor("#111418")).toBe(false);
-    expect(contrastEdgeColor("#ffffff")).toContain("10, 14, 20");
+    expect(contrastEdgeColor("#ffffff")).toContain("13, 17, 23");
     expect(contrastEdgeColor("#0a84ff")).toContain("255, 255, 255");
 
     for (const hex of ["#ff3b30", "#30d158", "#0a84ff", "#ffd60a", "#ffffff", "#111418"]) {
@@ -369,6 +370,53 @@ describe("incremental canvas renderer", () => {
     engine.dispose();
   });
 
+  it("closes the final half-segment on finishFreehand for marker and eraser when no extra sample arrives", () => {
+    const engine = new MarkupCanvasEngine();
+    const scale = markupScale(400, 200);
+    for (const tool of ["marker", "eraser"] as const) {
+      const committed = mockCanvas();
+      const active = mockCanvas();
+      const targetCtx = tool === "eraser" ? committed.ctx : active.ctx;
+      const mark = startMark(tool, { x: 10, y: 10, pressure: 0.5, t: 0 }, "#ffd60a", 20);
+      if (!("points" in mark)) throw new Error("expected freehand mark");
+      engine.beginFreehand(committed.canvas, active.canvas, mark, scale);
+      mark.points.push({ x: 110, y: 10, pressure: 0.5, t: 16 });
+      engine.stepFreehand(committed.canvas, active.canvas, scale);
+      const fillsBeforeFinish = targetCtx.fill.mock.calls.length;
+      const maxXBeforeFinish = Math.max(
+        ...targetCtx.lineTo.mock.calls.map((call) => Number(call[0])),
+        ...targetCtx.arc.mock.calls.map((call) => Number(call[0])),
+      );
+      expect(maxXBeforeFinish).toBeLessThan(95);
+
+      engine.finishFreehand(committed.canvas, active.canvas, scale);
+      expect(targetCtx.fill.mock.calls.length).toBeGreaterThan(fillsBeforeFinish);
+      const maxXAfterFinish = Math.max(
+        ...targetCtx.lineTo.mock.calls.map((call) => Number(call[0])),
+        ...targetCtx.arc.mock.calls.map((call) => Number(call[0])),
+      );
+      expect(maxXAfterFinish).toBeGreaterThanOrEqual(105);
+    }
+    engine.dispose();
+  });
+
+  it("keeps marker strokes visible when dragged parallel to the chisel angle", () => {
+    const engine = new MarkupCanvasEngine();
+    const committed = mockCanvas();
+    const active = mockCanvas();
+    const scale = markupScale(400, 200);
+    const cos = Math.cos(MARKER_CHISEL_ANGLE);
+    const sin = Math.sin(MARKER_CHISEL_ANGLE);
+    const mark = startMark("marker", { x: 100, y: 100, pressure: 0.5, t: 0 }, "#ffd60a", 22);
+    if (mark.tool !== "marker") throw new Error("expected marker");
+    engine.beginFreehand(committed.canvas, active.canvas, mark, scale);
+    const fillsAtStart = active.ctx.fill.mock.calls.length;
+    mark.points.push({ x: 100 + cos * 80, y: 100 + sin * 80, pressure: 0.5, t: 16 });
+    engine.stepFreehand(committed.canvas, active.canvas, scale);
+    expect(active.ctx.fill.mock.calls.length).toBeGreaterThan(fillsAtStart);
+    engine.dispose();
+  });
+
   it("applies destination-out for eraser without touching active canvas and picks 1x1 pixel color", () => {
     const engine = new MarkupCanvasEngine();
     const committed = mockCanvas();
@@ -390,6 +438,7 @@ describe("incremental canvas renderer", () => {
     );
     const img = { naturalWidth: 400, naturalHeight: 200 } as HTMLImageElement;
     expect(engine.pickColorAt(img, committed.canvas, 100.9, 50.2)).toBe("#1080f0");
+    expect(engine.pickColorAt(img, committed.canvas, Number.NaN, 50)).toBeNull();
     expect(pickMock.ctx.drawImage).toHaveBeenCalledWith(img, 100, 50, 1, 1, 0, 0, 1, 1);
     engine.dispose();
     vi.restoreAllMocks();
@@ -419,6 +468,8 @@ describe("incremental canvas renderer", () => {
     expect(blob.type).toBe("image/png");
     expect(created.length).toBeGreaterThanOrEqual(2);
     expect(created[0].ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(created[0].canvas.width).toBe(0);
+    expect(created[0].canvas.height).toBe(0);
     vi.restoreAllMocks();
   });
 });

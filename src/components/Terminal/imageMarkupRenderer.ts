@@ -141,6 +141,46 @@ function drawChiselNib(ctx: CanvasRenderingContext2D, x: number, y: number, widt
   ctx.fill();
 }
 
+function drawSweptStrip(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  half0: number,
+  x1: number,
+  y1: number,
+  half1: number,
+  ux: number,
+  uy: number,
+): void {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const ax0 = x0 - ux * half0;
+  const ay0 = y0 - uy * half0;
+  const bx0 = x0 + ux * half0;
+  const by0 = y0 + uy * half0;
+  const ax1 = x1 - ux * half1;
+  const ay1 = y1 - uy * half1;
+  const bx1 = x1 + ux * half1;
+  const by1 = y1 + uy * half1;
+  // Pick consistent winding so a swept quad never self-intersects into a bowtie.
+  const cross = dx * uy - dy * ux;
+  if (Math.abs(cross) < 1e-4) return;
+  ctx.beginPath();
+  if (cross > 0) {
+    ctx.moveTo(ax0, ay0);
+    ctx.lineTo(bx0, by0);
+    ctx.lineTo(bx1, by1);
+    ctx.lineTo(ax1, ay1);
+  } else {
+    ctx.moveTo(bx0, by0);
+    ctx.lineTo(ax0, ay0);
+    ctx.lineTo(ax1, ay1);
+    ctx.lineTo(bx1, by1);
+  }
+  ctx.closePath?.();
+  ctx.fill();
+}
+
 function drawMarkerSegment(
   ctx: CanvasRenderingContext2D,
   p0: MarkupPoint,
@@ -152,44 +192,27 @@ function drawMarkerSegment(
   if (typeof ctx.fill !== "function") return;
   const cos = Math.cos(MARKER_CHISEL_ANGLE);
   const sin = Math.sin(MARKER_CHISEL_ANGLE);
+  const nx = -sin;
+  const ny = cos;
   const approxLen = Math.hypot(cp.x - p0.x, cp.y - p0.y) + Math.hypot(p1.x - cp.x, p1.y - cp.y);
   const steps = Math.max(2, Math.min(28, Math.ceil(approxLen / 3)));
   let prevX = p0.x;
   let prevY = p0.y;
   let prevHalf = w0 / 2;
+  let prevThick = Math.max(1.2, w0 * 0.1);
   for (let i = 1; i <= steps; i += 1) {
     const t = i / steps;
     const pt = quadPoint(p0, cp, p1, t);
-    const half = (w0 + (w1 - w0) * t) / 2;
-    const dx = pt.x - prevX;
-    const dy = pt.y - prevY;
-    const ax0 = prevX - cos * prevHalf;
-    const ay0 = prevY - sin * prevHalf;
-    const bx0 = prevX + cos * prevHalf;
-    const by0 = prevY + sin * prevHalf;
-    const ax1 = pt.x - cos * half;
-    const ay1 = pt.y - sin * half;
-    const bx1 = pt.x + cos * half;
-    const by1 = pt.y + sin * half;
-    // Pick consistent winding so a swept chisel quad never self-intersects into a bowtie.
-    const cross = dx * sin - dy * cos;
-    ctx.beginPath();
-    if (cross >= 0) {
-      ctx.moveTo(ax0, ay0);
-      ctx.lineTo(bx0, by0);
-      ctx.lineTo(bx1, by1);
-      ctx.lineTo(ax1, ay1);
-    } else {
-      ctx.moveTo(bx0, by0);
-      ctx.lineTo(ax0, ay0);
-      ctx.lineTo(ax1, ay1);
-      ctx.lineTo(bx1, by1);
-    }
-    ctx.closePath?.();
-    ctx.fill();
+    const width = w0 + (w1 - w0) * t;
+    const half = width / 2;
+    const thick = Math.max(1.2, width * 0.1);
+    drawSweptStrip(ctx, prevX, prevY, prevHalf, pt.x, pt.y, half, cos, sin);
+    // Sweep the perpendicular nib thickness too so drags parallel to the chisel angle stay visible.
+    drawSweptStrip(ctx, prevX, prevY, prevThick, pt.x, pt.y, thick, nx, ny);
     prevX = pt.x;
     prevY = pt.y;
     prevHalf = half;
+    prevThick = thick;
   }
 }
 
@@ -249,8 +272,15 @@ function drawShapeMark(
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   if (mark.tool === "rectangle") {
-    ctx.beginPath();
-    ctx.rect(mark.from.x, mark.from.y, mark.to.x - mark.from.x, mark.to.y - mark.from.y);
+    const trace = () => {
+      ctx.beginPath();
+      ctx.rect(mark.from.x, mark.from.y, mark.to.x - mark.from.x, mark.to.y - mark.from.y);
+    };
+    trace();
+    ctx.strokeStyle = contrastEdgeColor(mark.color);
+    ctx.lineWidth = lineWidth + Math.max(1.4, lineWidth * 0.28);
+    ctx.stroke();
+    trace();
     ctx.strokeStyle = mark.color;
     ctx.lineWidth = lineWidth;
     ctx.stroke();
@@ -290,7 +320,7 @@ function drawTextMark(
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
   ctx.strokeStyle = contrastEdgeColor(mark.color);
-  ctx.lineWidth = Math.max(2.6, fontSize * 0.15);
+  ctx.lineWidth = Math.max(3, fontSize * 0.18);
   ctx.fillStyle = mark.color;
   for (let i = 0; i < lines.length; i += 1) {
     const y = mark.at.y + i * lineHeight;
@@ -530,6 +560,59 @@ export function renderFreehandStep(
     cursor.renderedIndex += 1;
   }
 
+  if (isFinal && pts.length >= 2 && cursor.lastMidpoint) {
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    const remaining = Math.hypot(last.x - cursor.lastMidpoint.x, last.y - cursor.lastMidpoint.y);
+    if (remaining > 0.05) {
+      const start = cursor.lastMidpoint;
+      if (mark.tool === "pen") {
+        drawPenSegment(
+          ctx,
+          start,
+          last,
+          last,
+          penRadius(baseWidth, prev.pressure, 1),
+          penRadius(baseWidth, last.pressure, 0.14),
+        );
+      } else if (mark.tool === "marker") {
+        drawMarkerSegment(
+          ctx,
+          start,
+          last,
+          last,
+          markerWidth(baseWidth, prev.pressure),
+          markerWidth(baseWidth, last.pressure),
+        );
+      } else if (mark.tool === "brush") {
+        cursor.brushCarry = drawBrushSegment(
+          ctx,
+          start,
+          last,
+          last,
+          prev.pressure,
+          last.pressure,
+          1,
+          0.25,
+          baseWidth,
+          dab,
+          mark.color,
+          cursor.brushCarry,
+        );
+      } else {
+        drawPenSegment(
+          ctx,
+          start,
+          last,
+          last,
+          eraserRadius(baseWidth, prev.pressure),
+          eraserRadius(baseWidth, last.pressure),
+        );
+      }
+      cursor.lastMidpoint = { x: last.x, y: last.y };
+    }
+  }
+
   ctx.restore?.();
 }
 
@@ -704,6 +787,7 @@ export class MarkupCanvasEngine {
 
   pickColorAt(image: HTMLImageElement, committed: HTMLCanvasElement | null, x: number, y: number): string | null {
     if (typeof document === "undefined" || image.naturalWidth <= 0 || image.naturalHeight <= 0) return null;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     const px = Math.min(image.naturalWidth - 1, Math.max(0, Math.floor(x)));
     const py = Math.min(image.naturalHeight - 1, Math.max(0, Math.floor(y)));
     if (!this.pickCanvas) {
@@ -715,7 +799,9 @@ export class MarkupCanvasEngine {
     if (!ctx) return null;
     ctx.clearRect(0, 0, 1, 1);
     ctx.drawImage(image, px, py, 1, 1, 0, 0, 1, 1);
-    if (committed) ctx.drawImage(committed, px, py, 1, 1, 0, 0, 1, 1);
+    if (committed && committed.width > 0 && committed.height > 0) {
+      ctx.drawImage(committed, px, py, 1, 1, 0, 0, 1, 1);
+    }
     const data = ctx.getImageData(0, 0, 1, 1).data;
     return rgbToHex(data[0], data[1], data[2]);
   }
@@ -753,25 +839,39 @@ export async function renderMarkedCopy(
   const hasEraser = marks.some((mark) => mark.tool === "eraser");
   const hasMarker = marks.some((mark) => mark.tool === "marker");
   const scratch = hasMarker ? document.createElement("canvas") : null;
-  if (scratch) {
-    scratch.width = canvas.width;
-    scratch.height = canvas.height;
-  }
-
-  if (hasEraser) {
-    const layer = document.createElement("canvas");
-    layer.width = canvas.width;
-    layer.height = canvas.height;
-    const layerCtx = layer.getContext("2d");
-    if (layerCtx) {
-      drawMarks(layerCtx, marks, scale, scratch);
-      ctx.drawImage(layer, 0, 0);
+  let layer: HTMLCanvasElement | null = null;
+  try {
+    if (scratch) {
+      scratch.width = canvas.width;
+      scratch.height = canvas.height;
     }
-  } else {
-    drawMarks(ctx, marks, scale, scratch);
-  }
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
-  if (!blob) throw new Error("The image is too large to draw on.");
-  return blob;
+    if (hasEraser) {
+      layer = document.createElement("canvas");
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+      const layerCtx = layer.getContext("2d");
+      if (layerCtx) {
+        drawMarks(layerCtx, marks, scale, scratch);
+        ctx.drawImage(layer, 0, 0);
+      }
+    } else {
+      drawMarks(ctx, marks, scale, scratch);
+    }
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
+    if (!blob) throw new Error("The image is too large to draw on.");
+    return blob;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    if (scratch) {
+      scratch.width = 0;
+      scratch.height = 0;
+    }
+    if (layer) {
+      layer.width = 0;
+      layer.height = 0;
+    }
+  }
 }
