@@ -5,6 +5,7 @@ import { CardChevron, CardFacts } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
 import { Fragment, useId, useState } from "react";
 import { ToolActivityStream, type RenderStreamAction } from "./ToolActivityStream";
+import { LinkifiedText } from "../MarkdownLink";
 import { useAgentInspection } from "../AgentInspection";
 
 const STATE_COLOR: Record<AgentActivityState, string> = {
@@ -136,7 +137,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
                           className="whitespace-pre-wrap break-words font-mono text-[11px]"
                           style={{ color: "var(--ct-fg)" }}
                         >
-                          {agent.result}
+                          <LinkifiedText text={agent.result} />
                         </div>
                       )}
                     </li>

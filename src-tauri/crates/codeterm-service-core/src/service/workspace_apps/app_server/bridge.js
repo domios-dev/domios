@@ -1465,6 +1465,67 @@
     }
   };
 
+  function ensureExternalRel(anchor) {
+    var existing = (anchor.getAttribute("rel") || "").trim();
+    var tokens = existing ? existing.split(/\s+/) : [];
+    var lower = tokens.map(function (t) { return t.toLowerCase(); });
+    if (lower.indexOf("noopener") === -1) tokens.push("noopener");
+    if (lower.indexOf("noreferrer") === -1) tokens.push("noreferrer");
+    anchor.setAttribute("rel", tokens.join(" "));
+  }
+
+  function findClickedAnchor(event) {
+    if (typeof event.composedPath === "function") {
+      var path = event.composedPath();
+      for (var i = 0; i < path.length; i += 1) {
+        var node = path[i];
+        if (
+          node &&
+          node.nodeType === 1 &&
+          typeof node.tagName === "string" &&
+          node.tagName.toLowerCase() === "a" &&
+          typeof node.hasAttribute === "function" &&
+          node.hasAttribute("href")
+        ) {
+          return node;
+        }
+      }
+    }
+    var target = event.target;
+    return target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+  }
+
+  // Bubble phase on window so any app handler calling preventDefault() runs first and wins.
+  function handleExternalAnchorClick(event) {
+    if (event.defaultPrevented) return;
+    if (event.type === "click" && event.button !== 0) return;
+    if (event.type === "auxclick" && event.button !== 1) return;
+    var anchor = findClickedAnchor(event);
+    if (!anchor || anchor.hasAttribute("download")) return;
+    var rawHref = (anchor.getAttribute("href") || "").trim();
+    if (!rawHref || rawHref.charAt(0) === "#") return;
+    var parsed;
+    try {
+      parsed = new URL(rawHref, window.location.href);
+    } catch (_) {
+      return;
+    }
+    var proto = parsed.protocol;
+    var isExternal =
+      proto === "mailto:" ||
+      proto === "tel:" ||
+      ((proto === "http:" || proto === "https:") && parsed.origin !== window.location.origin);
+    if (!isExternal) return;
+    var currentTarget = (anchor.getAttribute("target") || "").trim().toLowerCase();
+    if (currentTarget !== "_blank") {
+      anchor.setAttribute("target", "_blank");
+    }
+    ensureExternalRel(anchor);
+  }
+
+  window.addEventListener("click", handleExternalAnchorClick, false);
+  window.addEventListener("auxclick", handleExternalAnchorClick, false);
+
   window.domios = api;
   window.domiosApp = api;
 })();

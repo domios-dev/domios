@@ -186,6 +186,23 @@ function trimPlainUrl(raw: string): string {
   return result;
 }
 
+export function hasLinkifiableUrl(text: string): boolean {
+  if (!text.includes(":") && !/www\./i.test(text)) return false;
+  PLAIN_URL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = PLAIN_URL_RE.exec(text)) !== null) {
+    const raw = match[0];
+    if (/^www\./i.test(raw)) {
+      const before = text[match.index - 1] ?? "";
+      if (/[\w@./\\:-]/.test(before)) continue;
+    }
+    const display = trimPlainUrl(raw);
+    const href = /^www\./i.test(display) ? `https://${display}` : display;
+    if (display && isOpenableMarkdownLink(href)) return true;
+  }
+  return false;
+}
+
 export function LinkifiedText({ text, linkClassName }: { text: string; linkClassName?: string }) {
   if (!text.includes(":") && !/www\./i.test(text)) return <>{text}</>;
   const parts: React.ReactNode[] = [];

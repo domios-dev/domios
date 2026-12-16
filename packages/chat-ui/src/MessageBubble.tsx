@@ -63,7 +63,7 @@ import { ToolOutputContent } from "./ToolOutputContent";
 import { isImageOnlyToolOutput } from "./toolImageOutput";
 import { ContextRequestCard } from "./ContextRequestCard";
 import { WatcherVerdictCard } from "./WatcherVerdictCard";
-import { LinkifiedText } from "./MarkdownLink";
+import { hasLinkifiableUrl, LinkifiedText } from "./MarkdownLink";
 import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
@@ -853,7 +853,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           </span>
           {message.content && (
             <pre className={`${PRE_WRAP_CLASS} font-mono m-0 select-text`} style={{ color: "var(--ct-fg)" }}>
-              {message.content}
+              <LinkifiedText text={message.content} />
             </pre>
           )}
         </div>
@@ -918,25 +918,57 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const preview = contentLines.slice(0, 2).join("\n");
     const hasMore = contentLines.length > 2;
 
+    const linkedPreview = hasLinkifiableUrl(preview);
+
     return (
       <div className="mb-1.5 w-full min-w-0 pl-4">
-        <button
-          onClick={() => setExpandedPersistent(!expanded)}
-          className="inline-flex max-w-full min-w-0 items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
-          style={{
-            color: "var(--ct-muted-fg)",
-          }}
-        >
-          <span className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]">{"\u2192"}</span>
-          <span
-            className="opacity-60 font-mono text-[11px] overflow-hidden"
-            style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+        {linkedPreview ? (
+          <div
+            onClick={(event) => {
+              if (event.target instanceof Element && !event.target.closest("button, a")) {
+                setExpandedPersistent(!expanded);
+              }
+            }}
+            className="inline-flex max-w-full min-w-0 cursor-pointer items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
+            style={{ color: "var(--ct-muted-fg)" }}
           >
-            {preview}
-            {hasMore && !expanded ? "..." : ""}
-          </span>
-          {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
-        </button>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? "Collapse tool result" : "Expand tool result"}
+              onClick={() => setExpandedPersistent(!expanded)}
+              className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]"
+            >
+              {"\u2192"}
+            </button>
+            <span
+              className="opacity-80 font-mono text-[11px] overflow-hidden"
+              style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+            >
+              <LinkifiedText text={preview} />
+              {hasMore && !expanded ? "..." : ""}
+            </span>
+            {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
+          </div>
+        ) : (
+          <button
+            onClick={() => setExpandedPersistent(!expanded)}
+            className="inline-flex max-w-full min-w-0 items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
+            style={{
+              color: "var(--ct-muted-fg)",
+            }}
+          >
+            <span className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]">{"\u2192"}</span>
+            <span
+              className="opacity-60 font-mono text-[11px] overflow-hidden"
+              style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+            >
+              {preview}
+              {hasMore && !expanded ? "..." : ""}
+            </span>
+            {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
+          </button>
+        )}
         {expanded && (
           <div className="mt-1 ml-4 max-w-full min-w-0">
             <ToolOutputContent text={standaloneResult} maxHeight="12rem" />
