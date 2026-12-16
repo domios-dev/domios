@@ -553,29 +553,32 @@ fn archived_session_messages_scoped(
         }
     };
     match result {
-        Ok(mut messages) => match (|| {
-            if archive.visit.is_some() {
-                super::stamp_session_incarnation(
-                    svc,
-                    &archive.provider,
-                    &archive.cwd,
-                    &archive.session_id,
-                    &mut messages,
-                )?;
+        Ok(mut messages) => {
+            missing_cache.clear_warned(&missing_key);
+            match (|| {
+                if archive.visit.is_some() {
+                    super::stamp_session_incarnation(
+                        svc,
+                        &archive.provider,
+                        &archive.cwd,
+                        &archive.session_id,
+                        &mut messages,
+                    )?;
+                }
+                visit_messages(archive, messages)
+            })() {
+                Ok(messages) => messages,
+                Err(error) => vec![ChatMsg {
+                    id: format!("archived-visit-unavailable-{}", archive.session_id),
+                    kind: "system".into(),
+                    content: format!("Archived provider visit is unavailable: {error}"),
+                    system_subtype: Some("archived_session_unavailable".into()),
+                    ..Default::default()
+                }],
             }
-            visit_messages(archive, messages)
-        })() {
-            Ok(messages) => messages,
-            Err(error) => vec![ChatMsg {
-                id: format!("archived-visit-unavailable-{}", archive.session_id),
-                kind: "system".into(),
-                content: format!("Archived provider visit is unavailable: {error}"),
-                system_subtype: Some("archived_session_unavailable".into()),
-                ..Default::default()
-            }],
-        },
+        }
         Err(error) => {
-            if missing_cache.record_if_missing(svc, archive, missing_key, &error) {
+            if missing_cache.record_unavailable(svc, archive, missing_key, &error) {
                 missing_cache.note_warning();
                 log::warn!(
                     "[tab_chat.archive] provider={} session={} unavailable: {}",
