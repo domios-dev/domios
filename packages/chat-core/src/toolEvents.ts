@@ -411,12 +411,89 @@ function groupToolStreams(
   });
 }
 
+interface ToolReduceCacheEntry {
+  messages: readonly NormalizedChatMessage[];
+  cwd: string | null | undefined;
+  liveTools: boolean;
+  pendingPromptToolIds: ReadonlySet<string> | undefined;
+  result: TimelineItem[];
+}
+
+const MAX_TOOL_REDUCE_CACHE = 4;
+const toolReduceCache: ToolReduceCacheEntry[] = [];
+
+function isPlainAssistantMessage(message: NormalizedChatMessage): boolean {
+  return message.type === "assistant"
+    && !isContextCompaction(message)
+    && !isAgentActivityMessage(message)
+    && !isInternalOrchestrationTool(message.toolName)
+    && message.toolId == null
+    && message.toolName == null
+    && message.toolFlowId == null
+    && message.subtype == null
+    && message.payload == null
+    && materializeToolEvent(message) === null;
+}
+
+function tryReduceTailAssistant(
+  messages: readonly NormalizedChatMessage[],
+  cwd: string | null | undefined,
+  liveTools: boolean,
+  pendingPromptToolIds: ReadonlySet<string> | undefined,
+): TimelineItem[] | null {
+  const len = messages.length;
+  if (len === 0) return null;
+  const nextTail = messages[len - 1];
+  if (!isPlainAssistantMessage(nextTail)) return null;
+  for (let c = toolReduceCache.length - 1; c >= 0; c--) {
+    const entry = toolReduceCache[c];
+    if (
+      entry.messages.length !== len
+      || entry.cwd !== cwd
+      || entry.liveTools !== liveTools
+      || entry.pendingPromptToolIds !== pendingPromptToolIds
+    ) continue;
+    const prevTail = entry.messages[len - 1];
+    if (prevTail.id !== nextTail.id || !isPlainAssistantMessage(prevTail)) continue;
+    const lastItem = entry.result[entry.result.length - 1];
+    if (!lastItem || lastItem.kind !== "message" || lastItem.message !== prevTail) continue;
+    let samePrefix = true;
+    for (let i = len - 2; i >= 0; i--) {
+      if (entry.messages[i] !== messages[i]) {
+        samePrefix = false;
+        break;
+      }
+    }
+    if (!samePrefix) continue;
+    const nextResult = entry.result.slice();
+    nextResult[nextResult.length - 1] = { kind: "message", message: nextTail };
+    entry.messages = messages;
+    entry.result = nextResult;
+    return nextResult;
+  }
+  return null;
+}
+
+function rememberToolReduce(
+  messages: readonly NormalizedChatMessage[],
+  cwd: string | null | undefined,
+  liveTools: boolean,
+  pendingPromptToolIds: ReadonlySet<string> | undefined,
+  result: TimelineItem[],
+): TimelineItem[] {
+  if (toolReduceCache.length >= MAX_TOOL_REDUCE_CACHE) toolReduceCache.shift();
+  toolReduceCache.push({ messages, cwd, liveTools, pendingPromptToolIds, result });
+  return result;
+}
+
 export function reduceToolEvents(
   messages: NormalizedChatMessage[],
   cwd?: string | null,
   liveTools = false,
   pendingPromptToolIds?: ReadonlySet<string>,
 ): TimelineItem[] {
+  const fast = tryReduceTailAssistant(messages, cwd, liveTools, pendingPromptToolIds);
+  if (fast) return fast;
   const items: TimelineItem[] = [];
   const calls = new Map<string, { item: number; event: ToolEvent }>();
   const sourceCalls = new Map<string, Array<{ item: number; event: ToolEvent }>>();
@@ -630,8 +707,14 @@ export function reduceToolEvents(
       items[index] = { kind: "tool", event: { ...item.event, status: "unresolved" } };
     }
   }
-  return groupToolRuns(
-    groupEditRuns(groupCommandBatches(groupToolStreams(items, openFlows, boundaryFlows, thoughtKeys, cwd, liveTools)), liveTools),
-    pendingPromptToolIds ? { pendingPromptToolIds } : undefined,
+  return rememberToolReduce(
+    messages,
+    cwd,
+    liveTools,
+    pendingPromptToolIds,
+    groupToolRuns(
+      groupEditRuns(groupCommandBatches(groupToolStreams(items, openFlows, boundaryFlows, thoughtKeys, cwd, liveTools)), liveTools),
+      pendingPromptToolIds ? { pendingPromptToolIds } : undefined,
+    ),
   );
 }

@@ -173,9 +173,35 @@ export function useChatWindowView({
   }, [committedRows]);
   const deliveryMemory = useRef<DeliveryProjectionMemory>(createDeliveryProjectionMemory(windowKey));
   if (deliveryMemory.current.key !== windowKey) deliveryMemory.current = createDeliveryProjectionMemory(windowKey);
+  const prevLiveSendsRef = useRef<{
+    windowKey: string;
+    sends: typeof sends;
+    resetCutoffMs: number | null;
+    hostStatuses: typeof hostStatuses;
+    queuedKey: string;
+    deliveredAtKey: string;
+    result: ReturnType<typeof deliveryProjectionSends>;
+  } | null>(null);
   const liveSends = useMemo(() => {
     const queued = queuedDeliveryIds(sends, queueSendsBehindTurn, deliveryMemory.current, undefined, hostStatuses, committedRows);
-    return deliveryProjectionSends(sends, resetCutoffMs, queued, deliveryMemory.current.deliveredAt, hostStatuses);
+    const queuedKey = queued.size === 0 ? "" : [...queued].sort().join("\0");
+    const deliveredAt = deliveryMemory.current.deliveredAt;
+    const deliveredAtKey = deliveredAt.size === 0 ? "" : [...deliveredAt.entries()].map(([k, v]) => `${k}=${v}`).sort().join("\0");
+    const prev = prevLiveSendsRef.current;
+    if (
+      prev
+      && prev.windowKey === windowKey
+      && prev.sends === sends
+      && prev.resetCutoffMs === resetCutoffMs
+      && prev.hostStatuses === hostStatuses
+      && prev.queuedKey === queuedKey
+      && prev.deliveredAtKey === deliveredAtKey
+    ) {
+      return prev.result;
+    }
+    const result = deliveryProjectionSends(sends, resetCutoffMs, queued, deliveredAt, hostStatuses);
+    prevLiveSendsRef.current = { windowKey, sends, resetCutoffMs, hostStatuses, queuedKey, deliveredAtKey, result };
+    return result;
   }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey, hostStatuses, committedRows]);
   const projection = useMemo(() => projectTranscript(transcript, liveSends, transcriptOrder), [transcript, liveSends, transcriptOrder]);
   const compactDismissals = useMemo(() => hydration === "ready"

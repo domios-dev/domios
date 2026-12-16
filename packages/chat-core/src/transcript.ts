@@ -8,6 +8,7 @@ import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type U
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
 import { refillShedPage, releaseReadHistory } from "./transcriptReading";
+import { rememberTranscriptProjection, tryProjectTailDelta, trySeedTailDeltaCache } from "./transcriptTailCache";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -841,8 +842,26 @@ function reconcileSnapshotRows(
   rows: NormalizedChatMessage[],
   mode: ReconcileMode = "delta",
 ): NormalizedChatMessage[] {
-  if (state.segments.length === 0) return rows;
-  const previousById = new Map(transcriptSourceRows(state).map(row => [row.id, row]));
+  if (state.segments.length === 0 || rows.length === 0) return rows;
+  const sourceRows = transcriptSourceRows(state);
+  if (rows.length <= 4) {
+    const out: NormalizedChatMessage[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      let previous: NormalizedChatMessage | undefined;
+      for (let j = out.length - 1; j >= 0; j--) {
+        if (out[j].id === row.id) { previous = out[j]; break; }
+      }
+      if (!previous) {
+        for (let j = sourceRows.length - 1; j >= 0; j--) {
+          if (sourceRows[j].id === row.id) { previous = sourceRows[j]; break; }
+        }
+      }
+      out.push(previous ? reconcileRow(previous, row, mode) : row);
+    }
+    return out;
+  }
+  const previousById = new Map(sourceRows.map(row => [row.id, row]));
   return rows.map(row => {
     const previous = previousById.get(row.id);
     const next = previous ? reconcileRow(previous, row, mode) : row;
@@ -887,15 +906,31 @@ function reduceDelta(
   limit: number,
   reading: boolean,
 ): TranscriptResult {
+  const prevRows = sourceRowsCache.get(state);
+  const prevOrdered = orderedRowsCache.get(state);
+  const prevBackfill = prevRows ? transcriptBackfillCursor(state) : null;
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
-    return committed(
+    const result = committed(
       state,
       applyUnrangedRows(state, "delta", incoming, undefined, "delta"),
       "adopted",
       limit,
       reading,
     );
+    if (prevRows && result.outcome === "adopted") {
+      trySeedTailDeltaCache({
+        prevState: state,
+        nextState: result.state,
+        prevRows,
+        prevOrdered,
+        incoming,
+        sameBackfillCursor: transcriptBackfillCursor(result.state) === prevBackfill,
+        setSourceRows: (s, r) => sourceRowsCache.set(s, r),
+        setOrderedRows: (s, r) => orderedRowsCache.set(s, r),
+      });
+    }
+    return result;
   }
   const range = batch.range;
   if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "bytes")) {
@@ -912,13 +947,26 @@ function reduceDelta(
   const incomingUserIds = new Set(incoming.filter((row) => row.type === "user").map((row) => row.id));
   const baseSegments = stripUnrangedCovered(state.segments, incomingIds, incomingUserIds);
   const preserved = overlaps ? supersedeRows(baseSegments, incoming) : baseSegments;
-  return committed(
+  const result = committed(
     state,
     [...preserved, { kind: "delta", range, rows: incoming }],
     "adopted",
     limit,
     reading,
   );
+  if (prevRows && !overlaps && result.outcome === "adopted") {
+    trySeedTailDeltaCache({
+      prevState: state,
+      nextState: result.state,
+      prevRows,
+      prevOrdered,
+      incoming,
+      sameBackfillCursor: transcriptBackfillCursor(result.state) === prevBackfill,
+      setSourceRows: (s, r) => sourceRowsCache.set(s, r),
+      setOrderedRows: (s, r) => orderedRowsCache.set(s, r),
+    });
+  }
+  return result;
 }
 
 function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): TranscriptResult {
@@ -1014,7 +1062,10 @@ export function reduceTranscript(
       ...segment, rows: segment.rows.filter(row => row.inheritedFromSessionId == null),
     }))
     : state.segments;
-  const based: TranscriptState = { ...state, segments, authority: batch.authority };
+  // Preserve state object identity when authority and segments are unchanged so WeakMap caches hit.
+  const based: TranscriptState = !ownMaterialized && state.authority != null
+    ? state
+    : { ...state, segments, authority: batch.authority };
   if (batch.placement === "oldest" && batch.range == null) {
     return reduceSnapshot(based, batch, limit);
   }
@@ -1074,6 +1125,8 @@ export function projectTranscript(
   sends: readonly ChatSend[] = [],
   order: TranscriptOrder = "timestamp",
 ): TranscriptProjection {
+  const fast = tryProjectTailDelta(state, sends, order);
+  if (fast) return fast;
   const sourceSession = state.authority?.sourceSessionId;
   const ownInput = (row: NormalizedChatMessage) => sourceSession != null && row.sourceSessionId === sourceSession
     && row.inheritedFromSessionId == null && row.type === "user";
@@ -1121,7 +1174,9 @@ export function projectTranscript(
     : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
-    return { rows: placePendingSends(projectedCommittedRows, pending), pending, echoes, outside };
+    const projection = { rows: placePendingSends(projectedCommittedRows, pending), pending, echoes, outside };
+    rememberTranscriptProjection(state, sends, order, projection);
+    return projection;
   }
   const structuredWindow = state.segments.some(segment => segment.range?.unit === "items");
   const structuredItems = new Set(sends.flatMap(({ matchedRow }) => {
@@ -1132,5 +1187,7 @@ export function projectTranscript(
   const orderedRows = placeQueuedRows(projectedCommittedRows, row => ownInput(row) && (
     structuredWindow || row.runtimeSourceItemId != null || structuredItems.has(row.id)
   ));
-  return { rows: placePendingSends(orderedRows, pending), pending, echoes, outside };
+  const projection = { rows: placePendingSends(orderedRows, pending), pending, echoes, outside };
+  rememberTranscriptProjection(state, sends, order, projection);
+  return projection;
 }
