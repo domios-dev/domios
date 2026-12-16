@@ -1,14 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   computeCropPixels,
-  computeLoupePosition,
   computeSizePillPosition,
   formatDimensionsLabel,
   fullMonitorCrop,
   hitTestWindow,
   isDragSelection,
-  LOUPE_SIZE_PX,
-  LOUPE_ZOOM,
   normalizeDragRect,
   type MonitorDescriptor,
   type ScreenPoint,
@@ -17,15 +14,27 @@ import {
   type WindowCandidate,
 } from "../../lib/screenshot/captureModel";
 
+export interface RawMonitorFrame {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
 export interface ScreenshotOverlayProps {
-  imageUrl: string;
+  /** Raw RGBA8 pixels for zero-encode native desktop capture. */
+  rawFrame?: RawMonitorFrame;
+  /** Encoded image URL for web getDisplayMedia capture fallback. */
+  imageUrl?: string;
   imageSize: ScreenSize;
   monitor: MonitorDescriptor;
   windows?: readonly WindowCandidate[];
   hideDomios?: boolean;
-  onToggleHideDomios?: (next: boolean) => void;
-  /** True when the pointer is on this monitor; only the active monitor displays the control pill. */
-  cursorActive?: boolean;
+  /** False while preparing off-screen/transparent; flips true simultaneously across all monitors. */
+  revealed?: boolean;
+  /** True when OS DWM cloaking hides the window until reveal, so the canvas can paint at opacity 1 immediately. */
+  paintVisibleWhileCloaked?: boolean;
+  /** Fires after the frozen frame is decoded/drawn and committed to the compositor. */
+  onFramePainted?: () => void;
   onPointerEnterMonitor?: () => void;
   onConfirm: (crop: ScreenRect) => void;
   onCancel: () => void;
@@ -38,25 +47,28 @@ interface DragState {
 }
 
 export function ScreenshotOverlay({
+  rawFrame,
   imageUrl,
   imageSize,
   monitor,
   windows = [],
   hideDomios = false,
-  onToggleHideDomios,
-  cursorActive = true,
+  revealed = true,
+  paintVisibleWhileCloaked = false,
+  onFramePainted,
   onPointerEnterMonitor,
   onConfirm,
   onCancel,
 }: ScreenshotOverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
-  const loupeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const onConfirmRef = useRef(onConfirm);
   onConfirmRef.current = onConfirm;
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  const onFramePaintedRef = useRef(onFramePainted);
+  onFramePaintedRef.current = onFramePainted;
   const imageSizeRef = useRef(imageSize);
   imageSizeRef.current = imageSize;
 
@@ -67,11 +79,12 @@ export function ScreenshotOverlay({
   const [cursor, setCursor] = useState<ScreenPoint | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const [altHeld, setAltHeld] = useState(false);
 
   useEffect(() => {
-    rootRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (revealed) {
+      rootRef.current?.focus({ preventScroll: true });
+    }
+  }, [revealed]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -92,12 +105,45 @@ export function ScreenshotOverlay({
     return () => observer.disconnect();
   }, []);
 
+  // Paint raw RGBA8 pixels synchronously onto the canvas, then signal ready after 2 compositor frames.
+  useLayoutEffect(() => {
+    if (!rawFrame) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const expected = rawFrame.width * rawFrame.height * 4;
+    if (rawFrame.width < 1 || rawFrame.height < 1 || rawFrame.data.byteLength < expected) return;
+
+    canvas.width = rawFrame.width;
+    canvas.height = rawFrame.height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (ctx && typeof ImageData !== "undefined") {
+      const pixels = new Uint8ClampedArray(
+        rawFrame.data.buffer as ArrayBuffer,
+        rawFrame.data.byteOffset,
+        expected,
+      );
+      ctx.putImageData(new ImageData(pixels, rawFrame.width, rawFrame.height), 0, 0);
+    }
+
+    let cancelled = false;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        if (!cancelled) onFramePaintedRef.current?.();
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+  }, [rawFrame]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Alt") {
-        setAltHeld(true);
-        return;
-      }
       if (event.key === "Escape" || event.code === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -111,15 +157,8 @@ export function ScreenshotOverlay({
         if (full) onConfirmRef.current(full);
       }
     };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "Alt") setAltHeld(false);
-    };
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", onKeyUp, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   const draggingArea = drag !== null && isDragSelection(drag.start, drag.end);
@@ -128,33 +167,6 @@ export function ScreenshotOverlay({
   const hoveredWindow = !draggingArea && cursor
     ? hitTestWindow(cursor, viewport, monitor, windows, hideDomios)
     : null;
-
-  // Restrained loupe: ONLY during region drag or while holding Alt to align a start corner.
-  const showLoupe = cursor !== null && (draggingArea || altHeld);
-  const loupePoint = drag ? drag.end : cursor;
-  const loupePos = showLoupe && loupePoint ? computeLoupePosition(loupePoint, viewport) : null;
-  const loupeImageCoord = loupePoint && viewport.width > 0 && viewport.height > 0
-    ? {
-        x: Math.round((loupePoint.x / viewport.width) * imageSize.width),
-        y: Math.round((loupePoint.y / viewport.height) * imageSize.height),
-      }
-    : null;
-
-  useLayoutEffect(() => {
-    if (!showLoupe || !loupeImageCoord) return;
-    const canvas = loupeCanvasRef.current;
-    const img = imgRef.current;
-    if (!canvas || !img || !img.complete || img.naturalWidth < 1) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const sampleSpan = LOUPE_SIZE_PX / LOUPE_ZOOM;
-    const sx = loupeImageCoord.x - sampleSpan / 2;
-    const sy = loupeImageCoord.y - sampleSpan / 2;
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = "#080b10";
-    ctx.fillRect(0, 0, LOUPE_SIZE_PX, LOUPE_SIZE_PX);
-    ctx.drawImage(img, sx, sy, sampleSpan, sampleSpan, 0, 0, LOUPE_SIZE_PX, LOUPE_SIZE_PX);
-  }, [showLoupe, loupeImageCoord, imageUrl]);
 
   const currentStageSize = (): ScreenSize => {
     const box = stageRef.current?.getBoundingClientRect();
@@ -198,7 +210,6 @@ export function ScreenshotOverlay({
     currentStageSize();
     const point = toStagePoint(event);
     setCursor(point);
-    setAltHeld(event.altKey);
     const activeDrag = dragRef.current;
     if (activeDrag && event.pointerId === activeDrag.pointerId) {
       const updated = { ...activeDrag, end: point };
@@ -227,7 +238,6 @@ export function ScreenshotOverlay({
   };
 
   const sizePillPos = dragRect ? computeSizePillPosition(dragRect, viewport) : null;
-  const windowTagAbove = hoveredWindow && hoveredWindow.overlay.y >= 34;
 
   return (
     <div
@@ -236,6 +246,8 @@ export function ScreenshotOverlay({
       aria-label="Screenshot capture overlay"
       tabIndex={0}
       data-testid="screenshot-overlay"
+      data-revealed={revealed ? "true" : "false"}
+      data-cloaked={paintVisibleWhileCloaked ? "true" : "false"}
       className="ct-shot-overlay"
       onPointerEnter={() => onPointerEnterMonitor?.()}
       onContextMenu={(event) => {
@@ -250,46 +262,48 @@ export function ScreenshotOverlay({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={() => {
+          dragRef.current = null;
+          setDrag(null);
+        }}
       >
-        <img
-          ref={imgRef}
-          src={imageUrl}
-          alt=""
-          draggable={false}
-          className="ct-shot-overlay__image"
-        />
+        {rawFrame ? (
+          <canvas
+            ref={canvasRef}
+            className="ct-shot-overlay__image"
+            data-testid="screenshot-canvas"
+          />
+        ) : imageUrl ? (
+          <img
+            src={imageUrl}
+            alt=""
+            draggable={false}
+            className="ct-shot-overlay__image"
+            onLoad={(event) => {
+              const el = event.currentTarget;
+              const done = () => requestAnimationFrame(() => requestAnimationFrame(() => onFramePaintedRef.current?.()));
+              if (typeof el.decode === "function") {
+                void el.decode().then(done, done);
+              } else {
+                done();
+              }
+            }}
+          />
+        ) : null}
 
         {!dragRect && !hoveredWindow && <div className="ct-shot-overlay__scrim" aria-hidden="true" />}
 
         {hoveredWindow && (
-          <>
-            <div
-              data-testid="screenshot-window-highlight"
-              className="ct-shot-overlay__window"
-              style={{
-                left: hoveredWindow.overlay.x,
-                top: hoveredWindow.overlay.y,
-                width: hoveredWindow.overlay.width,
-                height: hoveredWindow.overlay.height,
-              }}
-            />
-            <div
-              data-testid="screenshot-window-tag"
-              className="ct-shot-overlay__window-tag"
-              style={{
-                left: Math.max(8, hoveredWindow.overlay.x + (windowTagAbove ? 0 : 8)),
-                top: windowTagAbove ? hoveredWindow.overlay.y - 30 : hoveredWindow.overlay.y + 8,
-              }}
-            >
-              {hoveredWindow.window.title && (
-                <span className="ct-shot-overlay__window-title">{hoveredWindow.window.title}</span>
-              )}
-              <span className="ct-shot-overlay__window-dims">
-                {formatDimensionsLabel(hoveredWindow.crop)}
-              </span>
-            </div>
-          </>
+          <div
+            data-testid="screenshot-window-highlight"
+            className="ct-shot-overlay__window"
+            style={{
+              left: hoveredWindow.overlay.x,
+              top: hoveredWindow.overlay.y,
+              width: hoveredWindow.overlay.width,
+              height: hoveredWindow.overlay.height,
+            }}
+          />
         )}
 
         {dragRect && (
@@ -319,82 +333,6 @@ export function ScreenshotOverlay({
               </div>
             )}
           </>
-        )}
-
-        {showLoupe && loupePos && loupeImageCoord && (
-          <div
-            data-testid="screenshot-loupe"
-            className="ct-shot-overlay__loupe-wrap"
-            style={{ left: loupePos.x, top: loupePos.y }}
-          >
-            <div className="ct-shot-overlay__loupe">
-              <canvas
-                ref={loupeCanvasRef}
-                width={LOUPE_SIZE_PX}
-                height={LOUPE_SIZE_PX}
-                className="ct-shot-overlay__loupe-canvas"
-              />
-              <span className="ct-shot-overlay__loupe-crosshair-h" aria-hidden="true" />
-              <span className="ct-shot-overlay__loupe-crosshair-v" aria-hidden="true" />
-            </div>
-            <span className="ct-shot-overlay__loupe-coords">
-              {loupeImageCoord.x}, {loupeImageCoord.y}
-            </span>
-          </div>
-        )}
-
-        {cursorActive && (
-          <div
-            data-testid="screenshot-control-pill"
-            data-dragging={draggingArea ? "true" : undefined}
-            className="ct-shot-overlay__pill"
-            onPointerDown={(event) => event.stopPropagation()}
-            onPointerUp={(event) => event.stopPropagation()}
-          >
-            {onToggleHideDomios && (
-              <>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={hideDomios}
-                  data-testid="screenshot-hide-domios"
-                  className="ct-shot-overlay__toggle"
-                  onClick={() => onToggleHideDomios(!hideDomios)}
-                >
-                  <span
-                    className="ct-shot-overlay__switch"
-                    data-checked={hideDomios ? "true" : "false"}
-                    aria-hidden="true"
-                  />
-                  <span>Hide Domios</span>
-                </button>
-                <span className="ct-shot-overlay__sep" aria-hidden="true" />
-              </>
-            )}
-            <div className="ct-shot-overlay__hints">
-              <button
-                type="button"
-                data-testid="screenshot-full-screen-btn"
-                className="ct-shot-overlay__hint-btn"
-                onClick={() => {
-                  const full = fullMonitorCrop(imageSize);
-                  if (full) onConfirm(full);
-                }}
-              >
-                <kbd className="ct-kbd">Enter</kbd>
-                <span>Full screen</span>
-              </button>
-              <button
-                type="button"
-                data-testid="screenshot-cancel-btn"
-                className="ct-shot-overlay__hint-btn"
-                onClick={onCancel}
-              >
-                <kbd className="ct-kbd">Esc</kbd>
-                <span>Cancel</span>
-              </button>
-            </div>
-          </div>
         )}
       </div>
     </div>

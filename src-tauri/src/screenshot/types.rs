@@ -35,8 +35,6 @@ pub(crate) struct CapturedMonitor {
     pub descriptor: MonitorDescriptor,
     /// Raw RGBA8 pixel buffer (width * height * 4), kept strictly in RAM until confirm or cancel.
     pub rgba: Vec<u8>,
-    /// Fast-encoded PNG bytes for displaying the frozen frame inside the monitor's overlay window.
-    pub preview_png: Vec<u8>,
     /// Logical window placement `(x, y, width, height)` for platforms whose window coords are logical points (macOS/X11 GDK).
     pub overlay_logical_rect: Option<(f64, f64, f64, f64)>,
 }
@@ -55,8 +53,27 @@ pub(crate) struct OverlaySessionState {
     pub monitor: MonitorDescriptor,
     pub windows: Vec<WindowCandidate>,
     pub hide_domios: bool,
-    pub cursor_active: bool,
-    pub revision: u64,
+    pub paint_visible_while_cloaked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OverlayAssignment {
+    pub slot: usize,
+    pub monitor_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SessionStartPayload {
+    pub session_id: String,
+    pub assignments: Vec<OverlayAssignment>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RevealPayload {
+    pub session_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -325,11 +342,6 @@ pub(crate) fn tonemap_scrgb_pixel(r: f32, g: f32, b: f32, sdr_white_scale: f32) 
     ]
 }
 
-/// Fast-compression PNG for displaying frozen monitor frames inside overlay windows.
-pub(crate) fn encode_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    encode_rgba_png(rgba, width, height, png::Compression::Fast)
-}
-
 /// Crops a physical pixel rectangle from an in-memory RGBA8 buffer and encodes a PNG.
 pub(crate) fn crop_rgba_to_png(
     rgba: &[u8],
@@ -364,7 +376,7 @@ pub(crate) fn crop_rgba_to_png(
         let dst_start = row * dst_stride;
         cropped[dst_start..dst_start + dst_stride].copy_from_slice(&rgba[src_start..src_end]);
     }
-    encode_rgba_png(&cropped, cw, ch, png::Compression::Default)
+    encode_rgba_png(&cropped, cw, ch, png::Compression::Fast)
 }
 
 fn encode_rgba_png(

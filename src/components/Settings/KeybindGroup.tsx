@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { appShortcutBinding, type AppShortcutAction, type AppShortcutBindings } from "../../lib/appShortcuts";
 import type { AppConfig } from "../../lib/types";
@@ -17,6 +17,7 @@ export function KeybindGroup({
   removable,
   descriptions,
   notices,
+  extras,
 }: {
   title: string;
   bindings: [string, string][];
@@ -25,6 +26,7 @@ export function KeybindGroup({
   removable?: ReadonlySet<string>;
   descriptions?: Partial<Record<string, string>>;
   notices?: Partial<Record<string, KeybindNotice | null>>;
+  extras?: Partial<Record<string, ReactNode>>;
 }) {
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const rawBindings = config.keybindings as unknown as AppShortcutBindings;
@@ -115,6 +117,7 @@ export function KeybindGroup({
                   <span>{notice.message}</span>
                 </p>
               )}
+              {extras?.[key]}
             </div>
           );
         })}

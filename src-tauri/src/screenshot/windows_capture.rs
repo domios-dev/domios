@@ -5,9 +5,11 @@ use std::mem::size_of;
 use windows::core::{Interface, BOOL};
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
     DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -30,19 +32,19 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
     EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
-    MONITORINFOEXW, ROP_CODE, SRCCOPY,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    SRCCOPY,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetCursorPos, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, MONITORINFOF_PRIMARY,
-    WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowDisplayAffinity, GWL_EXSTYLE,
+    MONITORINFOF_PRIMARY, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_TOOLWINDOW,
 };
 
 use super::types::{
-    encode_fast_png, f16_to_f32, tonemap_scrgb_pixel, CapturedMonitor, DesktopSnapshot,
-    MonitorDescriptor, WindowCandidate,
+    f16_to_f32, tonemap_scrgb_pixel, CapturedMonitor, DesktopSnapshot, MonitorDescriptor,
+    WindowCandidate,
 };
 
 struct RawMonitor {
@@ -51,11 +53,32 @@ struct RawMonitor {
     descriptor: MonitorDescriptor,
 }
 
+/// Excludes or restores a top-level HWND from Windows DWM capture without hiding it on screen.
+/// Requires Windows 10 2004+ (`WDA_EXCLUDEFROMCAPTURE`); returns `false` on unsupported systems.
+pub(crate) fn set_window_excluded_from_capture(hwnd: HWND, exclude: bool) -> bool {
+    let affinity = if exclude {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    let ok = unsafe { SetWindowDisplayAffinity(hwnd, affinity) }.is_ok();
+    if ok && exclude {
+        unsafe {
+            let _ = DwmFlush();
+        }
+    }
+    ok
+}
+
 pub(crate) fn flush_compositor() {
     unsafe {
         let _ = DwmFlush();
-        let _ = DwmFlush();
     }
+}
+
+struct DisplayColorInfo {
+    hdr_enabled: bool,
+    sdr_white_scale: f32,
 }
 
 pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
@@ -63,24 +86,70 @@ pub(crate) fn capture_desktop_snapshot() -> Result<DesktopSnapshot, String> {
     if raw_monitors.is_empty() {
         return Err("No active display found.".into());
     }
-    let sdr_white_map = query_sdr_white_levels();
-    let dxgi_frames = capture_all_dxgi(&raw_monitors, &sdr_white_map);
+    let color_info = query_display_color_info();
+    let hdr_monitors: Vec<&RawMonitor> = raw_monitors
+        .iter()
+        .filter(|m| {
+            color_info
+                .get(&m.device_name)
+                .is_some_and(|info| info.hdr_enabled)
+        })
+        .collect();
+    let dxgi_frames = if hdr_monitors.is_empty() {
+        HashMap::new()
+    } else {
+        capture_hdr_dxgi(&hdr_monitors, &color_info)
+    };
     let cursor_monitor_id = find_cursor_monitor_id(&raw_monitors);
     let windows = enumerate_windows();
 
-    let mut monitors = Vec::with_capacity(raw_monitors.len());
-    for raw in raw_monitors {
-        let rgba = match dxgi_frames.get(&raw.descriptor.id) {
-            Some(buf) => buf.clone(),
-            None => capture_monitor_gdi(&raw.descriptor)?,
-        };
-        let preview_png = encode_fast_png(&rgba, raw.descriptor.width, raw.descriptor.height)?;
-        monitors.push(CapturedMonitor {
-            descriptor: raw.descriptor,
-            rgba,
-            preview_png,
-            overlay_logical_rect: None,
-        });
+    let mut captured: Vec<Result<CapturedMonitor, String>> = if raw_monitors.len() > 1 {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = raw_monitors
+                .into_iter()
+                .map(|raw| {
+                    let pre_dxgi = dxgi_frames.get(&raw.descriptor.id).cloned();
+                    scope.spawn(move || {
+                        let rgba = match pre_dxgi {
+                            Some(buf) => buf,
+                            None => capture_monitor_gdi(&raw.descriptor)?,
+                        };
+                        Ok(CapturedMonitor {
+                            descriptor: raw.descriptor,
+                            rgba,
+                            overlay_logical_rect: None,
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("Monitor capture thread panicked".into()))
+                })
+                .collect()
+        })
+    } else {
+        raw_monitors
+            .into_iter()
+            .map(|raw| {
+                let rgba = match dxgi_frames.get(&raw.descriptor.id) {
+                    Some(buf) => buf.clone(),
+                    None => capture_monitor_gdi(&raw.descriptor)?,
+                };
+                Ok(CapturedMonitor {
+                    descriptor: raw.descriptor,
+                    rgba,
+                    overlay_logical_rect: None,
+                })
+            })
+            .collect()
+    };
+
+    let mut monitors = Vec::with_capacity(captured.len());
+    for item in captured.drain(..) {
+        monitors.push(item?);
     }
 
     Ok(DesktopSnapshot {
@@ -186,8 +255,8 @@ fn find_cursor_monitor_id(monitors: &[RawMonitor]) -> String {
         .unwrap_or_else(|| "monitor-0".to_owned())
 }
 
-/// Reads each active display's Windows HDR "SDR content brightness" scale (`white_level / 1000.0`).
-fn query_sdr_white_levels() -> HashMap<String, f32> {
+/// Reads each active display's HDR enabled flag and SDR content brightness scale (`white_level / 1000.0`).
+fn query_display_color_info() -> HashMap<String, DisplayColorInfo> {
     let mut result = HashMap::new();
     unsafe {
         let mut path_count = 0u32;
@@ -223,6 +292,19 @@ fn query_sdr_white_levels() -> HashMap<String, f32> {
             if DisplayConfigGetDeviceInfo(&mut src_name.header) != 0 {
                 continue;
             }
+            let mut adv = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                    size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // Bit 1 of DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO is `advancedColorEnabled` (Windows HDR).
+            let hdr_enabled = DisplayConfigGetDeviceInfo(&mut adv.header) == 0
+                && (adv.Anonymous.value & 0x2) != 0;
+
             let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
                 header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
                     r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
@@ -232,20 +314,30 @@ fn query_sdr_white_levels() -> HashMap<String, f32> {
                 },
                 SDRWhiteLevel: 1000,
             };
-            if DisplayConfigGetDeviceInfo(&mut white.header) == 0 && white.SDRWhiteLevel > 0 {
-                let device_name = wide_slice_to_string(&src_name.viewGdiDeviceName);
-                result.insert(device_name, white.SDRWhiteLevel as f32 / 1000.0);
-            }
+            let sdr_white_scale =
+                if DisplayConfigGetDeviceInfo(&mut white.header) == 0 && white.SDRWhiteLevel > 0 {
+                    white.SDRWhiteLevel as f32 / 1000.0
+                } else {
+                    1.0
+                };
+            let device_name = wide_slice_to_string(&src_name.viewGdiDeviceName);
+            result.insert(
+                device_name,
+                DisplayColorInfo {
+                    hdr_enabled,
+                    sdr_white_scale,
+                },
+            );
         }
     }
     result
 }
 
-/// Captures monitors via DXGI Desktop Duplication with FP16 HDR scRGB support.
-/// Any monitor that fails DXGI capture falls back seamlessly to GDI BitBlt.
-fn capture_all_dxgi(
-    monitors: &[RawMonitor],
-    sdr_white_map: &HashMap<String, f32>,
+/// Captures HDR-enabled monitors via DXGI Desktop Duplication with FP16 scRGB tone-mapping.
+/// SDR monitors bypass DXGI and capture directly via GDI BitBlt in ~10ms.
+fn capture_hdr_dxgi(
+    monitors: &[&RawMonitor],
+    color_info: &HashMap<String, DisplayColorInfo>,
 ) -> HashMap<String, Vec<u8>> {
     let mut captured = HashMap::new();
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
@@ -267,7 +359,7 @@ fn capture_all_dxgi(
             if !desc.AttachedToDesktop.as_bool() {
                 continue;
             }
-            if let Some(raw) = monitors.iter().find(|m| m.hmonitor == desc.Monitor) {
+            if let Some(&raw) = monitors.iter().find(|m| m.hmonitor == desc.Monitor) {
                 matching.push((raw, output));
             }
         }
@@ -295,7 +387,10 @@ fn capture_all_dxgi(
         };
 
         for (raw, output) in matching {
-            let sdr_white_scale = sdr_white_map.get(&raw.device_name).copied().unwrap_or(1.0);
+            let sdr_white_scale = color_info
+                .get(&raw.device_name)
+                .map(|c| c.sdr_white_scale)
+                .unwrap_or(1.0);
             if let Ok(rgba) =
                 capture_output_dxgi(&device, &context, &output, &raw.descriptor, sdr_white_scale)
             {
@@ -337,14 +432,15 @@ fn capture_output_dxgi(
 
     // Initial AcquireNextFrame can yield a zero-update metadata frame before the desktop texture arrives.
     let mut resource: Option<IDXGIResource> = None;
-    for attempt in 0..4 {
+    for attempt in 0..2 {
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut desktop_res: Option<IDXGIResource> = None;
-        let status =
-            unsafe { duplication.AcquireNextFrame(100, &mut frame_info, &mut desktop_res) };
+        let status = unsafe { duplication.AcquireNextFrame(25, &mut frame_info, &mut desktop_res) };
         match status {
             Ok(()) => {
-                let has_image = frame_info.LastPresentTime != 0 || attempt == 3;
+                let has_image = frame_info.LastPresentTime != 0
+                    || frame_info.AccumulatedFrames > 0
+                    || attempt == 1;
                 if has_image && desktop_res.is_some() {
                     resource = desktop_res;
                     break;
@@ -515,6 +611,7 @@ fn capture_monitor_gdi(monitor: &MonitorDescriptor) -> Result<Vec<u8>, String> {
             return Err("CreateCompatibleBitmap failed".into());
         }
         let old = SelectObject(mem_dc, HGDIOBJ(bitmap.0));
+        // Plain SRCCOPY captures DWM composition cleanly and respects WDA_EXCLUDEFROMCAPTURE without black boxes.
         let blt = BitBlt(
             mem_dc,
             0,
@@ -524,7 +621,7 @@ fn capture_monitor_gdi(monitor: &MonitorDescriptor) -> Result<Vec<u8>, String> {
             Some(screen_dc),
             monitor.x,
             monitor.y,
-            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
+            SRCCOPY,
         );
 
         let mut rgba = vec![0u8; (monitor.width as usize) * (monitor.height as usize) * 4];

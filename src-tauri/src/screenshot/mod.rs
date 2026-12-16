@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use codeterm_client_shell::app_runtime::{AppHandle, Window};
 use codeterm_util::attachments::{
@@ -27,20 +28,26 @@ mod windows_hotkey;
 
 use types::{
     crop_rgba_to_png, BeginCaptureResponse, CapturedEventPayload, DesktopSnapshot,
-    GlobalHotkeyResponse, OverlaySessionState,
+    GlobalHotkeyResponse, OverlaySessionState, RevealPayload, SessionStartPayload,
 };
 
 const EVENT_CAPTURED: &str = "screenshot-captured";
-const EVENT_SESSION_UPDATED: &str = "screenshot-session-updated";
-const EVENT_ACTIVE_MONITOR: &str = "screenshot-active-monitor";
+const EVENT_SESSION_START: &str = "screenshot-session-start";
+const EVENT_REVEAL: &str = "screenshot-reveal";
+const EVENT_CLEAR: &str = "screenshot-clear";
 
 struct ActiveSession {
     session_id: String,
     tab_id: Option<String>,
     hide_domios: bool,
     from_global_hotkey: bool,
-    main_was_visible: bool,
-    revision: u64,
+    hid_main_window: bool,
+    paint_visible_while_cloaked: bool,
+    started_at: Instant,
+    capture_ms: u128,
+    expected_monitors: usize,
+    ready_monitors: HashSet<String>,
+    revealed: bool,
     snapshot: DesktopSnapshot,
 }
 
@@ -53,6 +60,13 @@ fn session_slot() -> &'static Mutex<Option<ActiveSession>> {
 
 pub(crate) fn shutdown_global_hotkey() {
     hotkey::shutdown();
+}
+
+pub(crate) fn destroy_all_overlays(app: &AppHandle) {
+    CLOSING_OVERLAYS.store(true, Ordering::Release);
+    *session_slot().lock() = None;
+    overlay::destroy_all_overlays(app);
+    CLOSING_OVERLAYS.store(false, Ordering::Release);
 }
 
 pub(crate) fn is_overlay_window(label: &str) -> bool {
@@ -72,10 +86,13 @@ pub(crate) fn handle_overlay_window_event(window: &Window, event: &tauri::Window
     }
 }
 
-async fn capture_platform_desktop(app: &AppHandle) -> Result<DesktopSnapshot, String> {
+async fn capture_platform_desktop(
+    app: &AppHandle,
+    hide_domios: bool,
+) -> Result<DesktopSnapshot, String> {
     #[cfg(windows)]
     {
-        let _ = app;
+        let _ = (app, hide_domios);
         tokio::task::spawn_blocking(windows_capture::capture_desktop_snapshot)
             .await
             .map_err(|err| format!("Capture task interrupted: {err}"))?
@@ -83,24 +100,20 @@ async fn capture_platform_desktop(app: &AppHandle) -> Result<DesktopSnapshot, St
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        tokio::task::spawn_blocking(macos_capture::capture_desktop_snapshot)
+        tokio::task::spawn_blocking(move || macos_capture::capture_desktop_snapshot(hide_domios))
             .await
             .map_err(|err| format!("Capture task interrupted: {err}"))?
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        let _ = hide_domios;
         linux_capture::capture_x11_desktop(app).await
     }
     #[cfg(not(any(windows, unix)))]
     {
-        let _ = app;
+        let _ = (app, hide_domios);
         Err("Native screen capture is unavailable on this platform.".into())
     }
-}
-
-fn sync_compositor_after_window_change() {
-    #[cfg(windows)]
-    windows_capture::flush_compositor();
 }
 
 fn set_main_window_visible(app: &AppHandle, visible: bool) -> bool {
@@ -116,10 +129,23 @@ fn set_main_window_visible(app: &AppHandle, visible: bool) -> bool {
     was_visible
 }
 
-fn close_overlays_cleanly(app: &AppHandle) {
+#[cfg(windows)]
+fn set_main_window_excluded_from_capture(app: &AppHandle, exclude: bool) -> bool {
+    let Some(main_win) = crate::main_view::main_view(app) else {
+        return false;
+    };
+    let Ok(raw_hwnd) = main_win.hwnd() else {
+        return false;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(raw_hwnd.0);
+    windows_capture::set_window_excluded_from_capture(hwnd, exclude)
+}
+
+fn hide_overlays_cleanly(app: &AppHandle) {
     CLOSING_OVERLAYS.store(true, Ordering::Release);
-    overlay::close_all_overlays(app);
+    overlay::hide_all_overlays(app);
     CLOSING_OVERLAYS.store(false, Ordering::Release);
+    let _ = app.emit(EVENT_CLEAR, serde_json::json!({}));
 }
 
 fn cancel_active_session(app: &AppHandle, expected_session_id: Option<&str>) {
@@ -140,10 +166,10 @@ fn cancel_active_session(app: &AppHandle, expected_session_id: Option<&str>) {
         return;
     };
     let app_clone = app.clone();
-    let restore_main = session.hide_domios && session.main_was_visible;
+    let restore_main = session.hid_main_window;
     let activate_main = restore_main && !session.from_global_hotkey;
     let _ = app.run_on_main_thread(move || {
-        close_overlays_cleanly(&app_clone);
+        hide_overlays_cleanly(&app_clone);
         if activate_main {
             let _ = crate::startup::desktop_lifecycle::show_or_create(&app_clone);
         } else if restore_main {
@@ -159,6 +185,7 @@ pub(crate) async fn screenshot_begin(
     hide_domios: bool,
     from_global_hotkey: bool,
 ) -> Result<BeginCaptureResponse, String> {
+    let started_at = Instant::now();
     // Cancel any previous unfinished session before starting a new one.
     cancel_active_session(&app, None);
 
@@ -208,32 +235,65 @@ pub(crate) async fn screenshot_begin(
         }
     }
 
-    let main_was_visible = {
-        let app_clone = app.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let _ = app.run_on_main_thread(move || {
-            let was = if hide_domios {
-                set_main_window_visible(&app_clone, false)
-            } else {
-                crate::main_view::main_view(&app_clone)
-                    .and_then(|w| w.is_visible().ok())
-                    .unwrap_or(false)
-            };
-            let _ = tx.send(was);
-        });
-        let was = rx.await.unwrap_or(false);
-        if hide_domios && was {
-            tokio::task::spawn_blocking(sync_compositor_after_window_change)
-                .await
-                .ok();
+    // Hide Domios without a visible blink where the OS allows capture-exclusion:
+    // - Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) (falls back to hide on < Win10 2004).
+    // - macOS: CGWindowListCreateImageFromArray excludes Domios windows without hiding.
+    // - Linux X11: falls back to hiding the main window when hide_domios is enabled.
+    let (used_affinity_exclusion, hid_main_window) = if hide_domios {
+        #[cfg(windows)]
+        {
+            let app_clone = app.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = app.run_on_main_thread(move || {
+                let excluded = set_main_window_excluded_from_capture(&app_clone, true);
+                let hid = if excluded {
+                    false
+                } else {
+                    set_main_window_visible(&app_clone, false)
+                };
+                let _ = tx.send((excluded, hid));
+            });
+            let (excluded, hid) = rx.await.unwrap_or((false, false));
+            if hid {
+                tokio::task::spawn_blocking(windows_capture::flush_compositor)
+                    .await
+                    .ok();
+            }
+            (excluded, hid)
         }
-        was
+        #[cfg(target_os = "macos")]
+        {
+            (false, false)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let app_clone = app.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = app.run_on_main_thread(move || {
+                let _ = tx.send(set_main_window_visible(&app_clone, false));
+            });
+            (false, rx.await.unwrap_or(false))
+        }
+    } else {
+        (false, false)
     };
 
-    let snapshot = match capture_platform_desktop(&app).await {
+    let capture_result = capture_platform_desktop(&app, hide_domios).await;
+
+    #[cfg(windows)]
+    if used_affinity_exclusion {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = set_main_window_excluded_from_capture(&app_clone, false);
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = used_affinity_exclusion;
+
+    let snapshot = match capture_result {
         Ok(snap) => snap,
         Err(message) => {
-            if hide_domios && main_was_visible {
+            if hid_main_window {
                 let app_clone = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     set_main_window_visible(&app_clone, true);
@@ -243,21 +303,27 @@ pub(crate) async fn screenshot_begin(
         }
     };
 
+    let capture_ms = started_at.elapsed().as_millis();
     let session_id = uuid::Uuid::new_v4().simple().to_string();
     let monitor_targets: Vec<_> = snapshot
         .monitors
         .iter()
         .map(|m| (m.descriptor.clone(), m.overlay_logical_rect))
         .collect();
-    let cursor_monitor_id = snapshot.cursor_monitor_id.clone();
+    let expected_monitors = monitor_targets.len();
 
     *session_slot().lock() = Some(ActiveSession {
         session_id: session_id.clone(),
         tab_id,
         hide_domios,
         from_global_hotkey,
-        main_was_visible,
-        revision: 1,
+        hid_main_window,
+        paint_visible_while_cloaked: cfg!(windows),
+        started_at,
+        capture_ms,
+        expected_monitors,
+        ready_monitors: HashSet::with_capacity(expected_monitors),
+        revealed: false,
         snapshot,
     });
 
@@ -265,22 +331,38 @@ pub(crate) async fn screenshot_begin(
     let open_session_id = session_id.clone();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
-        let outcome = overlay::open_overlays(
-            &app_clone,
-            &open_session_id,
-            &monitor_targets,
-            &cursor_monitor_id,
-        );
+        let outcome = overlay::prepare_overlays(&app_clone, &open_session_id, &monitor_targets);
         let _ = tx.send(outcome);
     })
     .map_err(|err| format!("Failed to schedule overlay creation: {err}"))?;
 
-    if let Err(message) = rx
+    let (reused, all_cloaked) = match rx
         .await
         .map_err(|_| "Overlay creation channel closed".to_string())?
     {
-        cancel_active_session(&app, Some(&session_id));
-        return Ok(BeginCaptureResponse::Error { message });
+        Ok(outcome) => outcome,
+        Err(message) => {
+            cancel_active_session(&app, Some(&session_id));
+            return Ok(BeginCaptureResponse::Error { message });
+        }
+    };
+
+    if let Some(session) = session_slot()
+        .lock()
+        .as_mut()
+        .filter(|s| s.session_id == session_id)
+    {
+        session.paint_visible_while_cloaked = all_cloaked;
+    }
+
+    if !reused.is_empty() {
+        let _ = app.emit(
+            EVENT_SESSION_START,
+            SessionStartPayload {
+                session_id: session_id.clone(),
+                assignments: reused,
+            },
+        );
     }
 
     Ok(BeginCaptureResponse::Overlay { session_id })
@@ -307,11 +389,11 @@ pub(crate) fn screenshot_session_state(
         monitor: monitor.descriptor.clone(),
         windows: session.snapshot.windows.clone(),
         hide_domios: session.hide_domios,
-        cursor_active: session.snapshot.cursor_monitor_id == monitor_id,
-        revision: session.revision,
+        paint_visible_while_cloaked: session.paint_visible_while_cloaked,
     })
 }
 
+/// Returns raw RGBA8 monitor pixels (`width * height * 4` bytes) with zero PNG encode/decode overhead.
 #[tauri::command]
 pub(crate) fn screenshot_monitor_image(
     session_id: String,
@@ -328,7 +410,59 @@ pub(crate) fn screenshot_monitor_image(
         .iter()
         .find(|m| m.descriptor.id == monitor_id)
         .ok_or_else(|| format!("Monitor '{monitor_id}' not found in capture session"))?;
-    Ok(tauri::ipc::Response::new(monitor.preview_png.clone()))
+    Ok(tauri::ipc::Response::new(monitor.rgba.clone()))
+}
+
+/// Called by each monitor overlay once its raw RGBA8 canvas has been painted and committed.
+/// Once all monitors report ready, reveals every overlay simultaneously in one main-thread batch.
+#[tauri::command]
+pub(crate) fn screenshot_overlay_ready(
+    app: AppHandle,
+    session_id: String,
+    monitor_id: String,
+) -> Result<bool, String> {
+    let reveal_target = {
+        let mut guard = session_slot().lock();
+        let Some(session) = guard.as_mut().filter(|s| s.session_id == session_id) else {
+            return Ok(false);
+        };
+        session.ready_monitors.insert(monitor_id);
+        if session.revealed {
+            return Ok(true);
+        }
+        if session.ready_monitors.len() < session.expected_monitors {
+            return Ok(false);
+        }
+        session.revealed = true;
+        let total_ms = session.started_at.elapsed().as_millis();
+        let capture_ms = session.capture_ms;
+        let monitor_count = session.expected_monitors;
+        let cursor_idx = session
+            .snapshot
+            .monitors
+            .iter()
+            .position(|m| m.descriptor.id == session.snapshot.cursor_monitor_id)
+            .unwrap_or(0);
+        log::debug!(
+            "[screenshot] reveal: monitors={monitor_count} capture_ms={capture_ms} total_ms={total_ms}"
+        );
+        Some((monitor_count, cursor_idx))
+    };
+
+    if let Some((monitor_count, cursor_idx)) = reveal_target {
+        let _ = app.emit(
+            EVENT_REVEAL,
+            RevealPayload {
+                session_id: session_id.clone(),
+            },
+        );
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            overlay::reveal_all_overlays(&app_clone, monitor_count, cursor_idx);
+        });
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[tauri::command]
@@ -349,87 +483,12 @@ pub(crate) fn screenshot_focus_monitor(
             .iter()
             .position(|m| m.descriptor.id == monitor_id)
     };
-    let _ = app.emit(
-        EVENT_ACTIVE_MONITOR,
-        serde_json::json!({ "sessionId": session_id, "monitorId": monitor_id }),
-    );
     if let Some(index) = index {
         let app_clone = app.clone();
         let _ = app.run_on_main_thread(move || {
             overlay::focus_monitor_overlay(&app_clone, index);
         });
     }
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) async fn screenshot_set_hide_domios(
-    app: AppHandle,
-    session_id: String,
-    hide_domios: bool,
-) -> Result<(), String> {
-    let (main_was_visible, previous_hide_domios) = {
-        let guard = session_slot().lock();
-        let Some(session) = guard.as_ref().filter(|s| s.session_id == session_id) else {
-            return Ok(());
-        };
-        if session.hide_domios == hide_domios {
-            return Ok(());
-        }
-        (session.main_was_visible, session.hide_domios)
-    };
-
-    let app_hide = app.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = app.run_on_main_thread(move || {
-        overlay::set_overlays_visible(&app_hide, false);
-        if main_was_visible {
-            set_main_window_visible(&app_hide, !hide_domios);
-        }
-        let _ = tx.send(());
-    });
-    let _ = rx.await;
-
-    tokio::task::spawn_blocking(sync_compositor_after_window_change)
-        .await
-        .ok();
-    let snapshot = match capture_platform_desktop(&app).await {
-        Ok(snap) => snap,
-        Err(err) => {
-            let app_restore = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if main_was_visible {
-                    set_main_window_visible(&app_restore, !previous_hide_domios);
-                }
-                overlay::set_overlays_visible(&app_restore, true);
-            });
-            return Err(err);
-        }
-    };
-
-    let revision = {
-        let mut guard = session_slot().lock();
-        let Some(session) = guard.as_mut().filter(|s| s.session_id == session_id) else {
-            return Ok(());
-        };
-        session.hide_domios = hide_domios;
-        session.revision += 1;
-        session.snapshot = snapshot;
-        session.revision
-    };
-
-    let app_show = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        overlay::set_overlays_visible(&app_show, true);
-    });
-    let _ = app.emit(
-        EVENT_SESSION_UPDATED,
-        serde_json::json!({
-            "sessionId": session_id,
-            "revision": revision,
-            "hideDomios": hide_domios,
-        }),
-    );
     Ok(())
 }
 
@@ -452,9 +511,11 @@ pub(crate) async fn screenshot_confirm(
     };
     let session = taken.ok_or_else(|| "Screenshot session is no longer active".to_string())?;
 
+    // Close all overlays and bring Domios forward in one immediate step before PNG encoding.
     let app_close = app.clone();
     let _ = app.run_on_main_thread(move || {
-        close_overlays_cleanly(&app_close);
+        hide_overlays_cleanly(&app_close);
+        crate::startup::desktop_lifecycle::activate(&app_close);
     });
 
     let Some(monitor) = session
@@ -463,9 +524,6 @@ pub(crate) async fn screenshot_confirm(
         .into_iter()
         .find(|m| m.descriptor.id == monitor_id)
     else {
-        if session.hide_domios && session.main_was_visible {
-            crate::startup::desktop_lifecycle::activate(&app);
-        }
         return Err(format!("Monitor '{monitor_id}' not found"));
     };
 
@@ -492,20 +550,9 @@ pub(crate) async fn screenshot_confirm(
         Ok(path.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|err| format!("Screenshot encode task failed: {err}"));
+    .map_err(|err| format!("Screenshot encode task failed: {err}"))?;
 
-    let saved_path = match saved {
-        Ok(Ok(path)) => path,
-        Ok(Err(err)) | Err(err) => {
-            if session.hide_domios && session.main_was_visible {
-                crate::startup::desktop_lifecycle::activate(&app);
-            }
-            return Err(err);
-        }
-    };
-
-    // Bring Domios forward so the target chat composer receives focus and the Draw bubble appears.
-    crate::startup::desktop_lifecycle::activate(&app);
+    let saved_path = saved?;
     let _ = app.emit(
         EVENT_CAPTURED,
         CapturedEventPayload {

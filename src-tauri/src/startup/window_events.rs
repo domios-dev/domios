@@ -26,6 +26,7 @@ pub(crate) fn handle_window_event(
         )
     {
         crate::app_windows::close_all_app_windows(window.app_handle());
+        crate::screenshot::destroy_all_overlays(window.app_handle());
     }
     if window.label() == "main" {
         let active = match event {
