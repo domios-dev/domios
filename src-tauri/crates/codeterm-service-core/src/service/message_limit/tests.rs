@@ -10,7 +10,9 @@ use crate::service::{
 };
 use serde_json::json;
 
-fn runtime_capability(value: serde_json::Value) -> codeterm_plugin::agent_runtime::AgentRuntimeCapability {
+fn runtime_capability(
+    value: serde_json::Value,
+) -> codeterm_plugin::agent_runtime::AgentRuntimeCapability {
     serde_json::from_value(value).unwrap()
 }
 
@@ -117,7 +119,10 @@ fn explicit_send_refuses_pre_write_counting_domios_envelope_with_attach_advice()
         !err.starts_with("tab_busy_refused:"),
         "size refusal must never masquerade as tab_busy_refused: {err}"
     );
-    assert!(err.contains("--attach <path>"), "missing attach advice: {err}");
+    assert!(
+        err.contains("--attach <path>"),
+        "missing attach advice: {err}"
+    );
     assert!(
         AgentPad::open(fixture.temp.path(), &recipient).is_err(),
         "refused explicit send must not spill into recipient pad"
@@ -125,12 +130,21 @@ fn explicit_send_refuses_pre_write_counting_domios_envelope_with_attach_advice()
 
     let delivery_error = DeliveryError::from_opaque(&recipient, err);
     assert_eq!(delivery_error.code(), "payload_too_large");
-    assert_eq!(delivery_error.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        delivery_error.status(),
+        axum::http::StatusCode::PAYLOAD_TOO_LARGE
+    );
     assert!(!delivery_error.bytes_written());
     assert!(delivery_error.surfaces_as_failure(SendOrigin::User));
     assert!(delivery_error.surfaces_as_failure(SendOrigin::Programmatic));
-    assert_eq!(delivery_error.to_json()["error"]["code"], "payload_too_large");
-    assert_eq!(delivery_error.to_json()["error"]["delivery_state"], "refused");
+    assert_eq!(
+        delivery_error.to_json()["error"]["code"],
+        "payload_too_large"
+    );
+    assert_eq!(
+        delivery_error.to_json()["error"]["delivery_state"],
+        "refused"
+    );
     assert!(!delivery_error.to_string().contains("refused delivery"));
     assert!(
         crate::service::agent_runtime::transport::rejected_before_write(&delivery_error),
@@ -153,16 +167,17 @@ fn agent_report_spills_into_recipient_pad_instead_of_refusing() {
 
     let report_body = "worker report body\n".repeat(40);
     let envelope = MessageEnvelope::report("Worker", sender);
-    let err = Messenger::deliver_with_pad_file(&fixture.service, &recipient, envelope, &report_body)
-        .expect_err("unbound test tab stops at PTY launch after pad spill");
+    let err =
+        Messenger::deliver_with_pad_file(&fixture.service, &recipient, envelope, &report_body)
+            .expect_err("unbound test tab stops at PTY launch after pad spill");
     assert_eq!(err, "agent_unavailable: recipient has no active PTY launch");
 
     let pad = AgentPad::open(fixture.temp.path(), &recipient).unwrap();
     let files = pad.list().unwrap();
     assert!(
-        files
-            .iter()
-            .any(|file| pad.read_utf8(file).is_ok_and(|content| content == report_body)),
+        files.iter().any(|file| pad
+            .read_utf8(file)
+            .is_ok_and(|content| content == report_body)),
         "oversized agent report must spill full body into recipient AgentPad inbox"
     );
 }
