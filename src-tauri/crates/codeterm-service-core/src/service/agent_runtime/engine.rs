@@ -94,6 +94,7 @@ pub use icons::refresh_provider_profile_icons;
 #[path = "engine/launch.rs"]
 mod launch;
 mod resume;
+pub(super) use launch::{is_unused_thread, refused_start, verify_restarted_thread};
 use launch::{require_launch_authority, validate_loaded_settings, validate_restored_arguments};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -345,7 +346,6 @@ async fn ensure_scoped(
     if !super::requested_for_tab(svc, tab) {
         return Err(RuntimeFailure::Refused("Runtime capability absent".into()));
     }
-    launch::refused_start(thread.as_deref(), saved_state.as_ref())?;
     let mut retired_cli = false;
     let mut retired_session = None;
     let (session, config) = {
@@ -556,7 +556,7 @@ async fn start_locked(
         return Err(RuntimeFailure::Superseded);
     }
     let saved = serde_json::to_value(session.state.lock().snapshot()).ok();
-    launch::refused_start(thread.as_deref(), saved.as_ref())?;
+    launch::refused_start(tab, thread.as_deref(), saved.as_ref())?;
     if fork.is_some() && session.context.lock().thread_id.is_some() {
         return Err(RuntimeFailure::Refused(
             "Fork startup requires an unbound child runtime".into(),
