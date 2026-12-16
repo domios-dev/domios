@@ -179,6 +179,7 @@ export function stableDeliveryEntries(
   const reconciled = sends.map(send => ({ ...send, echo: send.echo ?? echoes.get(send.id) }));
   const present = new Set<string>();
   const rows = entries.map(entry => {
+    if (entry.msg.type !== "user" && entry.msg.type !== "local_command") return entry;
     const send = sendForRow(reconciled, entry.msg) ?? reconciled.find(candidate => {
       if (present.has(candidate.id) || candidate.matchedRow || !candidate.echo || entry.msg.type !== "user" || entry.msg.inheritedFromSessionId != null) return false;
       const source = candidate.echoBoundary?.sourceSessionId;

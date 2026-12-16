@@ -14,6 +14,7 @@ import {
   type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptOutcome,
+  type TranscriptRange,
   type TranscriptState,
 } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -44,7 +45,64 @@ const notifications = frameNotifications((key) => {
 }, {
   request: (callback) => globalThis.requestAnimationFrame(callback),
   cancel: (handle) => globalThis.cancelAnimationFrame(handle),
+  isHidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
 });
+
+let boundDocument: Document | null = null;
+const onDocumentInteraction = () => notifications.deferForInteraction();
+const onDocumentVisibility = () => {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") notifications.flushAll();
+};
+const INTERACTION_EVENTS = ["keydown", "beforeinput", "compositionupdate", "pointerdown"] as const;
+
+function detachDocumentListeners(): void {
+  if (!boundDocument) return;
+  for (const type of INTERACTION_EVENTS) boundDocument.removeEventListener(type, onDocumentInteraction, true);
+  boundDocument.removeEventListener("visibilitychange", onDocumentVisibility);
+  boundDocument = null;
+}
+
+function ensureDocumentListeners(): void {
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+  if (boundDocument === document) return;
+  detachDocumentListeners();
+  boundDocument = document;
+  for (const type of INTERACTION_EVENTS) document.addEventListener(type, onDocumentInteraction, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", onDocumentVisibility);
+}
+
+/** Only pure assistant/thinking prose deltas are paced; tool calls, questions, approvals,
+ *  errors, user echoes, and markers flush immediately with all pending text ahead of them. */
+function isPaceableStreamRows(rows: readonly NormalizedChatMessage[]): boolean {
+  if (rows.length === 0) return false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.type !== "assistant" && row.type !== "thinking") return false;
+    if (
+      row.interactive?.length
+      || row.toolId
+      || row.toolName
+      || row.toolError
+      || row.timelineMarker
+      || row.contextCompaction
+      || row.sessionIntent
+      || row.systemSubtype
+      || row.level === "error"
+      || row.isCompactSummary
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function flushTranscriptWindow(key: string): void {
+  notifications.flush(key);
+}
+
+export function deferTranscriptForInteraction(): void {
+  notifications.deferForInteraction();
+}
 
 export function transcriptWindowKey(tabId: string, agentSessionId: string | null): string {
   return `${tabId}:${agentSessionId ?? ""}`;
@@ -92,6 +150,7 @@ function evictUnsubscribedWindows(protectedKey?: string): void {
 }
 
 function publish(key: string, next: TranscriptWindow, coalesce = false): void {
+  ensureDocumentListeners();
   windows.delete(key);
   windows.set(key, next);
   evictUnsubscribedWindows(key);
@@ -105,7 +164,8 @@ export function commitTranscriptBatch(key: string, batch: TranscriptBatch, readi
   const current = readTranscriptWindow(key);
   const { state, outcome } = reduceTranscript(current.transcript, batch, undefined, reading);
   if (state !== current.transcript) {
-    publish(key, { ...current, transcript: state }, batch.kind === "delta");
+    const pace = batch.kind === "delta" && isPaceableStreamRows(batch.rows);
+    publish(key, { ...current, transcript: state }, pace);
     stampLandedEchoes(key, batch.rows, batch.authority.sourceSessionId);
   }
   return outcome;
@@ -127,16 +187,25 @@ export function releaseTranscriptReading(key: string, all = false): void {
   updateTranscript(key, (state) => releaseReadHistory(state, all));
 }
 
-/** Resolves live row appends against this window's stored rows. Rows held under another
- *  authority never serve as a base, so their appends report `mismatch`. A `preview` leaves
- *  the remembered hashes as they are for the commit that follows it. */
-export function resolveTranscriptAppends(
+export interface LiveReplayEvent {
+  authority: TranscriptAuthority;
+  range: TranscriptRange | null;
+  messages: NormalizedChatMessage[];
+  appends?: readonly LiveRowAppend[];
+}
+
+export interface LiveReplayOutcome {
+  cursorOutcome: TranscriptOutcome;
+  outcome: TranscriptOutcome;
+}
+
+function resolveAppendsForTranscript(
   key: string,
+  transcript: TranscriptState,
   authority: TranscriptAuthority,
   appends: readonly LiveRowAppend[],
   preview = false,
 ): LiveRowAppendResult {
-  const { transcript } = readTranscriptWindow(key);
   const owned = transcript.authority?.sourceSessionId === authority.sourceSessionId
     && transcript.authority?.sessionBindingNonce === authority.sessionBindingNonce;
   if (!owned) return resolveLiveRowAppends(() => undefined, appends);
@@ -149,6 +218,72 @@ export function resolveTranscriptAppends(
     }
     return undefined;
   }, appends, preview ? new Map(cache) : cache);
+}
+
+/** Reduce a buffered sequence of live events in order and publish once at the end,
+ *  preserving exact dedupe, append resolution, and gap/rotation outcomes. */
+export function commitTranscriptReplay(
+  key: string,
+  events: readonly LiveReplayEvent[],
+  options: { snapshotFirst?: boolean; reading?: boolean } = {},
+): LiveReplayOutcome[] {
+  if (events.length === 0) return [];
+  const { snapshotFirst = false, reading = false } = options;
+  const current = readTranscriptWindow(key);
+  let state = current.transcript;
+  let anchorKey = current.anchorKey;
+  let publishedSnapshot = false;
+  const outcomes: LiveReplayOutcome[] = [];
+  const echoBatches: Array<{ rows: NormalizedChatMessage[]; ownerSessionId: string | null }> = [];
+
+  let allPaceable = !publishedSnapshot;
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    const appended = event.appends?.length
+      ? resolveAppendsForTranscript(key, state, event.authority, event.appends) : null;
+    const kind = snapshotFirst && index === 0 ? "snapshot" : "delta";
+    if (kind === "snapshot") {
+      knownWindows.delete(key);
+      publishedSnapshot = true;
+      allPaceable = false;
+    }
+    const rows = appended ? [...event.messages, ...appended.rows] : event.messages;
+    if (allPaceable && !isPaceableStreamRows(rows)) allPaceable = false;
+    const prevState = state;
+    const reduced = reduceTranscript(
+      state,
+      { kind, authority: event.authority, range: event.range, rows },
+      undefined,
+      kind === "snapshot" ? false : reading,
+    );
+    state = reduced.state;
+    if (kind === "snapshot" && reduced.outcome === "rotated") anchorKey = null;
+    if (state !== prevState || kind === "snapshot") {
+      echoBatches.push({ rows, ownerSessionId: event.authority.sourceSessionId });
+    }
+    outcomes.push({
+      cursorOutcome: reduced.outcome,
+      outcome: appended?.verdicts.includes("mismatch") ? "recover_gap" : reduced.outcome,
+    });
+  }
+
+  if (state !== current.transcript || anchorKey !== current.anchorKey || publishedSnapshot) {
+    publish(key, { ...current, transcript: state, anchorKey }, allPaceable);
+    for (const batch of echoBatches) stampLandedEchoes(key, batch.rows, batch.ownerSessionId);
+  }
+  return outcomes;
+}
+
+/** Resolves live row appends against this window's stored rows. Rows held under another
+ *  authority never serve as a base, so their appends report `mismatch`. A `preview` leaves
+ *  the remembered hashes as they are for the commit that follows it. */
+export function resolveTranscriptAppends(
+  key: string,
+  authority: TranscriptAuthority,
+  appends: readonly LiveRowAppend[],
+  preview = false,
+): LiveRowAppendResult {
+  return resolveAppendsForTranscript(key, readTranscriptWindow(key).transcript, authority, appends, preview);
 }
 
 export function expandTranscriptWindowGap(
@@ -271,6 +406,7 @@ export function clearTranscriptWindows(): void {
   pendingEchoStamps.clear();
   liveRowHashes.clear();
   notifications.clear();
+  detachDocumentListeners();
   for (const key of [...windows.keys()]) {
     windows.delete(key);
     for (const listener of listeners.get(key) ?? []) listener();

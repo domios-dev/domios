@@ -97,6 +97,9 @@ export function usePromptSuggestion(
   const blockedScopesRef = useRef(new WeakSet<object>());
   const previousScopeRef = useRef(scope);
   const receivedScopeRef = useRef<typeof scope | null>(null);
+  if (!blockers.isActive && !awaitingFirstRunChoice) {
+    receivedScopeRef.current = null;
+  }
   const dismissalRef = useRef<Promise<void>>(Promise.resolve());
   const offered = enabled && receivedScopeRef.current === scope
     ? resolveOfferedPromptSuggestion(state, tabId, blockers) : null;
@@ -164,7 +167,7 @@ export function usePromptSuggestion(
     if (prev.tabId !== tabId || prev.sessionKey !== sessionKey) return;
     if (!prev.agentBusy && blockers.agentBusy) {
       if (invalidateOnInactive) {
-        if (enabled && !hasDraftBlocker) {
+        if (enabled && blockers.isActive && !hasDraftBlocker) {
           cycleInvalidatedRef.current = false;
           pendingInputDismissedRef.current = false;
         }
@@ -172,7 +175,7 @@ export function usePromptSuggestion(
         pendingInputDismissedRef.current = false;
       }
     }
-  }, [tabId, sessionKey, blockers.agentBusy, enabled, hasDraftBlocker, invalidateOnInactive]);
+  }, [tabId, sessionKey, blockers.agentBusy, blockers.isActive, enabled, hasDraftBlocker, invalidateOnInactive]);
 
   useEffect(() => {
     const prev = prevActiveRef.current;
@@ -226,8 +229,9 @@ export function usePromptSuggestion(
     if (!enabled && latestRef.current.invalidateOnInactive && currentBeforeReset) {
       recordConsumedTurnKey(latestRef.current.tabId, currentBeforeReset.turnKey);
     }
+    receivedScopeRef.current = null;
     dispatch({ type: "reset", tabId, consumedTurnKeys: readConsumedTurnKeys(tabId) });
-    if (!tabId || !enabled) return;
+    if (!tabId || !enabled || !blockers.isActive) return;
 
     const client = clientForTest ?? defaultClient;
     let disposed = false;
@@ -297,7 +301,7 @@ export function usePromptSuggestion(
       requestController?.abort();
       unlisten?.();
     };
-  }, [tabId, enabled, sessionKey, consumeTurn, awaitingFirstRunChoice]);
+  }, [tabId, enabled, blockers.isActive, sessionKey, consumeTurn, awaitingFirstRunChoice]);
 
   const accept = useCallback((): string | null => {
     const current = latestRef.current.offered;

@@ -222,3 +222,37 @@ test("the viewer covers the Domios window and never requests document fullscreen
     HTMLElement.prototype.requestFullscreen = request;
   }
 });
+
+test("captures the opener before showModal moves focus inside the dialog and restores it on close (including StrictMode)", async () => {
+  const DialogProto = window.HTMLDialogElement.prototype;
+  const origShowModal = DialogProto.showModal;
+  DialogProto.showModal = function (this: HTMLDialogElement) {
+    origShowModal.call(this);
+    // Real browsers immediately focus the first autofocus/focusable descendant inside the modal dialog.
+    this.querySelector<HTMLElement>("[data-fullscreen-autofocus], button")?.focus();
+  };
+  function DialogHarness() {
+    const [isOpen, setIsOpen] = useState(false);
+    const panel = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <button type="button" onClick={() => setIsOpen(true)}>Launch</button>
+        <FullscreenOverlay panelRef={panel} open={isOpen} label="Dialog test" onClose={() => setIsOpen(false)}>
+          <p>Body</p>
+        </FullscreenOverlay>
+      </>
+    );
+  }
+  try {
+    await mount(<React.StrictMode><DialogHarness /></React.StrictMode>);
+    const opener = host.querySelector("button")!;
+    await act(async () => { opener.focus(); opener.click(); });
+    const closeBtn = document.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen viewer"]')!;
+    assert(closeBtn);
+    assert.equal(document.activeElement === closeBtn, true, "showModal should focus close button");
+    await act(async () => { closeBtn.click(); });
+    assert.equal(document.activeElement === opener, true, `expected focus to return to opener, got ${document.activeElement?.tagName}`);
+  } finally {
+    DialogProto.showModal = origShowModal;
+  }
+});

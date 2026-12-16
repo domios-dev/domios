@@ -4,7 +4,10 @@ import { timestampMs } from "@codeterm/chat-core";
 export type MessageTimeSide = "left" | "right";
 
 // Constructing an Intl.DateTimeFormat costs far more than formatting; a long transcript formats every row.
+const MAX_TIME_LOCALES = 16;
+const MAX_CACHED_TIMES_PER_LOCALE = 2048;
 const shortTimeFormats = new Map<string, Intl.DateTimeFormat>();
+const shortTimeCache = new Map<string, Map<number, string>>();
 let fullTimeFormat: Intl.DateTimeFormat | null = null;
 
 export function formatMessageTime(timestamp: number, locale?: string): string {
@@ -14,7 +17,26 @@ export function formatMessageTime(timestamp: number, locale?: string): string {
     format = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
     shortTimeFormats.set(key, format);
   }
-  return format.format(timestamp);
+  if (!Number.isFinite(timestamp)) return format.format(timestamp);
+  const stamp = Math.trunc(timestamp);
+  let localeCache = shortTimeCache.get(key);
+  const cached = localeCache?.get(stamp);
+  if (cached !== undefined) return cached;
+  const formatted = format.format(stamp);
+  if (!localeCache) {
+    if (shortTimeCache.size >= MAX_TIME_LOCALES) {
+      const oldestLocale = shortTimeCache.keys().next().value;
+      if (oldestLocale !== undefined) shortTimeCache.delete(oldestLocale);
+    }
+    localeCache = new Map<number, string>();
+    shortTimeCache.set(key, localeCache);
+  }
+  if (localeCache.size >= MAX_CACHED_TIMES_PER_LOCALE) {
+    const oldestStamp = localeCache.keys().next().value;
+    if (oldestStamp !== undefined) localeCache.delete(oldestStamp);
+  }
+  localeCache.set(stamp, formatted);
+  return formatted;
 }
 
 function formatFullMessageTime(date: Date): string {

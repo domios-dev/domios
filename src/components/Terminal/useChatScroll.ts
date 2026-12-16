@@ -105,6 +105,10 @@ export function useChatScroll({
   const repairedRef = useRef<{ prependVersion: unknown; scrollHeight: number } | null>(null);
   const messageCountRef = useRef(messageCount);
   messageCountRef.current = messageCount;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const lastViewportRef = useRef<ChatViewportGeometry>({
     scrollTop: initial.top, scrollHeight: 0, clientHeight: 0,
   });
@@ -154,7 +158,7 @@ export function useChatScroll({
   if (followTailRef) followTailRef.current = modeRef.current === "pinned";
 
   const persist = useCallback((el: HTMLDivElement) => {
-    if (!active || loading || el.clientHeight === 0) return;
+    if (!activeRef.current || loadingRef.current || el.clientHeight === 0) return;
     const state: ChatScrollState = {
       mode: modeRef.current,
       scrollTop: el.scrollTop,
@@ -162,7 +166,7 @@ export function useChatScroll({
     };
     visibleSnapshotRef.current.state = state;
     setPersistedChatScrollState(sessionKeyRef.current, state);
-  }, [active, loading]);
+  }, []);
 
   // A shown session reads its viewport on the first write again, whatever an earlier showing last reported.
   useLayoutEffect(() => {
@@ -211,13 +215,13 @@ export function useChatScroll({
 
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || !active || !isChatScrollReady("pinned", loading, messageCountRef.current) || userScrollingRef.current) return;
+    if (!el || !activeRef.current || !isChatScrollReady("pinned", loadingRef.current, messageCountRef.current) || userScrollingRef.current) return;
     const wasPinned = modeRef.current === "pinned";
     writeScrollTop(el, chatLayoutScrollTarget("pinned", el, null));
     setMode("pinned", el, "pin");
     if (wasPinned && newerRef.current.count > 0) onModeChangeRef.current?.("pinned");
     setShowScrollDown(false);
-  }, [active, loading, setMode, userScrollingRef, writeScrollTop]);
+  }, [setMode, userScrollingRef, writeScrollTop]);
 
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
@@ -270,8 +274,8 @@ export function useChatScroll({
   }, [pinToBottom, resetGesture]);
 
   const handleContentLayout = useCallback(() => {
-    if (active && modeRef.current === "pinned") pinToBottom();
-  }, [active, loading, pinToBottom]);
+    if (activeRef.current && modeRef.current === "pinned") pinToBottom();
+  }, [pinToBottom]);
 
   const detach = useCallback(() => {
     const el = scrollRef.current;

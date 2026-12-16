@@ -46,4 +46,51 @@ assert.deepEqual(messageTimeLabels(Date.parse("2026-01-01T23:15:00Z"), { timeZon
 });
 assert.equal(messageTimeLabels(Date.parse("2026-01-01T23:15:00Z"), { timeZone: "Europe/Riga", locale: "en-GB", now: Date.parse("2026-06-01T00:00:00Z") })?.shortDate, "2 Jan");
 assert.equal(messageTimeLabels(Number.NaN, context), null);
-console.log("chatTimeModel: 15 assertions passed");
+
+// Repeated separator passes over unchanged timestamps must reuse cached local-day
+// lookups rather than calling Intl.DateTimeFormat.formatToParts for every row every chunk,
+// while still updating immediately on timestamp, timezone, or midnight changes.
+{
+  const original = Intl.DateTimeFormat.prototype.formatToParts;
+  let formatToPartsCalls = 0;
+  Intl.DateTimeFormat.prototype.formatToParts = function (...args) {
+    formatToPartsCalls++;
+    return original.apply(this, args);
+  };
+  try {
+    const base = Date.parse("2026-04-10T10:00:00Z");
+    const timestamps = Array.from({ length: 100 }, (_, i) => base + i * 60_000);
+    const tzContext = { now: base + 120 * 60_000, timeZone: "America/New_York", locale: "en-GB", labels: { today: "Today", yesterday: "Yesterday" } };
+    for (let pass = 0; pass < 10; pass++) {
+      assert.deepEqual([...chatDaySeparators(timestamps, tzContext)], [[0, "Today"]]);
+    }
+    assert.ok(formatToPartsCalls <= 105, `expected cached local-day lookups (<=105 formatToParts calls across 10x100 rows), got ${formatToPartsCalls}`);
+
+    // Midnight rollover refreshes the day label from Today -> Yesterday.
+    const nextDay = { ...tzContext, now: Date.parse("2026-04-11T10:00:00Z") };
+    assert.deepEqual([...chatDaySeparators(timestamps, nextDay)], [[0, "Yesterday"]]);
+
+    // Time zone change refreshes the day boundary for the same UTC instants.
+    const nearMidnight = [Date.parse("2026-04-10T22:00:00Z"), Date.parse("2026-04-11T01:00:00Z")];
+    assert.deepEqual(
+      [...chatDaySeparators(nearMidnight, { now: Date.parse("2026-04-11T02:00:00Z"), timeZone: "America/New_York", locale: "en-GB", labels: { today: "Today", yesterday: "Yesterday" } })],
+      [[0, "Today"]],
+    );
+    assert.deepEqual(
+      [...chatDaySeparators(nearMidnight, { now: Date.parse("2026-04-11T02:00:00Z"), timeZone: "UTC", locale: "en-GB", labels: { today: "Today", yesterday: "Yesterday" } })],
+      [[0, "Yesterday"], [1, "Today"]],
+    );
+
+    // Timestamp edit on a row refreshes its separator.
+    const edited = [...nearMidnight];
+    edited[1] = Date.parse("2026-04-12T01:00:00Z");
+    assert.deepEqual(
+      [...chatDaySeparators(edited, { now: Date.parse("2026-04-12T02:00:00Z"), timeZone: "UTC", locale: "en-GB", labels: { today: "Today", yesterday: "Yesterday" } })],
+      [[0, "10 April 2026"], [1, "Today"]],
+    );
+  } finally {
+    Intl.DateTimeFormat.prototype.formatToParts = original;
+  }
+}
+
+console.log("chatTimeModel: all assertions passed");

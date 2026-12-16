@@ -19,6 +19,7 @@ import {
   useComposerPrewriteRefusal,
 } from "./useComposerPrewriteRefusal";
 import { isProvenAdmissionRefusal } from "./chatSendStatus";
+import * as chatSendStore from "./chatSendStore";
 import {
   addChatSend,
   forgetChatSendsInMemory,
@@ -444,6 +445,120 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       __setInvokeForTest(null);
       delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
       vi.useRealTimers();
+    }
+  });
+
+  it("keeps one refusal subscription across typing with inline held and still restores current text, attachments and reply", async () => {
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const tabId = "stable-held-tab";
+    const onRefusal = vi.fn();
+    const restoredCalls: Array<{ portable: string; extras: { attachments: string[]; voice: string[]; reply: typeof draft.reply | null } }> = [];
+    const subscribeSpy = vi.spyOn(chatSendStore, "subscribePrewriteAuthRefusal");
+
+    let api!: ReturnType<typeof useComposerPrewriteRefusal>;
+    let state = {
+      input: "",
+      attachments: [] as string[],
+      reply: null as typeof draft.reply | null,
+    };
+    const restoreDraft = (portable: string, extras: { attachments: string[]; voice: string[]; reply: typeof draft.reply | null }) => {
+      restoredCalls.push({ portable, extras });
+      state = { input: portable, attachments: [...extras.attachments], reply: extras.reply };
+      return portable;
+    };
+
+    function Harness({ input, attachments, reply }: typeof state) {
+      api = useComposerPrewriteRefusal({
+        tabId,
+        input,
+        restoreDraft,
+        held: () => ({ attachments, reply }),
+        accountRecheckKey: "recheck-stable",
+        onRefusal,
+      });
+      return null;
+    }
+
+    try {
+      await act(async () => root.render(createElement(Harness, state)));
+      const initialTrackSend = api.trackSend;
+      const initialHandleRequestError = api.handleRequestError;
+
+      // 20 keystrokes with a fresh inline `held` closure on every render must not resubscribe.
+      let typed = "";
+      for (let i = 0; i < 20; i += 1) {
+        typed += "a";
+        state = { ...state, input: typed };
+        await act(async () => root.render(createElement(Harness, state)));
+      }
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+      expect(api.trackSend).toBe(initialTrackSend);
+      expect(api.handleRequestError).toBe(initialHandleRequestError);
+
+      // Sending with text, attachments, voice and reply then hitting a refusal restores all of them.
+      state = { input: "hello", attachments: ["/opaque/photo.png"], reply: draft.reply };
+      await act(async () => root.render(createElement(Harness, state)));
+      api.trackSend("opt-restore-1", "hello", {
+        attachments: ["/opaque/photo.png"],
+        voice: ["/opaque/voice.webm"],
+        reply: draft.reply,
+      });
+      state = { input: "", attachments: [], reply: null };
+      await act(async () => root.render(createElement(Harness, state)));
+
+      await act(async () => {
+        observeDeliveryStatus({
+          send_id: "srv-restore-1",
+          tab_id: tabId,
+          state: "failed",
+          error: "runtime_auth_refused: access_temporary: Couldn't check the account.",
+          ledger_id: "ledger-1",
+          sequence: 1,
+          retained_from: 0,
+          correlationId: "opt-restore-1",
+        });
+      });
+
+      expect(restoredCalls).toHaveLength(1);
+      expect(restoredCalls[0]).toEqual({
+        portable: "hello",
+        extras: {
+          attachments: ["/opaque/photo.png"],
+          voice: ["/opaque/voice.webm"],
+          reply: draft.reply,
+        },
+      });
+
+      // Adding a new attachment before a late refusal arrives reads the CURRENT held state (does not clobber).
+      api.trackSend("opt-restore-2", "second", {
+        attachments: ["/opaque/photo.png"],
+        voice: [],
+        reply: draft.reply,
+      });
+      state = { input: "", attachments: ["/opaque/newer.png"], reply: null };
+      await act(async () => root.render(createElement(Harness, state)));
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        observeDeliveryStatus({
+          send_id: "srv-restore-2",
+          tab_id: tabId,
+          state: "failed",
+          error: "runtime_auth_refused: access_temporary: Couldn't check the account.",
+          ledger_id: "ledger-1",
+          sequence: 2,
+          retained_from: 0,
+          correlationId: "opt-restore-2",
+        });
+      });
+      expect(restoredCalls).toHaveLength(1);
+    } finally {
+      subscribeSpy.mockRestore();
+      await act(async () => root.unmount());
+      delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
     }
   });
 });

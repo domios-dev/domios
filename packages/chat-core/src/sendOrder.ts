@@ -91,16 +91,22 @@ export function claimedRecordLoaded(rows: readonly NormalizedChatMessage[], matc
   return rows.some(row => inClaimedRecordSpace(row, matchedRow));
 }
 
-function echoContent(content: string): string {
-  return normalizeChatText(content).toLowerCase();
+const rowEchoContentCache = new WeakMap<NormalizedChatMessage, { content: string; normalized: string }>();
+
+function rowEchoContent(row: NormalizedChatMessage): string {
+  const cached = rowEchoContentCache.get(row);
+  if (cached && cached.content === row.content) return cached.normalized;
+  const normalized = normalizeChatText(row.content).toLowerCase();
+  rowEchoContentCache.set(row, { content: row.content, normalized });
+  return normalized;
 }
 
 function sendEchoOf(row: NormalizedChatMessage): SendEcho {
-  return { content: echoContent(row.content), timestampMs: timestampMs(row.timestamp) };
+  return { content: rowEchoContent(row), timestampMs: timestampMs(row.timestamp) };
 }
 
 function isRecordedEcho(echo: SendEcho, row: NormalizedChatMessage): boolean {
-  return echo.timestampMs === timestampMs(row.timestamp) && echo.content === echoContent(row.content);
+  return echo.timestampMs === timestampMs(row.timestamp) && echo.content === rowEchoContent(row);
 }
 
 export function sendRow(send: ChatSend): NormalizedChatMessage {
@@ -132,6 +138,7 @@ function claimPrecedesWindow(
   authority: TranscriptAuthority | null,
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow | null,
+  rowIndexById?: ReadonlyMap<string, number>,
 ): boolean {
   if (window == null || send.matchedRow == null || authority?.sourceSessionId == null
     || send.matchedRow.source.source_session_id !== authority.sourceSessionId) return false;
@@ -140,7 +147,7 @@ function claimPrecedesWindow(
     return record.record_start < window.byteStart;
   }
   const boundary = send.echoBoundary?.sourceSessionId === authority.sourceSessionId ? send.echoBoundary : undefined;
-  return sendPrecedesWindow(send, boundary, rows, window);
+  return sendPrecedesWindow(send, boundary, rows, window, rowIndexById);
 }
 
 function sendPrecedesWindow(
@@ -148,15 +155,18 @@ function sendPrecedesWindow(
   boundary: SendEchoBoundary | undefined,
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow,
+  rowIndexById?: ReadonlyMap<string, number>,
 ): boolean {
-  if (boundary?.lastRowId != null && rows.some(row => row.id === boundary.lastRowId)) return false;
+  const hasBoundaryRow = boundary?.lastRowId != null
+    && (rowIndexById ? rowIndexById.has(boundary.lastRowId) : rows.some(row => row.id === boundary.lastRowId));
+  if (hasBoundaryRow) return false;
   if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
     && boundary.endOffset >= window.byteStart) return false;
   const at = send.echo?.timestampMs ?? send.sentAtMs;
   if (typeof window === "number") return at < window;
   if (window.startMs != null) return at < window.startMs;
   return window.untimed === true
-    && (boundary?.lastRowId == null || !rows.some(row => row.id === boundary.lastRowId));
+    && (boundary?.lastRowId == null || !hasBoundaryRow);
 }
 
 /** A recorded echo or exact claim outside the loaded window still hides its reconciled send. */
@@ -176,9 +186,17 @@ export function reconcileSends(
   const users = rows.flatMap((row, index) => (isUserAuthored(row) ? [index] : []));
   const recorded = new Set<number>();
   const open: ChatSend[] = [];
+  const needsRowIndex = sends.some((send) => send.echoBoundary?.lastRowId != null);
+  let rowIndexById: Map<string, number> | undefined;
+  if (needsRowIndex) {
+    rowIndexById = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      if (!rowIndexById.has(rows[i].id)) rowIndexById.set(rows[i].id, i);
+    }
+  }
   const boundaries = new Map(sends.filter((send) => send.echoBoundary).map((send) => {
     const lastRowId = send.echoBoundary!.lastRowId;
-    const index = lastRowId == null ? -1 : rows.findIndex((row) => row.id === lastRowId);
+    const index = lastRowId == null ? -1 : (rowIndexById?.get(lastRowId) ?? -1);
     return [send.id, lastRowId != null && index < 0 ? rows.length : index];
   }));
   const sendsById = new Map(sends.map(send => [send.id, send]));
@@ -229,7 +247,7 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
-      if (!send.unconfirmed && claimPrecedesWindow(send, authority, rows, windowStart)) {
+      if (!send.unconfirmed && claimPrecedesWindow(send, authority, rows, windowStart, rowIndexById)) {
         outside.add(send.id);
         continue;
       }
@@ -252,7 +270,7 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
-      if (!send.unconfirmed && windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart)) {
+      if (!send.unconfirmed && windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart, rowIndexById)) {
         outside.add(send.id);
         continue;
       }
@@ -271,7 +289,7 @@ export function reconcileSends(
     const index = users.find((candidate) => appendedRow(send.id, candidate) !== false && isRecordedEcho(echo, rows[candidate]));
     if (index == null) {
       if (send.unconfirmed) open.push(send);
-      else if (windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart)) outside.add(send.id);
+      else if (windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart, rowIndexById)) outside.add(send.id);
       continue;
     }
     recorded.add(index);

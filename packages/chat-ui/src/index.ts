@@ -165,6 +165,7 @@ export type { JobBlockInfo, JobBlockState, JobKind, JobRunState } from "./blocks
 export { decodeTasksBlockKey } from "./blocks/tasksBlockModel";
 export type { TasksBlockGroup, TasksBlockRow, TasksBlockSpec, TasksBlockState } from "./blocks/tasksBlockModel";
 export { PluginNameProvider } from "./codeterm/PluginNames";
+export { TabNameProvider, type TabNameStore } from "./codeterm/TabNames";
 export type { PluginNameResolver } from "./codeterm/pluginAction";
 
 export { FullscreenOverlay, useFullscreenKeyboard, useFullscreenViewer } from "./FullscreenOverlay";

@@ -49,6 +49,7 @@ import {
 } from "./chatSessionDiagnostics";
 import {
   commitTranscriptBatch,
+  commitTranscriptReplay,
   forgetTranscriptWindowCursor,
   readTranscriptWindow,
   readTranscriptMemo,
@@ -133,6 +134,7 @@ export function useChatSession({
   allowUnboundAuthority = false,
   localAttempt,
   followTailRef: suppliedFollowTailRef,
+  scrollRef,
   history,
   live = true,
   queueSendsBehindTurn = false,
@@ -156,6 +158,7 @@ export function useChatSession({
   allowUnboundAuthority?: boolean;
   localAttempt?: import("./chatDeliveryModel").DeliverySend["localAttempt"];
   followTailRef?: MutableRefObject<boolean>;
+  scrollRef?: MutableRefObject<HTMLDivElement | null>;
   /** Runtime history replay state; its completion re-reads the transcript snapshot. */
   history?: RuntimeHistoryState;
   /** Rows keep committing to the store; a held view renders them when live again. */
@@ -369,6 +372,32 @@ export function useChatSession({
     }
   }, []);
 
+  const replayLiveEvents = useCallback((events: readonly ChatMsgEvent[]): boolean => {
+    const own = events.filter((payload) => payload.tab_id === tabId);
+    if (own.length === 0) return false;
+    const snapshotFirst = snapshotOnNextLiveEventRef.current;
+    snapshotOnNextLiveEventRef.current = false;
+    const outcomes = commitTranscriptReplay(
+      windowKeyRef.current,
+      own.map((payload) => ({
+        authority: {
+          sourceSessionId: payload.source_session_id,
+          sessionBindingNonce: payload.session_binding_nonce,
+        },
+        range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
+        messages: payload.messages,
+        appends: payload.appends,
+      })),
+      { snapshotFirst, reading: !followTailRef.current },
+    );
+    let recover = false;
+    for (let index = 0; index < own.length; index++) {
+      rememberCursor(own[index], outcomes[index].cursorOutcome);
+      if (needsRecovery(outcomes[index].outcome)) recover = true;
+    }
+    return recover;
+  }, [followTailRef, rememberCursor, tabId]);
+
   const commitLiveEvent = useCallback((payload: ChatMsgEvent): TranscriptOutcome => {
     if (payload.tab_id !== tabId) return "ignored_empty";
     const authority = {
@@ -560,6 +589,7 @@ export function useChatSession({
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
     anchorKey,
     followTailRef,
+    scrollRef,
     loadOlderPage,
     loadHistoryPage,
   });
@@ -877,9 +907,7 @@ export function useChatSession({
           );
           let recoverPending = pendingOverflowed;
           if (pending.length > 0) {
-            for (const event of pending) {
-              if (needsRecovery(commitLiveEvent(event))) recoverPending = true;
-            }
+            if (replayLiveEvents(pending)) recoverPending = true;
             markAttached();
           }
           if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
@@ -923,9 +951,7 @@ export function useChatSession({
         const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
           event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
         );
-        for (const event of pending) {
-          if (needsRecovery(commitLiveEvent(event))) recover = true;
-        }
+        if (replayLiveEvents(pending)) recover = true;
         markAttached();
         if (parseCompositeTabId(tabId)
           || pending.some(event => chunkMayChangeTrackedSend(event.messages, readChatSends(tabId)))) void reconcileSendStatuses();
@@ -969,6 +995,7 @@ export function useChatSession({
     markAttached,
     reconcileSendStatuses,
     rememberCursor,
+    replayLiveEvents,
     requestAttach,
     requestRecoveryAttach,
     tabId,

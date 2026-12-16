@@ -430,4 +430,70 @@ describe("mounted chat wiring", () => {
     expect(followTail.current).toBe(false);
     expect(host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.offsetTop - scroller().scrollTop).toBe(before);
   });
+  it("stays pinned at the exact bottom while streaming, late image load above, and composer growth, then scrolls up without jumping", async () => {
+    await render();
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 1. Streaming text grows the last row chunk by chunk.
+    for (let chunk = 1; chunk <= 5; chunk++) {
+      rows = rows.map((row, idx) => idx === rows.length - 1 ? { ...row, height: 100 + chunk * 40 } : row);
+      await render();
+      await act(async () => scrollApi.handleContentLayout());
+      expect(followTail.current).toBe(true);
+      expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+    }
+
+    // 2. Late image loads in an earlier mounted row above the viewport.
+    const aboveId = mounted()[1].dataset.messageId!;
+    rows = rows.map((row) => row.msg.id === aboveId ? { ...row, height: 420 } : row);
+    await render();
+    await act(async () => scrollApi.handleContentLayout());
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 3. Composer grows (viewport shrinks 500 -> 360 and bottomInset grows).
+    viewportHeight = 360;
+    bottomInset = 140;
+    await render();
+    await act(async () => scrollApi.handleContentLayout());
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+
+    // 4. First scroll up after pinned streaming detaches smoothly at the exact target offset without jumping.
+    const targetTop = scroller().scrollTop - 180;
+    await move(targetTop);
+    expect(followTail.current).toBe(false);
+    expect(scroller().scrollTop).toBe(targetTop);
+  });
+  it("clears stale reading anchor when re-pinned via followSend so detaching at the bottom never unmounts the tail", async () => {
+    await render();
+    // 1. Scroll up to read an older row around m50 -> records anchorRef at m50.
+    await move(5000);
+    expect(followTail.current).toBe(false);
+    expect(mounted().some((row) => row.dataset.messageId === "m50")).toBe(true);
+
+    // 2. Return to the bottom by sending a message (TabSessionChat.followSentMessage calls showLatest() which sets followTail=true, then followSend() -> pinToBottom).
+    await act(async () => {
+      rows = [...rows, { msg: { id: "m220", sourceMessageId: "s220" }, height: 100 }];
+      followTail.current = true;
+      scrollApi.followSend();
+    });
+    await render();
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
+    expect(mounted().some((row) => row.dataset.messageId === "m220")).toBe(true);
+
+    // 3. Detach at the bottom (e.g. touch scroll up / Load earlier) and render BEFORE rAF onScroll runs:
+    // stale anchor m50 must NOT unmount the visible tail into blank rows.
+    const bottomBeforeDetach = scroller().scrollTop;
+    await act(async () => {
+      scrollApi.detach();
+    });
+    await render();
+    expect(followTail.current).toBe(false);
+    expect(scroller().scrollTop).toBe(bottomBeforeDetach);
+    expect(mounted().some((row) => row.dataset.messageId === "m220")).toBe(true);
+    expect(mounted().some((row) => row.dataset.messageId === "m50")).toBe(false);
+  });
 });

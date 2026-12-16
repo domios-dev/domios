@@ -32,6 +32,7 @@ function harness() {
   const state = { now: 0, inFront: true, unreachable: "" };
   let timers: { at: number; run: () => void }[] = [];
   const sequences: number[] = [];
+  let inFrontCalls = 0;
   const presence = createWindowPresence({
     now: () => state.now,
     after: (ms, run) => {
@@ -39,7 +40,7 @@ function harness() {
       timers.push(timer);
       return () => { timers = timers.filter((item) => item !== timer); };
     },
-    inFront: () => state.inFront,
+    inFront: () => { inFrontCalls += 1; return state.inFront; },
     send: async (peerId, sequence, tabs) => {
       sequences.push(sequence);
       sent.push(`${peerId ?? "here"}:${tabs.join("+")}`);
@@ -57,7 +58,14 @@ function harness() {
     }
     state.now = end;
   };
-  return { presence, state, sequences, advance, sent: () => sent.splice(0) };
+  return {
+    presence,
+    state,
+    sequences,
+    advance,
+    sent: () => sent.splice(0),
+    inFrontCalls: () => { const n = inFrontCalls; inFrontCalls = 0; return n; },
+  };
 }
 const settled = () => Promise.resolve();
 
@@ -182,4 +190,45 @@ test("leaving the window is reported at once", async () => {
   presence.windowChanged();
   presence.reconnected();
   assert.deepEqual(sent(), ["here:a", "here:a"]);
+});
+
+test("inputs while no tab is shown or while covered do not re-query inFront", async () => {
+  const { presence, state, advance, sent, inFrontCalls } = harness();
+  // No tab shown (e.g. phone sidebar covering main view): inputs must not probe inFront.
+  inFrontCalls();
+  for (let i = 0; i < 50; i += 1) presence.input();
+  assert.equal(inFrontCalls(), 0, "no tab shown must not probe inFront on input");
+
+  // Show a tab, then cover it with a modal (inFront = false).
+  const hide = presence.show("a");
+  await settled();
+  sent();
+  state.inFront = false;
+  presence.windowChanged();
+  sent();
+  inFrontCalls();
+
+  // Pointer moves while covered must never probe inFront.
+  for (let i = 0; i < 50; i += 1) presence.input(false);
+  assert.equal(inFrontCalls(), 0, "pointermove while covered must not probe inFront");
+
+  // Uncovering publishes at once on windowChanged.
+  state.inFront = true;
+  presence.windowChanged();
+  assert.deepEqual(sent(), ["here:a"]);
+
+  // Going idle clears presence; the very first pointermove after idle publishes at once and resumes the 10 s beat.
+  advance(IDLE_MS);
+  assert.deepEqual(sent().slice(-1), ["here:"]);
+  inFrontCalls();
+  presence.input(false);
+  assert.deepEqual(sent(), ["here:a"]);
+  assert.equal(inFrontCalls(), 1);
+  for (let i = 0; i < 50; i += 1) presence.input(false);
+  assert.equal(inFrontCalls(), 0, "pointermove while active must not probe inFront");
+  advance(REPEAT_MS);
+  assert.deepEqual(sent(), ["here:a"]);
+
+  hide();
+  await settled();
 });

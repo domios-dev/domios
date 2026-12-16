@@ -1,5 +1,38 @@
+import type { Tab } from "../../lib/types";
 import type { ExtendedState } from "./tree";
 import { sameJson, shareRecord } from "../../lib/sameJson";
+
+/** Keeps unchanged field identities inside updated tabs (e.g. a telemetry tick keeps `agent_runtime_state`,
+ *  `agent_runtime_questions`, `provider_signals`, `account`, and `agent_runtime_config` stable for every consumer). */
+function shareTabs(
+  previous: Readonly<Record<string, Tab>>,
+  next: Readonly<Record<string, Tab>>,
+): Record<string, Tab> {
+  if (previous === next) return next as Record<string, Tab>;
+  let changed = Object.keys(previous).length !== Object.keys(next).length;
+  let keptAny = false;
+  const shared: Record<string, Tab> = {};
+  for (const [id, tab] of Object.entries(next)) {
+    const before = previous[id];
+    if (before) {
+      const merged = shareRecord(
+        before as unknown as Record<string, unknown>,
+        tab as unknown as Record<string, unknown>,
+      ) as unknown as Tab;
+      shared[id] = merged;
+      if (merged === before) keptAny = true;
+      else {
+        if (merged !== tab) keptAny = true;
+        changed = true;
+      }
+    } else {
+      shared[id] = tab;
+      changed = true;
+    }
+  }
+  if (!changed) return previous as Record<string, Tab>;
+  return keptAny ? shared : (next as Record<string, Tab>);
+}
 
 /** Keeps previous items matched by `keyOf` whose content did not change: the previous array when none did, the incoming one when all did. */
 export function shareList<T>(previous: readonly T[], next: T[], keyOf: (item: T) => string): T[] {
@@ -26,7 +59,7 @@ export function shareSnapshotState(previous: ExtendedState, next: ExtendedState)
   const shared: ExtendedState = {
     ...next,
     workspaces: shareList(previous.workspaces, next.workspaces, (workspace) => workspace.id),
-    tabs: shareRecord(previous.tabs, next.tabs) as ExtendedState["tabs"],
+    tabs: shareTabs(previous.tabs, next.tabs),
     teams: shareList(previous.teams, next.teams, (team) => team.id),
     activeTabIds: shareRecord(previous.activeTabIds, next.activeTabIds) as ExtendedState["activeTabIds"],
     tabStatuses: shareRecord(previous.tabStatuses, next.tabStatuses) as ExtendedState["tabStatuses"],

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
+import React, { useState, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
 import type {
@@ -45,6 +45,7 @@ import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
+import { useLiveTabName } from "./codeterm/TabNames";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import {
   CommandBody,
@@ -140,6 +141,24 @@ function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTab
   return origin.title.trim() || resolved || tabRef || "tab";
 }
 
+function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundReportCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundReportCard {...props} sender={sender} />;
+}
+
+function LiveInboundMessageCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundMessageCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundMessageCard {...props} sender={sender} />;
+}
+
 // Test-only render counter (opt-in: a harness sets window.__bubbleRenderCounts
 // to {}). No-op in production — a single property read on window.
 function recordBubbleRender(id: string): void {
@@ -152,11 +171,8 @@ function recordBubbleRender(id: string): void {
 const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
-  const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
-  const deferredSource = useDeferredValue(source);
-  const renderedText = deferredSource.authority === sourceIdentity && message.content.startsWith(deferredSource.text) ? deferredSource.text : message.content;
+  const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
-  useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
   const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
@@ -172,6 +188,44 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
+  const onContentLayoutRef = useRef(onContentLayout);
+  onContentLayoutRef.current = onContentLayout;
+  const didMountLayoutRef = useRef(false);
+  const displayedText = message.type === "assistant" ? renderedText : message.content;
+  const hasContinueAction = Boolean(onContinueTurn);
+  useLayoutEffect(() => {
+    if (!didMountLayoutRef.current) {
+      didMountLayoutRef.current = true;
+      return;
+    }
+    onContentLayoutRef.current?.();
+  }, [
+    sourceIdentity,
+    displayedText,
+    streaming,
+    item,
+    expanded,
+    dsScope.trusted,
+    dsScope.cancelled,
+    message.type,
+    message.systemSubtype,
+    message.parsePending,
+    message.attachments,
+    message.segments,
+    message.interactive,
+    message.repeatCount,
+    message.imageData,
+    message.toolResult,
+    message.toolInput,
+    origin?.kind,
+    userFooter,
+    noticeStatus,
+    noticeFooter,
+    userProgress,
+    queued,
+    fontScale,
+    hasContinueAction,
+  ]);
 
   const renderedContent = useMemo(() => {
     if (message.type === "assistant") {
@@ -395,9 +449,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "tab" && effectiveOrigin.report) {
       return (
-        <InboundReportCard
+        <LiveInboundReportCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           onFocusTab={onOriginClick}
@@ -413,9 +468,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "tab") {
       return (
-        <InboundMessageCard
+        <LiveInboundMessageCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           model={effectiveOrigin.model}
           channel={inboundKind === "mesh" || effectiveOrigin.mesh ? "mesh" : "tab"}
           expanded={expanded}
@@ -805,7 +861,19 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (item?.kind === "tool" && item.event.agents) {
-    return <ToolCallBubble event={item.event} expanded={expanded} onToggle={setExpandedPersistent} />;
+    return (
+      <ToolCallBubble
+        event={item.event}
+        expanded={expanded}
+        onToggle={setExpandedPersistent}
+        resolveTabName={resolveTabName}
+        resolvePeerName={resolvePeerName}
+        onFocusTab={onFocusTab}
+        onOpenPlan={onOpenPlan}
+        resolvePlanRef={resolvePlanRef}
+        fontScale={fontScale}
+      />
+    );
   }
 
   if (message.type === "tool_call") {

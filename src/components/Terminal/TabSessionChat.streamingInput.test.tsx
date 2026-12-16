@@ -61,12 +61,32 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     return () => { handlers.delete(handler as (event: { payload: unknown }) => void); };
   });
   let nextFrame = 0;
+  let virtualNow = performance.now();
   const frames = new Map<number, FrameRequestCallback>();
+  const timers = new Map<number, { at: number; cb: () => void }>();
+  let nextTimer = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => virtualNow);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; });
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => { frames.delete(handle); });
+  vi.stubGlobal("setTimeout", (cb: () => void, delay = 0) => {
+    const id = ++nextTimer;
+    timers.set(id, { at: virtualNow + Math.max(0, delay), cb });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  });
+  vi.stubGlobal("clearTimeout", (id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  });
   const frame = () => act(async () => {
+    // Advance past any adaptive streaming cooldown so the test's synchronous loop paints each frame.
+    virtualNow += 600;
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.at <= virtualNow) {
+        timers.delete(id);
+        entry.cb();
+      }
+    }
     const current = [...frames.values()]; frames.clear();
-    for (const callback of current) callback(nextFrame);
+    for (const callback of current) callback(virtualNow);
   });
   const emit = (name: string, payload: unknown) => act(async () => {
     expect(listeners.get(name)?.size).toBeGreaterThan(0);
@@ -194,6 +214,6 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     await act(async () => root.unmount()); host.remove();
     clearTranscriptWindows(); setAgentDescriptors([], false);
     __setInvokeForTest(null); __setListenForTest(null);
-    delete window.__composerPerf; vi.unstubAllGlobals();
+    delete window.__composerPerf; vi.unstubAllGlobals(); vi.restoreAllMocks();
   }
 });
