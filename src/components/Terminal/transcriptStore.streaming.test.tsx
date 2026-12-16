@@ -78,16 +78,26 @@ test("stream updates preserve ordered text and coalesce paint", async () => {
   assert.equal(callbacks.size, 0);
   assert.equal(host.textContent, "Checking files...readDone.");
 
-  // Hidden page: never schedules rAF, flushes directly.
+  // Hidden/minimized window: zero rAF, zero React commits while hidden; store stays up-to-date and paints once on return.
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  document.dispatchEvent(new window.Event("visibilitychange") as unknown as Event);
+  const rendersWhileHiddenStart = renders;
   await act(async () => {
     commitTranscriptBatch(key, { kind: "delta", authority, range: null,
       rows: [{ id: "prose-3", type: "assistant", content: "Hidden text.", seq: 4 }],
     });
   });
   assert.equal(callbacks.size, 0);
-  assert.equal(host.textContent, "Checking files...readDone.Hidden text.");
+  assert.equal(renders, rendersWhileHiddenStart);
+  const storedHiddenRows = transcriptRows(readTranscriptWindow(key).transcript);
+  assert.equal(storedHiddenRows[storedHiddenRows.length - 1]?.content, "Hidden text.");
+  assert.equal(host.textContent, "Checking files...readDone.");
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  await act(async () => {
+    document.dispatchEvent(new window.Event("visibilitychange") as unknown as Event);
+  });
+  assert.equal(renders, rendersWhileHiddenStart + 1);
+  assert.equal(host.textContent, "Checking files...readDone.Hidden text.");
 
   await act(async () => root.unmount());
   clearTranscriptWindows();

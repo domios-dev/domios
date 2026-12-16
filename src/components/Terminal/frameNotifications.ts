@@ -7,6 +7,8 @@ export interface FrameScheduler {
   scheduleAfterFrame?: (callback: () => void) => void;
   now?: () => number;
   isHidden?: () => boolean;
+  /** When true, holds DOM notifications while hidden (0 rAF, 0 timers, 0 paints) until flushAll() on return. */
+  holdWhenHidden?: boolean;
 }
 
 /** Cap cooldown so an anomalous GC or debugger pause never stalls streaming for seconds. */
@@ -36,6 +38,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const scheduleMicrotask = scheduler.scheduleMicrotask ?? ((cb) => queueMicrotask(cb));
   const scheduleAfterFrame = scheduler.scheduleAfterFrame ?? (scheduler.now ? undefined : defaultScheduleAfterFrame);
   const isHidden = scheduler.isHidden ?? (() => false);
+  const holdWhenHidden = scheduler.holdWhenHidden === true;
 
   const pending = new Set<string>();
   let frameHandle: number | null = null;
@@ -109,6 +112,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       if (pending.size === 0) return;
       if (isHidden()) {
         yieldInputFrame = false;
+        if (holdWhenHidden) return;
         deliverAll(false);
         return;
       }
@@ -134,6 +138,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     if (pending.size === 0) return;
     if (isHidden()) {
       yieldInputFrame = false;
+      if (holdWhenHidden) return;
       deliverAll(false);
       return;
     }
@@ -162,6 +167,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     if (pending.size === 0) return;
     if (isHidden()) {
       yieldInputFrame = false;
+      if (holdWhenHidden) return;
       deliverAll(false);
       return;
     }
@@ -190,6 +196,12 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   return {
     enqueue(key: string) {
       if (isHidden()) {
+        if (holdWhenHidden) {
+          cancelScheduled();
+          yieldInputFrame = false;
+          pending.add(key);
+          return;
+        }
         remove(key);
         notify(key);
         return;
@@ -205,8 +217,18 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       schedule();
     },
     immediate(key: string) {
+      if (holdWhenHidden && isHidden()) {
+        cancelScheduled();
+        yieldInputFrame = false;
+        pending.add(key);
+        return;
+      }
       remove(key);
       notify(key);
+    },
+    pause() {
+      cancelScheduled();
+      yieldInputFrame = false;
     },
     flush(key: string) {
       if (!pending.has(key)) return;

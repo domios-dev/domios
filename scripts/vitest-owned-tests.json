@@ -654,5 +654,6 @@
   "src/store/multiplexer/statusFanout.perf.test.tsx",
   "src/components/Terminal/ComposerMentionPicker.actions.test.tsx",
   "src/hooks/terminal/tabUnload.perf.test.tsx",
-  "src/components/Terminal/sharedCacheBudget.perf.test.tsx"
+  "src/components/Terminal/sharedCacheBudget.perf.test.tsx",
+  "src/hooks/hiddenWindow.idle.test.tsx"
 ]
