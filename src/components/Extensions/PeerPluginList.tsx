@@ -14,6 +14,7 @@ export function PeerPluginList({
   refreshNonce,
   exportingId,
   onExport,
+  visible = true,
 }: {
   peerId: string;
   peerName: string;
@@ -21,11 +22,13 @@ export function PeerPluginList({
   refreshNonce: number;
   exportingId: string | null;
   onExport: (pluginId: string) => void;
+  visible?: boolean;
 }) {
   const [load, setLoad] = useState<Load>({ peerId, plugins: null, error: null });
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     setLoad((prev) => ({ peerId, plugins: prev.peerId === peerId ? prev.plugins : null, error: null }));
     void (async () => {
@@ -40,7 +43,7 @@ export function PeerPluginList({
       }
     })();
     return () => controller.abort();
-  }, [peerId, refreshNonce, retry]);
+  }, [peerId, refreshNonce, retry, visible]);
 
   const plugins = load.peerId === peerId ? load.plugins : null;
   const needle = query.trim().toLowerCase();

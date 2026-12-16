@@ -43,6 +43,7 @@ interface Props {
   toolbarView?: ReactNode;
   selectedIdOverride?: string | null;
   onSelectedIdChange?: (id: string | null) => void;
+  visible?: boolean;
 }
 
 const SELECTION_COLOR = "#c9d1d9";
@@ -78,10 +79,13 @@ export function MemorySnapshotCanvas({
   toolbarView,
   selectedIdOverride,
   onSelectedIdChange,
+  visible = true,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graph | null>(null);
+  const savedCameraRef = useRef<{ x: number; y: number; ratio: number; angle: number } | null>(null);
+  const [sigmaEpoch, setSigmaEpoch] = useState(0);
   const draggingRef = useRef<{ id: string; start: { x: number; y: number }; moved: boolean } | null>(null);
   const indexRef = useRef<NodeIndex>(index);
   indexRef.current = index;
@@ -153,7 +157,7 @@ export function MemorySnapshotCanvas({
 
   // Sigma init — same options as the legacy canvas.
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!visible || !containerRef.current) return;
     edgeUpdatesRef.current = new SettledEdgeUpdates();
     paletteRef.current = readMemoryGraphPalette();
     const graph = new Graph({ multi: true });
@@ -218,6 +222,10 @@ export function MemorySnapshotCanvas({
       },
     });
     sigmaRef.current = sigma;
+    if (savedCameraRef.current) {
+      sigma.getCamera().setState(savedCameraRef.current);
+    }
+    setSigmaEpoch((value) => value + 1);
 
     sigma.on("clickNode", ({ node }) => {
       if (node.startsWith("__cluster_")) {
@@ -273,13 +281,15 @@ export function MemorySnapshotCanvas({
     sigma.on("upStage", handleUp);
 
     return () => {
+      savedCameraRef.current = sigma.getCamera().getState();
       sigma.kill();
       sigmaRef.current = null;
       graphRef.current = null;
+      setSigmaEpoch((value) => value + 1);
     };
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, visible]);
 
-  const provenanceCanvasRef = useProvenanceRings(sigmaRef, metadataNodes);
+  const provenanceCanvasRef = useProvenanceRings(sigmaRef, metadataNodes, sigmaEpoch);
 
   const adapterNodes = useMemo(() => buildAdapterMap(index, labelsRef.current, metadataNodes, pinOverrides), [index, labelTick, metadataNodes, pinOverrides]);
 
@@ -375,7 +385,7 @@ export function MemorySnapshotCanvas({
       fetchedEdgesRef.current.clear();
     }
     rebuildGraph();
-  }, [index, epoch, rebuildGraph]);
+  }, [index, epoch, rebuildGraph, sigmaEpoch]);
 
   // Rebuild on camera move (LOD swap), debounced.
   useEffect(() => {
@@ -392,13 +402,14 @@ export function MemorySnapshotCanvas({
       sigma.getCamera().off("updated", onMove);
       if (timer != null) window.clearTimeout(timer);
     };
-  }, [rebuildGraph]);
+  }, [rebuildGraph, sigmaEpoch]);
 
   useEffect(() => {
+    if (!visible) return;
     const observer = new MutationObserver(rebuildGraph);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-ct-theme"] });
     return () => observer.disconnect();
-  }, [rebuildGraph]);
+  }, [rebuildGraph, visible]);
 
   // Selection + its 1-hop neighborhood; everything outside renders ghosted.
   useEffect(() => {
@@ -517,7 +528,7 @@ export function MemorySnapshotCanvas({
     sigma.on("afterRender", onAfter);
     onAfter();
     return () => { sigma.off("afterRender", onAfter); };
-  }, [selectedId, hoveredId, labelTick, metadataNodes, pinOverrides]);
+  }, [selectedId, hoveredId, labelTick, metadataNodes, pinOverrides, sigmaEpoch]);
 
   const doFit = useCallback(() => {
     const sigma = sigmaRef.current;

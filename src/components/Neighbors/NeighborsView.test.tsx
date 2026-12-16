@@ -788,3 +788,67 @@ it("uses email before uid when a friend has no display name", async () => {
   expect(hasButton("ada@example.test, connected")).toBe(true);
   expect(document.body.textContent).not.toContain(neighbor.uid);
 });
+
+it("clears stale paused-friend overrides on hide/show and keeps an in-flight pause write", async () => {
+  let serverPaused = false;
+  let resolveInFlight: ((saved: boolean) => void) | null = null;
+  let deferNextWrite = false;
+  const conciergeClient = {
+    ...concierge([]),
+    setPaused: vi.fn((_friendship: string, paused: boolean) => {
+      if (deferNextWrite) {
+        deferNextWrite = false;
+        return new Promise<boolean>((resolve) => { resolveInFlight = resolve; });
+      }
+      serverPaused = paused;
+      return Promise.resolve(paused);
+    }),
+  };
+  const client: NeighborClient = {
+    list: vi.fn(async (): Promise<NeighborList> => ({
+      schema_version: 1,
+      access: "paid",
+      can_invite: true,
+      friends: [{ ...neighbor, my_paused: serverPaused }],
+      incoming: [],
+      outgoing: [],
+    })),
+    apply: vi.fn(async () => {}),
+  };
+  const rt = runtime();
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host); mounted.current = { root, host };
+
+  await act(async () => root.render(<NeighborsView client={client} runtimeClient={rt} conciergeClient={conciergeClient} visible={true} />));
+  expect(hasButton("Ada, connected")).toBe(true);
+
+  // Pause Ada while visible, then close the friend dialog.
+  await act(async () => button("Ada, connected").click());
+  await act(async () => button("Enabled for Ada").click());
+  await act(async () => button("Close Ada").click());
+  expect(document.querySelector('[data-node-id="pair"]')?.hasAttribute("data-paused")).toBe(true);
+
+  // Hide NeighborsView; meanwhile Ada is unpaused elsewhere without delivering an event.
+  await act(async () => root.render(<NeighborsView client={client} runtimeClient={rt} conciergeClient={conciergeClient} visible={false} />));
+  serverPaused = false;
+
+  // Return to NeighborsView: stale local override clears and server list refreshes.
+  await act(async () => root.render(<NeighborsView client={client} runtimeClient={rt} conciergeClient={conciergeClient} visible={true} />));
+  expect(client.list).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[data-node-id="pair"]')?.hasAttribute("data-paused")).toBe(false);
+  expect(hasButton("Ada, connected")).toBe(true);
+
+  // Start an optimistic pause whose write stays in-flight across hide -> show.
+  deferNextWrite = true;
+  await act(async () => button("Ada, connected").click());
+  await act(async () => button("Enabled for Ada").click());
+  await act(async () => button("Close Ada").click());
+  expect(document.querySelector('[data-node-id="pair"]')?.hasAttribute("data-paused")).toBe(true);
+
+  await act(async () => root.render(<NeighborsView client={client} runtimeClient={rt} conciergeClient={conciergeClient} visible={false} />));
+  await act(async () => root.render(<NeighborsView client={client} runtimeClient={rt} conciergeClient={conciergeClient} visible={true} />));
+  expect(document.querySelector('[data-node-id="pair"]')?.hasAttribute("data-paused")).toBe(true);
+
+  await act(async () => { resolveInFlight?.(true); });
+  expect(document.querySelector('[data-node-id="pair"]')?.hasAttribute("data-paused")).toBe(true);
+});

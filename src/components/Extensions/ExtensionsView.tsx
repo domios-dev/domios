@@ -227,7 +227,7 @@ export function ExtensionsView({
   useEffect(() => {
     const root = scrollContainerRef.current;
     const sentinel = scrollSentinelRef.current;
-    if (!root || !sentinel || typeof IntersectionObserver === "undefined") return;
+    if (!visible || !root || !sentinel || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
@@ -741,6 +741,7 @@ export function ExtensionsView({
                   refreshNonce={peerPluginsNonce}
                   exportingId={exportingPluginId}
                   onExport={(id) => void handleExportPlugin({ id })}
+                  visible={visible}
                 />
               </>
             )}

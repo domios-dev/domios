@@ -20,6 +20,7 @@ function useActivityResource<T>(
   api: ApiConfig,
   path: string,
   revision: number,
+  enabled: boolean,
 ): ActivityResource<T> {
   const [state, setState] = useState<ActivityResource<T>>({
     data: null,
@@ -28,9 +29,10 @@ function useActivityResource<T>(
   });
   const { host, port, token } = api;
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     const connection = { host, port, token } as ApiConfig;
-    setState({ data: null, loading: true, error: null });
+    setState((prev) => ({ data: prev.data, loading: prev.data === null, error: null }));
     daemonFetch(connection, path, { headers: authHeaders(connection) })
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -45,22 +47,24 @@ function useActivityResource<T>(
     return () => {
       active = false;
     };
-  }, [host, port, token, path, revision]);
+  }, [host, port, token, path, revision, enabled]);
   return state;
 }
 
-export function useMemoryActivity(api: ApiConfig, revision: number) {
-  const sync = useActivityResource<MemorySyncStatus>(api, "/api/mem/sync/status", revision);
-  const crons = useActivityResource<CronJob[]>(api, "/api/crons", revision);
+export function useMemoryActivity(api: ApiConfig, revision: number, enabled = true) {
+  const sync = useActivityResource<MemorySyncStatus>(api, "/api/mem/sync/status", revision, enabled);
+  const crons = useActivityResource<CronJob[]>(api, "/api/crons", revision, enabled);
   const recent = useActivityResource<{ events: MemActivityEvent[] }>(
     api,
     "/api/mem/activity/recent?since_ms=0",
     revision,
+    enabled,
   );
   const [live, setLive] = useState<MemActivityEvent[]>([]);
   const [streamError, setStreamError] = useState<string | null>(null);
   const { host, port, token } = api;
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let unlisten: (() => void) | undefined;
     setLive([]);
@@ -79,7 +83,7 @@ export function useMemoryActivity(api: ApiConfig, revision: number) {
       active = false;
       unlisten?.();
     };
-  }, [host, port, token, revision]);
+  }, [host, port, token, revision, enabled]);
   const unique = new Map<string, MemActivityEvent>();
   for (const event of [...live, ...(recent.data?.events ?? [])]) {
     unique.set(JSON.stringify([event.ts_ms, event.op, event.source, event.mem_ids]), event);

@@ -646,5 +646,9 @@
   "src/store/multiplexer/requestTabClose.test.ts",
   "src/components/Terminal/ChatTabNameLive.test.tsx",
   "src/components/Terminal/useComposerLayout.test.tsx",
-  "src/components/Terminal/chatCoalescedWork.test.tsx"
+  "src/components/Terminal/chatCoalescedWork.test.tsx",
+  "src/components/shared/hiddenPanels.idle.test.tsx",
+  "src/hooks/terminal/useXterm.webglLifecycle.test.tsx",
+  "src/components/shared/motionPause.test.tsx",
+  "src/store/multiplexer/statusFanout.perf.test.tsx"
 ]

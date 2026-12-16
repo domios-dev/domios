@@ -24,6 +24,7 @@ import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { remoteMemberStatuses } from "./remoteTabProjection";
 import { shareSnapshotState } from "./structuralShare";
 import { applyStatusDelta, type MuxStatusDelta } from "./statusDelta";
+import { recordStatusDelta } from "./stateRevisions";
 
 export type Action =
   | { type: "APPLY_STATUS_DELTA"; delta: MuxStatusDelta }
@@ -739,14 +740,17 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
       };
     }
 
-    case "UPDATE_TAB_STATUS":
-      return {
+    case "UPDATE_TAB_STATUS": {
+      if (state.tabStatuses[action.tabId] === action.status) return state;
+      const next: ExtendedState = {
         ...state,
         tabStatuses: {
           ...state.tabStatuses,
           [action.tabId]: action.status,
         },
       };
+      return recordStatusDelta(state, next, { changedTabIds: [action.tabId], sidebar: true });
+    }
 
     case "UPDATE_BOOT_STAGE": {
       const tab = state.tabs[action.tabId];

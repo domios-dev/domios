@@ -29,6 +29,8 @@ export function SidebarDrawer({ phone, shown, children }: SidebarDrawerProps) {
       data-testid="sidebar-drawer"
       className={`ct-sidebar-drawer ${shown ? "is-open" : ""} flex min-h-0 overflow-visible`}
       data-sliding={sliding || undefined}
+      data-motion={!shown && !sliding ? "paused" : undefined}
+      data-layer-hidden={!shown && !sliding ? "true" : undefined}
       style={sidebarDrawerLayout(phone)}
       aria-hidden={!shown}
       inert={!shown || undefined}

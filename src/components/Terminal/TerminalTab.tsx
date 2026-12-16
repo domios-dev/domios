@@ -113,7 +113,7 @@ export const TerminalTab = memo(function TerminalTab({
   const workspaceSelector = useCallback((s: Parameters<typeof selectTab>[0]) => s.workspaces.find((workspace) => workspace.tabs.includes(tabId)), [tabId]);
   const tabWorkspace = useMuxSelector(workspaceSelector);
   const tabSelector = useCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
-  const tab = useMuxSelector(tabSelector, tabFieldsEqual);
+  const tab = useMuxSelector(tabSelector, tabFieldsEqual, { tabId });
   const lock = useTabLock(tab);
   const readOnly = isInputBlockedTab(tab, lock);
   const viewerLocalGeometry = terminalViewerLocalGeometry(tab, relayTarget()?.id ?? null);
@@ -188,6 +188,7 @@ export const TerminalTab = memo(function TerminalTab({
     containerRef, theme, fontConfig, terminalConfig,
     priority: isVisible || isFocused,
     renderEnabled: renderTerminal,
+    initEnabled: terminalVisible,
     viewerLocalGeometry,
   });
   const stopManagedGeneration = useManagedTerminal(termRef, connectedPtyRef, termReady, managedView.locked, tabId);

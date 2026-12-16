@@ -32,6 +32,7 @@ interface Props {
   config?: AppConfig;
   nodes: Map<string, MemNode>;
   onNavigateToItem: (id: string) => void;
+  visible?: boolean;
 }
 
 const activityButton = `${UI_BUTTON.ghost} ct-btn-sm ct-liquid-interactive gap-2`;
@@ -55,10 +56,10 @@ const agents = [
   },
 ] as const;
 
-function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem }: Props) {
-  const { workers, loading, error, spawn, kill, refresh } = useGraphWorkers(api);
+function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible = true }: Props) {
+  const { workers, loading, error, spawn, kill, refresh } = useGraphWorkers(api, visible);
   const [revision, setRevision] = useState(0);
-  const activity = useMemoryActivity(api, revision);
+  const activity = useMemoryActivity(api, revision, visible);
   const [tab, setTab] = useState<"workers" | "services">("workers");
   const [selected, setSelected] = useState<MemoryAgentKind | null>(null);
   const [spawnOpen, setSpawnOpen] = useState(false);

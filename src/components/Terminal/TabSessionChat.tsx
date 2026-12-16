@@ -172,7 +172,7 @@ export const TabSessionChat = memo(function TabSessionChat(props: Props) {
 
 function RemoteTabSessionChat(props: Props) {
   const tabSelector = useLatestCallback((state: Parameters<typeof selectTab>[0]) => selectTab(state, props.tabId), [props.tabId]);
-  const tab = useMuxSelector(tabSelector, tabFieldsEqual);
+  const tab = useMuxSelector(tabSelector, tabFieldsEqual, { tabId: props.tabId });
   const connection = useRemoteViewerConnection(props.tabId, tab);
   return <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} remoteConnection={connection} /></RecoveryScope>;
 }
@@ -211,7 +211,7 @@ function TabSessionChatBody({
   const { selectTabByTab, upsertToast, dismissToast, answerNotification, createTab } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
   const tabSelector = useLatestCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
-  const tab = useMuxSelector(tabSelector, tabFieldsEqual);
+  const tab = useMuxSelector(tabSelector, tabFieldsEqual, { tabId });
   const sendFeedback = useMemo(() => composerSendFeedback(
     sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue,
   ), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);

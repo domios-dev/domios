@@ -59,6 +59,7 @@ import { MultiplexerActionsContext, MuxStateStoreContext, PairedWorkspaceInvento
 import { createMuxStateStore } from "./selectorStore";
 import { createRefreshCoalescer } from "./refreshCoalescer";
 import { isMuxStatusDelta, statusDeltaAction, type MuxStatusDelta } from "./statusDelta";
+import { cachedLineageValue } from "./stateRevisions";
 import { mountNotificationHistory } from "./notificationHistory";
 import { onResync } from "../../lib/resync";
 import { EVENT_STREAM_READY, eventStreamVersion } from "../../lib/eventStreamReady";
@@ -103,7 +104,12 @@ export function webBootHasSyncCache(): boolean {
 export function MultiplexerProvider({ children, pairedCacheAccount }: { children: ReactNode; pairedCacheAccount?: string | false | null }) {
   const [state, dispatch] = useReducer(reducer, null, buildInitialState);
   useNotificationRetention(state.notifications, dispatch);
-  useContextCompactionObserver(state.tabs, state.tabStatuses, state.generation > HYDRATED_GENERATION);
+  useContextCompactionObserver(
+    state.tabs,
+    state.tabStatuses,
+    state.generation > HYDRATED_GENERATION,
+    state,
+  );
   const upsertToast = useCallback(
     (toast: Omit<Notification, "timestamp" | "read">) => {
       dispatch({
@@ -378,9 +384,12 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   const pairedInventoryRef = useRef(pairedInventory);
   pairedInventoryRef.current = pairedInventory;
 
-  useSurfaceAppSync(tabs, reconciledRef.current);
+  useSurfaceAppSync(tabs, reconciledRef.current, state);
   // Live telemetry leaves the controller signature unchanged, so a streaming snapshot never re-reads remote tabs.
-  const remoteControllers = useMemo(() => remoteControllerSignature(state.tabs), [state.tabs]);
+  const remoteControllers = useMemo(
+    () => cachedLineageValue(state, "remoteControllers", "remoteControllers", () => remoteControllerSignature(state.tabs)),
+    [state],
+  );
   const remoteControllersRef = useRef(remoteControllers);
   useEffect(() => {
     if (remoteControllersRef.current === remoteControllers) return;

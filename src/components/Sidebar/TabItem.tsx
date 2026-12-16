@@ -255,7 +255,7 @@ const DETACHED_FOCUS: FocusedTabSource = { subscribe: () => () => {}, read: () =
 function useFocusedTabSource(): FocusedTabSource {
   const store = useContext(MuxStateStoreContext);
   return useMemo(() => store
-    ? { subscribe: store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
+    ? { subscribe: store.subscribeFocusedTab ?? store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
     : DETACHED_FOCUS, [store]);
 }
 
