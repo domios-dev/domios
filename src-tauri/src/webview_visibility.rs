@@ -6,7 +6,7 @@
 //! page visibility natively, so this module is a no-op off Windows.
 
 #[cfg(any(windows, test))]
-use std::collections::HashSet;
+use std::collections::HashMap;
 #[cfg(windows)]
 use std::sync::OnceLock;
 
@@ -19,47 +19,134 @@ use codeterm_client_shell::app_runtime::{Runtime, WebviewWindow};
 use parking_lot::Mutex;
 #[cfg(windows)]
 use tauri::Manager;
+#[cfg(windows)]
+use windows_sys::Win32::UI::WindowsAndMessaging::{SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED};
 
 #[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VisibilityTransition {
-    Hide,
-    Show,
+    Hide(u64),
+    Show(u64),
     NoChange,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowState {
+    HiddenForMinimize { generation: u64 },
+    NeedsRestore { generation: u64, pending: bool },
 }
 
 #[cfg(any(windows, test))]
 #[derive(Default)]
 pub(crate) struct MinimizedWebviewTracker {
-    hidden_for_minimize: HashSet<String>,
+    entries: HashMap<String, WindowState>,
+    next_generation: u64,
 }
 
 #[cfg(any(windows, test))]
 impl MinimizedWebviewTracker {
-    pub(crate) fn on_resize(&mut self, label: &str, minimized: bool) -> VisibilityTransition {
-        if minimized {
-            if self.hidden_for_minimize.insert(label.to_string()) {
-                VisibilityTransition::Hide
-            } else {
+    fn bump(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
+    }
+
+    pub(crate) fn on_minimize(&mut self, label: &str) -> VisibilityTransition {
+        if matches!(
+            self.entries.get(label),
+            Some(WindowState::HiddenForMinimize { .. })
+        ) {
+            return VisibilityTransition::NoChange;
+        }
+        let generation = self.bump();
+        self.entries.insert(
+            label.to_string(),
+            WindowState::HiddenForMinimize { generation },
+        );
+        VisibilityTransition::Hide(generation)
+    }
+
+    pub(crate) fn on_restore(&mut self, label: &str) -> VisibilityTransition {
+        match self.entries.get(label) {
+            Some(WindowState::HiddenForMinimize { .. })
+            | Some(WindowState::NeedsRestore { pending: false, .. }) => {
+                let generation = self.bump();
+                self.entries.insert(
+                    label.to_string(),
+                    WindowState::NeedsRestore {
+                        generation,
+                        pending: true,
+                    },
+                );
+                VisibilityTransition::Show(generation)
+            }
+            Some(WindowState::NeedsRestore { pending: true, .. }) | None => {
                 VisibilityTransition::NoChange
             }
-        } else if self.hidden_for_minimize.remove(label) {
-            VisibilityTransition::Show
-        } else {
-            VisibilityTransition::NoChange
         }
     }
 
-    pub(crate) fn restore_if_hidden(&mut self, label: &str) -> bool {
-        self.hidden_for_minimize.remove(label)
+    pub(crate) fn is_current_hide(&self, label: &str, generation: u64) -> bool {
+        matches!(
+            self.entries.get(label),
+            Some(WindowState::HiddenForMinimize { generation: current }) if *current == generation
+        )
+    }
+
+    pub(crate) fn is_current_show(&self, label: &str, generation: u64) -> bool {
+        matches!(
+            self.entries.get(label),
+            Some(WindowState::NeedsRestore {
+                generation: current,
+                pending: true
+            }) if *current == generation
+        )
+    }
+
+    pub(crate) fn on_show_succeeded(&mut self, label: &str, generation: u64) {
+        if matches!(
+            self.entries.get(label),
+            Some(WindowState::NeedsRestore { generation: current, .. }) if *current == generation
+        ) {
+            self.entries.remove(label);
+        }
+    }
+
+    pub(crate) fn on_show_failed(&mut self, label: &str, generation: u64) {
+        if let Some(WindowState::NeedsRestore {
+            generation: current,
+            pending,
+        }) = self.entries.get_mut(label)
+        {
+            if *current == generation {
+                *pending = false;
+            }
+        }
+    }
+
+    pub(crate) fn on_hide_cancelled_not_iconic(&mut self, label: &str, generation: u64) {
+        if self.is_current_hide(label, generation) {
+            self.entries.remove(label);
+        }
+    }
+
+    pub(crate) fn hidden_generation(&self, label: &str) -> Option<u64> {
+        match self.entries.get(label) {
+            Some(WindowState::HiddenForMinimize { generation }) => Some(*generation),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_hidden(&self, label: &str) -> bool {
-        self.hidden_for_minimize.contains(label)
+        self.hidden_generation(label).is_some()
+    }
+
+    pub(crate) fn is_tracked(&self, label: &str) -> bool {
+        self.entries.contains_key(label)
     }
 
     pub(crate) fn forget(&mut self, label: &str) {
-        self.hidden_for_minimize.remove(label);
+        self.entries.remove(label);
     }
 }
 
@@ -81,20 +168,221 @@ fn is_window_iconic(window: &WebviewWindow<Runtime>) -> bool {
     }
 }
 
+/// Ensures a dispatched `SetIsVisible(true)` closure that is dropped without running still
+/// marks the restore attempt as failed so the next activation retries instead of wedging.
 #[cfg(windows)]
-fn set_controller_visible(window: &WebviewWindow<Runtime>, visible: bool) {
-    let label = window.label().to_string();
-    if let Err(error) = window.with_webview(move |wv| {
-        if let Err(err) = unsafe { wv.controller().SetIsVisible(visible) } {
-            log::debug!("[webview-visibility] SetIsVisible({visible}) failed for '{label}': {err}");
+struct PendingShowGuard {
+    label: String,
+    generation: u64,
+    reason: &'static str,
+    settled: bool,
+}
+
+#[cfg(windows)]
+impl Drop for PendingShowGuard {
+    fn drop(&mut self) {
+        if !self.settled {
+            tracker()
+                .lock()
+                .on_show_failed(&self.label, self.generation);
+            log::warn!(
+                "[webview-visibility] SetIsVisible(true) closure dropped before running for '{}' (reason={}, gen={}); will retry on next activation",
+                self.label,
+                self.reason,
+                self.generation
+            );
         }
-    }) {
-        log::debug!("[webview-visibility] dispatch SetIsVisible({visible}) failed: {error}");
     }
 }
 
-/// Syncs WebView2 `IsVisible` on minimize/restore for all page windows on Windows.
-/// Blur and occlusion are intentionally ignored so visible unfocused windows stay live.
+#[cfg(windows)]
+fn dispatch_hide(window: &WebviewWindow<Runtime>, generation: u64, reason: &'static str) {
+    let label = window.label().to_string();
+    let check_window = window.clone();
+    if let Err(error) = window.with_webview(move |wv| {
+        if !tracker().lock().is_current_hide(&label, generation) {
+            log::debug!(
+                "[webview-visibility] skipped stale SetIsVisible(false) for '{label}' (reason={reason}, gen={generation})"
+            );
+            return;
+        }
+        if !is_window_iconic(&check_window) {
+            tracker()
+                .lock()
+                .on_hide_cancelled_not_iconic(&label, generation);
+            log::debug!(
+                "[webview-visibility] skipped SetIsVisible(false) for '{label}' (reason={reason}, gen={generation}): window no longer iconic"
+            );
+            return;
+        }
+        match unsafe { wv.controller().SetIsVisible(false) } {
+            Ok(()) => {
+                log::debug!(
+                    "[webview-visibility] SetIsVisible(false) ok for '{label}' (reason={reason}, gen={generation})"
+                );
+            }
+            Err(err) => {
+                log::debug!(
+                    "[webview-visibility] SetIsVisible(false) failed for '{label}' (reason={reason}, gen={generation}): {err}"
+                );
+            }
+        }
+    }) {
+        log::debug!(
+            "[webview-visibility] dispatch SetIsVisible(false) failed for '{}' (reason={reason}, gen={generation}): {error}",
+            window.label()
+        );
+    }
+}
+
+#[cfg(windows)]
+fn dispatch_show(window: &WebviewWindow<Runtime>, generation: u64, reason: &'static str) {
+    let label = window.label().to_string();
+    let mut guard = PendingShowGuard {
+        label: label.clone(),
+        generation,
+        reason,
+        settled: false,
+    };
+    if let Err(error) = window.with_webview(move |wv| {
+        if !tracker().lock().is_current_show(&label, generation) {
+            guard.settled = true;
+            log::debug!(
+                "[webview-visibility] skipped stale SetIsVisible(true) for '{label}' (reason={reason}, gen={generation})"
+            );
+            return;
+        }
+        match unsafe { wv.controller().SetIsVisible(true) } {
+            Ok(()) => {
+                tracker().lock().on_show_succeeded(&label, generation);
+                guard.settled = true;
+                log::debug!(
+                    "[webview-visibility] SetIsVisible(true) ok for '{label}' (reason={reason}, gen={generation})"
+                );
+            }
+            Err(err) => {
+                tracker().lock().on_show_failed(&label, generation);
+                guard.settled = true;
+                log::warn!(
+                    "[webview-visibility] SetIsVisible(true) failed for '{label}' (reason={reason}, gen={generation}): {err}; will retry on next activation"
+                );
+            }
+        }
+    }) {
+        // `guard` was moved into the closure and dropped on Err, which already recorded the failure.
+        log::warn!(
+            "[webview-visibility] dispatch SetIsVisible(true) failed for '{}' (reason={reason}, gen={generation}): {error}; will retry on next activation",
+            window.label()
+        );
+    }
+}
+
+#[cfg(windows)]
+fn trigger_restore(window: &WebviewWindow<Runtime>, reason: &'static str) {
+    let label = window.label();
+    if crate::screenshot::is_overlay_window(label) {
+        return;
+    }
+    if let VisibilityTransition::Show(generation) = tracker().lock().on_restore(label) {
+        log::debug!("[webview-visibility] restore triggered for '{label}' (reason={reason}, gen={generation})");
+        dispatch_show(window, generation, reason);
+    }
+}
+
+/// Handles native Win32 `WM_SIZE` directly so minimize/restore works reliably even when
+/// custom chrome or Tauri's `WindowEvent::Resized` normalization hides `(0, 0)` sizes.
+#[cfg(windows)]
+pub(crate) fn on_native_size(
+    window: &WebviewWindow<Runtime>,
+    size_type: u32,
+    width: u32,
+    height: u32,
+) {
+    let label = window.label();
+    if crate::screenshot::is_overlay_window(label) {
+        return;
+    }
+    match size_type {
+        SIZE_MINIMIZED => {
+            let transition = tracker().lock().on_minimize(label);
+            log::debug!(
+                "[webview-visibility] WM_SIZE SIZE_MINIMIZED ({width}x{height}) label='{label}' -> {transition:?}"
+            );
+            if let VisibilityTransition::Hide(generation) = transition {
+                dispatch_hide(window, generation, "wm_size_minimized");
+            }
+        }
+        SIZE_RESTORED | SIZE_MAXIMIZED => {
+            let (was_tracked, transition) = {
+                let mut state = tracker().lock();
+                let tracked = state.is_tracked(label);
+                let transition = if tracked {
+                    state.on_restore(label)
+                } else {
+                    VisibilityTransition::NoChange
+                };
+                (tracked, transition)
+            };
+            if !was_tracked {
+                return;
+            }
+            let kind = if size_type == SIZE_MAXIMIZED {
+                "SIZE_MAXIMIZED"
+            } else {
+                "SIZE_RESTORED"
+            };
+            log::debug!(
+                "[webview-visibility] WM_SIZE {kind} ({width}x{height}) label='{label}' -> {transition:?}"
+            );
+            if let VisibilityTransition::Show(generation) = transition {
+                let reason = if size_type == SIZE_MAXIMIZED {
+                    "wm_size_maximized"
+                } else {
+                    "wm_size_restored"
+                };
+                dispatch_show(window, generation, reason);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn on_native_syscommand(window: &WebviewWindow<Runtime>, command: u32) {
+    let label = window.label();
+    if crate::screenshot::is_overlay_window(label) || !tracker().lock().is_tracked(label) {
+        return;
+    }
+    log::debug!("[webview-visibility] WM_SYSCOMMAND cmd={command:#x} label='{label}'");
+    trigger_restore(window, "wm_syscommand");
+}
+
+#[cfg(windows)]
+pub(crate) fn on_native_activate(window: &WebviewWindow<Runtime>, active_state: u32) {
+    let label = window.label();
+    if crate::screenshot::is_overlay_window(label) || !tracker().lock().is_tracked(label) {
+        return;
+    }
+    log::debug!("[webview-visibility] WM_ACTIVATE state={active_state} label='{label}'");
+    trigger_restore(window, "wm_activate");
+}
+
+#[cfg(windows)]
+pub(crate) fn on_native_show(window: &WebviewWindow<Runtime>) {
+    let label = window.label();
+    if crate::screenshot::is_overlay_window(label) || !tracker().lock().is_tracked(label) {
+        return;
+    }
+    log::debug!("[webview-visibility] WM_SHOWWINDOW(show) label='{label}'");
+    trigger_restore(window, "wm_showwindow");
+}
+
+#[cfg(windows)]
+pub(crate) fn forget_window(label: &str) {
+    tracker().lock().forget(label);
+}
+
+/// Retries restore on focus if a prior `SetIsVisible(true)` failed and cleans up on destroy.
 pub(crate) fn handle_window_event(window: &Window, event: &tauri::WindowEvent) {
     #[cfg(windows)]
     {
@@ -103,22 +391,13 @@ pub(crate) fn handle_window_event(window: &Window, event: &tauri::WindowEvent) {
             return;
         }
         match event {
-            tauri::WindowEvent::Resized(size) => {
-                let Some(webview_window) = window.app_handle().get_webview_window(label) else {
-                    return;
-                };
-                let was_hidden = tracker().lock().is_hidden(label);
-                let minimized = if size.width == 0 && size.height == 0 {
-                    is_window_iconic(&webview_window)
-                } else if was_hidden {
-                    is_window_iconic(&webview_window)
-                } else {
-                    false
-                };
-                match tracker().lock().on_resize(label, minimized) {
-                    VisibilityTransition::Hide => set_controller_visible(&webview_window, false),
-                    VisibilityTransition::Show => set_controller_visible(&webview_window, true),
-                    VisibilityTransition::NoChange => {}
+            tauri::WindowEvent::Focused(true) => {
+                if tracker().lock().is_tracked(label) {
+                    if let Some(webview_window) = window.app_handle().get_webview_window(label) {
+                        if !is_window_iconic(&webview_window) {
+                            trigger_restore(&webview_window, "window_event_focused");
+                        }
+                    }
                 }
             }
             tauri::WindowEvent::Destroyed => {
@@ -138,9 +417,7 @@ pub(crate) fn handle_window_event(window: &Window, event: &tauri::WindowEvent) {
 pub(crate) fn restore_before_show(window: &WebviewWindow) {
     #[cfg(windows)]
     {
-        if tracker().lock().restore_if_hidden(window.label()) {
-            set_controller_visible(window, true);
-        }
+        trigger_restore(window, "restore_before_show");
     }
     #[cfg(not(windows))]
     {
@@ -161,8 +438,10 @@ pub(crate) fn rehide_if_still_minimized(webview: &tauri::Webview<Runtime>) {
     let Some(webview_window) = webview.app_handle().get_webview_window(&label) else {
         return;
     };
-    if tracker().lock().is_hidden(&label) && is_window_iconic(&webview_window) {
-        set_controller_visible(&webview_window, false);
+    if let Some(generation) = tracker().lock().hidden_generation(&label) {
+        if is_window_iconic(&webview_window) {
+            dispatch_hide(&webview_window, generation, "capture_rehide");
+        }
     }
 }
 

@@ -178,11 +178,19 @@ impl TauriShell {
         height: f64,
     ) -> Result<(), NativeShellFailure> {
         self.on_main_native(move |app| {
-            tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(url))
-                .title(title)
-                .inner_size(width, height)
-                .build()
-                .map_err(failed)?;
+            let window =
+                tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(url))
+                    .title(title)
+                    .inner_size(width, height)
+                    .build()
+                    .map_err(failed)?;
+            #[cfg(windows)]
+            if let Err(error) = crate::native_resize::install(&window) {
+                log::warn!(
+                    "[webview-visibility] failed to install native hook for '{}': {error}",
+                    window.label()
+                );
+            }
             Ok(())
         })
     }
