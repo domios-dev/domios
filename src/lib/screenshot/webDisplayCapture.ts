@@ -59,7 +59,11 @@ export async function captureWebDisplayFrame(): Promise<CapturedDisplayFrame | n
       width,
       height,
       canvas,
-      dispose: () => URL.revokeObjectURL(imageUrl),
+      dispose: () => {
+        URL.revokeObjectURL(imageUrl);
+        canvas.width = 0;
+        canvas.height = 0;
+      },
     };
   } finally {
     for (const track of stream.getTracks()) track.stop();
@@ -77,10 +81,15 @@ export async function cropCanvasToPngBlob(
   const target = document.createElement("canvas");
   target.width = width;
   target.height = height;
-  const ctx = target.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable");
-  ctx.drawImage(source, x, y, width, height, 0, 0, width, height);
-  return canvasToPngBlob(target);
+  try {
+    const ctx = target.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+    ctx.drawImage(source, x, y, width, height, 0, 0, width, height);
+    return await canvasToPngBlob(target);
+  } finally {
+    target.width = 0;
+    target.height = 0;
+  }
 }
 
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {

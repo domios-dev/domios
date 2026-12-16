@@ -169,10 +169,7 @@ export function ScreenshotHost({
       const targetTabId = resolveDestination(payload.tabId);
       if (!targetTabId) return;
       activateTargetTab(targetTabId);
-      // Defer delivery one frame when switching tabs so the composer mounts before attaching.
-      requestAnimationFrame(() => {
-        deliverScreenshotToComposer({ tabId: targetTabId, path: payload.path });
-      });
+      deliverScreenshotToComposer({ tabId: targetTabId, path: payload.path });
     }).then((unsub) => {
       if (disposed) unsub();
       else unsubs.push(unsub);

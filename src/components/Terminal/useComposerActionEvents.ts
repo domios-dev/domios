@@ -6,6 +6,7 @@ import {
   DICTATION_TOGGLE_EVENT,
   isScreenshotAvailable,
   SCREENSHOT_ATTACH_EVENT,
+  takePendingScreenshots,
   type DictationToggleDetail,
   type ScreenshotAttachDetail,
 } from "../../lib/screenshot/screenshotCapability";
@@ -106,9 +107,18 @@ export function useComposerActionEvents({
 
   useEffect(() => {
     if (replacement) return;
+    const buffered = takePendingScreenshots(tabId);
+    for (const detail of buffered) {
+      if (latest.current.liveLocked) {
+        pendingScreenshotsRef.current.push(detail);
+      } else {
+        deliverNow(detail);
+      }
+    }
     const onAttachScreenshot = (event: Event) => {
-      const detail = (event as CustomEvent<ScreenshotAttachDetail>).detail;
+      const detail = (event as CustomEvent<ScreenshotAttachDetail & { accepted?: boolean }>).detail;
       if (!detail || detail.tabId !== tabId) return;
+      detail.accepted = true;
       if (latest.current.liveLocked) {
         pendingScreenshotsRef.current.push(detail);
         return;
