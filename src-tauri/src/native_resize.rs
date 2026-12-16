@@ -117,9 +117,12 @@ pub fn install(window: &WebviewWindow<Wry>) -> Result<(), Box<dyn std::error::Er
 pub fn install_on_main_thread(window: &WebviewWindow<Wry>) {
     let target = window.clone();
     let label = window.label().to_string();
+    let hook_label = label.clone();
     if let Err(error) = window.run_on_main_thread(move || {
         if let Err(err) = install(&target) {
-            log::warn!("[webview-visibility] failed to install native hook for '{label}': {err}");
+            log::warn!(
+                "[webview-visibility] failed to install native hook for '{hook_label}': {err}"
+            );
         }
     }) {
         log::warn!(
