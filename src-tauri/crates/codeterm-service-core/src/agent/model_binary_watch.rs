@@ -280,6 +280,7 @@ fn start_stream(targets: &[PathBuf], mut handler: StreamHandler) -> Option<Box<d
     std::thread::Builder::new()
         .name("catalogue-input-events".into())
         .spawn(move || {
+            let _ = codeterm_util::thread_priority::lower_current("catalogue-input-events");
             while events.recv().is_ok() {
                 let mut event = Event::new(EventKind::Modify(ModifyKind::Any));
                 event.paths = targets.clone();

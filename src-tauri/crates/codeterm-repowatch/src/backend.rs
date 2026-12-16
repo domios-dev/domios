@@ -235,6 +235,8 @@ impl WatchBackend for NotifyBackend {
             std::thread::Builder::new()
                 .name("repository-watch-dispatch".into())
                 .spawn(move || {
+                    let _ =
+                        codeterm_util::thread_priority::lower_current("repository-watch-dispatch");
                     while let Ok(signal) = signals.recv() {
                         handler(signal);
                     }
@@ -247,6 +249,7 @@ impl WatchBackend for NotifyBackend {
             let thread = std::thread::Builder::new()
                 .name("repository-watch-set".into())
                 .spawn(move || {
+                    let _ = codeterm_util::thread_priority::lower_current("repository-watch-set");
                     let on_rescan = events.clone();
                     let changes = Arc::new(parking_lot::Mutex::new(
                         crate::coverage::PendingChanges::default(),
