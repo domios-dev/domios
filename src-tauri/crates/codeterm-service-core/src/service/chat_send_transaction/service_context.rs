@@ -318,6 +318,11 @@ impl crate::service::ServiceContext {
             run_stages,
             &reservation.send_id,
         )?;
+        self.check_message_limit(
+            &reservation.authority.tab_id,
+            prepared.len(),
+            crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+        )?;
         let body = returned
             .as_ref()
             .map(|path| self.capture_prepared_user_body(&reservation.authority.tab_id, path))

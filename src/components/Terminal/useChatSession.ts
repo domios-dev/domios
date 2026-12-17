@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
+import { parseItemCountingCursor, SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
 import type {
   NormalizedChatMessage as ChatMessage,
   TranscriptBatch,
@@ -49,6 +49,7 @@ import {
 } from "./chatSessionDiagnostics";
 import {
   commitTranscriptBatch,
+  commitTranscriptReplay,
   forgetTranscriptWindowCursor,
   readTranscriptWindow,
   readTranscriptMemo,
@@ -105,10 +106,45 @@ function needsRecovery(outcome: TranscriptOutcome): boolean {
   return outcome === "recover_gap";
 }
 
-const MAX_IDLE_PENDING_LIVE_EVENTS = 512;
+const MAX_PENDING_LIVE_EVENTS = 512;
 
 function eventHasOpenInteractiveRow(event: ChatMsgEvent): boolean {
   return event.messages.some(isOpenInteractiveRow);
+}
+
+function canCoalesceUnrangedSingleRow(previous: ChatMsgEvent, next: ChatMsgEvent): boolean {
+  return previous.tab_id === next.tab_id
+    && previous.source_session_id === next.source_session_id
+    && previous.session_binding_nonce === next.session_binding_nonce
+    && previous.start_offset == null && previous.offset == null
+    && next.start_offset == null && next.offset == null
+    && !previous.appends?.length && !next.appends?.length
+    && previous.messages.length === 1 && next.messages.length === 1
+    && previous.messages[0].id === next.messages[0].id
+    && !eventHasOpenInteractiveRow(previous);
+}
+
+function enqueuePendingLiveEvent(
+  queue: ChatMsgEvent[],
+  payload: ChatMsgEvent,
+  coalesceUnrangedRow: boolean,
+): boolean {
+  if (coalesceUnrangedRow && queue.length > 0 && canCoalesceUnrangedSingleRow(queue[queue.length - 1], payload)) {
+    queue[queue.length - 1] = payload;
+    return false;
+  }
+  if (queue.length < MAX_PENDING_LIVE_EVENTS) {
+    queue.push(payload);
+    return false;
+  }
+  const evictIndex = queue.findIndex((queued) => !eventHasOpenInteractiveRow(queued));
+  if (evictIndex >= 0) {
+    queue.splice(evictIndex, 1);
+    queue.push(payload);
+  } else if (eventHasOpenInteractiveRow(payload)) {
+    queue.push(payload);
+  }
+  return true;
 }
 
 function bindingKey(sessionId: string | null, nonce: string | null | undefined): string {
@@ -133,6 +169,7 @@ export function useChatSession({
   allowUnboundAuthority = false,
   localAttempt,
   followTailRef: suppliedFollowTailRef,
+  scrollRef,
   history,
   live = true,
   queueSendsBehindTurn = false,
@@ -156,6 +193,7 @@ export function useChatSession({
   allowUnboundAuthority?: boolean;
   localAttempt?: import("./chatDeliveryModel").DeliverySend["localAttempt"];
   followTailRef?: MutableRefObject<boolean>;
+  scrollRef?: MutableRefObject<HTMLDivElement | null>;
   /** Runtime history replay state; its completion re-reads the transcript snapshot. */
   history?: RuntimeHistoryState;
   /** Rows keep committing to the store; a held view renders them when live again. */
@@ -210,6 +248,7 @@ export function useChatSession({
   if (!resumeFlightRef.current) resumeFlightRef.current = createChatAttachFlight<void>();
   const resumeSequenceRef = useRef(0);
   const resumeLifetimeRef = useRef(0);
+  const resumeAbortRef = useRef<AbortController | null>(null);
   const coldRecoveryRef = useRef(false);
   const pendingLiveEventsRef = useRef<ChatMsgEvent[]>([]);
   const pendingLiveOverflowRef = useRef<TranscriptAuthority | null>(null);
@@ -246,9 +285,11 @@ export function useChatSession({
 
   const attachment = useChatAttachment(tabId, observeSubscription);
   const interruptedStartRecoveryRef = useRef(false);
+  const liveEventFailedRecoveryRef = useRef(false);
   const abortedListenerRecoveryRef = useRef(false);
   const listenerStartingRef = useRef(false);
   const failedStartRef = useRef<string | null>(null);
+  const wantedGenerationRef = useRef(0);
   const { begin: beginAttach, generation } = attachment;
   const attachmentRef = useRef(attachment);
   attachmentRef.current = attachment;
@@ -293,23 +334,33 @@ export function useChatSession({
   const requestAttach = useCallback((cause = "attachment") => {
     if (!canRetryChatStart(attachmentStateRef.current, cause)) return;
     if (cause !== "read_interrupted") interruptedStartRecoveryRef.current = false;
+    if (cause !== "live_event_in_failed" && cause !== "read_interrupted") liveEventFailedRecoveryRef.current = false;
+    wantedGenerationRef.current += 1;
     const requested = requestedAuthorityRef.current;
-    if (cause !== "history_settled" && attachmentStateRef.current === "attaching"
+    // Overflow during an active same-authority attach raises wantedGeneration so
+    // one follow-up attach runs when it ends, without launching a duplicate concurrently.
+    if (cause === "resync:overflow" && attachmentStateRef.current === "attaching"
       && requested?.source_session_id === agentSessionIdRef.current
       && requested.session_binding_nonce === (sessionBindingNonceRef.current ?? null)) return;
     frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "cold_attach", at: performance.now(),
       state: { cause, state: attachmentStateRef.current, session: agentSessionIdRef.current, nonce: sessionBindingNonceRef.current } } });
-    // Keep same-authority events buffered before or across a failed attach so they replay once after chat_start lands.
+    // Keep same-authority events buffered across ordinary attaches, but discard pre-overflow/pre-reconnect backlog on a fresh full resync.
     const currentSession = agentSessionIdRef.current;
     const currentNonce = sessionBindingNonceRef.current ?? null;
-    pendingLiveEventsRef.current = pendingLiveEventsRef.current.filter((event) =>
-      event.tab_id === tabId && canAdoptTranscriptAuthority(event, currentSession, currentNonce, allowUnboundAuthorityRef.current),
-    );
-    if (
-      pendingLiveOverflowRef.current != null
-      && !canAdoptTranscriptAuthority(pendingLiveOverflowRef.current, currentSession, currentNonce, allowUnboundAuthorityRef.current)
-    ) {
+    if (cause === "resync:overflow" || cause === "resync:epoch_changed"
+      || cause === "pending_recover_gap" || cause === "stream_reconnected") {
+      pendingLiveEventsRef.current = [];
       pendingLiveOverflowRef.current = null;
+    } else {
+      pendingLiveEventsRef.current = pendingLiveEventsRef.current.filter((event) =>
+        event.tab_id === tabId && canAdoptTranscriptAuthority(event, currentSession, currentNonce, allowUnboundAuthorityRef.current),
+      );
+      if (
+        pendingLiveOverflowRef.current != null
+        && !canAdoptTranscriptAuthority(pendingLiveOverflowRef.current, currentSession, currentNonce, allowUnboundAuthorityRef.current)
+      ) {
+        pendingLiveOverflowRef.current = null;
+      }
     }
     snapshotOnNextLiveEventRef.current = false;
     const authority = readTranscriptWindow(windowKeyRef.current).transcript.authority;
@@ -329,6 +380,8 @@ export function useChatSession({
       session_binding_nonce: sessionBindingNonceRef.current ?? null,
     };
     resumeLifetimeRef.current += 1;
+    resumeAbortRef.current?.abort();
+    resumeAbortRef.current = null;
     resumeCursorRef.current = null;
     resumeFlightRef.current?.cancelPending();
     beginAttach();
@@ -337,6 +390,7 @@ export function useChatSession({
 
   const markAttached = useCallback(() => {
     interruptedStartRecoveryRef.current = false;
+    liveEventFailedRecoveryRef.current = false;
     markTranscriptSnapshotReady(windowKeyRef.current, sessionBindingNonceRef.current);
     adoptChatStartTiming(tabId);
     if (parseCompositeTabId(tabId)) {
@@ -345,6 +399,7 @@ export function useChatSession({
     }
     attachmentStateRef.current = "attached";
     setAttachmentState("attached");
+    setError(null);
     setTranscriptUnavailable(null);
     setLoading(false);
   }, [tabId]);
@@ -369,6 +424,33 @@ export function useChatSession({
     }
   }, []);
 
+  const replayLiveEvents = useCallback((events: readonly ChatMsgEvent[]): boolean => {
+    const own = events.filter((payload) => payload.tab_id === tabId);
+    if (own.length === 0) return false;
+    const snapshotFirst = snapshotOnNextLiveEventRef.current;
+    snapshotOnNextLiveEventRef.current = false;
+    const outcomes = commitTranscriptReplay(
+      windowKeyRef.current,
+      own.map((payload) => ({
+        authority: {
+          sourceSessionId: payload.source_session_id,
+          sessionBindingNonce: payload.session_binding_nonce,
+        },
+        range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
+        cursor: payload.cursor,
+        messages: payload.messages,
+        appends: payload.appends,
+      })),
+      { snapshotFirst, reading: !followTailRef.current },
+    );
+    let recover = false;
+    for (let index = 0; index < own.length; index++) {
+      rememberCursor(own[index], outcomes[index].cursorOutcome);
+      if (needsRecovery(outcomes[index].outcome)) recover = true;
+    }
+    return recover;
+  }, [followTailRef, rememberCursor, tabId]);
+
   const commitLiveEvent = useCallback((payload: ChatMsgEvent): TranscriptOutcome => {
     if (payload.tab_id !== tabId) return "ignored_empty";
     const authority = {
@@ -382,6 +464,7 @@ export function useChatSession({
       kind: "delta",
       authority,
       range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
+      itemCursor: parseItemCountingCursor(payload.cursor),
       rows: appended ? [...payload.messages, ...appended.rows] : payload.messages,
     };
     const snapshot = snapshotOnNextLiveEventRef.current;
@@ -420,9 +503,12 @@ export function useChatSession({
       void resumeFlightRef.current!.run(`${lifetime}:${sequence}`, async () => {
         const currentCursor = resumeCursorRef.current;
         if (!isCurrent() || currentCursor?.authority !== authority) return;
+        const controller = new AbortController();
+        resumeAbortRef.current = controller;
+        try {
         const outcome = await resumeChatCursor(currentCursor.token,
           async token => {
-            const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token });
+            const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token, signal: controller.signal });
             frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "resume_result", at: performance.now(),
               state: { kind: result.kind, ...("reason" in result ? { reason: result.reason } : {}),
                 ...("source_kind" in result ? { sourceKind: result.source_kind } : {}) } } });
@@ -441,6 +527,9 @@ export function useChatSession({
           resumeCursorRef.current = null;
           if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
+        }
+        } finally {
+          if (resumeAbortRef.current === controller) resumeAbortRef.current = null;
         }
       }).catch((error: unknown) => {
         // A lost carrier interrupts this read; the stream reconnect requests recovery again.
@@ -560,6 +649,7 @@ export function useChatSession({
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
     anchorKey,
     followTailRef,
+    scrollRef,
     loadOlderPage,
     loadHistoryPage,
   });
@@ -653,32 +743,19 @@ export function useChatSession({
               sourceSessionId: ev.payload.source_session_id,
               sessionBindingNonce: ev.payload.session_binding_nonce,
             };
-            if (attachmentStateRef.current === "idle") {
-              const queue = pendingLiveEventsRef.current;
-              if (queue.length >= MAX_IDLE_PENDING_LIVE_EVENTS) {
-                const evictIndex = queue.findIndex((queued) => !eventHasOpenInteractiveRow(queued));
-                if (evictIndex >= 0) {
-                  queue.splice(evictIndex, 1);
-                  queue.push(ev.payload);
-                  pendingLiveOverflowRef.current = {
-                    source_session_id: ev.payload.source_session_id,
-                    session_binding_nonce: ev.payload.session_binding_nonce,
-                  };
-                } else if (eventHasOpenInteractiveRow(ev.payload)) {
-                  queue.push(ev.payload);
-                } else {
-                  pendingLiveOverflowRef.current = {
-                    source_session_id: ev.payload.source_session_id,
-                    session_binding_nonce: ev.payload.session_binding_nonce,
-                  };
-                }
-              } else {
-                queue.push(ev.payload);
+            if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching" || attachmentStateRef.current === "failed") {
+              if (enqueuePendingLiveEvent(pendingLiveEventsRef.current, ev.payload, attachmentStateRef.current === "attaching")) {
+                pendingLiveOverflowRef.current = {
+                  source_session_id: ev.payload.source_session_id,
+                  session_binding_nonce: ev.payload.session_binding_nonce,
+                };
+                wantedGenerationRef.current += 1;
               }
-              return;
-            }
-            if (attachmentStateRef.current === "attaching") {
-              pendingLiveEventsRef.current.push(ev.payload);
+              // Never mark a failed/disconnected chat attached from a live event before a fresh snapshot lands.
+              if (attachmentStateRef.current === "failed" && !liveEventFailedRecoveryRef.current) {
+                liveEventFailedRecoveryRef.current = true;
+                requestRecoveryAttach(true, "live_event_in_failed");
+              }
               return;
             }
             if (needsRecovery(commitLiveEvent(ev.payload))) requestRecoveryAttach(true, "recover_gap");
@@ -702,17 +779,16 @@ export function useChatSession({
       } catch (e) {
         if (cancelled) return;
         listenerStartingRef.current = false;
-        if (e instanceof DOMException && e.name === "AbortError") {
+        if (e instanceof DOMException && e.name === "AbortError" && !abortedListenerRecoveryRef.current) {
+          abortedListenerRecoveryRef.current = true;
           attachmentStateRef.current = "idle";
           setAttachmentState("idle");
           setError(null);
           setLoading(false);
-          if (!abortedListenerRecoveryRef.current) {
-            abortedListenerRecoveryRef.current = true;
-            setListenerGeneration(previous => previous + 1);
-          }
+          setListenerGeneration(previous => previous + 1);
           return;
         }
+        abortedListenerRecoveryRef.current = false;
         const msg = e instanceof Error ? e.message : String(e);
         attachmentStateRef.current = "failed";
         setAttachmentState("failed");
@@ -734,6 +810,8 @@ export function useChatSession({
       setListenerReady(false);
       attachmentRef.current.release();
       resumeLifetimeRef.current += 1;
+      resumeAbortRef.current?.abort();
+      resumeAbortRef.current = null;
       resumeCursorRef.current = null;
       resumeFlightRef.current?.cancelPending();
       pendingLiveEventsRef.current = [];
@@ -771,6 +849,7 @@ export function useChatSession({
     if (!attachmentActive || !listenerReady) return;
     const owner = attachmentRef.current;
     const generationAtRequest = generation;
+    const wantedAtRequest = wantedGenerationRef.current;
     const requestedSessionId = agentSessionIdRef.current;
     const requestedSessionBindingNonce = sessionBindingNonceRef.current ?? null;
     const requestedSubscriptionId = owner.requestedSubscriptionId();
@@ -792,6 +871,7 @@ export function useChatSession({
             knownWindow: knownWindowForAuthority(retainedTranscriptMemo(windowKeyRef.current),
               requestedSessionId, requestedSessionBindingNonce),
             ...(followTailRef.current ? {} : { followTail: false }),
+            signal,
           }).then(result => {
             if (signal.aborted) owner.discardForeign(result.subscription_id);
             return result;
@@ -830,9 +910,12 @@ export function useChatSession({
             setError(null);
             return;
           }
-          // The tab never moved, so nothing will re-ask on its behalf; report
-          // the mismatch instead of waiting on an attach that cannot complete.
+          // The tab never moved, so nothing will re-ask on its behalf; settle
+          // into failed so the notice is shown beside kept rows and retry works.
           if (tabAuthorityUnchanged) {
+            failedStartRef.current = requestedSubscriptionId;
+            attachmentStateRef.current = "failed";
+            setAttachmentState("failed");
             setTranscriptUnavailable("authority_mismatch");
             setLoading(false);
           }
@@ -865,8 +948,9 @@ export function useChatSession({
         setAttachmentState(snapshotState);
         const overflowAuthority = pendingLiveOverflowRef.current;
         pendingLiveOverflowRef.current = null;
-        const pendingOverflowed = overflowAuthority != null
-          && canAdoptTranscriptAuthority(overflowAuthority, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current);
+        const pendingOverflowed = (overflowAuthority != null
+          && canAdoptTranscriptAuthority(overflowAuthority, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current))
+          || wantedGenerationRef.current > wantedAtRequest;
         if (snapshotState === "awaiting_store") {
           // The store has no transcript yet; the first live event completes the
           // attach. Nothing here waits on elapsed time.
@@ -877,9 +961,7 @@ export function useChatSession({
           );
           let recoverPending = pendingOverflowed;
           if (pending.length > 0) {
-            for (const event of pending) {
-              if (needsRecovery(commitLiveEvent(event))) recoverPending = true;
-            }
+            if (replayLiveEvents(pending)) recoverPending = true;
             markAttached();
           }
           if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
@@ -900,6 +982,7 @@ export function useChatSession({
               sessionBindingNonce: res.session_binding_nonce,
             },
             range: snapshotRange,
+            itemCursor: parseItemCountingCursor(res.cursor),
             rows: res.messages ?? [],
           },
           );
@@ -923,9 +1006,7 @@ export function useChatSession({
         const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
           event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
         );
-        for (const event of pending) {
-          if (needsRecovery(commitLiveEvent(event))) recover = true;
-        }
+        if (replayLiveEvents(pending)) recover = true;
         markAttached();
         if (parseCompositeTabId(tabId)
           || pending.some(event => chunkMayChangeTrackedSend(event.messages, readChatSends(tabId)))) void reconcileSendStatuses();
@@ -933,15 +1014,25 @@ export function useChatSession({
       } catch (e) {
         if (cancelled || !owner.isCurrent(generationAtRequest)) return;
         if (isInterruptedChatRead(e)) {
-          attachmentStateRef.current = "idle";
-          requestedAuthorityRef.current = null;
-          setAttachmentState("idle");
-          setError(null);
-          setLoading(false);
           if (!interruptedStartRecoveryRef.current) {
             interruptedStartRecoveryRef.current = true;
+            attachmentStateRef.current = "idle";
+            requestedAuthorityRef.current = null;
+            setAttachmentState("idle");
+            setError(null);
+            setLoading(false);
             requestAttach("read_interrupted");
+            return;
           }
+          interruptedStartRecoveryRef.current = false;
+          failedStartRef.current = requestedSubscriptionId;
+          const msg = e instanceof Error ? e.message : String(e);
+          attachmentStateRef.current = "failed";
+          setAttachmentState("failed");
+          setError(msg);
+          setLoading(false);
+          if (parseCompositeTabId(tabId)) setRemoteChatFailure(tabId, remoteChatFailure(e));
+          else onErrorRef.current?.(msg);
           return;
         }
         failedStartRef.current = requestedSubscriptionId;
@@ -969,6 +1060,7 @@ export function useChatSession({
     markAttached,
     reconcileSendStatuses,
     rememberCursor,
+    replayLiveEvents,
     requestAttach,
     requestRecoveryAttach,
     tabId,
@@ -979,11 +1071,19 @@ export function useChatSession({
     else requestRecoveryAttach();
   }, [listenerReady, requestRecoveryAttach]);
 
+  const isRemoteTab = parseCompositeTabId(tabId) !== null;
   const reconcileActivation = useCallback((cause: string) => {
-    if (["failed", "idle"].includes(attachmentStateRef.current) && !listenerReady) {
-      if (!listenerStartingRef.current) setListenerGeneration(previous => previous + 1);
-    } else if (["attached", "failed", "idle"].includes(attachmentStateRef.current)) requestRecoveryAttach(false, cause);
-  }, [listenerReady, requestRecoveryAttach]);
+    if (!listenerReady) {
+      if (["failed", "idle"].includes(attachmentStateRef.current) && !listenerStartingRef.current) {
+        setListenerGeneration(previous => previous + 1);
+      }
+      return;
+    }
+    // A remote tab's own relay-stream signals supersede in-flight attaches directly via onRemoteTabEventSignal;
+    // a local SSE reconnect must not abort an unrelated remote attach that is already in flight.
+    if (isRemoteTab && cause === "stream_reconnected" && attachmentStateRef.current === "attaching") return;
+    if (attachmentStateRef.current !== "awaiting_session") requestRecoveryAttach(false, cause);
+  }, [isRemoteTab, listenerReady, requestRecoveryAttach]);
   useChatActivationReconcile(active, reconcileActivation);
 
   useEffect(() => {

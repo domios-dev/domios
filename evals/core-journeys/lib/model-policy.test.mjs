@@ -652,3 +652,144 @@ test("an event subscription can use a separate per-wait abort signal without tim
   assert.equal(lifetime.signal.aborted, false);
   assert.equal(events.waiter, null);
 });
+
+function claudeAliasFixture(selected = "haiku") {
+  const f = fixture();
+  f.descriptors[0] = {
+    id: "claude", availability: "available", transport: "runtime", catalogue_version: 5,
+    model_catalogue: { authority: "authoritative", liveDiscoveryRequired: false },
+    available_models: [{ id: selected, display_name: "Haiku 5.5", available: true, availability: "available" }],
+  };
+  f.setRefresh({ provider_id: "claude", discovery_required: false, refreshed: true, version: 5, reason: null });
+  f.ctx.options.models = modelSelections([`claude=${selected}`]);
+  f.ctx.state.tabs = [{ id: "owned", provider: "claude", journey: "J1" }];
+  f.config.agents = { claude: {} };
+  f.setTab({
+    id: "owned", agent_type: "claude", agent_requested_model: selected,
+    agent_provider_resolved_model: selected, agent_session_model: selected, agent_session_id: "claude-session",
+  });
+  return f;
+}
+
+test("advertised Claude alias accepts its own concrete id resolution while keeping requested exact", async () => {
+  const f = claudeAliasFixture("haiku");
+  await f.prepare();
+  f.calls.length = 0;
+  await sendText(f.ctx, "owned", "turn 1");
+  f.setTab({
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-5-5", agent_session_model: "claude-haiku-5-5", agent_session_id: "claude-session",
+  });
+  const afterTurn1 = await f.ctx.policy.identity("owned");
+  assert.equal(afterTurn1.requested, "haiku");
+  assert.equal(afterTurn1.resolved, "claude-haiku-5-5");
+  assert.equal(afterTurn1.actual, "claude-haiku-5-5");
+  assert.equal(afterTurn1.concrete, "claude-haiku-5-5");
+  assert.equal(f.ctx.state.model_policy.refusal, undefined);
+  await sendText(f.ctx, "owned", "turn 2");
+  assert.equal(paidCalls(f.calls).length, 2);
+
+  // Dated concrete id and [1m] context-suffix parity pass; exact ids keep the exact rule.
+  assert.equal(modelIdentity({
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-4-5-20251001", agent_session_model: "claude-haiku-4-5-20251001", agent_session_id: "s",
+  }, "claude", "haiku").concrete, "claude-haiku-4-5-20251001");
+  assert.equal(modelIdentity({
+    id: "owned", agent_type: "claude", agent_requested_model: "sonnet[1m]",
+    agent_provider_resolved_model: "claude-sonnet-5-5[1m]", agent_session_model: "claude-sonnet-5-5[1m]", agent_session_id: "s",
+  }, "claude", "sonnet[1m]").concrete, "claude-sonnet-5-5[1m]");
+});
+
+test("advertised alias refuses other families, unknown ids, fallback/mismatch, mutated requested, and exact-id drift", () => {
+  const base = {
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-5-5", agent_session_model: "claude-haiku-5-5", agent_session_id: "s",
+  };
+  for (const patch of [
+    { agent_provider_resolved_model: "claude-sonnet-5-5", agent_session_model: "claude-sonnet-5-5" },
+    { agent_provider_resolved_model: "claude-opus-5-5", agent_session_model: "claude-opus-5-5" },
+    { agent_provider_resolved_model: "claude-fable-5-2", agent_session_model: "claude-fable-5-2" },
+    { agent_provider_resolved_model: "claude-haiku-unknown", agent_session_model: "claude-haiku-unknown" },
+    { agent_provider_resolved_model: "claude-haiku-5-5[1m]", agent_session_model: "claude-haiku-5-5[1m]" },
+    { agent_provider_resolved_model: "anthropic/claude-haiku-5-5", agent_session_model: "anthropic/claude-haiku-5-5" },
+    { agent_provider_resolved_model: "unknown", agent_session_model: "unknown" },
+    { agent_requested_model: "claude-haiku-5-5" },
+    { agent_session_model: "claude-haiku-4-5" },
+    { agent_session_model: "haiku" },
+    { model_fallback: { reason: "rate_limited" } },
+    { model_identity_mismatch: { reason: "runtime_session_model_mismatch" } },
+  ]) {
+    assert.throws(() => modelIdentity({ ...base, ...patch }, "claude", "haiku"), /model policy refused/);
+  }
+  assert.throws(() => modelIdentity({
+    ...base, agent_requested_model: "sonnet[1m]",
+    agent_provider_resolved_model: "claude-sonnet-5-5", agent_session_model: "claude-sonnet-5-5",
+  }, "claude", "sonnet[1m]"), /model policy refused/);
+  // Exact ids keep the exact rule, and non-Claude providers never apply Claude alias resolution.
+  assert.throws(() => modelIdentity({
+    ...base, agent_requested_model: "claude-haiku-5-5",
+    agent_provider_resolved_model: "claude-haiku-4-5", agent_session_model: "claude-haiku-4-5",
+  }, "claude", "claude-haiku-5-5"), /model policy refused/);
+  assert.throws(() => modelIdentity({
+    ...base, agent_requested_model: "claude-haiku-5-5",
+    agent_provider_resolved_model: "haiku", agent_session_model: "haiku",
+  }, "claude", "claude-haiku-5-5"), /model policy refused/);
+  assert.throws(() => modelIdentity({
+    ...base, agent_type: "codex",
+  }, "codex", "haiku"), /model policy refused/);
+});
+
+test("a change of concrete id in the middle of a session refuses both live and across restart", async () => {
+  const f = claudeAliasFixture("haiku");
+  await f.prepare();
+  f.setTab({
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-5-5", agent_session_model: "claude-haiku-5-5", agent_session_id: "claude-session",
+  });
+  await f.ctx.policy.identity("owned");
+  f.calls.length = 0;
+  f.setTab({
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-4-5", agent_session_model: "claude-haiku-4-5", agent_session_id: "claude-session",
+  });
+  await assert.rejects(sendText(f.ctx, "owned", "must not pay"), /concrete model changed mid-session/);
+  assert.deepEqual(paidCalls(f.calls), []);
+
+  // Across restart: pending restored concrete id waits, resume alias keeps prior concrete pinned, and a later concrete change refuses.
+  const g = claudeAliasFixture("haiku");
+  await g.prepare();
+  const concreteTab = {
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "claude-haiku-5-5", agent_session_model: "claude-haiku-5-5", agent_session_id: "claude-session",
+  };
+  g.setTab(concreteTab);
+  await g.ctx.policy.identity("owned");
+  g.ctx.state = JSON.parse(JSON.stringify(g.ctx.state));
+  g.ctx.options.mode = "verify";
+  await g.prepare(false);
+  g.calls.length = 0;
+
+  const pendingRestored = { ...concreteTab };
+  delete pendingRestored.agent_session_model;
+  g.setTab(pendingRestored);
+  const resumedAlias = {
+    id: "owned", agent_type: "claude", agent_requested_model: "haiku",
+    agent_provider_resolved_model: "haiku", agent_session_model: "haiku", agent_session_id: "claude-session",
+  };
+  const { open, opened } = modelEventsFrom([() => g.setTab(resumedAlias)]);
+  g.ctx.modelEvents = open;
+  const restored = await g.ctx.policy.identity("owned", { restored: true });
+  assert.equal(opened.count, 1);
+  assert.equal(restored.actual, "haiku");
+  assert.equal(restored.concrete, "claude-haiku-5-5");
+
+  // Restored turn with the same concrete id passes; switching to another concrete id refuses without subscribing or paying.
+  g.setTab(concreteTab);
+  assert.equal((await g.ctx.policy.identity("owned")).concrete, "claude-haiku-5-5");
+  const driftedPending = { ...pendingRestored, agent_provider_resolved_model: "claude-haiku-4-5" };
+  g.setTab(driftedPending);
+  const noWait = modelEventsFrom([]);
+  g.ctx.modelEvents = noWait.open;
+  await assert.rejects(g.ctx.policy.identity("owned", { restored: true }), /concrete model changed mid-session/);
+  assert.equal(noWait.opened.count, 0);
+});

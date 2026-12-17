@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Mail, Pause, Plus, RefreshCw, UserRound } from "lucide-react";
 import { plansAction } from "../billing/purchaseSwitch";
 import { formatAge } from "../../lib/timeLabels";
@@ -10,7 +10,9 @@ import { BusySpinner, BusyState } from "../shared/BusyState";
 import { Button } from "../shared/Button";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { UI_PANEL, UI_TEXT } from "../shared/design";
+import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
+import type { ExtendedState } from "../../store/multiplexer/tree";
 import { AddNeighborDialog } from "./AddNeighborDialog";
 import { NeighborPrivacyNote, NeighborRequestPanel } from "./NeighborPanel";
 import { NeighborFriendPage } from "./NeighborFriendPage";
@@ -31,10 +33,25 @@ import { ActivityDots } from "../shared/ActivityDots";
 
 const openPlans = () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:plans" } }));
 
-function useTabMap() {
-  const workspaces = useMuxSelector(state => state.workspaces);
-  const tabs = useMuxSelector(state => state.tabs);
-  return { workspaces, tabs };
+const NEVER_CHANGE = () => true;
+
+function useTabMapReader() {
+  const store = useContext(MuxStateStoreContext);
+  const fallbackRef = useRef<{ workspaces: ExtendedState["workspaces"]; tabs: ExtendedState["tabs"] }>({ workspaces: [], tabs: {} });
+  useMuxSelector(
+    (state) => {
+      if (!store) fallbackRef.current = { workspaces: state.workspaces, tabs: state.tabs };
+      return null;
+    },
+    NEVER_CHANGE,
+  );
+  return () => {
+    if (store) {
+      const state = store.getState();
+      return { workspaces: state.workspaces, tabs: state.tabs };
+    }
+    return fallbackRef.current;
+  };
 }
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
@@ -47,8 +64,8 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   nodes[(index + step + nodes.length) % nodes.length].focus();
 }
 
-export function NeighborsView({ config, client, runtimeClient = neighborRuntimeClient, conciergeClient = neighborConciergeClient, filesClient }: {
-  config?: object | null; client?: NeighborClient; runtimeClient?: NeighborRuntimeClient; conciergeClient?: NeighborConciergeClient; filesClient?: NeighborFilesClient;
+export function NeighborsView({ config, client, runtimeClient = neighborRuntimeClient, conciergeClient = neighborConciergeClient, filesClient, visible = true }: {
+  config?: object | null; client?: NeighborClient; runtimeClient?: NeighborRuntimeClient; conciergeClient?: NeighborConciergeClient; filesClient?: NeighborFilesClient; visible?: boolean;
 }) {
   const neighborsSwitch = useNeighborsSwitch(config);
   const account = useAccount();
@@ -61,18 +78,18 @@ export function NeighborsView({ config, client, runtimeClient = neighborRuntimeC
     return onNeighborFocus(take);
   }, []);
   return <NeighborhoodPage key={identity} identity={identity} account={account} client={client} runtimeClient={runtimeClient} conciergeClient={conciergeClient} filesClient={filesClient}
-    focus={focus} enabled={neighborsSwitch.enabled} onEnable={() => { void neighborsSwitch.setEnabled(true); }} />;
+    focus={focus} enabled={neighborsSwitch.enabled} visible={visible} onEnable={() => { void neighborsSwitch.setEnabled(true); }} />;
 }
 
-function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeClient, filesClient, focus, enabled, onEnable }: {
+function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeClient, filesClient, focus, enabled, visible, onEnable }: {
   identity: string | null; account: ReturnType<typeof useAccount>; client?: NeighborClient; runtimeClient: NeighborRuntimeClient;
   conciergeClient: NeighborConciergeClient; filesClient?: NeighborFilesClient;
-  focus: NeighborFocus | null; enabled: boolean; onEnable: () => void;
+  focus: NeighborFocus | null; enabled: boolean; visible: boolean; onEnable: () => void;
 }) {
-  const neighbors = useNeighbors(identity, client);
-  const tabMap = useTabMap();
+  const neighbors = useNeighbors(identity, client, visible);
+  const readTabMap = useTabMapReader();
   const me = accountTrayModel(account.model, null);
-  const isPaused = usePausedFriends(conciergeClient);
+  const isPaused = usePausedFriends(conciergeClient, visible);
   const pausedInList = (id: string) => { const friend = graph?.friends.find(entry => entry.friendship_id === id); return friend ? listedPaused(friend) : undefined; };
   const [selected, setSelected] = useState<string | null>(null);
   const [openSection, setOpenSection] = useState<NeighborSection | null>(null);
@@ -104,7 +121,7 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
 
   const ask = (text: string) => {
     setAgentError(null);
-    void askGeneralAgent(tabMap, text).catch((failure: unknown) => setAgentError(failure instanceof Error ? failure.message : "The General Agent could not be reached."));
+    void askGeneralAgent(readTabMap(), text).catch((failure: unknown) => setAgentError(failure instanceof Error ? failure.message : "The General Agent could not be reached."));
   };
   const interview = (subject: NeighborSubject) => ask(permissionInterviewTask(subject));
 

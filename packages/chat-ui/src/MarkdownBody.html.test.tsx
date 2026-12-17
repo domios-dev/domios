@@ -284,7 +284,7 @@ test("ds-html renders a locked-down sandboxed frame", async () => {
   const { host } = await render(<RichMarkdown text={`<ds-html>${fencedSource}</ds-html>`} />);
   const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
   assert(frame, "preview iframe rendered for an html fence");
-  assert(frame!.getAttribute("sandbox") === "allow-scripts", "sandbox must be allow-scripts only");
+  assert(frame!.getAttribute("sandbox") === "allow-scripts allow-popups allow-popups-to-escape-sandbox", "sandbox allows popups for external links while preserving opaque origin");
   const srcdoc = frame!.getAttribute("srcdoc") ?? "";
   assert(srcdoc.includes(fencedSource), "fence source and its blank lines are embedded verbatim");
   assert(srcdoc.includes("Content-Security-Policy"), "CSP meta is embedded");
@@ -544,23 +544,29 @@ test("preview document CSP blocks network egress", () => {
   assert(!doc.includes("<script src="), "preview loads no network scripts");
 });
 
-test("local HTML sanitization removes active and external content", () => {
+test("local HTML sanitization removes active and external content while keeping safe anchor links openable", () => {
   const result = sanitizeLocalHtml(`<!doctype html><html><head>
     <meta http-equiv="refresh" content="0;url=https://evil.test">
     <style>.safe{color:red}</style><style>.leak{background:url(https://evil.test/x)}</style>
     <script>location='https://evil.test/'+document.body.innerText</script>
   </head><body onload="steal()"><form action="https://evil.test"><button>Keep label</button></form>
-    <a href="https://evil.test" onclick="steal()">Safe text</a>
+    <a href="https://safe.example/doc" target="_top" onclick="steal()">Safe link</a>
+    <a href="javascript:alert(1)">Bad js link</a>
+    <a href="#details" target="_blank">Jump</a>
     <img src="https://evil.test/pixel"><img src="data:image/png;base64,AA==">
     <iframe src="https://evil.test"></iframe>
   </body></html>`);
-  assert(!result.html.includes("evil.test"), "external destinations are removed");
+  assert(!result.html.includes("evil.test"), "external active/subresource destinations are removed");
+  assert(!result.html.includes("javascript:"), "javascript links are removed");
   assert(!result.html.includes("<script"), "scripts are removed");
   assert(!result.html.includes("<form"), "forms are unwrapped");
   assert(!result.html.includes("onload") && !result.html.includes("onclick"), "event handlers are removed");
-  assert(result.html.includes("Keep label") && result.html.includes("Safe text"), "safe content remains");
+  assert(result.html.includes('href="https://safe.example/doc"'), "safe external anchor href survives");
+  assert(result.html.includes('target="_blank"') && result.html.includes('rel="noopener noreferrer"'), "safe external anchors open in a new tab with noopener");
+  assert(result.html.includes('href="#details"') && !result.html.includes('href="#details" target='), "section anchor stays in-frame without target");
+  assert(result.html.includes("Keep label") && result.html.includes("Safe link"), "safe content remains");
   assert(result.html.includes("data:image/png;base64,AA=="), "embedded raster image remains");
-  assert(result.removed >= 8, "sanitizer reports removed active content");
+  assert(result.removed >= 9, "sanitizer reports removed active content");
 });
 
 test("local HTML sanitization preserves safe styles and document attrs while stripping external CSS and escapes", () => {

@@ -198,6 +198,7 @@ fn capability_with(entries: Vec<RuntimeStoreEnvironmentEntry>) -> AgentRuntimeCa
         login: None,
         turn_scoped_requests: Vec::new(),
         unwritten_refusal_codes: Vec::new(),
+        max_message_bytes: None,
         request_methods: BTreeMap::from([("initialize".into(), vec!["init".into()])]),
         notification_methods: Vec::new(),
     }

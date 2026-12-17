@@ -2,8 +2,12 @@ import React from "react";
 import { Download } from "lucide-react";
 import { PRE_WRAP_CLASS } from "./CodeBlock";
 import { useFullscreenViewer } from "./FullscreenOverlay";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { ImageFullscreen } from "./ImageFullscreen";
+import { useLocalArtifactTabId } from "./LocalArtifactScope";
+import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { PlainOutput } from "./MarkdownBody";
+import { LinkifiedText } from "./MarkdownLink";
 import {
   type ExtractedToolImage,
   parseToolOutputImages,
@@ -178,23 +182,28 @@ function TailFocusedOutput({ text, maxHeight }: { text: string; maxHeight: strin
           ...(showEarlier ? { maxHeight: "28rem", overflowY: "auto", overflowX: "auto" } : {}),
         }}
       >
-        {showEarlier ? text : preview.tail}
+        <LinkifiedText text={showEarlier ? text : preview.tail} />
       </pre>
     </div>
   );
 }
 
 function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: number }) {
+  const tabId = useLocalArtifactTabId();
   const ext = image.mimeType.replace("image/", "") || "png";
   const [fullscreen, setFullscreen] = React.useState(false);
   const close = React.useCallback(() => setFullscreen(false), []);
   const frameRef = React.useRef<HTMLDivElement>(null);
   const name = `tool-image-${index + 1}.${ext}`;
+  const canOverpaint = isImageEditorAvailable();
+  const triggerOverpaint = canOverpaint
+    ? () => { openChatImageEditor({ src: image.dataUrl, label: name, tabId }); }
+    : undefined;
   return (
     <div
       ref={frameRef}
       data-testid="chat-tool-image-preview"
-      className="rounded-md border overflow-hidden"
+      className="group relative rounded-md border overflow-hidden"
       style={{
         borderColor: "color-mix(in srgb, var(--ct-muted-fg, #8b949e) 20%, transparent)",
         background: "color-mix(in srgb, var(--ct-bg, #0d1117) 72%, black 10%)",
@@ -213,6 +222,20 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
           draggable={false}
         />
       </button>
+      {triggerOverpaint && (
+        <OverpaintTileActions
+          label={name}
+          onOverpaint={triggerOverpaint}
+          menuItems={[
+            {
+              label: "Overpaint",
+              ariaLabel: `Overpaint ${name}`,
+              icon: <OverpaintGlyph size={14} />,
+              onSelect: triggerOverpaint,
+            },
+          ]}
+        />
+      )}
       {fullscreen && <ImageFullscreen image={{ name, src: image.dataUrl }} anchorRef={frameRef} onClose={close} />}
       <div className="flex items-center gap-2 px-2 py-1.5">
         <a

@@ -44,6 +44,16 @@ test("assistant markdown stays semantically stable while running and finished", 
     assert.deepEqual(semanticContent(), runningContent);
     await act(async () => host.querySelector(".ct-chat-message-row")!.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
     assert.equal(host.querySelector("time")?.dateTime, "2026-10-11T08:00:00.000Z");
+
+    // Each streamed chunk must commit once instead of double-committing via deferred source.
+    const counts: Record<string, number> = {};
+    (window as unknown as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts = counts;
+    let body = "Chunk 0";
+    for (let i = 1; i <= 10; i++) {
+      body += ` chunk ${i}`;
+      await render(body, true);
+    }
+    assert.equal(counts.live, 10, `expected 1 render per streamed chunk, got ${counts.live}`);
   } finally {
     await act(async () => root.unmount());
     host.remove();

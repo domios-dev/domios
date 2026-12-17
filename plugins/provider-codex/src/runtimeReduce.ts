@@ -14,7 +14,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
-import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, hookWarningRow, setupWarningWords, signInRow, windowsStoreShellWarningRow } from "./runtimeWarnings";
+import { MCP_STARTUP_STATUS, SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, hookWarningRow, mcpStartupWarningRow, parseMcpStartupUpdate, setupWarning, setupWarningHash, setupWarningRow, signInRow, windowsStoreShellWarningRow, type McpStartupFailure } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -48,7 +48,8 @@ interface ReduceState {
   review?:{turnId:string;id:string;findings:string};
   reviewModeTurnId?: string;
   reviewInnerTurnId?: string;
-  configWarnings?:{words:string[]; shown:number};
+  configWarnings?:{seen:string[]; pending:Array<{hash:string; words:string}>};
+  mcpStartup?:{starting:string[]; failed:McpStartupFailure[]; told:boolean};
   windowsStoreShellWarned?: boolean;
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -66,7 +67,8 @@ function copyReducerState(state: ReduceState): ReduceState {
   if (state.compactions) copy.compactions = {...state.compactions};
   if (state.review) copy.review = {...state.review};
   if (state.childActive) copy.childActive = {...state.childActive};
-  if (state.configWarnings) copy.configWarnings = {...state.configWarnings,words:[...state.configWarnings.words]};
+  if (state.configWarnings) copy.configWarnings = {seen:[...(state.configWarnings.seen ?? [])],pending:(state.configWarnings.pending ?? []).map(entry => ({...entry}))};
+  if (state.mcpStartup) copy.mcpStartup = {starting:[...(state.mcpStartup.starting ?? [])],failed:(state.mcpStartup.failed ?? []).map(entry => ({...entry})),told:state.mcpStartup.told === true};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning)
     .map(([id,parts]) => [id,{summary:[...parts.summary],content:[...parts.content]}]));
@@ -80,7 +82,12 @@ function initial(ctx: RuntimeContext, raw: JsonValue): ReduceState {
   const fresh: ReduceState = {epoch:ctx.epoch,bindingNonce:ctx.bindingNonce,threadId:ctx.threadId,seq:0,items:Object.create(null),completed:[],compacted:[],evidenced:[],activeTurnId:ctx.activeTurnId};
   // Codex reports broken settings before it opens the chat that has to show them.
   const early = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).configWarnings : undefined;
-  return early ? {...fresh,configWarnings:{...early,words:[...early.words]}} : fresh;
+  const earlyMcp = state.epoch === ctx.epoch && !state.threadId ? (state as unknown as ReduceState).mcpStartup : undefined;
+  return {
+    ...fresh,
+    ...(early ? {configWarnings:{seen:[...(early.seen ?? [])],pending:(early.pending ?? []).map(entry => ({...entry}))}} : {}),
+    ...(earlyMcp ? {mcpStartup:{starting:[...(earlyMcp.starting ?? [])],failed:(earlyMcp.failed ?? []).map(entry => ({...entry})),told:earlyMcp.told === true}} : {}),
+  };
 }
 function timing(params: Record<string,unknown>): {startedAt?:number; completedAt?:number} {
   const turn = object(params.turn);
@@ -254,12 +261,48 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (row) events.push({kind:"chatItem",threadId:ctx.threadId!,item:stamp(state,row,{})});
       continue;
     }
-    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+    if (frame.kind === "notification" && frame.method === MCP_STARTUP_STATUS) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
-      const words = own ? setupWarningWords(frame.method,params) : undefined;
-      const held = state.configWarnings ??= {words:[],shown:0};
-      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
-      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state,ctx.threadId,state.activeTurnId,{}));
+      if (own) {
+        const mcp = state.mcpStartup ??= {starting:[],failed:[],told:false};
+        if (hasRestoredHistory(ctx)) {
+          mcp.told = true;
+          mcp.starting = [];
+          mcp.failed = [];
+        } else if (!mcp.told) {
+          const update = parseMcpStartupUpdate(params);
+          if (update?.status === "starting") {
+            if (!mcp.starting.includes(update.name) && !mcp.failed.some(item => item.name === update.name) && mcp.starting.length < 64) {
+              mcp.starting.push(update.name);
+            }
+          } else if (update?.status === "settled") {
+            mcp.starting = mcp.starting.filter(name => name !== update.name);
+          } else if (update?.status === "failed") {
+            mcp.starting = mcp.starting.filter(name => name !== update.name);
+            if (!mcp.failed.some(item => item.name === update.name) && mcp.failed.length < 64) {
+              mcp.failed.push(update.failure);
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      if (hasRestoredHistory(ctx)) {
+        if (state.configWarnings) state.configWarnings.pending = [];
+        continue;
+      }
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      const entry = own ? setupWarning(frame.method,params) : undefined;
+      const held = state.configWarnings ??= {seen:[],pending:[]};
+      if (entry) {
+        const hash = setupWarningHash(entry.key);
+        if (!held.seen.includes(hash) && held.seen.length < 64) {
+          held.seen.push(hash);
+          if (held.pending.length < 16) held.pending.push({hash,words:entry.words});
+        }
+      }
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state,ctx,ctx.threadId));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -317,7 +360,8 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
         if (Object.keys(settings).length) events.push({kind:"controlsConfirmed",threadId,settings});
         events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)});
-        events.push(...heldWarnings(state,threadId,turnId,params));
+        events.push(...heldWarnings(state,ctx,threadId));
+        if (state.completed.length > 0 || (state.abandoned?.length ?? 0) > 0) events.push(...flushMcpStartup(state,ctx,threadId,true));
         break;
       }
       case "turn/completed": {
@@ -347,6 +391,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,failure,false,ctx.settings.model),params)});
         }
         const outcome = turnOutcome(params.turn);
+        events.push(...flushMcpStartup(state,ctx,threadId,true));
         events.push({kind:"turnState",threadId,turnId,state:"idle",...(outcome ? {detail:outcome} : {}),...timing(params)}); break;
       }
       case "thread/status/changed": {
@@ -540,14 +585,41 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       }
     }
   }
+  if (ctx.threadId && state.activeTurnId) events.push(...flushMcpStartup(state,ctx,ctx.threadId,false));
   compactState(state);
   return budgetReduction(state,events);
 }
 
-function heldWarnings(state: ReduceState, threadId: string, turnId: string, params: Record<string,unknown>): AgentEvent[] {
+/** Resumed chats with prior history suppress startup warnings so old rows never append below newer turns. */
+function hasRestoredHistory(ctx: RuntimeContext): boolean {
+  return (ctx.restoredRowOrdinal ?? 0) > 0;
+}
+
+function flushMcpStartup(state: ReduceState, ctx: RuntimeContext, threadId: string, force: boolean): AgentEvent[] {
+  const mcp = state.mcpStartup;
+  if (!mcp || mcp.told || !mcp.failed.length) return [];
+  if (hasRestoredHistory(ctx)) {
+    mcp.told = true;
+    mcp.starting = [];
+    mcp.failed = [];
+    return [];
+  }
+  if (!force && mcp.starting.length > 0) return [];
+  mcp.told = true;
+  mcp.starting = [];
+  const row = mcpStartupWarningRow(threadId,mcp.failed.splice(0),state.seq+1);
+  return row ? [{kind:"chatItem",threadId,item:stamp(state,row,{})}] : [];
+}
+
+function heldWarnings(state: ReduceState, ctx: RuntimeContext, threadId: string): AgentEvent[] {
   const held = state.configWarnings, events: AgentEvent[] = [];
-  for (; held && held.shown < held.words.length; held.shown++)
-    events.push({kind:"chatItem",threadId,item:stamp(state,configWarningRow(held.words[held.shown],turnId,held.shown,state.seq+1),{...params,turnId})});
+  if (!held || !held.pending.length) return events;
+  if (hasRestoredHistory(ctx)) {
+    held.pending = [];
+    return events;
+  }
+  for (const entry of held.pending.splice(0))
+    events.push({kind:"chatItem",threadId,item:stamp(state,setupWarningRow(threadId,entry.hash,entry.words,state.seq+1),{})});
   return events;
 }
 

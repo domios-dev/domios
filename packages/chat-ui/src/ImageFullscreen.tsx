@@ -1,12 +1,14 @@
-import { useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, Download, FolderOpen, Image as ImageIcon, Link2, X } from "lucide-react";
 import { ZoomCanvas } from "./ZoomCanvas";
 import { useImageCanvasGallery } from "./useImageCanvasGallery";
 import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { DeferredLoader } from "./DeferredLoader";
 import { FullscreenOverlay } from "./FullscreenOverlay";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { loadLocalArtifact, localArtifactOpeningAvailable, openLocalArtifact } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
+import { OverpaintGlyph } from "./OverpaintTileActions";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 
 export interface FullscreenImage {
@@ -61,7 +63,35 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
     }
   }
 
+  const canOverpaint = isImageEditorAvailable() && !selected.error && !selected.pending && Boolean(path || selected.src);
+  const triggerOverpaint = useCallback(() => {
+    if (!canOverpaint) return;
+    onClose();
+    openChatImageEditor({ path, src: selected.src, label: selected.name, tabId });
+  }, [canOverpaint, onClose, path, selected.name, selected.src, tabId]);
+
+  useEffect(() => {
+    if (!canOverpaint) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "KeyD" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      event.preventDefault();
+      triggerOverpaint();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canOverpaint, triggerOverpaint]);
+
   const menuItems: ChatCardMenuItem[] = [];
+  if (canOverpaint) {
+    menuItems.push({
+      label: "Overpaint",
+      ariaLabel: `Overpaint ${selected.name}`,
+      icon: <OverpaintGlyph size={14} />,
+      onSelect: triggerOverpaint,
+    });
+  }
   if (path && !selected.error) {
     menuItems.push({
       label: "Reveal in file manager",
@@ -136,6 +166,18 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
                 </div>
 
                 <div className="ct-lightbox-cluster">
+                  {canOverpaint && (
+                    <button
+                      type="button"
+                      className="ct-glass-pill ct-overpaint-fullscreen-btn"
+                      aria-label={`Overpaint ${selected.name}`}
+                      title="Overpaint (D)"
+                      onClick={triggerOverpaint}
+                    >
+                      <OverpaintGlyph size={14} />
+                      <span>Overpaint</span>
+                    </button>
+                  )}
                   <div className="ct-glass-pill ct-glass-toolbar">{controls}</div>
                   {menuItems.length > 0 && (
                     <div className="ct-glass-menu-circle">

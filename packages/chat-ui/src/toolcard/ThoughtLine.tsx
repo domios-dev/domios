@@ -4,6 +4,7 @@ import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from "re
 import { usePersistedRowUiState } from "../chatRowUiState";
 import { thoughtPresentation } from "./thoughtModel";
 import { RichMarkdown } from "../MarkdownBody";
+import { MotionInlineDots } from "../motion/MotionInlineDots";
 import "./thoughtLine.css";
 
 /** A thought still arriving shows its newest lines in a window of at most three, the oldest fading out at the top.
@@ -50,7 +51,7 @@ export function ThoughtLine({ text, expanded, onToggle, label = "Thinking", test
   const caption = <span className="ct-thought-caption inline-flex items-center gap-2 text-[11px] leading-[16px]" data-streaming={streaming || undefined}>
     <span className="ct-thought-label">{label}</span>
     {streaming && <span role="status" aria-label="Receiving thoughts">
-      <span className="activity-dots ct-phase-dots activity-dots--small activity-dots--streaming activity-dots--active" aria-hidden="true"><i /><i /><i /></span>
+      <MotionInlineDots className="activity-dots ct-phase-dots activity-dots--small activity-dots--streaming activity-dots--active" />
     </span>}
   </span>;
   return <ExpandableReader label={label} enabled={canExpand} openerPlacement="header">{(fullscreen, opener) => <div data-testid={testId} className="min-w-0 py-1">

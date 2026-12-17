@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::multiplexer::commands::MuxState;
 use crate::session::store::{LiveDeskProjection, SaveIntent, SaveOutcome};
@@ -14,6 +14,7 @@ use fixture_import::{commit_fixture, fixture_mux_value};
 pub use fixture_import::{import_fixture, validate_fixture_snapshot};
 
 pub const PERSISTENCE_DEADLINE: Duration = Duration::from_secs(30);
+const DESK_PACE_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionPersistUrgency {
@@ -32,6 +33,7 @@ struct PersistRequest {
     revision: u64,
     snapshot: crate::session::SessionSnapshot,
     intent: SaveIntent,
+    paced: bool,
     responses: Vec<Sender<Result<SaveOutcome, String>>>,
 }
 
@@ -54,6 +56,28 @@ struct MailboxState {
     stopping: bool,
     fixture_state: Option<String>,
     fixture_published: Option<Arc<serde_json::Value>>,
+}
+
+impl MailboxState {
+    fn pop_delay(
+        &self,
+        last_commit: Option<Instant>,
+        pace: Duration,
+        now: Instant,
+    ) -> Option<Duration> {
+        if self.stopping || self.pending.len() != 1 {
+            return None;
+        }
+        let Some(WorkerMessage::Persist(request)) = self.pending.front() else {
+            return None;
+        };
+        if !request.paced {
+            return None;
+        }
+        let last = last_commit?;
+        let remaining = pace.saturating_sub(now.saturating_duration_since(last));
+        (!remaining.is_zero()).then_some(remaining)
+    }
 }
 
 #[derive(Default)]
@@ -122,6 +146,7 @@ impl PersistenceMailbox {
                     };
                     pending.revision = request.revision;
                     pending.snapshot = request.snapshot;
+                    pending.paced &= request.paced;
                     pending.responses.append(&mut request.responses);
                 } else {
                     state.pending.push_back(WorkerMessage::Persist(request));
@@ -141,13 +166,20 @@ impl PersistenceMailbox {
         self.ready.notify_all();
     }
 
-    fn pop(&self) -> WorkerMessage {
+    fn pop(&self, last_commit: Option<Instant>, pace: Duration) -> WorkerMessage {
         let mut state = self.state.lock();
         loop {
+            if state.pending.is_empty() {
+                self.ready.wait(&mut state);
+                continue;
+            }
+            if let Some(remaining) = state.pop_delay(last_commit, pace, Instant::now()) {
+                let _ = self.ready.wait_for(&mut state, remaining);
+                continue;
+            }
             if let Some(message) = state.pending.pop_front() {
                 return message;
             }
-            self.ready.wait(&mut state);
         }
     }
 }
@@ -196,7 +228,20 @@ pub fn submit_session_snapshot_with_intent(
     intent: SaveIntent,
 ) -> Result<(), String> {
     let worker = ensure_worker(svc)?;
-    worker.submit_current(mux, intent, false).map(|_| ())
+    worker
+        .submit_current_with_pace(mux, intent, false, false)
+        .map(|_| ())
+}
+
+pub fn submit_session_snapshot_paced(
+    svc: &super::ServiceContext,
+    mux: &MuxState,
+    intent: SaveIntent,
+) -> Result<(), String> {
+    let worker = ensure_worker(svc)?;
+    worker
+        .submit_current_with_pace(mux, intent, false, true)
+        .map(|_| ())
 }
 
 pub fn write_captured_snapshot_with_live_identities(
@@ -299,6 +344,16 @@ impl SessionPersistenceWorker {
         intent: SaveIntent,
         wait: bool,
     ) -> Result<Option<SaveOutcome>, String> {
+        self.submit_current_with_pace(mux, intent, wait, false)
+    }
+
+    fn submit_current_with_pace(
+        &self,
+        mux: &MuxState,
+        intent: SaveIntent,
+        wait: bool,
+        paced: bool,
+    ) -> Result<Option<SaveOutcome>, String> {
         let completion = {
             let _submission = self.submission_order.lock();
             let published = self.mailbox.state.lock().fixture_published.clone();
@@ -310,7 +365,8 @@ impl SessionPersistenceWorker {
                 }
             }
             let snapshot = mux.read().to_session_snapshot();
-            self.submit_snapshot_ordered(snapshot, intent, wait)?
+            let paced = paced && !wait && matches!(intent, SaveIntent::PreserveDesk);
+            self.submit_snapshot_ordered(snapshot, intent, wait, paced)?
         };
         wait_for_completion(completion)
     }
@@ -323,7 +379,7 @@ impl SessionPersistenceWorker {
     ) -> Result<Option<SaveOutcome>, String> {
         let completion = {
             let _submission = self.submission_order.lock();
-            self.submit_snapshot_ordered(snapshot, intent, wait)?
+            self.submit_snapshot_ordered(snapshot, intent, wait, false)?
         };
         wait_for_completion(completion)
     }
@@ -333,6 +389,7 @@ impl SessionPersistenceWorker {
         snapshot: crate::session::SessionSnapshot,
         intent: SaveIntent,
         wait: bool,
+        paced: bool,
     ) -> Result<Option<Receiver<Result<SaveOutcome, String>>>, String> {
         let (response, completion) = if wait {
             let (sender, receiver) = mpsc::channel();
@@ -345,6 +402,7 @@ impl SessionPersistenceWorker {
             revision,
             snapshot,
             intent,
+            paced,
             responses: response.into_iter().collect(),
         }))?;
         Ok(completion)
@@ -392,8 +450,9 @@ fn run_worker(
     let mut reported_orphan_teams = HashSet::new();
     let mut committed_desk = None;
     let mut deferred = VecDeque::new();
+    let mut last_commit_at: Option<Instant> = None;
     loop {
-        let message = mailbox.pop();
+        let message = mailbox.pop(last_commit_at, DESK_PACE_INTERVAL);
         match message {
             WorkerMessage::Fixture {
                 operation,
@@ -486,6 +545,7 @@ fn run_worker(
                         last_outcome = SaveOutcome::Saved;
                         last_error = None;
                         retry_after_error = false;
+                        last_commit_at = Some(Instant::now());
                         committed_desk = projected.ok().flatten().map(|projection| {
                             let omitted = projection.omitted_tabs().clone();
                             let mut desk = projection.snapshot;
@@ -591,6 +651,7 @@ fn defer_persist(deferred: &mut VecDeque<WorkerMessage>, mut request: PersistReq
         };
         pending.revision = request.revision;
         pending.snapshot = request.snapshot;
+        pending.paced &= request.paced;
         pending.responses.append(&mut request.responses);
     } else {
         deferred.push_back(WorkerMessage::Persist(request));

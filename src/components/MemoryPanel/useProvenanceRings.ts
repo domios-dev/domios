@@ -2,12 +2,18 @@ import { useEffect, useRef, type RefObject } from "react";
 import type Sigma from "sigma";
 import type { MemNode } from "./types";
 
-export function useProvenanceRings(sigmaRef: RefObject<Sigma | null>, nodes?: Map<string, MemNode>) {
+export function useProvenanceRings(sigmaRef: RefObject<Sigma | null>, nodes?: Map<string, MemNode>, sigmaEpoch = 0) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const sigma = sigmaRef.current;
     const canvas = canvasRef.current;
-    if (!sigma || !canvas) return;
+    if (!sigma || !canvas) {
+      if (canvas && (canvas.width !== 0 || canvas.height !== 0)) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return;
+    }
     const ids = [...(nodes?.values() ?? [])].filter(node => node.author?.kind === "neighbor").map(node => node.id);
     const draw = () => {
       const { width, height } = sigma.getDimensions();
@@ -37,6 +43,6 @@ export function useProvenanceRings(sigmaRef: RefObject<Sigma | null>, nodes?: Ma
     sigma.on("afterRender", draw);
     draw();
     return () => { sigma.off("afterRender", draw); };
-  }, [sigmaRef, nodes]);
+  }, [sigmaRef, nodes, sigmaEpoch]);
   return canvasRef;
 }

@@ -80,6 +80,7 @@ pub mod lane_stats;
 pub mod launch_artifacts;
 pub(crate) mod launch_authority;
 pub mod launch_delivery;
+pub mod message_limit;
 mod pty_memory;
 mod shared_history;
 pub use launch_delivery::prepare_spawn_input as launch_delivery_prepare_spawn_input;

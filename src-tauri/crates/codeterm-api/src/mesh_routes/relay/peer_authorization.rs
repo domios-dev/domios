@@ -52,7 +52,9 @@ pub(super) fn authorize_peer_relay<'a>(
 ) -> PeerRelayAuthorization<'a> {
     let bare_path = request_path(path);
     if super::path_guard::is_workspace_app_path(bare_path) {
-        if bare_path == "/api/apps/local-origin" || !matches!(access, AccessLevel::Full) {
+        if super::path_guard::is_local_only_workspace_app_path(bare_path)
+            || !matches!(access, AccessLevel::Full)
+        {
             return PeerRelayAuthorization::Rejected;
         }
         return PeerRelayAuthorization::OwnerWorkspaceApp;

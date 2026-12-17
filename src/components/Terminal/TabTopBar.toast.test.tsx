@@ -106,6 +106,7 @@ it("keeps role and machine visible and never reveals the restoring subtitle on a
     });
     const waitingStatus = host.querySelector('[role="status"]');
     expect(waitingStatus?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(host.querySelector(".ct-busy-brand")?.getAttribute("data-active")).toBeNull();
     const visibleText = [...host.querySelectorAll("span")]
       .filter(el => el.children.length === 0 && !el.closest('[aria-hidden="true"]'))
       .map(el => el.textContent)
@@ -155,7 +156,7 @@ it("announces restoring and starting stages in the header subtitle after deferra
     expect(restoringStatus?.closest('[aria-hidden="true"]')).toBeNull();
     expect(restoringStatus?.getAttribute("aria-live")).toBe("polite");
     expect(restoringStatus?.getAttribute("aria-label")).toBe("Restoring…");
-    expect(restoringStatus?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(restoringStatus?.querySelector('.ct-busy-brand[aria-hidden="true"]')).not.toBeNull();
     expect(host.textContent).toBe("MainGeneral Agent · Restoring…");
 
     const startingTab = { ...tab, frozen: false, boot_stage: "agent_launching" as const, agent_booting: true };

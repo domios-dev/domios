@@ -103,8 +103,24 @@ describe("resolveTabLayerVisibility", () => {
     ).toEqual({
       isVisible: true,
       inert: true,
-      dataLayerHidden: undefined,
-      dataMotion: undefined,
+      dataLayerHidden: "true",
+      dataMotion: "paused",
+    });
+
+    expect(
+      resolveTabLayerVisibility({
+        mode: "full",
+        isActiveTab: true,
+        workspaceViewActive: true,
+        workspaceCanvasVisible: false,
+        coveredByOverlay: false,
+        mainCovered: true,
+      }),
+    ).toEqual({
+      isVisible: true,
+      inert: false,
+      dataLayerHidden: "true",
+      dataMotion: "paused",
     });
 
     expect(

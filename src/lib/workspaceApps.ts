@@ -12,6 +12,8 @@ import {
   type DropWorkspaceAppFilesResult,
   type ListAppsFilter,
   type OpenWorkspaceAppRequest,
+  type RemoteAppFrameRequest,
+  type RemoteAppFrameResponse,
   type RevealWorkspaceAppPathResult,
   type SaveWorkspaceAppRequest,
   type SavedWorkspaceApp,
@@ -1083,4 +1085,21 @@ export function submitWorkspaceAppInspectResult(
 ): Promise<void> {
   const client = resolveWorkspaceAppsClient(null);
   return client.submitInspectResult ? client.submitInspectResult(appId, payload) : Promise.resolve();
+}
+
+export function requestRemoteWorkspaceAppFrame(
+  appId: string,
+  req: RemoteAppFrameRequest = {},
+): Promise<RemoteAppFrameResponse> {
+  const client = resolveWorkspaceAppsClient(null);
+  if (!client.requestRemoteFrame) {
+    return Promise.reject(new Error("Remote workspace app frames are unavailable in this environment"));
+  }
+  return client.requestRemoteFrame(appId, req);
+}
+
+export function revokeRemoteWorkspaceAppFrame(appId: string, ticket: string): void {
+  const client = resolveWorkspaceAppsClient(null);
+  if (!client.revokeRemoteFrame || !ticket) return;
+  void client.revokeRemoteFrame(appId, ticket).catch(() => undefined);
 }

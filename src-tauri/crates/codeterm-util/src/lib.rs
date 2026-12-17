@@ -36,6 +36,7 @@ pub mod terminal;
 pub mod test_env;
 #[cfg(test)]
 mod test_support;
+pub mod thread_priority;
 pub mod user_path;
 pub mod watch_plan;
 pub mod windows_env;

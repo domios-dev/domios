@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { client, dcJson, target } from "./lib/env.mjs";
-import { runId } from "./lib/fixtures.mjs";
+import { DEFAULT_HISTORY_BYTES, runId } from "./lib/fixtures.mjs";
 import { chooseAgentAccess, completeFirstRun } from "./lib/setup.mjs";
 import { planFromEnv, renderPlan } from "./lib/plan.mjs";
 import { captureScreenshot } from "./lib/screenshots.mjs";
@@ -25,7 +25,7 @@ export function parseArgs(argv) {
   const [mode, ...rest] = argv;
   if (!["setup", "verify", "cleanup"].includes(mode)) throw new Error(`unknown driver mode ${mode}`);
   const modelEntries = [];
-  const options = { mode, out: null, providers: null, allTabs: false, historyBytes: 320 * 1024, deadlineSecs: 240, keep: false, plan: false, selection: emptyFlags() };
+  const options = { mode, out: null, providers: null, allTabs: false, historyBytes: DEFAULT_HISTORY_BYTES, deadlineSecs: 240, keep: false, plan: false, selection: emptyFlags() };
   for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index], value = rest[index + 1];
     if (takeSelectionFlag(options.selection, flag, value)) index += 1;

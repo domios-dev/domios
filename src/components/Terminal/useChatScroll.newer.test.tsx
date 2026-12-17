@@ -17,7 +17,11 @@ const VIEWPORT = 400;
 
 class RecordingResizeObserver {
   static instances = new Set<RecordingResizeObserver>();
-  constructor(private readonly callback: ResizeObserverCallback) { RecordingResizeObserver.instances.add(this); }
+  static createdCount = 0;
+  constructor(private readonly callback: ResizeObserverCallback) {
+    RecordingResizeObserver.instances.add(this);
+    RecordingResizeObserver.createdCount += 1;
+  }
   observe(): void {}
   unobserve(): void {}
   disconnect(): void { RecordingResizeObserver.instances.delete(this); }
@@ -31,6 +35,7 @@ let all = items(20);
 let hook: UseChatScrollResult;
 let modes: string[];
 let setAll: (next: ReturnType<typeof items>) => void;
+let setLoadingState: (next: boolean) => void;
 let root: Root;
 let host: HTMLElement;
 const followTail = { current: true };
@@ -38,11 +43,13 @@ const followTail = { current: true };
 // Mirrors the TabSessionChat wiring: a detach freezes the window at its last row, a pin follows the tail.
 function Harness() {
   const [rows, setRows] = useState(all);
+  const [loading, setLoading] = useState(false);
   setAll = setRows;
+  setLoadingState = setLoading;
   const [view, setView] = useState<{ anchor: string | null; size: number }>({ anchor: null, size: 100 });
   const projection = chatWindowProjection(rows, view.anchor, view.size);
   hook = useChatScroll({
-    sessionKey: SESSION, active: true, loading: false, messageCount: projection.items.length,
+    sessionKey: SESSION, active: true, loading, messageCount: projection.items.length,
     contentVersion: projection.items, prependVersion: projection.items[0] ? timelineItemKey(projection.items[0]) : null,
     followTailRef: followTail, journalTabId: "tab-newer", newerCount: projection.newerCount,
     onModeChange: (mode) => {
@@ -152,5 +159,33 @@ describe("detached reader on the frozen bottom edge", () => {
     await act(async () => setAll(items(25)));
     expect(hook.handleContentLayout).toBe(beforeLayout);
     expect(hook.followSend).toBe(beforeFollow);
+  });
+
+  it("keeps handleContentLayout, followSend, and ResizeObserver stable across loading transitions", async () => {
+    const el = scroller();
+    const beforeLayout = hook.handleContentLayout;
+    const beforeFollow = hook.followSend;
+    const observersBefore = RecordingResizeObserver.createdCount;
+
+    // Simulate warm tab switch attach cycle: loading flips false -> true -> false.
+    await act(async () => setLoadingState(true));
+    expect(hook.handleContentLayout).toBe(beforeLayout);
+    expect(hook.followSend).toBe(beforeFollow);
+    expect(RecordingResizeObserver.createdCount).toBe(observersBefore);
+
+    // While loading is true, cached pinned rows still pin to bottom without tearing down observers.
+    el.scrollTop = 100;
+    await act(async () => hook.handleContentLayout());
+    expect(el.scrollTop).toBe(el.scrollHeight - VIEWPORT);
+
+    await act(async () => setLoadingState(false));
+    expect(hook.handleContentLayout).toBe(beforeLayout);
+    expect(hook.followSend).toBe(beforeFollow);
+    expect(RecordingResizeObserver.createdCount).toBe(observersBefore);
+
+    // Once loading finishes, handleContentLayout continues pinning to bottom using the latest state.
+    el.scrollTop = 100;
+    await act(async () => hook.handleContentLayout());
+    expect(el.scrollTop).toBe(el.scrollHeight - VIEWPORT);
   });
 });

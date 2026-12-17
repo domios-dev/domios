@@ -1,7 +1,7 @@
 import type { IBufferCell, ILink, ILinkProvider, IBufferRange, Terminal } from "@xterm/xterm";
 import { nativeBridge } from "../../lib/nativeBridge";
 
-const URL_START_RE = /https?:\/\/[^\s"'<>`│╭╮╰╯─]+/gi;
+const URL_START_RE = /(?:https?:\/\/[^\s"'<>`│╭╮╰╯─]+|mailto:[^@\s"'<>`│╭╮╰╯─]+@[^\s"'<>`│╭╮╰╯─]+\.[a-z]{2,63}|tel:\+?[0-9][0-9().\-]{2,20})/gi;
 const URL_TOKEN_RE = /^[^\s"'<>`│╭╮╰╯─]+/;
 const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?"]);
 const HARD_WRAP_CONTINUATION_TAIL = /[-_&=+%/?:~.]$/;
@@ -22,7 +22,7 @@ export type TerminalLinkDecision =
   | { action: "open_local"; url: string }
   | { action: "refuse"; reason: "invalid_url" | "disallowed_scheme" };
 
-/** Local and remote terminal links share the same strict http/https allowlist. */
+/** Local and remote terminal links share the same safe http/https/mailto/tel allowlist. */
 export function resolveSafeTerminalLinkUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
@@ -32,9 +32,13 @@ export function resolveSafeTerminalLinkUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  if (!parsed.host) return null;
-  return trimmed;
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    return parsed.host ? trimmed : null;
+  }
+  if (parsed.protocol === "mailto:" || parsed.protocol === "tel:") {
+    return parsed.pathname.trim().length > 0 ? trimmed : null;
+  }
+  return null;
 }
 
 /** Terminal links always open on the viewing machine, never on a remote host. */
@@ -52,13 +56,15 @@ export function resolveTerminalLinkTarget(
   } catch {
     return { action: "refuse", reason: "invalid_url" };
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { action: "refuse", reason: "disallowed_scheme" };
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (!parsed.host) return { action: "refuse", reason: "invalid_url" };
+    return { action: "open_local", url: trimmed };
   }
-  if (!parsed.host) {
-    return { action: "refuse", reason: "invalid_url" };
+  if (parsed.protocol === "mailto:" || parsed.protocol === "tel:") {
+    if (!parsed.pathname.trim()) return { action: "refuse", reason: "invalid_url" };
+    return { action: "open_local", url: trimmed };
   }
-  return { action: "open_local", url: trimmed };
+  return { action: "refuse", reason: "disallowed_scheme" };
 }
 
 export interface OpenTerminalLinkDeps {

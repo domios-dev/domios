@@ -321,6 +321,12 @@ async fn stop_session_scoped(
     );
     session.control_changes.send_replace(());
     session.process.close();
+    if let Some(thread_id) = thread_id.as_deref() {
+        crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+            &session.provider,
+            thread_id,
+        );
+    }
     cli_cleanup
 }
 

@@ -2839,6 +2839,17 @@ var HOOK_MOMENTS = {
 function warning(id, seq, content) {
   return { id, seq, type: "system", systemSubtype: "runtime_warning", content };
 }
+function setupWarningHash(value) {
+  let h1 = 2166136261;
+  let h2 = 2654435769;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 16777619);
+    h2 = Math.imul(h2 ^ code + i, 2246822507);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+var MCP_STARTUP_STATUS = "mcpServer/startupStatus/updated";
 function configWarningWords(params) {
   const summary = oneLine(params.summary);
   const path = oneLine(params.path, 400);
@@ -2851,26 +2862,51 @@ function configWarningWords(params) {
   const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
   return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
-function setupWarningWords(method, params) {
-  if (method === "configWarning") return configWarningWords(params);
+function setupWarning(method, params) {
+  if (method === "configWarning") {
+    const words = configWarningWords(params);
+    return words ? { key: `config:${words}`, words } : void 0;
+  }
   if (method === "windows/worldWritableWarning") {
     const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
     const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
-    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+    const words = folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+    return words ? { key: `worldWritable:${words}`, words } : void 0;
   }
   if (method === "deprecationNotice") {
     const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
-    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+    const words = summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+    return words ? { key: `deprecation:${words}`, words } : void 0;
   }
-  const name = oneLine(params.name, 128);
-  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
-  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
-  const why = mcpReason(params.error);
-  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  return void 0;
 }
-var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
-function configWarningRow(words, turnId, index, seq) {
-  return warning(`${turnId}:config-warning:${index}`, seq, words);
+function parseMcpStartupUpdate(params) {
+  const name = oneLine(params.name, 128);
+  if (!name) return void 0;
+  if (params.status === "starting") return { name, status: "starting" };
+  if (params.status === "ready" || params.status === "cancelled") return { name, status: "settled" };
+  if (params.status !== "failed") return void 0;
+  const needsAuth = params.failureReason === "reauthenticationRequired";
+  return { name, status: "failed", failure: { name, needsAuth, why: needsAuth ? "" : mcpReason(params.error) } };
+}
+function mcpStartupWarningRow(sessionId, failures, seq) {
+  const byName = /* @__PURE__ */ new Map();
+  for (const failure2 of failures) if (!byName.has(failure2.name)) byName.set(failure2.name, failure2);
+  const sorted = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (!sorted.length) return void 0;
+  let words;
+  if (sorted.length === 1) {
+    const [only] = sorted;
+    words = only.needsAuth ? `The MCP server ${only.name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.` : `The MCP server ${only.name} did not start, so its tools are missing${only.why ? `: ${only.why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+  } else {
+    const names = sorted.map((item) => item.name).join(", ");
+    words = sorted.every((item) => item.needsAuth) ? `These MCP servers need you to sign in again, so their tools are missing: ${names}. Open MCP servers in the tab menu and choose Sign in.` : `These MCP servers did not start, so their tools are missing: ${names}. You can check them under MCP servers in the tab menu.`;
+  }
+  return warning(`${sessionId}:setup-warning:mcp-failed`, seq, words);
+}
+var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice"];
+function setupWarningRow(sessionId, keyHash, words, seq) {
+  return warning(`${sessionId}:setup-warning:${keyHash}`, seq, words);
 }
 function hookWarningRow(params, seq) {
   const run = object2(params.run);
@@ -5398,7 +5434,8 @@ function copyReducerState(state) {
   if (state.compactions) copy.compactions = { ...state.compactions };
   if (state.review) copy.review = { ...state.review };
   if (state.childActive) copy.childActive = { ...state.childActive };
-  if (state.configWarnings) copy.configWarnings = { ...state.configWarnings, words: [...state.configWarnings.words] };
+  if (state.configWarnings) copy.configWarnings = { seen: [...state.configWarnings.seen ?? []], pending: (state.configWarnings.pending ?? []).map((entry) => ({ ...entry })) };
+  if (state.mcpStartup) copy.mcpStartup = { starting: [...state.mcpStartup.starting ?? []], failed: (state.mcpStartup.failed ?? []).map((entry) => ({ ...entry })), told: state.mcpStartup.told === true };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning).map(([id, parts]) => [id, { summary: [...parts.summary], content: [...parts.content] }]));
   return copy;
@@ -5410,7 +5447,12 @@ function initial(ctx, raw) {
   }
   const fresh = { epoch: ctx.epoch, bindingNonce: ctx.bindingNonce, threadId: ctx.threadId, seq: 0, items: /* @__PURE__ */ Object.create(null), completed: [], compacted: [], evidenced: [], activeTurnId: ctx.activeTurnId };
   const early = state.epoch === ctx.epoch && !state.threadId ? state.configWarnings : void 0;
-  return early ? { ...fresh, configWarnings: { ...early, words: [...early.words] } } : fresh;
+  const earlyMcp = state.epoch === ctx.epoch && !state.threadId ? state.mcpStartup : void 0;
+  return {
+    ...fresh,
+    ...early ? { configWarnings: { seen: [...early.seen ?? []], pending: (early.pending ?? []).map((entry) => ({ ...entry })) } } : {},
+    ...earlyMcp ? { mcpStartup: { starting: [...earlyMcp.starting ?? []], failed: (earlyMcp.failed ?? []).map((entry) => ({ ...entry })), told: earlyMcp.told === true } } : {}
+  };
 }
 function timing(params) {
   const turn = object2(params.turn);
@@ -5605,12 +5647,48 @@ function runtimeReduce(ctx, raw, frames) {
       if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, {}) });
       continue;
     }
-    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+    if (frame.kind === "notification" && frame.method === MCP_STARTUP_STATUS) {
       const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
-      const words = own ? setupWarningWords(frame.method, params) : void 0;
-      const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
-      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
-      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId, state.activeTurnId, {}));
+      if (own) {
+        const mcp = state.mcpStartup ?? (state.mcpStartup = { starting: [], failed: [], told: false });
+        if (hasRestoredHistory(ctx)) {
+          mcp.told = true;
+          mcp.starting = [];
+          mcp.failed = [];
+        } else if (!mcp.told) {
+          const update2 = parseMcpStartupUpdate(params);
+          if (update2?.status === "starting") {
+            if (!mcp.starting.includes(update2.name) && !mcp.failed.some((item) => item.name === update2.name) && mcp.starting.length < 64) {
+              mcp.starting.push(update2.name);
+            }
+          } else if (update2?.status === "settled") {
+            mcp.starting = mcp.starting.filter((name) => name !== update2.name);
+          } else if (update2?.status === "failed") {
+            mcp.starting = mcp.starting.filter((name) => name !== update2.name);
+            if (!mcp.failed.some((item) => item.name === update2.name) && mcp.failed.length < 64) {
+              mcp.failed.push(update2.failure);
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      if (hasRestoredHistory(ctx)) {
+        if (state.configWarnings) state.configWarnings.pending = [];
+        continue;
+      }
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      const entry = own ? setupWarning(frame.method, params) : void 0;
+      const held = state.configWarnings ?? (state.configWarnings = { seen: [], pending: [] });
+      if (entry) {
+        const hash = setupWarningHash(entry.key);
+        if (!held.seen.includes(hash) && held.seen.length < 64) {
+          held.seen.push(hash);
+          if (held.pending.length < 16) held.pending.push({ hash, words: entry.words });
+        }
+      }
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx, ctx.threadId));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -5672,7 +5750,8 @@ function runtimeReduce(ctx, raw, frames) {
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
         if (Object.keys(settings).length) events.push({ kind: "controlsConfirmed", threadId, settings });
         events.push({ kind: "turnState", threadId, turnId, state: "working", ...timing(params) });
-        events.push(...heldWarnings(state, threadId, turnId, params));
+        events.push(...heldWarnings(state, ctx, threadId));
+        if (state.completed.length > 0 || (state.abandoned?.length ?? 0) > 0) events.push(...flushMcpStartup(state, ctx, threadId, true));
         break;
       }
       case "turn/completed": {
@@ -5702,6 +5781,7 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: stamp(state, turnError(state, turnId, failure2, false, ctx.settings.model), params) });
         }
         const outcome2 = turnOutcome(params.turn);
+        events.push(...flushMcpStartup(state, ctx, threadId, true));
         events.push({ kind: "turnState", threadId, turnId, state: "idle", ...outcome2 ? { detail: outcome2 } : {}, ...timing(params) });
         break;
       }
@@ -5899,13 +5979,37 @@ function runtimeReduce(ctx, raw, frames) {
       }
     }
   }
+  if (ctx.threadId && state.activeTurnId) events.push(...flushMcpStartup(state, ctx, ctx.threadId, false));
   compactState(state);
   return budgetReduction(state, events);
 }
-function heldWarnings(state, threadId, turnId, params) {
+function hasRestoredHistory(ctx) {
+  return (ctx.restoredRowOrdinal ?? 0) > 0;
+}
+function flushMcpStartup(state, ctx, threadId, force) {
+  const mcp = state.mcpStartup;
+  if (!mcp || mcp.told || !mcp.failed.length) return [];
+  if (hasRestoredHistory(ctx)) {
+    mcp.told = true;
+    mcp.starting = [];
+    mcp.failed = [];
+    return [];
+  }
+  if (!force && mcp.starting.length > 0) return [];
+  mcp.told = true;
+  mcp.starting = [];
+  const row3 = mcpStartupWarningRow(threadId, mcp.failed.splice(0), state.seq + 1);
+  return row3 ? [{ kind: "chatItem", threadId, item: stamp(state, row3, {}) }] : [];
+}
+function heldWarnings(state, ctx, threadId) {
   const held = state.configWarnings, events = [];
-  for (; held && held.shown < held.words.length; held.shown++)
-    events.push({ kind: "chatItem", threadId, item: stamp(state, configWarningRow(held.words[held.shown], turnId, held.shown, state.seq + 1), { ...params, turnId }) });
+  if (!held || !held.pending.length) return events;
+  if (hasRestoredHistory(ctx)) {
+    held.pending = [];
+    return events;
+  }
+  for (const entry of held.pending.splice(0))
+    events.push({ kind: "chatItem", threadId, item: stamp(state, setupWarningRow(threadId, entry.hash, entry.words, state.seq + 1), {}) });
   return events;
 }
 function newCompaction(state, turnId, form) {

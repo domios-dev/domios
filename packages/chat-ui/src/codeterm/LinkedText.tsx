@@ -1,6 +1,7 @@
 import React from "react";
 import { hasYoutubeMarkers, splitYoutubeMarkers } from "@codeterm/chat-core";
 import { DsText } from "../blocks/DsText";
+import { LinkifiedText } from "../MarkdownLink";
 import { YoutubeEmbedCard } from "../YoutubeEmbedCard";
 import { ClipboardList, FileText, ListChecks } from "lucide-react";
 import { extractPlanRefs, linkifyPlanRefs, type PlanRefLinkSegment } from "./planRefs";
@@ -150,7 +151,10 @@ function PlainLinkedText({ text, onOpenPlan, className, resolvePlanRef }: Props)
   return (
     <span className={className} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
       {segments.map((seg, i) => {
-        if (seg.kind === "text") return <React.Fragment key={i}>{segments[i - 1] ? splitAttachedPunctuation(seg.value)[1] : seg.value}</React.Fragment>;
+        if (seg.kind === "text") {
+          const value = segments[i - 1] ? splitAttachedPunctuation(seg.value)[1] : seg.value;
+          return <LinkifiedText key={i} text={value} />;
+        }
         const next = segments[i + 1];
         const trailing = next?.kind === "text" ? splitAttachedPunctuation(next.value)[0] : "";
         const ref = <PlanReference segment={seg} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} />;

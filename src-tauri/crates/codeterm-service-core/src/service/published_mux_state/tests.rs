@@ -60,7 +60,10 @@ fn any_structural_change_falls_back_to_refetch_including_mixed_status_batches() 
     for (field, value) in [
         ("title", json!("renamed")),
         ("cwd", json!("/changed")),
-        ("pending_prompt", json!({"kind": "attention"})),
+        (
+            "backing",
+            json!({"kind": "chatBackend", "plugin_id": "p", "session_id": "s"}),
+        ),
     ] {
         let initial = status_snapshot(1);
         let published = PublishedMuxState::new(1, &initial).unwrap();
@@ -82,6 +85,81 @@ fn any_structural_change_falls_back_to_refetch_including_mixed_status_batches() 
             Some(json!({"generation": 4}))
         );
     }
+}
+
+#[test]
+fn live_tab_field_changes_and_removals_emit_compact_tab_deltas_without_status_deltas() {
+    let encodings = || JSON_ENCODINGS.with(|count| count.get());
+    let mut initial = status_snapshot(1);
+    initial["tabs"]["a"]["pending_prompt"] = json!({"kind": "attention"});
+    initial["tabs"]["a"]["provider_signals"] = json!({"background": {"running": {}}});
+    let published = PublishedMuxState::new(1, &initial).unwrap();
+    published.read();
+    let before = encodings();
+
+    let mut next = initial.clone();
+    next["generation"] = json!(2);
+    next["tabs"]["a"]["context"] = json!({"used_tokens": 1200, "limit_tokens": 200_000});
+    next["tabs"]["a"]["provider_signals"] = json!({"background": {"running": {"bg-1": "running"}}});
+    next["tabs"]["a"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pending_prompt");
+    next["tab_statuses"]["a"] = json!("Idle");
+
+    let frame = published.publish_frame(2, &next).unwrap().unwrap();
+    assert!(
+        !frame.ticker_only,
+        "live tab field changes are durable desk state"
+    );
+    assert_eq!(
+        encodings(),
+        before,
+        "tab_deltas must defer full snapshot encoding"
+    );
+    assert!(
+        frame.event.get("status_deltas").is_none(),
+        "older pages must not misread tab_deltas as a complete status_deltas frame"
+    );
+    assert_eq!(
+        frame.event,
+        json!({
+            "generation": 2,
+            "base_generation": 1,
+            "tab_deltas": {
+                "a": {
+                    "fields": {
+                        "context": {"used_tokens": 1200, "limit_tokens": 200_000},
+                        "provider_signals": {"background": {"running": {"bg-1": "running"}}}
+                    },
+                    "removed": ["pending_prompt"],
+                    "status": "Idle"
+                }
+            }
+        })
+    );
+
+    // Clearing context without touching status emits removed only and omits status.
+    let mut cleared = next.clone();
+    cleared["generation"] = json!(3);
+    cleared["tabs"]["a"]
+        .as_object_mut()
+        .unwrap()
+        .remove("context");
+    let frame2 = published.publish_frame(3, &cleared).unwrap().unwrap();
+    assert!(!frame2.ticker_only);
+    assert_eq!(
+        frame2.event,
+        json!({
+            "generation": 3,
+            "base_generation": 2,
+            "tab_deltas": {
+                "a": {
+                    "removed": ["context"]
+                }
+            }
+        })
+    );
 }
 
 #[test]
@@ -404,7 +482,8 @@ fn status_delta_stays_compact_for_snapshots_with_hoisted_runtime_assets() {
     assert!(delta.get("status_deltas").is_some());
     assert_eq!(delta["status_deltas"][&first]["status"], "Working");
 
-    // Mutating a per-tab configOption currentValue invalidates status_delta and triggers refetch.
+    // Mutating a per-tab configOption currentValue emits a compact tab_delta carrying only the
+    // changed tab and its referenced hoisted runtime_assets (omitting status_deltas for older pages).
     state.get_tab_mut(&first).unwrap().agent_runtime_state = Some(json!({
         "state": "loaded",
         "epoch": 1,
@@ -419,5 +498,46 @@ fn status_delta_stays_compact_for_snapshots_with_hoisted_runtime_assets() {
         .publish_change(changed.generation, &changed)
         .unwrap()
         .unwrap();
-    assert_eq!(signal, json!({"generation": changed.generation}));
+    assert_eq!(signal["generation"], changed.generation);
+    assert_eq!(signal["base_generation"], next.generation);
+    assert!(signal.get("status_deltas").is_none());
+    let tab_deltas = signal["tab_deltas"].as_object().unwrap();
+    assert_eq!(tab_deltas.len(), 1);
+    assert!(tab_deltas.contains_key(&first));
+    assert_eq!(
+        tab_deltas[&first]["fields"]["agent_runtime_state"]["controls"]["configOptionValues"],
+        json!(["m2"])
+    );
+    assert!(signal["runtime_assets"]["icons"].is_object());
+    assert!(signal["runtime_assets"]["commands"].is_object());
+    assert!(signal["runtime_assets"]["configOptions"].is_object());
+}
+
+#[test]
+fn publish_frame_compares_snapshot_once_per_rcu_pass() {
+    let calls = || EQUAL_EXCEPT_CALLS.with(|count| count.get());
+    let initial = status_snapshot(1);
+    let published = PublishedMuxState::new(1, &initial).unwrap();
+
+    let before = calls();
+    assert!(published
+        .publish_frame(2, &status_snapshot(2))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        calls() - before,
+        1,
+        "unchanged publish must compare full snapshot once, not twice"
+    );
+
+    let mut next = status_snapshot(3);
+    next["tabs"]["a"]["agent_state"] = json!({"state": "idle"});
+    next["tab_statuses"]["a"] = json!("Idle");
+    let before = calls();
+    assert!(published.publish_frame(3, &next).unwrap().is_some());
+    assert_eq!(
+        calls() - before,
+        1,
+        "changed publish must compare full snapshot once, not twice"
+    );
 }

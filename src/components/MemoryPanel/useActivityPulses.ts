@@ -41,7 +41,7 @@ export interface UseActivityPulsesResult {
   recentEvents: MemActivityEvent[];
 }
 
-export function useActivityPulses(api: ApiConfig): UseActivityPulsesResult {
+export function useActivityPulses(api: ApiConfig, enabled = true): UseActivityPulsesResult {
   const pulsesRef = useRef<Map<string, Pulse>>(new Map());
   const [, setTick] = useState(0);
   const [recentEvents, setRecentEvents] = useState<MemActivityEvent[]>([]);
@@ -49,6 +49,10 @@ export function useActivityPulses(api: ApiConfig): UseActivityPulsesResult {
   const forceRender = () => setTick((t) => (t + 1) & 0x7fffffff);
 
   useEffect(() => {
+    if (!enabled) {
+      if (pulsesRef.current.size > 0) pulsesRef.current.clear();
+      return;
+    }
     let active = true;
     let unlisten: (() => void) | null = null;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -144,7 +148,7 @@ export function useActivityPulses(api: ApiConfig): UseActivityPulsesResult {
       if (pollTimer != null) clearInterval(pollTimer);
       if (rafHandle != null) cancelAnimationFrame(rafHandle);
     };
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, enabled]);
 
   return { pulses: pulsesRef.current, recentEvents };
 }

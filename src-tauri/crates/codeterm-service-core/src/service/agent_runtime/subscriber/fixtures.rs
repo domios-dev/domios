@@ -141,6 +141,7 @@ impl AgentProvider for Adapter {
             login: None,
             turn_scoped_requests: Vec::new(),
             unwritten_refusal_codes: Vec::new(),
+            max_message_bytes: None,
             request_methods: std::collections::BTreeMap::from([
                 (
                     "control".into(),

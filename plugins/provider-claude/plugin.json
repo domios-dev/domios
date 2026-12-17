@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.4",
+  "version": "1.15.6",
   "minCodeterm": "1.24.7",
   "hostApi": 2,
   "accounts": {
@@ -8,12 +8,44 @@
       ".credentials.json"
     ],
     "accountSettings": [
-      { "file": "settings.json", "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
-      { "file": ".claude/settings.json", "project": true, "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
-      { "file": ".claude/settings.local.json", "project": true, "keys": ["env", "apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID"] },
+      {
+        "file": "settings.json",
+        "keys": [
+          "env",
+          "apiKeyHelper",
+          "forceLoginMethod",
+          "forceLoginOrgUUID"
+        ]
+      },
+      {
+        "file": ".claude/settings.json",
+        "project": true,
+        "keys": [
+          "env",
+          "apiKeyHelper",
+          "forceLoginMethod",
+          "forceLoginOrgUUID"
+        ]
+      },
+      {
+        "file": ".claude/settings.local.json",
+        "project": true,
+        "keys": [
+          "env",
+          "apiKeyHelper",
+          "forceLoginMethod",
+          "forceLoginOrgUUID"
+        ]
+      },
       {
         "file": ".claude.json",
-        "keys": ["oauthAccount.accountUuid", "oauthAccount.organizationUuid", "oauthAccount.emailAddress", "primaryApiKey", "customApiKeyResponses"]
+        "keys": [
+          "oauthAccount.accountUuid",
+          "oauthAccount.organizationUuid",
+          "oauthAccount.emailAddress",
+          "primaryApiKey",
+          "customApiKeyResponses"
+        ]
       }
     ],
     "onboardingFlag": {

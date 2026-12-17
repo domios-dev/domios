@@ -210,7 +210,7 @@ it("runs a friend's html only once the owner allowed interactive content from th
   const frame = host.querySelector("iframe");
   expect(frame?.getAttribute("srcdoc")).toContain("<p>hi</p>");
   expect(frame?.getAttribute("srcdoc")).not.toContain("inert fence");
-  expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-popups allow-popups-to-escape-sandbox");
   expect(host.querySelectorAll("iframe")).toHaveLength(1);
   expect(host.querySelector("img, [role=switch]")).toBeNull();
   expect(host.textContent).toContain('/private/example.html');
@@ -258,6 +258,7 @@ it("reports read only up to the newest message from them that is visible", async
     observe(target: HTMLElement) {
       this.callback([{ target, isIntersecting: visible.has(target.dataset.messageId ?? "") } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
     }
+    unobserve() {}
     disconnect() {}
   }
   vi.stubGlobal("IntersectionObserver", SeenObserver);

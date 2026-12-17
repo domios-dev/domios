@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, Coffee, Pin, PinOff, RefreshCw } from "lucide-react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { UI_TRAY_BTN } from "../shared/design";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -687,7 +688,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     onClick={() => void refreshPlugin(openEntry.pluginId)}
                     className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)] disabled:cursor-default disabled:opacity-50"
                   >
-                    <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
+                    {refreshing ? <MotionSpinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
                   </button>
                 </div>
               </div>

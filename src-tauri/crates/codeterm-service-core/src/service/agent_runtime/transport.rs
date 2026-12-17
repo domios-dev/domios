@@ -21,6 +21,7 @@ pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
         error,
         DeliveryError::TabBusyRefused { detail, .. }
             if detail.starts_with(REJECTED_BEFORE_WRITE)
+                || detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
                 || detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE)
                 || detail == super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
     )
@@ -409,6 +410,18 @@ pub(crate) async fn submit_loaded(
             tab,
             RuntimeFailure::Refused("Runtime input or outstanding claim limit".into()),
         ));
+    }
+    if let Some(limit) = svc.tab_max_message_bytes(tab) {
+        if input.text.len() > limit {
+            return Err(DeliveryError::TabBusyRefused {
+                tab: tab.into(),
+                detail: crate::service::message_limit::format_message_limit_error(
+                    input.text.len(),
+                    limit,
+                    crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+                ),
+            });
+        }
     }
     if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
         let mut maps = session.maps.lock();

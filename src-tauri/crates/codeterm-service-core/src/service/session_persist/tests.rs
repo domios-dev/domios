@@ -646,7 +646,12 @@ fn fixture_owner_drains_normal_and_reduction_then_freezes_stale_requests_and_sto
         .unwrap();
     assert_eq!(started_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
     let completion = worker
-        .submit_snapshot_ordered(test_snapshot(2), SaveIntent::AuthorizedReduction, true)
+        .submit_snapshot_ordered(
+            test_snapshot(2),
+            SaveIntent::AuthorizedReduction,
+            true,
+            false,
+        )
         .unwrap()
         .unwrap();
     let (response, imported) = mpsc::channel();
@@ -849,6 +854,7 @@ fn queue_barrier(
             revision,
             snapshot,
             intent: SaveIntent::PreserveDesk,
+            paced: false,
             responses: vec![response],
         }))
         .unwrap();
@@ -1028,6 +1034,94 @@ fn failed_boot_resync_is_retried_by_the_next_mutation() {
     assert!(matches!(attempt_rx.try_recv(), Err(TryRecvError::Empty)));
     worker.flush().unwrap();
     stop_test_worker(&worker);
+}
+
+#[test]
+fn paced_persistence_coalesces_volatile_burst_and_promotes_prompt_and_shutdown_at_once() {
+    let mailbox = PersistenceMailbox::default();
+    let base = Instant::now();
+
+    // 20 paced non-structural snapshots coalesce into one paced entry.
+    for revision in 1..=20u64 {
+        mailbox
+            .push(WorkerMessage::Persist(PersistRequest {
+                revision,
+                snapshot: test_snapshot(revision),
+                intent: SaveIntent::PreserveDesk,
+                paced: true,
+                responses: Vec::new(),
+            }))
+            .unwrap();
+    }
+    {
+        let state = mailbox.state.lock();
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(
+            state.pop_delay(None, DESK_PACE_INTERVAL, base),
+            None,
+            "first paced write after quiet commits at once"
+        );
+        assert_eq!(
+            state.pop_delay(
+                Some(base),
+                DESK_PACE_INTERVAL,
+                base + Duration::from_millis(500)
+            ),
+            Some(Duration::from_millis(1500)),
+            "burst inside pace window waits for remaining interval"
+        );
+        assert_eq!(
+            state.pop_delay(Some(base), DESK_PACE_INTERVAL, base + DESK_PACE_INTERVAL),
+            None
+        );
+    }
+
+    // A prompt structural mutation promotes the coalesced entry to immediate (0ms).
+    mailbox
+        .push(WorkerMessage::Persist(PersistRequest {
+            revision: 21,
+            snapshot: test_snapshot(21),
+            intent: SaveIntent::PreserveDesk,
+            paced: false,
+            responses: Vec::new(),
+        }))
+        .unwrap();
+    {
+        let state = mailbox.state.lock();
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(
+            state.pop_delay(
+                Some(base),
+                DESK_PACE_INTERVAL,
+                base + Duration::from_millis(10)
+            ),
+            None,
+            "prompt structural write must never wait behind paced write"
+        );
+    }
+
+    // Shutdown behind a paced write also flushes at once.
+    let mailbox2 = PersistenceMailbox::default();
+    mailbox2
+        .push(WorkerMessage::Persist(PersistRequest {
+            revision: 1,
+            snapshot: test_snapshot(1),
+            intent: SaveIntent::PreserveDesk,
+            paced: true,
+            responses: Vec::new(),
+        }))
+        .unwrap();
+    let (stop_tx, _stop_rx) = mpsc::channel();
+    mailbox2.push(WorkerMessage::Stop(stop_tx)).unwrap();
+    assert_eq!(
+        mailbox2.state.lock().pop_delay(
+            Some(base),
+            DESK_PACE_INTERVAL,
+            base + Duration::from_millis(10)
+        ),
+        None,
+        "shutdown must flush pending paced write immediately"
+    );
 }
 
 mod storage_desk;

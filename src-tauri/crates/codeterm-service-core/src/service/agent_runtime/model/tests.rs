@@ -631,6 +631,51 @@ fn live_reconciliation_preserves_provider_time_without_inventing_missing_time() 
     assert!(untimed.timestamp.is_none());
 }
 
+#[test]
+fn live_reconciliation_stamps_daemon_yellow_notices_from_host_clock() {
+    let mut cache = ItemCache::default();
+    let warning = cache.reconcile_live(
+        ChatMsg {
+            id: "runtime-warning-1".into(),
+            kind: "system".into(),
+            system_subtype: Some("runtime_warning".into()),
+            content: "notice".into(),
+            ..Default::default()
+        },
+        5_000,
+    );
+    let expected_warning = chrono::DateTime::from_timestamp_millis(5_000).map(|t| t.to_rfc3339());
+    assert_eq!(warning.timestamp, expected_warning);
+
+    // Updating the same notice preserves its initial host timestamp instead of jumping forward.
+    let updated = cache.reconcile_live(
+        ChatMsg {
+            id: "runtime-warning-1".into(),
+            kind: "system".into(),
+            system_subtype: Some("runtime_warning".into()),
+            content: "notice updated".into(),
+            ..Default::default()
+        },
+        9_000,
+    );
+    assert_eq!(updated.timestamp, expected_warning);
+
+    let unavailable = cache.reconcile_live(
+        ChatMsg {
+            id: "model-unavailable-1".into(),
+            kind: "system".into(),
+            system_subtype: Some("model_unavailable".into()),
+            content: "unavailable".into(),
+            ..Default::default()
+        },
+        7_000,
+    );
+    assert_eq!(
+        unavailable.timestamp,
+        chrono::DateTime::from_timestamp_millis(7_000).map(|t| t.to_rfc3339())
+    );
+}
+
 fn observe_turn(
     context: &mut codeterm_plugin::agent_runtime::RuntimeContext,
     event: &codeterm_plugin::agent_runtime::AgentRuntimeEvent,

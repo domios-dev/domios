@@ -3,11 +3,410 @@
   var PROTOCOL = "domios.app/1";
   // Domios UI origins of this instance (filled in by the app server); the bridge talks to no one else.
   var HOST_ORIGINS = /*__DOMIOS_HOST_ORIGINS__*/[];
+  // Per-frame secret nonce & app id (filled in only for opaque `/app-frames/<ticket>/` responses).
+  var FRAME_NONCE = /*__DOMIOS_FRAME_NONCE__*/null;
+  var FRAME_APP_ID = /*__DOMIOS_FRAME_APP_ID__*/null;
+  var isRemoteFrame = typeof FRAME_NONCE === "string" && FRAME_NONCE.length > 0;
+  var opaquePort = null;
   var hostOrigin = null;
   var keepAliveLease = false;
-  var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+)\/([^/]+)/.exec(window.location.pathname || "");
-  var appId = pathMatch ? decodeURIComponent(pathMatch[1]) : null;
+  var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+|app-frames)\/([^/]+)/.exec(window.location.pathname || "");
+  var isAppFramePath = Boolean(pathMatch && /^\/app-frames\//.test(pathMatch[0]));
+  var appId = typeof FRAME_APP_ID === "string" && FRAME_APP_ID.length > 0
+    ? FRAME_APP_ID
+    : (pathMatch && !isAppFramePath ? decodeURIComponent(pathMatch[1]) : null);
   var appBasePath = pathMatch ? pathMatch[0] + "/" : "/";
+
+  function createMemoryStorage() {
+    var data = Object.create(null);
+    var keys = function () { return Object.keys(data); };
+    var methods = {
+      key: function (index) {
+        var list = keys();
+        var n = Number(index);
+        return isFinite(n) && n >= 0 && n < list.length ? list[n] : null;
+      },
+      getItem: function (key) {
+        var k = String(key);
+        return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null;
+      },
+      setItem: function (key, value) {
+        data[String(key)] = String(value);
+      },
+      removeItem: function (key) {
+        delete data[String(key)];
+      },
+      clear: function () {
+        keys().forEach(function (k) { delete data[k]; });
+      }
+    };
+    var base = Object.create(null);
+    Object.defineProperty(base, "length", {
+      enumerable: false,
+      configurable: true,
+      get: function () { return keys().length; }
+    });
+    Object.keys(methods).forEach(function (name) {
+      Object.defineProperty(base, name, {
+        value: methods[name],
+        enumerable: false,
+        configurable: true,
+        writable: false
+      });
+    });
+    if (typeof Proxy !== "function") return base;
+    return new Proxy(base, {
+      get: function (target, prop) {
+        if (prop === "length") return keys().length;
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(methods, prop)) {
+          return methods[prop];
+        }
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(data, prop)) {
+          return data[prop];
+        }
+        return Reflect.get(target, prop);
+      },
+      set: function (_target, prop, value) {
+        if (typeof prop === "string") data[prop] = String(value);
+        return true;
+      },
+      deleteProperty: function (_target, prop) {
+        if (typeof prop === "string") delete data[prop];
+        return true;
+      },
+      has: function (target, prop) {
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(data, prop)) return true;
+        return prop in target;
+      },
+      ownKeys: function () {
+        return keys();
+      },
+      getOwnPropertyDescriptor: function (_target, prop) {
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(data, prop)) {
+          return { enumerable: true, configurable: true, writable: true, value: data[prop] };
+        }
+        return undefined;
+      }
+    });
+  }
+
+  function installWebStorageStandIn(propName) {
+    var ok = false;
+    try {
+      var nativeStore = window[propName];
+      if (nativeStore && typeof nativeStore.setItem === "function") {
+        var probeKey = "__domios_storage_probe__";
+        nativeStore.setItem(probeKey, "1");
+        nativeStore.removeItem(probeKey);
+        ok = true;
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (ok) return;
+    var standIn = createMemoryStorage();
+    try {
+      Object.defineProperty(window, propName, {
+        configurable: true,
+        enumerable: true,
+        get: function () { return standIn; }
+      });
+    } catch (_) {}
+  }
+
+  function createMemoryIndexedDb() {
+    var dbs = Object.create(null);
+    var schedule = function (fn) {
+      if (typeof Promise === "function") Promise.resolve().then(fn);
+      else setTimeout(fn, 0);
+    };
+    function makeTarget() {
+      var listeners = Object.create(null);
+      return {
+        addEventListener: function (type, cb) {
+          if (typeof cb !== "function") return;
+          if (!listeners[type]) listeners[type] = [];
+          if (listeners[type].indexOf(cb) < 0) listeners[type].push(cb);
+        },
+        removeEventListener: function (type, cb) {
+          var list = listeners[type];
+          if (!list) return;
+          var idx = list.indexOf(cb);
+          if (idx >= 0) list.splice(idx, 1);
+        },
+        dispatchEvent: function (ev) {
+          var list = listeners[ev.type];
+          if (list) {
+            list.slice().forEach(function (cb) { try { cb.call(this, ev); } catch (_) {} }, this);
+          }
+          var handler = this["on" + ev.type];
+          if (typeof handler === "function") {
+            try { handler.call(this, ev); } catch (_) {}
+          }
+          return true;
+        }
+      };
+    }
+    function makeRequest(tx) {
+      var req = makeTarget();
+      req.result = undefined;
+      req.error = null;
+      req.readyState = "pending";
+      req.source = null;
+      req.transaction = tx || null;
+      req.onsuccess = null;
+      req.onerror = null;
+      return req;
+    }
+    function finishRequest(req, value, err) {
+      schedule(function () {
+        req.readyState = "done";
+        if (err) {
+          req.error = err;
+          req.dispatchEvent({ type: "error", target: req });
+        } else {
+          req.result = value;
+          req.dispatchEvent({ type: "success", target: req });
+        }
+      });
+    }
+    function cloneVal(v) {
+      if (typeof structuredClone === "function") {
+        try { return structuredClone(v); } catch (_) {}
+      }
+      return v;
+    }
+    function makeStoreApi(storeState, tx) {
+      var resolveKey = function (value, explicitKey) {
+        if (explicitKey !== undefined) return explicitKey;
+        if (storeState.keyPath && value && typeof value === "object") {
+          var k = value[storeState.keyPath];
+          if (k !== undefined) return k;
+        }
+        storeState.autoSeq += 1;
+        return storeState.autoSeq;
+      };
+      var apiStore = {
+        name: storeState.name,
+        keyPath: storeState.keyPath,
+        indexNames: { length: 0, contains: function () { return false; }, item: function () { return null; } },
+        transaction: tx,
+        autoIncrement: storeState.autoIncrement,
+        get: function (key) {
+          var req = makeRequest(tx);
+          var has = storeState.entries.has(key);
+          finishRequest(req, has ? cloneVal(storeState.entries.get(key)) : undefined, null);
+          return req;
+        },
+        getAll: function () {
+          var req = makeRequest(tx);
+          var out = [];
+          storeState.entries.forEach(function (v) { out.push(cloneVal(v)); });
+          finishRequest(req, out, null);
+          return req;
+        },
+        getAllKeys: function () {
+          var req = makeRequest(tx);
+          var out = [];
+          storeState.entries.forEach(function (_v, k) { out.push(k); });
+          finishRequest(req, out, null);
+          return req;
+        },
+        put: function (value, key) {
+          var req = makeRequest(tx);
+          var k = resolveKey(value, key);
+          storeState.entries.set(k, cloneVal(value));
+          finishRequest(req, k, null);
+          return req;
+        },
+        add: function (value, key) {
+          var req = makeRequest(tx);
+          var k = resolveKey(value, key);
+          if (storeState.entries.has(k)) {
+            finishRequest(req, undefined, new Error("Key already exists in object store"));
+          } else {
+            storeState.entries.set(k, cloneVal(value));
+            finishRequest(req, k, null);
+          }
+          return req;
+        },
+        delete: function (key) {
+          var req = makeRequest(tx);
+          storeState.entries.delete(key);
+          finishRequest(req, undefined, null);
+          return req;
+        },
+        clear: function () {
+          var req = makeRequest(tx);
+          storeState.entries.clear();
+          finishRequest(req, undefined, null);
+          return req;
+        },
+        count: function (key) {
+          var req = makeRequest(tx);
+          var n = key === undefined ? storeState.entries.size : (storeState.entries.has(key) ? 1 : 0);
+          finishRequest(req, n, null);
+          return req;
+        },
+        openCursor: function () {
+          var req = makeRequest(tx);
+          var pairs = [];
+          storeState.entries.forEach(function (v, k) { pairs.push([k, v]); });
+          var idx = 0;
+          function emitNext() {
+            if (idx >= pairs.length) {
+              finishRequest(req, null, null);
+              return;
+            }
+            var pair = pairs[idx];
+            var cursor = {
+              key: pair[0],
+              primaryKey: pair[0],
+              value: cloneVal(pair[1]),
+              source: apiStore,
+              continue: function () { idx += 1; emitNext(); },
+              advance: function (count) { idx += Math.max(1, Number(count) || 1); emitNext(); }
+            };
+            finishRequest(req, cursor, null);
+          }
+          emitNext();
+          return req;
+        },
+        createIndex: function (name) { return { name: name }; },
+        deleteIndex: function () {},
+        index: function () { return apiStore; }
+      };
+      return apiStore;
+    }
+    function makeDbApi(dbState) {
+      var db = makeTarget();
+      db.name = dbState.name;
+      db.version = dbState.version;
+      db.onversionchange = null;
+      db.onclose = null;
+      Object.defineProperty(db, "objectStoreNames", {
+        get: function () {
+          var names = Object.keys(dbState.stores);
+          names.contains = function (n) { return Object.prototype.hasOwnProperty.call(dbState.stores, n); };
+          names.item = function (i) { return i >= 0 && i < names.length ? names[i] : null; };
+          return names;
+        }
+      });
+      db.createObjectStore = function (name, opts) {
+        var storeState = {
+          name: String(name),
+          keyPath: opts && opts.keyPath ? opts.keyPath : null,
+          autoIncrement: Boolean(opts && opts.autoIncrement),
+          autoSeq: 0,
+          entries: new Map()
+        };
+        dbState.stores[storeState.name] = storeState;
+        return makeStoreApi(storeState, null);
+      };
+      db.deleteObjectStore = function (name) {
+        delete dbState.stores[String(name)];
+      };
+      db.transaction = function (storeNames, mode) {
+        var tx = makeTarget();
+        tx.db = db;
+        tx.mode = mode || "readonly";
+        tx.oncomplete = null;
+        tx.onerror = null;
+        tx.onabort = null;
+        tx.objectStoreNames = Array.isArray(storeNames) ? storeNames.slice() : [String(storeNames)];
+        tx.objectStore = function (name) {
+          var storeState = dbState.stores[String(name)];
+          if (!storeState) throw new Error("Object store not found: " + name);
+          return makeStoreApi(storeState, tx);
+        };
+        tx.abort = function () {
+          schedule(function () { tx.dispatchEvent({ type: "abort", target: tx }); });
+        };
+        schedule(function () {
+          schedule(function () { tx.dispatchEvent({ type: "complete", target: tx }); });
+        });
+        return tx;
+      };
+      db.close = function () {};
+      return db;
+    }
+    return {
+      open: function (name, version) {
+        var dbName = String(name);
+        var req = makeRequest(null);
+        req.onupgradeneeded = null;
+        req.onblocked = null;
+        schedule(function () {
+          var existing = dbs[dbName];
+          var oldVersion = existing ? existing.version : 0;
+          var targetVersion = typeof version === "number" && version > 0 ? version : (existing ? existing.version : 1);
+          var needsUpgrade = !existing || targetVersion > oldVersion;
+          if (!existing) {
+            existing = { name: dbName, version: targetVersion, stores: Object.create(null) };
+            dbs[dbName] = existing;
+          } else if (needsUpgrade) {
+            existing.version = targetVersion;
+          }
+          var dbApi = makeDbApi(existing);
+          req.result = dbApi;
+          req.readyState = "done";
+          if (needsUpgrade) {
+            req.dispatchEvent({ type: "upgradeneeded", target: req, oldVersion: oldVersion, newVersion: targetVersion });
+          }
+          req.dispatchEvent({ type: "success", target: req });
+        });
+        return req;
+      },
+      deleteDatabase: function (name) {
+        var req = makeRequest(null);
+        delete dbs[String(name)];
+        finishRequest(req, undefined, null);
+        return req;
+      },
+      databases: function () {
+        return Promise.resolve(Object.keys(dbs).map(function (k) {
+          return { name: k, version: dbs[k].version };
+        }));
+      },
+      cmp: function (a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+    };
+  }
+
+  function installOpaqueStorageStandIns() {
+    installWebStorageStandIn("localStorage");
+    installWebStorageStandIn("sessionStorage");
+    var isOpaque = isRemoteFrame;
+    if (!isOpaque) {
+      try { isOpaque = window.origin === "null"; } catch (_) { isOpaque = true; }
+    }
+    var idbReadable = false;
+    try { idbReadable = Boolean(window.indexedDB && typeof window.indexedDB.open === "function"); } catch (_) { idbReadable = false; }
+    if (isOpaque || !idbReadable) {
+      var memoryIdb = createMemoryIndexedDb();
+      try {
+        Object.defineProperty(window, "indexedDB", {
+          configurable: true,
+          enumerable: true,
+          get: function () { return memoryIdb; }
+        });
+      } catch (_) {}
+    }
+    try {
+      void document.cookie;
+    } catch (_) {
+      var cookieJar = "";
+      try {
+        Object.defineProperty(document, "cookie", {
+          configurable: true,
+          enumerable: true,
+          get: function () { return cookieJar; },
+          set: function (val) { cookieJar = String(val); }
+        });
+      } catch (_) {}
+    }
+  }
+
+  installOpaqueStorageStandIns();
   function parseInitialEmbedFromUrl() {
     try {
       var search = typeof window.location === "object" && window.location ? window.location.search : "";
@@ -245,6 +644,14 @@
     }
   }
 
+  function deriveFrameParentOrigin() {
+    try {
+      var parsed = new URL(window.location.href);
+      if (parsed.origin && parsed.origin !== "null") return parsed.origin;
+    } catch (_) {}
+    return null;
+  }
+
   function isHostOrigin(origin) {
     return HOST_ORIGINS.indexOf(origin) >= 0;
   }
@@ -260,6 +667,11 @@
 
   function post(message) {
     if (!window.parent || window.parent === window) return false;
+    if (isRemoteFrame) {
+      if (!opaquePort) return false;
+      opaquePort.postMessage(message);
+      return true;
+    }
     var target = knownHostOrigin();
     if (target) {
       window.parent.postMessage(message, target);
@@ -1093,11 +1505,7 @@
     post({ protocol: PROTOCOL, type: "domios:ask-shortcut" });
   }, true);
 
-  window.addEventListener("message", function (event) {
-    if (event.source !== window.parent) return;
-    if (!isHostOrigin(event.origin)) return;
-    hostOrigin = event.origin;
-    var data = event.data;
+  function handleHostMessageData(data) {
     if (!data || typeof data !== "object") return;
     if (data.protocol && data.protocol !== PROTOCOL) return;
     if (data.type === "domios:init") {
@@ -1119,6 +1527,9 @@
       }
       if (typeof data.isRemoteMesh === "boolean") {
         api.isRemoteMesh = data.isRemoteMesh;
+      }
+      if (typeof data.isDesktop === "boolean") {
+        isDesktopHost = data.isDesktop;
       }
       if (data.embed && typeof data.embed === "object") {
         api.isEmbed = true;
@@ -1277,6 +1688,14 @@
         }
       }
     }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (isRemoteFrame) return;
+    if (event.source !== window.parent) return;
+    if (!isHostOrigin(event.origin)) return;
+    hostOrigin = event.origin;
+    handleHostMessageData(event.data);
   });
 
   var api = {
@@ -1464,6 +1883,110 @@
       };
     }
   };
+
+  var isDesktopHost = false;
+
+  function ensureExternalRel(anchor) {
+    var existing = (anchor.getAttribute("rel") || "").trim();
+    var tokens = existing ? existing.split(/\s+/) : [];
+    var lower = tokens.map(function (t) { return t.toLowerCase(); });
+    if (lower.indexOf("noopener") === -1) tokens.push("noopener");
+    if (lower.indexOf("noreferrer") === -1) tokens.push("noreferrer");
+    anchor.setAttribute("rel", tokens.join(" "));
+  }
+
+  function findClickedAnchor(event) {
+    if (typeof event.composedPath === "function") {
+      var path = event.composedPath();
+      for (var i = 0; i < path.length; i += 1) {
+        var node = path[i];
+        if (
+          node &&
+          node.nodeType === 1 &&
+          typeof node.tagName === "string" &&
+          node.tagName.toLowerCase() === "a" &&
+          typeof node.hasAttribute === "function" &&
+          node.hasAttribute("href")
+        ) {
+          return node;
+        }
+      }
+    }
+    var target = event.target;
+    return target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+  }
+
+  // Bubble phase on window so any app handler calling preventDefault() runs first and wins.
+  // Synchronously calls window.open on trusted clicks because WebView2 drops native <a target="_blank" rel="noopener">.
+  function handleExternalAnchorClick(event) {
+    if (event.defaultPrevented) return;
+    if (event.type === "click" && event.button !== 0) return;
+    if (event.type === "auxclick" && event.button !== 1) return;
+    var anchor = findClickedAnchor(event);
+    if (!anchor || anchor.hasAttribute("download")) return;
+    var rawHref = (anchor.getAttribute("href") || "").trim();
+    if (!rawHref || rawHref.charAt(0) === "#") return;
+    var parsed;
+    try {
+      parsed = new URL(rawHref, window.location.href);
+    } catch (_) {
+      return;
+    }
+    var proto = parsed.protocol;
+    var docOrigin = deriveFrameParentOrigin() || window.location.origin;
+    var sameApp = parsed.origin === docOrigin && (!isAppFramePath || parsed.pathname.indexOf(appBasePath) === 0);
+    var isExternalHttp = (proto === "http:" || proto === "https:") && !sameApp;
+    var isProtocolLink = proto === "mailto:" || proto === "tel:";
+    if (!isExternalHttp && !isProtocolLink) return;
+    if (event.type === "click") {
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (isProtocolLink && !isDesktopHost) {
+      anchor.removeAttribute("target");
+      return;
+    }
+    var currentTarget = (anchor.getAttribute("target") || "").trim().toLowerCase();
+    if (currentTarget !== "_blank") {
+      anchor.setAttribute("target", "_blank");
+    }
+    ensureExternalRel(anchor);
+    if (event.isTrusted) {
+      event.preventDefault();
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  window.addEventListener("click", handleExternalAnchorClick, false);
+  window.addEventListener("auxclick", handleExternalAnchorClick, false);
+
+  function initOpaqueBridgePort() {
+    if (!isRemoteFrame || !window.parent || window.parent === window) return;
+    if (typeof MessageChannel !== "function") return;
+    var parentTarget = deriveFrameParentOrigin() || knownHostOrigin() || (HOST_ORIGINS.length > 0 ? HOST_ORIGINS[0] : null);
+    if (!parentTarget) return;
+    var channel = new MessageChannel();
+    opaquePort = channel.port1;
+    opaquePort.onmessage = function (ev) {
+      handleHostMessageData(ev.data);
+    };
+    if (typeof opaquePort.start === "function") opaquePort.start();
+    try {
+      window.parent.postMessage(
+        { protocol: PROTOCOL, type: "domios:bridge-port", frameNonce: FRAME_NONCE },
+        parentTarget,
+        [channel.port2]
+      );
+    } catch (_) {
+      try { opaquePort.close(); } catch (_) {}
+      opaquePort = null;
+    }
+  }
+
+  initOpaqueBridgePort();
 
   window.domios = api;
   window.domiosApp = api;

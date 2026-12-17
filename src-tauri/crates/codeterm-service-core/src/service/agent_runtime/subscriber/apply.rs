@@ -731,7 +731,12 @@ fn apply(
             if let Some(maps) = &terminal_maps {
                 maps.project_terminal_output(&thread_id, &mut item);
             }
-            let shown = session.cache.lock().show_live(item, at);
+            let (shown, cursor) = {
+                let mut cache = session.cache.lock();
+                let shown = cache.show_live(item, at);
+                let cursor = shown.as_ref().map(|item| cache.items_cursor_for(item));
+                (shown, cursor)
+            };
             let Some(item) = shown.filter(|_| public) else {
                 return;
             };
@@ -746,6 +751,7 @@ fn apply(
                 svc.ui.as_ref(),
                 &context.tab_id,
                 &item,
+                cursor.as_deref(),
                 Some(&thread_id),
                 Some(&context.binding_nonce),
                 origin.as_ref(),

@@ -126,7 +126,8 @@ export async function materializePluginDocument(
   const monitor = document.createElement("script");
   monitor.setAttribute("nonce", nonce);
   monitor.setAttribute("data-plugin-ui-monitor", "");
-  monitor.textContent = PLUGIN_UI_MONITOR;
+  const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  monitor.textContent = `window.__ctDesktopHost=${isDesktop ? "true" : "false"};${PLUGIN_UI_MONITOR}`;
   document.head.prepend(monitor);
   const meta = document.createElement("meta");
   meta.httpEquiv = "Content-Security-Policy";

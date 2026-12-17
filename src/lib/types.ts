@@ -68,9 +68,12 @@ export type NotificationConfig = Omit<import("../../gen/NotificationConfig").Not
 type NamedAgentLevelChoice = Pick<import("../../gen/AgentLevelChoice").AgentLevelChoice, "level" | "bell" | "desktop" | "sound">;
 export type AgentLevelChoice = NamedAgentLevelChoice & Record<string, NamedAgentLevelChoice[keyof NamedAgentLevelChoice]>;
 export type { PushChannelConfig } from "../../gen/PushChannelConfig";
-export type { KeybindingsConfig } from "../../gen/KeybindingsConfig";
+export type KeybindingsConfig = import("../../gen/KeybindingsConfig").KeybindingsConfig & {
+  dictation?: string;
+  screenshot?: string;
+};
 export type { SocketConfig as SocketConfigSettings } from "../../gen/SocketConfig";
-export type { AgentConfig } from "../../gen/AgentConfig";
+export type AgentConfig = import("../../gen/AgentConfig").AgentConfig & { lower_agent_child_priority?: boolean };
 export type { GeneralAgentConfig } from "../../gen/GeneralAgentConfig";
 export type { IntegrationsConfig } from "../../gen/IntegrationsConfig";
 export type { SecretsConfig } from "../../gen/SecretsConfig";
@@ -86,7 +89,7 @@ export type { UiConfig } from "./configWireFallbacks";
 export type { ReplacedModelDefault } from "../../gen/ReplacedModelDefault";
 export type { ModelDefaultsConfig } from "../../gen/ModelDefaultsConfig";
 export type ApiConfig = import("../../gen/ApiConfig").ApiConfig & { token: string | null; peerId?: string };
-export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications"> & { api: ApiConfig; notifications: NotificationConfig };
+export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "agent" | "api" | "notifications" | "keybindings"> & { agent: AgentConfig; api: ApiConfig; notifications: NotificationConfig; keybindings: KeybindingsConfig };
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../packages/plugin-sdk/src/agentRuntime";
 import type { RemoteChannelAvailabilityMap } from "./remoteTabTransportState";
 import type {ProviderSignals} from "./providerSignals";
@@ -346,8 +349,8 @@ export type FirstRunOnboardingCapability = {
 };
 
 type WireProviderDescriptor = import("../../gen/ProviderDescriptor").ProviderDescriptor;
-type ProviderRuntimeView = Partial<Omit<import("../../gen/AgentRuntimeCapability").AgentRuntimeCapability, "launchProfiles" | "runtimeModes" | "serviceTiers" | "goals" | "threadHistory">> & { launchProfiles?: Readonly<Record<string, import("../../packages/plugin-sdk/src/agentRuntime").RuntimeLaunchProfile>>; runtimeModes?: readonly import("../../gen/RuntimeModeDescriptor").RuntimeModeDescriptor[]; serviceTiers?: readonly import("../../gen/RuntimeServiceTier").RuntimeServiceTier[]; goals?: { actions: readonly string[] }; threadHistory?: { actions: readonly import("../../gen/RuntimeThreadHistoryAction").RuntimeThreadHistoryAction[] } };
-export type ProviderDescriptor = Pick<WireProviderDescriptor, "schema_version" | "id" | "display_name" | "transport" | "system_prompt_delivery" | "settings_schema" | "notifications_schema" | "supports_lazy_skills" | "has_hooks"> & Partial<Omit<WireProviderDescriptor, "agent_runtime" | "cli_status" | "available_models" | "model_catalogue" | "cli_login" | "neighbor_concierge" | "cli_binary" | "install_command" | "badge" | "update_command" | "compact_command" | "integration_trust_grant"> > & { availability_checking?: boolean; available_models: ModelInfo[]; model_catalogue?: ModelCatalogueCapability; agent_runtime?: ProviderRuntimeView; cli_status?: import("./providerCli").ProviderCliStatus; neighbor_concierge?: Omit<import("../../gen/NeighborConciergeCapability").NeighborConciergeCapability, "machine_access" | "enforced_machine_access"> & { machine_access: readonly string[]; enforced_machine_access: readonly string[] }; cli_login?: Omit<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput"> & Partial<Pick<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput">> | null; first_run_onboarding?: FirstRunOnboardingCapability | null; cli_binary?: WireProviderDescriptor["cli_binary"] | null; install_command?: WireProviderDescriptor["install_command"] | null; badge?: WireProviderDescriptor["badge"] | null; update_command?: WireProviderDescriptor["update_command"] | null; compact_command?: WireProviderDescriptor["compact_command"] | null; integration_trust_grant?: WireProviderDescriptor["integration_trust_grant"] | null };
+type ProviderRuntimeView = Partial<Omit<import("../../gen/AgentRuntimeCapability").AgentRuntimeCapability, "launchProfiles" | "runtimeModes" | "serviceTiers" | "goals" | "threadHistory">> & { launchProfiles?: Readonly<Record<string, import("../../packages/plugin-sdk/src/agentRuntime").RuntimeLaunchProfile>>; runtimeModes?: readonly import("../../gen/RuntimeModeDescriptor").RuntimeModeDescriptor[]; serviceTiers?: readonly import("../../gen/RuntimeServiceTier").RuntimeServiceTier[]; goals?: { actions: readonly string[] }; threadHistory?: { actions: readonly import("../../gen/RuntimeThreadHistoryAction").RuntimeThreadHistoryAction[] }; maxMessageBytes?: number };
+export type ProviderDescriptor = Pick<WireProviderDescriptor, "schema_version" | "id" | "display_name" | "transport" | "system_prompt_delivery" | "settings_schema" | "notifications_schema" | "supports_lazy_skills" | "has_hooks"> & Partial<Omit<WireProviderDescriptor, "agent_runtime" | "cli_status" | "available_models" | "model_catalogue" | "cli_login" | "neighbor_concierge" | "cli_binary" | "install_command" | "badge" | "update_command" | "compact_command" | "integration_trust_grant"> > & { availability_checking?: boolean; available_models: ModelInfo[]; model_catalogue?: ModelCatalogueCapability; agent_runtime?: ProviderRuntimeView; max_message_bytes?: number; cli_status?: import("./providerCli").ProviderCliStatus; neighbor_concierge?: Omit<import("../../gen/NeighborConciergeCapability").NeighborConciergeCapability, "machine_access" | "enforced_machine_access"> & { machine_access: readonly string[]; enforced_machine_access: readonly string[] }; cli_login?: Omit<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput"> & Partial<Pick<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput">> | null; first_run_onboarding?: FirstRunOnboardingCapability | null; cli_binary?: WireProviderDescriptor["cli_binary"] | null; install_command?: WireProviderDescriptor["install_command"] | null; badge?: WireProviderDescriptor["badge"] | null; update_command?: WireProviderDescriptor["update_command"] | null; compact_command?: WireProviderDescriptor["compact_command"] | null; integration_trust_grant?: WireProviderDescriptor["integration_trust_grant"] | null };
 
 export type ModelCatalogueChanged = import("../../gen/ModelCatalogueChanged").ModelCatalogueChanged;
 

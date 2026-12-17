@@ -155,14 +155,18 @@
 }
 
 .scoped-app-running-dot[data-breathing="true"] {
-  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
+  border-radius: 0;
+  -webkit-mask-image: var(--ct-motion-dots-1);
+  mask-image: var(--ct-motion-dots-1);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
 }
 
 @media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .scoped-app-running-dot[data-breathing="true"] {
-    animation: none;
-  }
-
   .scoped-app-icon-tile,
   .scoped-app-title {
     transition: none;
@@ -295,13 +299,15 @@
 
 .workspace-app-attachment-live-dot[data-live="true"] {
   background: var(--ct-green);
-  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
-}
-
-@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .workspace-app-attachment-live-dot[data-live="true"] {
-    animation: none;
-  }
+  border-radius: 0;
+  -webkit-mask-image: var(--ct-motion-dots-1);
+  mask-image: var(--ct-motion-dots-1);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
 }
 
 .workspace-app-attachment-row:hover .workspace-app-attachment-menu,
@@ -929,6 +935,14 @@
   cursor: pointer;
 }
 
+.workspace-app-load-detail {
+  max-width: 360px;
+  padding: 0 16px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 .workspace-app-notice.is-warn {
   border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
 }
@@ -1093,10 +1107,28 @@
   background: transparent;
 }
 
-/* The refresh icon turns while the app reloads. */
-.workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
-@keyframes ct-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .workspace-app-ico-btn[data-busy="true"] svg { animation: none; } }
+/* The refresh control uses the shared 12 fps APNG spinner mask while reloading. */
+.workspace-app-ico-btn[data-busy="true"] {
+  position: relative;
+}
+.workspace-app-ico-btn[data-busy="true"] svg {
+  visibility: hidden;
+}
+.workspace-app-ico-btn[data-busy="true"]::after {
+  content: "";
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  background-color: currentColor;
+  -webkit-mask-image: var(--ct-motion-spinner);
+  mask-image: var(--ct-motion-spinner);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
 
 /* The missing-runtime card sits centred in the app's window, on the window's own ground. */
 .workspace-app-runtime-gate {

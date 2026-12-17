@@ -22,6 +22,12 @@ export type AppSurfaceBackendDecision = AppSurfaceBackend | "pending";
 /** The app frame's sandbox and permissions, identical in the host page and in a child page. */
 export const APP_FRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox";
+/**
+ * Remote web clients serve apps from the Domios host under `/app-frames/<ticket>/...`, so the
+ * frame stays opaque (no `allow-same-origin`), matching the server's CSP `sandbox` directive.
+ */
+export const APP_FRAME_OPAQUE_SANDBOX =
+  "allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox";
 export const APP_FRAME_ALLOW = "autoplay; fullscreen; pointer-lock";
 
 /**

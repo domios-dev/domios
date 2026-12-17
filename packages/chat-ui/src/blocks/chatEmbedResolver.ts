@@ -50,11 +50,20 @@ export interface EmbedSavedAppLike {
   embeds?: readonly AppEmbedSpec[] | null;
 }
 
+export interface EmbedRemoteFrameSession {
+  ticket: string;
+  baseUrl: string;
+  nonce: string;
+  sessionKey: number;
+}
+
 export interface EmbedAppsCatalogSnapshot {
   active: readonly EmbedActiveAppLike[];
   saved: readonly EmbedSavedAppLike[];
   /** Daemon-issued local origin per remote (Mesh) app id; empty for local tabs. */
   remoteAppOrigins: Readonly<Record<string, string>>;
+  /** True on remote non-loopback web clients, which load embeds via `/app-frames/<ticket>/...`. */
+  remoteFrameMode?: boolean;
   loaded: boolean;
 }
 
@@ -77,6 +86,8 @@ export type ResolvedChatEmbed =
       paramSummary: string;
       iframeUrl: string;
       targetOrigin: string;
+      /** True when this embed must mint a `/app-frames/<ticket>/...` remote frame when live. */
+      needsRemoteFrame?: boolean;
       isRemoteMesh: boolean;
       readOnly: boolean;
       bounds: AppEmbedHeightBounds;
@@ -204,11 +215,36 @@ export function buildChatEmbedUrl(
   params: Record<string, unknown>,
   peerId: string | null | undefined,
   remoteAppOrigin: string | null,
-): { iframeUrl: string; targetOrigin: string } | null {
+  remoteFrame?: Pick<EmbedRemoteFrameSession, "baseUrl" | "nonce"> | null,
+): { iframeUrl: string; targetOrigin: string; remoteFrameNonce?: string } | null {
   const cleanRoute = view.route.trim().replace(/^\/+/, "");
   const [routePathRaw, routeQueryRaw] = cleanRoute.split("?", 2);
   const routePath = (routePathRaw ?? "").split("#")[0] ?? "";
   const routeQuery = (routeQueryRaw ?? "").split("#")[0] ?? "";
+  const encodedRoutePath = routePath
+    ? routePath
+        .split("/")
+        .filter(Boolean)
+        .map((segment) => encodeURIComponent(segment))
+        .join("/")
+    : "";
+
+  if (remoteFrame) {
+    const cleanBase = remoteFrame.baseUrl.replace(/\/+$/, "");
+    if (!cleanBase.startsWith("/app-frames/")) return null;
+    const fullPath = encodedRoutePath ? `${cleanBase}/${encodedRoutePath}` : `${cleanBase}/`;
+    const search = new URLSearchParams(routeQuery);
+    search.set("embed", view.id);
+    if (Object.keys(params).length > 0) {
+      search.set("params", JSON.stringify(params));
+    }
+    search.set("rev", String(instance.revision));
+    return {
+      iframeUrl: `${fullPath}?${search.toString()}`,
+      targetOrigin: "",
+      remoteFrameNonce: remoteFrame.nonce,
+    };
+  }
 
   let baseOrigin: string;
   let basePrefix: string;
@@ -228,13 +264,6 @@ export function buildChatEmbedUrl(
     }
   }
 
-  const encodedRoutePath = routePath
-    ? routePath
-        .split("/")
-        .filter(Boolean)
-        .map((segment) => encodeURIComponent(segment))
-        .join("/")
-    : "";
   const fullPath = encodedRoutePath ? `${basePrefix}/${encodedRoutePath}` : `${basePrefix}/`;
   const url = new URL(`${baseOrigin}${fullPath}`);
   if (routeQuery) {
@@ -380,6 +409,26 @@ export function resolveChatEmbed(input: {
       reason: bestActive.backend_runtime?.error?.trim() || `App backend ${backendStatus}`,
       readOnly,
       bounds,
+    };
+  }
+
+  if (catalog.remoteFrameMode) {
+    return {
+      status: "ready",
+      appSlug,
+      appTitle,
+      view,
+      instance: bestActive,
+      title,
+      paramSummary,
+      iframeUrl: "",
+      targetOrigin: "",
+      needsRemoteFrame: true,
+      isRemoteMesh: Boolean(tabScope.peerId),
+      readOnly,
+      bounds,
+      throttleMs: resolveEmbedThrottleMs(view.throttle_ms),
+      openObject,
     };
   }
 

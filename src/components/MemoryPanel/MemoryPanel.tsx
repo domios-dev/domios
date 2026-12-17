@@ -65,9 +65,10 @@ interface Props {
   config?: AppConfig;
   onConfigUpdate?: (config: AppConfig) => Promise<void>;
   onOpenAgentsSettings: () => void;
+  visible?: boolean;
 }
 
-function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate, onOpenAgentsSettings }: Props) {
+function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate, onOpenAgentsSettings, visible = true }: Props) {
   const [detailOpen, setDetailOpen] = useState(false);
   const touchUi = useTouchOptimizedUi();
   const [activeTab, setActiveTab] = useState<MemoryTab>(normalizeTab(initialState?.activeTab));
@@ -76,9 +77,9 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
     nodes,
     updateNode,
     removeNode,
-  } = useGraphData(api);
-  const snapshot = useSnapshotGraph(api);
-  const graphVisible = activeTab === "inspect" && inspectView === "graph";
+  } = useGraphData(api, visible);
+  const snapshot = useSnapshotGraph(api, visible);
+  const graphVisible = visible && activeTab === "inspect" && inspectView === "graph";
   const refreshSnapshot = snapshot.refresh;
   const graphWasVisible = useRef(graphVisible);
   useEffect(() => {
@@ -86,7 +87,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
     if (graphVisible && !graphWasVisible.current) void refreshSnapshot();
     graphWasVisible.current = graphVisible;
   }, [graphVisible, refreshSnapshot]);
-  const { pulses } = useActivityPulses(api);
+  const { pulses } = useActivityPulses(api, graphVisible);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialState?.selectedId ?? null,
   );
@@ -133,6 +134,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
   const [statsFailed, setStatsFailed] = useState(false);
 
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     setStatsFailed(false);
     const load = () => fetchStats(api).then((s) => { if (active) setMemStats(s); }).catch(() => { if (active) setStatsFailed(true); });
@@ -146,7 +148,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
       unlisten = fn;
     }).catch(() => {});
     return () => { active = false; if (unlisten) unlisten(); };
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, visible]);
 
   const fitRef = useRef<() => void>(() => {});
   const recenterRef = useRef<() => void>(() => {});
@@ -166,6 +168,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
   }, []);
 
   useEffect(() => {
+    if (!visible) return;
     const handler = (e: KeyboardEvent) => {
       const inField =
         e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
@@ -186,7 +189,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose, activeTab, inspectView, detailOpen]);
+  }, [visible, onClose, activeTab, inspectView, detailOpen]);
 
   const snapshotError =
     snapshot.error ??
@@ -261,6 +264,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
               metadataNodes={nodes}
               epoch={snapshot.epoch}
               pulses={pulses}
+              visible={graphVisible}
               onRefresh={() => void snapshot.refresh()}
               toolbarView={memoryListControlsVisible(detailOpen) ? graphViewToggle : undefined}
               registerFit={registerFit}
@@ -277,6 +281,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
             config={config}
             nodes={nodes}
             onNavigateToItem={handleNavigateToItem}
+            visible={visible}
           />
         )}
         {activeTab === "settings" && config && onConfigUpdate && (

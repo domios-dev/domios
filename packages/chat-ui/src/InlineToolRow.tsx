@@ -2,6 +2,7 @@ import React from "react";
 import { ChevronDown } from "lucide-react";
 import { buildToolPreview } from "@codeterm/chat-core";
 import { shortPath } from "./MarkdownBody";
+import { MotionSpinner } from "./motion/MotionSpinner";
 
 type InlineToolStatus = "pending" | "ok" | "failed";
 type InlineToolGlyph = "shell" | "read" | "search" | "generic";
@@ -9,13 +10,12 @@ type InlineToolGlyph = "shell" | "read" | "search" | "generic";
 function statusGlyph(status: InlineToolStatus): React.ReactNode {
   if (status === "pending") {
     return (
-      <span
-        className="inline-block animate-spin opacity-60"
+      <MotionSpinner
+        size={11}
+        className="opacity-60"
         style={{ color: "var(--ct-muted-fg)" }}
         title="running"
-      >
-        ◜
-      </span>
+      />
     );
   }
   if (status === "failed") {

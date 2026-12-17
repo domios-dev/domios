@@ -64,6 +64,7 @@ pub(crate) fn describe<P: AgentProvider + ?Sized>(provider: &P) -> ProviderDescr
         supports_permission_auto_confirm: provider.supports_permission_auto_confirm(),
         supports_watcher: false,
         paste_limit_bytes: provider.paste_limit_bytes(),
+        max_message_bytes: provider.max_message_bytes(),
         trust: provider.trust(),
         transport: if runtime.is_some() {
             ProviderTransport::ChatBackend

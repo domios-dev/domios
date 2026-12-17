@@ -1,7 +1,10 @@
+import { sharedCacheBudget } from "./cacheBudget";
+
 export const MERMAID_RENDER_LENGTH_LIMIT = 120_000;
 const MERMAID_CLEANUP_PASSES = 2;
 const MERMAID_CDN_URL = "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js";
 const MERMAID_RENDER_CACHE_LIMIT = 64;
+const MERMAID_RENDER_MAX_ENTRY_CHARS = 250_000;
 const MERMAID_BLOCK_GUARDS = [
   "flowchart",
   "graph",
@@ -30,7 +33,32 @@ type CachedMermaidRender = {
   error?: string;
   sourceId?: string;
 };
-const mermaidRenderCache = new Map<string, CachedMermaidRender>();
+const mermaidRenderCache = new Map<string, { value: CachedMermaidRender; chars: number; tick: number }>();
+let mermaidRenderCacheChars = 0;
+
+function removeMermaidEntry(key: string): number {
+  const entry = mermaidRenderCache.get(key);
+  if (!entry) return 0;
+  mermaidRenderCacheChars -= entry.chars;
+  mermaidRenderCache.delete(key);
+  sharedCacheBudget.release(entry.chars);
+  return entry.chars;
+}
+
+sharedCacheBudget.register({
+  name: "mermaid",
+  oldestTick: () => mermaidRenderCache.values().next().value?.tick ?? Infinity,
+  evictOldest: () => {
+    const oldest = mermaidRenderCache.keys().next().value;
+    return oldest === undefined ? 0 : removeMermaidEntry(oldest);
+  },
+  chars: () => mermaidRenderCacheChars,
+  clear: () => {
+    if (mermaidRenderCacheChars > 0) sharedCacheBudget.release(mermaidRenderCacheChars);
+    mermaidRenderCache.clear();
+    mermaidRenderCacheChars = 0;
+  },
+});
 
 function mermaidCacheKey(source: string, theme: MermaidThemeMode): string {
   return `${theme}\u0000${source}`;
@@ -50,7 +78,13 @@ export function detectMermaidTheme(element?: Element | null): MermaidThemeMode {
 }
 
 export function getCachedMermaidRender(source: string, theme: MermaidThemeMode = "dark") {
-  return mermaidRenderCache.get(mermaidCacheKey(source, theme));
+  const key = mermaidCacheKey(source, theme);
+  const hit = mermaidRenderCache.get(key);
+  if (!hit) return undefined;
+  hit.tick = sharedCacheBudget.nextTick();
+  mermaidRenderCache.delete(key);
+  mermaidRenderCache.set(key, hit);
+  return hit.value;
 }
 
 export function setCachedMermaidRender(
@@ -59,16 +93,16 @@ export function setCachedMermaidRender(
   theme: MermaidThemeMode = "dark",
 ) {
   const key = mermaidCacheKey(source, theme);
-  if (mermaidRenderCache.has(key)) {
-    mermaidRenderCache.delete(key);
-  }
-  mermaidRenderCache.set(key, value);
+  removeMermaidEntry(key);
+  const chars = source.length + (value.svg?.length ?? 0) + (value.error?.length ?? 0);
+  if (chars > MERMAID_RENDER_MAX_ENTRY_CHARS) return;
+  mermaidRenderCache.set(key, { value, chars, tick: sharedCacheBudget.nextTick() });
+  mermaidRenderCacheChars += chars;
+  sharedCacheBudget.charge(chars);
   while (mermaidRenderCache.size > MERMAID_RENDER_CACHE_LIMIT) {
     const oldest = mermaidRenderCache.keys().next();
-    if (oldest.done) {
-      break;
-    }
-    mermaidRenderCache.delete(oldest.value);
+    if (oldest.done) break;
+    removeMermaidEntry(oldest.value);
   }
 }
 

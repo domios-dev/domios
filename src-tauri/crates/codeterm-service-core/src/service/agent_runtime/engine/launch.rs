@@ -12,6 +12,7 @@ pub(super) fn validate_restored_arguments(
 }
 
 pub(super) fn refused_start(
+    tab: &str,
     thread: Option<&str>,
     state: Option<&serde_json::Value>,
 ) -> Result<(), RuntimeFailure> {
@@ -19,12 +20,16 @@ pub(super) fn refused_start(
         state["state"] == "degraded"
             && state["failureCode"] == serde_json::json!(RuntimeFailureCode::ModelUnavailable)
     }) {
+        let message = state["reason"].as_str().unwrap_or_default();
+        log::debug!(
+            "[runtime-launch] tab={tab} short-circuited retained refusal failure_code=model_unavailable reason={message}"
+        );
         return Err(RuntimeFailure::ModelUnavailable {
             model: state["controls"]["model"]
                 .as_str()
                 .unwrap_or_default()
                 .into(),
-            message: state["reason"].as_str().unwrap_or_default().into(),
+            message: message.into(),
         });
     }
     // Account access is checked again on every start; an earlier refusal never outlives its cause.
@@ -37,11 +42,60 @@ pub(super) fn refused_start(
                 || (thread.is_none()
                     && super::super::start_failure::is_failed_unbound_state(state)))
     }) {
-        return Err(RuntimeFailure::retained_refusal(
-            state["reason"]
-                .as_str()
-                .unwrap_or("Runtime start was refused; start a new session"),
+        let reason = state["reason"]
+            .as_str()
+            .unwrap_or("Runtime start was refused; start a new session");
+        log::debug!(
+            "[runtime-launch] tab={tab} short-circuited retained refusal failure_code={} reason={reason}",
+            state["failureCode"].as_str().unwrap_or("unknown"),
+        );
+        return Err(RuntimeFailure::retained_refusal(reason));
+    }
+    Ok(())
+}
+
+pub(in crate::service::agent_runtime) fn is_unused_thread(
+    tab: &crate::multiplexer::types::Tab,
+    thread: &str,
+) -> bool {
+    tab.agent_runtime_config.as_ref().is_some_and(|config| {
+        config["unusedThreadId"].as_str() == Some(thread) && config.get("usedThreadId").is_none()
+    })
+}
+
+pub(in crate::service::agent_runtime) fn verify_restarted_thread(
+    svc: &ServiceContext,
+    tab: &str,
+    nonce: &str,
+    fresh: bool,
+    old_thread: Option<&str>,
+    old_thread_unused: bool,
+    loaded: &super::Session,
+) -> Result<(), RuntimeFailure> {
+    let (loaded_nonce, loaded_thread) = {
+        let context = loaded.context.lock();
+        (context.binding_nonce.clone(), context.thread_id.clone())
+    };
+    if loaded_nonce != nonce {
+        return Err(RuntimeFailure::Superseded);
+    }
+    if fresh && old_thread.is_some() && loaded_thread.as_deref() == old_thread {
+        return Err(RuntimeFailure::Refused(
+            "Fresh runtime returned the previous thread".into(),
         ));
+    }
+    if !fresh && old_thread.is_some() && loaded_thread.as_deref() != old_thread {
+        let replaced_unused = old_thread_unused
+            && loaded_thread.as_deref().is_some_and(|thread| {
+                svc.mux.read().get_tab(tab).is_some_and(|target| {
+                    target.session_binding_nonce.as_deref() == Some(nonce)
+                        && target.agent_session_id.as_deref() == Some(thread)
+                        && is_unused_thread(target, thread)
+                })
+            });
+        if !replaced_unused {
+            return Err(RuntimeFailure::Superseded);
+        }
     }
     Ok(())
 }

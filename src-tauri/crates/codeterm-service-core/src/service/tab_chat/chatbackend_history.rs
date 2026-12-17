@@ -481,6 +481,36 @@ impl ChatBackendHistory {
         release_in(&mut SHARED.lock(), &(plugin_id.into(), session_id.into()));
     }
 
+    pub fn release_runtime(plugin_id: &str, session_id: &str) {
+        let mut registry = SHARED.lock();
+        release_in(
+            &mut registry,
+            &(format!("runtime:{plugin_id}"), session_id.into()),
+        );
+        release_in(
+            &mut registry,
+            &(format!("runtime-fallback:{plugin_id}"), session_id.into()),
+        );
+    }
+
+    pub fn release_runtime_if_same(
+        plugin_id: &str,
+        session_id: &str,
+        writer: &Weak<Mutex<ChatBackendHistory>>,
+    ) {
+        let mut registry = SHARED.lock();
+        release_if_same_in(
+            &mut registry,
+            &(format!("runtime:{plugin_id}"), session_id.into()),
+            writer,
+        );
+        release_if_same_in(
+            &mut registry,
+            &(format!("runtime-fallback:{plugin_id}"), session_id.into()),
+            writer,
+        );
+    }
+
     fn request(&mut self, operation: Operation) -> std::io::Result<bool> {
         if self.owner.is_none() {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<Request>(1);
@@ -574,6 +604,21 @@ fn release_in(registry: &mut HistoryRegistry, key: &(String, String)) {
         entry.live = None;
         if entry.writer.strong_count() == 0 {
             registry.remove(key);
+        }
+    }
+}
+
+fn release_if_same_in(
+    registry: &mut HistoryRegistry,
+    key: &(String, String),
+    writer: &Weak<Mutex<ChatBackendHistory>>,
+) {
+    if let Some(entry) = registry.get_mut(key) {
+        if entry.writer.ptr_eq(writer) {
+            entry.live = None;
+            if entry.writer.strong_count() == 0 {
+                registry.remove(key);
+            }
         }
     }
 }

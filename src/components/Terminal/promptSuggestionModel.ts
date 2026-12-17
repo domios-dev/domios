@@ -120,8 +120,18 @@ export function promptSuggestionReducer(
   action: PromptSuggestionAction,
 ): PromptSuggestionState {
   switch (action.type) {
-    case "reset":
-      return createPromptSuggestionState(action.tabId, action.consumedTurnKeys ?? new Set());
+    case "reset": {
+      const nextKeys = action.consumedTurnKeys ?? new Set<string>();
+      if (
+        state.tabId === action.tabId
+        && state.suggestion === null
+        && state.consumedTurnKeys.size === nextKeys.size
+        && [...nextKeys].every((key) => state.consumedTurnKeys.has(key))
+      ) {
+        return state;
+      }
+      return createPromptSuggestionState(action.tabId, nextKeys);
+    }
     case "receive": {
       const suggestion = normalizePromptSuggestion(action.payload);
       if (

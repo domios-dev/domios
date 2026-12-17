@@ -718,6 +718,14 @@ where
         team_id,
         last_tick_send_sequence,
     )?;
+    if svc.tab_max_message_bytes(&resolved).is_some() {
+        let bytes = svc.delivered_routed_bytes(&resolved, &reminder_envelope(&msg), &msg.text);
+        svc.check_message_limit(
+            &resolved,
+            bytes,
+            crate::service::message_limit::MessageLimitAdvice::CliSend,
+        )?;
+    }
     if scheduled_at_ms.is_some_and(|at| at <= now.saturating_add(1_000)) {
         msg.state = DelayedMessageState::Sending;
         let service = svc
@@ -784,11 +792,29 @@ pub fn update_message(
     stash: Option<bool>,
     recurrence: Option<RecurrenceRule>,
 ) -> Result<DelayedMessageView, String> {
-    let last_tick_send_sequence = svc
+    let existing = svc
         .ext::<crate::delayed_send::DelayedSendQueue>()
         .list(None)
-        .iter()
-        .find(|message| message.id == id)
+        .into_iter()
+        .find(|message| message.id == id);
+    if let (Some(existing), Some(next_text)) = (&existing, text.as_ref()) {
+        if svc.tab_max_message_bytes(&existing.tab_id).is_some() {
+            let mut preview = existing.clone();
+            preview.text = next_text.clone();
+            let bytes = svc.delivered_routed_bytes(
+                &existing.tab_id,
+                &reminder_envelope(&preview),
+                &preview.text,
+            );
+            svc.check_message_limit(
+                &existing.tab_id,
+                bytes,
+                crate::service::message_limit::MessageLimitAdvice::CliSend,
+            )?;
+        }
+    }
+    let last_tick_send_sequence = existing
+        .as_ref()
         .map(|message| latest_ledger_sequence(svc, &message.tab_id));
     let msg = svc
         .ext::<crate::delayed_send::DelayedSendQueue>()

@@ -72,6 +72,34 @@ export interface NativeBridge {
     viewportWidth: number;
     viewportHeight: number;
   }) => Promise<number[]>;
+  screenshot: {
+    begin(args: { tabId: string | null; hideDomios: boolean; fromGlobalHotkey: boolean }): Promise<
+      | { kind: "overlay"; sessionId: string }
+      | { kind: "captured"; path: string }
+      | { kind: "cancelled" }
+      | { kind: "permission_required"; settingsUrl: string }
+      | { kind: "error"; message: string }
+    >;
+    sessionState(args: { sessionId: string; monitorId: string; slot?: number }): Promise<{
+      sessionId: string;
+      monitor: { id: string; name: string; x: number; y: number; width: number; height: number; scaleFactor: number; isPrimary: boolean };
+      windows: Array<{ id: string; title: string; x: number; y: number; width: number; height: number; isDomios: boolean }>;
+      hideDomios: boolean;
+      paintVisibleWhileCloaked: boolean;
+    }>;
+    monitorImage(args: { sessionId: string; monitorId: string }): Promise<ArrayBuffer | Uint8Array | number[]>;
+    focusMonitor(args: { sessionId: string; monitorId: string }): Promise<void>;
+    overlayReady(args: { sessionId: string; monitorId: string }): Promise<boolean>;
+    confirm(args: { sessionId: string; monitorId: string; x: number; y: number; width: number; height: number }): Promise<string>;
+    cancel(args: { sessionId: string }): Promise<void>;
+    setGlobalHotkey(shortcut: string): Promise<{ status: "ok" | "disabled" | "conflict" | "unsupported" | "error"; shortcut: string; message: string | null }>;
+    requestPermission(): Promise<boolean>;
+    onGlobalHotkey(handler: () => void): Promise<NativeUnsubscribe>;
+    onCaptured(handler: (payload: { tabId: string | null; path: string; fromGlobalHotkey?: boolean }) => void): Promise<NativeUnsubscribe>;
+    onSessionStart(handler: (payload: { sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }) => void): Promise<NativeUnsubscribe>;
+    onReveal(handler: (payload: { sessionId: string }) => void): Promise<NativeUnsubscribe>;
+    onClear(handler: (payload: { sessionId?: string }) => void): Promise<NativeUnsubscribe>;
+  } | undefined;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
   resizeEvents: {
@@ -244,6 +272,22 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     async clipboardFilePaths() { if (!native) return unavailable("clipboard file paths"); return invoke("read_clipboard_files"); },
     async materializeDroppedFiles(paths) { if (!native) return unavailable("native file drop"); return invoke("materialize_dropped_files", { paths }); },
     captureWindowRegion: native ? (rect) => invoke<number[]>("capture_window_region", rect) : undefined,
+    screenshot: native ? {
+      begin: (args) => invoke("screenshot_begin", args),
+      sessionState: (args) => invoke("screenshot_session_state", args),
+      monitorImage: (args) => invoke("screenshot_monitor_image", args),
+      focusMonitor: (args) => invoke("screenshot_focus_monitor", args),
+      overlayReady: (args) => invoke("screenshot_overlay_ready", args),
+      confirm: (args) => invoke("screenshot_confirm", args),
+      cancel: (args) => invoke("screenshot_cancel", args),
+      setGlobalHotkey: (shortcut) => invoke("screenshot_set_global_hotkey", { shortcut }),
+      requestPermission: () => invoke("screenshot_request_permission"),
+      onGlobalHotkey: (handler) => listen("screenshot-global-hotkey", () => handler()),
+      onCaptured: (handler) => listen<{ tabId: string | null; path: string; fromGlobalHotkey?: boolean }>("screenshot-captured", (event) => handler(event.payload)),
+      onSessionStart: (handler) => listen<{ sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }>("screenshot-session-start", (event) => handler(event.payload)),
+      onReveal: (handler) => listen<{ sessionId: string }>("screenshot-reveal", (event) => handler(event.payload)),
+      onClear: (handler) => listen<{ sessionId?: string }>("screenshot-clear", (event) => handler(event.payload ?? {})),
+    } : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),
     } : undefined,
@@ -254,6 +298,16 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     async openUrl(url, application) {
       if (handleNeighborLink(url)) return;
       if (native) return invoke("open_url", { url, ...(application && { application }) });
+      if (/^(?:mailto|tel):/i.test(url) && typeof document !== "undefined" && document.body) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.rel = "noopener noreferrer";
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        return;
+      }
       globalThis.window.open(url, "_blank", "noopener,noreferrer");
     },
     async openFolder(path) { if (!native) return unavailable("open folder"); return invoke("open_folder", { path }); },

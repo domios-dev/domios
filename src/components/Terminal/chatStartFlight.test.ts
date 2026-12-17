@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { canRetryChatStart, createChatStartFlight } from "./chatStartFlight";
+import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
+import { canRetryChatStart, createChatStartFlight, isInterruptedChatRead } from "./chatStartFlight";
 
 it("deduplicates one subscription and serializes different subscriptions per tab", async () => {
   const run = createChatStartFlight();
@@ -78,4 +79,32 @@ it("attaches every live consumer when three subscriptions queue for one tab", as
     { status: "fulfilled", value: "second attached" },
     { status: "fulfilled", value: "third attached" },
   ]);
+});
+
+it("an aborted hung start releases the per-tab queue immediately for the next attach", async () => {
+  const run = createChatStartFlight();
+  const hung = new AbortController();
+  let hungSignal!: AbortSignal;
+  const first = run("hung-tab", "first", signal => {
+    hungSignal = signal;
+    return new Promise<string>(() => {});
+  }, hung.signal);
+  const firstAborted = expect(first).rejects.toBe("superseded");
+  await Promise.resolve();
+  expect(hungSignal.aborted).toBe(false);
+
+  hung.abort("superseded");
+  expect(hungSignal.aborted).toBe(true);
+  await firstAborted;
+
+  const second = await run("hung-tab", "second", async () => "recovered");
+  expect(second).toBe("recovered");
+});
+
+it("treats TimeoutError alongside AbortError, RetryableMuxError, and OutcomeUnknown as interrupted reads", () => {
+  expect(isInterruptedChatRead(new DOMException("The operation timed out.", "TimeoutError"))).toBe(true);
+  expect(isInterruptedChatRead(new DOMException("Aborted", "AbortError"))).toBe(true);
+  expect(isInterruptedChatRead(new RetryableMuxError("/api/tabs/t/chat-raw/start", "lost"))).toBe(true);
+  expect(isInterruptedChatRead(new OutcomeUnknown("POST", "/api/tabs/t/chat-raw/start"))).toBe(true);
+  expect(isInterruptedChatRead(new Error("request_busy"))).toBe(false);
 });

@@ -12,7 +12,7 @@
  * resync instead of guessing what was missed.
  */
 import { apiHost, relayTarget } from "./webApi";
-import { type StreamEnd, type TransportClient } from "./transportClient";
+import { TransportError, type StreamEnd, type TransportClient } from "./transportClient";
 import { baseDaemonTransport } from "./daemonBootstrap";
 import { streamMuxDiagnostics, verifyStreamMuxes, wakeStreamMuxes } from "./streamMux";
 import { fireResync } from "./resync";
@@ -51,6 +51,7 @@ interface OverflowData {
 }
 
 const handlers = new Map<string, Set<Handler>>();
+const CHAT_MSG_EVENT_PREFIX = "tab-chat-msg-";
 let streamAbort: AbortController | null = null;
 let started = false;
 let lastFrameAt = 0;
@@ -64,6 +65,80 @@ let wakeRequested = false;
 let receiveDeadline: ReturnType<typeof setTimeout> | null = null;
 let streamRelayed = false;
 let silentProof: Promise<void> | null = null;
+let activeStreamId: string | null = null;
+let activeStreamClient: TransportClient | null = null;
+let streamInterestSeq = 0;
+let interestRouteUnsupported = false;
+let sawPlacementStreamReady = false;
+const chatStartGen = new Map<string, number>();
+
+export interface ChatStartInterest {
+  eventStreamId: string;
+  chatTabGeneration: number;
+  chatTabs: string[];
+}
+
+function chatTabIdFromEvent(event: string): string | null {
+  if (!event.startsWith(CHAT_MSG_EVENT_PREFIX)) return null;
+  const tabId = event.slice(CHAT_MSG_EVENT_PREFIX.length);
+  return tabId || null;
+}
+
+function activeChatTabs(): string[] {
+  const tabs: string[] = [];
+  for (const [event, set] of handlers) {
+    if (set.size === 0) continue;
+    const tabId = chatTabIdFromEvent(event);
+    if (tabId) tabs.push(tabId);
+  }
+  tabs.sort();
+  return tabs;
+}
+
+function clearStreamInterestState(): void {
+  activeStreamId = null;
+  activeStreamClient = null;
+  streamInterestSeq = 0;
+  chatStartGen.clear();
+}
+
+function noteInterestRouteError(error: unknown): void {
+  if (error instanceof TransportError && error.status === 404) {
+    interestRouteUnsupported = true;
+  }
+  // Any failure only leaves the stream wider (extra traffic), never drops text.
+}
+
+function sendChatNarrow(streamId: string, client: TransportClient, tabIds: string[]): void {
+  if (typeof client.json !== "function") return;
+  const path = `/api/events/stream/${encodeURIComponent(streamId)}/chat-tabs/narrow`;
+  void client.json<{ ok?: boolean; applied?: boolean }>("POST", path, { tabIds }).catch(noteInterestRouteError);
+}
+
+function sendChatLeave(
+  streamId: string,
+  client: TransportClient,
+  tabId: string,
+  generation: number,
+): void {
+  if (typeof client.json !== "function") return;
+  const path = `/api/events/stream/${encodeURIComponent(streamId)}/chat-tabs/${encodeURIComponent(tabId)}?generation=${generation}`;
+  void client.json<{ ok?: boolean; applied?: boolean }>("DELETE", path).catch(noteInterestRouteError);
+}
+
+/**
+ * Claim the current SSE stream id and per-chat monotonic generation for inline
+ * delivery on `chat_start` and `chat_resume` so adding a chat and reading its
+ * snapshot/deltas happen in the same request with zero extra round trip.
+ */
+export function claimChatStartInterest(tabId: string): ChatStartInterest | null {
+  if (!tabId || !activeStreamId || interestRouteUnsupported || relayTarget() !== null) return null;
+  const chatTabGeneration = ++streamInterestSeq;
+  chatStartGen.set(tabId, chatTabGeneration);
+  const tabSet = new Set(activeChatTabs());
+  tabSet.add(tabId);
+  return { eventStreamId: activeStreamId, chatTabGeneration, chatTabs: [...tabSet].sort() };
+}
 
 type ConnectionStage = "attempt" | "ready" | "activity" | "frame" | "silence" | "proof-ok" | "proof-failed" | "channel-replace" | "lost" | "retry" | "wake";
 const connectionDiagnostics: object[] = [];
@@ -114,7 +189,7 @@ async function checkSilentStream(abort: AbortController, generation: number): Pr
   if (abort.signal.aborted || generation !== streamGeneration) return;
   if (activityRevision !== observedActivity) {
     diagnose("proof-ok");
-    armReceiveDeadline(abort);
+    armReceiveDeadline(abort, remainingReceiveDelayMs(Date.now()));
   } else {
     diagnose(alive ? "channel-replace" : "proof-failed");
     wakeRequested = true;
@@ -122,13 +197,28 @@ async function checkSilentStream(abort: AbortController, generation: number): Pr
   }
 }
 
-function armReceiveDeadline(abort: AbortController): void {
+function remainingReceiveDelayMs(now: number): number {
+  const remaining = lastFrameAt + RECEIVE_TIMEOUT_MS - now;
+  if (remaining > RECEIVE_TIMEOUT_MS) {
+    lastFrameAt = now;
+    return RECEIVE_TIMEOUT_MS;
+  }
+  return Math.max(0, remaining);
+}
+
+function armReceiveDeadline(abort: AbortController, delayMs = RECEIVE_TIMEOUT_MS): void {
   if (receiveDeadline) clearTimeout(receiveDeadline);
   const generation = streamGeneration;
   receiveDeadline = setTimeout(() => {
     receiveDeadline = null;
+    if (abort.signal.aborted || generation !== streamGeneration) return;
+    const remaining = remainingReceiveDelayMs(Date.now());
+    if (remaining > 0) {
+      armReceiveDeadline(abort, remaining);
+      return;
+    }
     void proveSilentStream(abort, generation);
-  }, RECEIVE_TIMEOUT_MS);
+  }, Math.max(0, delayMs));
   (receiveDeadline as unknown as { unref?: () => void }).unref?.();
 }
 
@@ -248,6 +338,8 @@ function runFullResync(info: OverflowData): void {
   for (const ev of RESYNC_EVENTS) dispatch(ev, null);
   fireResync(info.reason === "boot-changed" ? "epoch_changed" : "overflow");
   if (info.reason === "boot-changed") {
+    interestRouteUnsupported = false;
+    sawPlacementStreamReady = false;
     // and needs revalidation after a daemon restart (usePtyConnection.ts).
     const detail: BootChangedDetail = { boot: info.boot, relayed: streamRelayed };
     if (typeof info.build === "string") detail.build = info.build;
@@ -260,6 +352,15 @@ function handleFrame(msg: EventFrame): void {
     const streamId = (msg.data as { stream_id?: unknown } | null)?.stream_id;
     if (typeof streamId === "string" && streamId) {
       setEventStreamId(streamId);
+      if (!streamRelayed) {
+        sawPlacementStreamReady = true;
+        activeStreamId = streamId;
+        streamInterestSeq = 0;
+        chatStartGen.clear();
+        if (!interestRouteUnsupported && activeStreamClient) {
+          sendChatNarrow(streamId, activeStreamClient, activeChatTabs());
+        }
+      }
     }
     return;
   }
@@ -315,9 +416,17 @@ async function runStream(): Promise<void> {
     const reconnecting = hasAttemptedConnection;
     hasAttemptedConnection = true;
     let connected = false;
+    let pendingReconnectDispatch = false;
     let sawApplicationFrame = false;
     let end: StreamEnd | undefined;
     const client = eventClient ?? baseDaemonTransport();
+    const target = relayTarget();
+    const flushReconnectDispatch = () => {
+      if (!pendingReconnectDispatch) return;
+      pendingReconnectDispatch = false;
+      window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
+      window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+    };
     const markConnected = (stage: "ready" | "activity" | "frame") => {
       if (abort.signal.aborted || generation !== streamGeneration || connected) return;
       connected = true;
@@ -325,8 +434,12 @@ async function runStream(): Promise<void> {
       reconnectState = transitionWebReconnect(reconnectState, "connected").state;
       diagnose(stage);
       if (reconnecting) {
-        window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
-        window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+        if ((stage === "ready" || stage === "frame") && sawPlacementStreamReady && target === null && !interestRouteUnsupported && !activeStreamId) {
+          pendingReconnectDispatch = true;
+        } else {
+          window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
+          window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+        }
       }
     };
     diagnose("attempt");
@@ -335,7 +448,8 @@ async function runStream(): Promise<void> {
       const seq = Number(cursor.slice(separator + 1));
       if (separator > 0 && Number.isSafeInteger(seq) && seq >= 0) seqGaps.adopt(cursor.slice(0, separator), seq);
     }
-    const target = relayTarget();
+    clearStreamInterestState();
+    activeStreamClient = client;
     await new Promise<void>((resolve) => {
       client.subscribe(webEventStreamUrl(cursor, target).slice(client.origin().length), (_name, data) => {
         if (abort.signal.aborted || generation !== streamGeneration) return;
@@ -345,7 +459,13 @@ async function runStream(): Promise<void> {
         const firstFrame = !sawApplicationFrame;
         sawApplicationFrame = true;
         markConnected("frame");
-        handleFrame(frame);
+        if (frame.event_type === "placement-stream-ready") {
+          handleFrame(frame);
+          flushReconnectDispatch();
+        } else {
+          flushReconnectDispatch();
+          handleFrame(frame);
+        }
         if (!firstFrame && frame.event_type === "overflow") signalEventStreamReady();
       }, {
         signal: abort.signal, raw: true,
@@ -355,6 +475,7 @@ async function runStream(): Promise<void> {
         },
         onReady() {
           if (abort.signal.aborted || generation !== streamGeneration) return;
+          lastFrameAt = Date.now();
           markConnected("ready");
           armReceiveDeadline(abort);
           signalEventStreamReady();
@@ -365,7 +486,8 @@ async function runStream(): Promise<void> {
           lastFrameAt = Date.now();
           activityRevision += 1;
           markConnected("activity");
-          armReceiveDeadline(abort);
+          flushReconnectDispatch();
+          if (!receiveDeadline) armReceiveDeadline(abort);
         },
         onEnd(outcome) {
           end = outcome;
@@ -376,6 +498,7 @@ async function runStream(): Promise<void> {
     if (generation !== streamGeneration) return;
     if (shouldResetReconnectBackoff(connected, Date.now() - attemptStartedAt)) backoffMs = firstBackoff;
     diagnose("lost", end);
+    clearStreamInterestState();
     signalEventStreamLost();
     abort.abort();
     if (receiveDeadline) { clearTimeout(receiveDeadline); receiveDeadline = null; }
@@ -408,15 +531,26 @@ export function webEventSeqGaps(): number {
 }
 
 export function webListen(event: string, handler: Handler): () => void {
-  ensureStarted();
   let set = handlers.get(event);
   if (!set) {
     set = new Set();
     handlers.set(event, set);
   }
   set.add(handler);
+  const chatTabId = chatTabIdFromEvent(event);
+  ensureStarted();
   return () => {
-    set!.delete(handler);
+    const removed = set!.delete(handler);
+    if (removed && set!.size === 0) {
+      handlers.delete(event);
+      if (chatTabId) {
+        const gen = chatStartGen.get(chatTabId) ?? 0;
+        chatStartGen.delete(chatTabId);
+        if (activeStreamId && activeStreamClient && !interestRouteUnsupported && relayTarget() === null) {
+          sendChatLeave(activeStreamId, activeStreamClient, chatTabId, gen);
+        }
+      }
+    }
   };
 }
 
@@ -425,6 +559,9 @@ export function webListen(event: string, handler: Handler): () => void {
 export function resetWebEvents(): void {
   persistCursor();
   stopReconnect();
+  clearStreamInterestState();
+  interestRouteUnsupported = false;
+  sawPlacementStreamReady = false;
   hasAttemptedConnection = true;
   seqGaps.reset();
   const nextTarget = cursorKey();
@@ -451,6 +588,9 @@ export function __resetWebEventsForTest(): void {
   window.removeEventListener("pagehide", persistCursor);
   document.removeEventListener("visibilitychange", persistHiddenCursor);
   stopReconnect();
+  clearStreamInterestState();
+  interestRouteUnsupported = false;
+  sawPlacementStreamReady = false;
   seqGaps.reset();
   started = false;
   streamAbort?.abort();

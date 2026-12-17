@@ -514,3 +514,55 @@ fn a_limited_peer_never_receives_the_account_in_a_live_event() {
     assert!(limited.frame.bytes.contains("\"seq\":7"));
     assert!(!format!("{:?}", limited.event).contains("owner@example.test"));
 }
+
+#[test]
+fn mux_tab_delta_event_hides_account_only_for_limited_peers() {
+    let data = serde_json::json!({
+        "generation": 12,
+        "base_generation": 11,
+        "tab_deltas": {
+            "tab-1": {
+                "fields": {
+                    "agent_runtime_state": {
+                        "state": "loaded",
+                        "authAuthority": {
+                            "cliAuth": "authenticated",
+                            "accountLabel": "owner@example.test",
+                            "organization": "Owner Org"
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let bytes = serde_json::json!({
+        "seq": 9,
+        "boot": "boot-1",
+        "event_type": "mux-state-changed",
+        "data": data,
+    })
+    .to_string();
+    let event = crate::events::SeqEvent {
+        seq: 9,
+        event: SystemEvent::Generic {
+            event_type: "mux-state-changed".into(),
+            data,
+        },
+        frame: std::sync::Arc::new(crate::events::EncodedFrame {
+            seq: 9,
+            event_type: "mux-state-changed".into(),
+            size: bytes.len(),
+            bytes: std::sync::Arc::new(bytes),
+        }),
+        public: true,
+    };
+    assert!(shown(&event, false)
+        .frame
+        .bytes
+        .contains("owner@example.test"));
+    let limited = shown(&event, true);
+    assert!(!limited.frame.bytes.contains("owner@example.test"));
+    assert!(!limited.frame.bytes.contains("Owner Org"));
+    assert!(limited.frame.bytes.contains("\"seq\":9"));
+    assert!(!format!("{:?}", limited.event).contains("owner@example.test"));
+}

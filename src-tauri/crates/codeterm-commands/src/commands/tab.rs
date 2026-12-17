@@ -228,7 +228,7 @@ fn chat_start_inner(
             pending: false,
             messages: Some(page.messages),
             archived_messages: None,
-            cursor: None,
+            cursor: page.cursor,
             source_session_id: page.thread_id,
             session_binding_nonce: page.binding_nonce,
             subscription_id: Some(subscription_id),

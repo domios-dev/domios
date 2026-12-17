@@ -22,9 +22,9 @@ async function write(term: Terminal, data: string): Promise<void> {
 }
 
 describe("terminal link target resolution", () => {
-  it("opens http and https links locally for both remote and local tabs", async () => {
+  it("opens http, https, mailto, and tel links locally for both remote and local tabs", async () => {
     for (const isRemoteTab of [true, false]) {
-      for (const url of [CLAUDE_LOGIN_URL, "http://127.0.0.1:8080/callback?ok=1"]) {
+      for (const url of [CLAUDE_LOGIN_URL, "http://127.0.0.1:8080/callback?ok=1", "mailto:owner@example.test", "tel:+15551234567"]) {
         assert.deepEqual(resolveTerminalLinkTarget(url, { isRemoteTab }), {
           action: "open_local",
           url,
@@ -42,14 +42,13 @@ describe("terminal link target resolution", () => {
     }
   });
 
-  it("refuses non-http/https schemes and malformed URLs on remote and local tabs", async () => {
+  it("refuses unsafe schemes and malformed URLs on remote and local tabs", async () => {
     const unsafe = [
       "javascript:alert(1)",
       "data:text/html,<script>alert(1)</script>",
       "file:///etc/passwd",
       "file:///C:/Windows/win.ini",
       "vbscript:msgbox(1)",
-      "mailto:owner@example.test",
       "domios://neighbor/peer/permissions",
       "ssh://green.tailnet",
     ];

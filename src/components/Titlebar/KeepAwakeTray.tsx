@@ -55,8 +55,23 @@ export function KeepAwakePopoverView({
 
   useEffect(() => {
     if (!status.active || status.expires_at === null) return;
-    const id = setInterval(() => setTick((t) => t + 1), 500);
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setInterval> | null = null;
+    const stop = () => { if (id !== null) { clearInterval(id); id = null; } };
+    const sync = () => {
+      stop();
+      if (document.visibilityState === "hidden") return;
+      id = setInterval(() => setTick((t) => t + 1), 500);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") stop();
+      else { setTick((t) => t + 1); sync(); }
+    };
+    sync();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [status.active, status.expires_at]);
 
   const {

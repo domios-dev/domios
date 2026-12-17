@@ -206,6 +206,7 @@ pub struct KpiLedger {
     /// Bumped only when `token_usage` rows change, so non-token writes keep the
     /// provider/model spend cache warm.
     token_usage_generation: AtomicU64,
+    last_read_at: AtomicU64,
     analytics_cache: Mutex<analytics::AggregateCache>,
     provider_model_cache: Mutex<ProviderModelCache>,
 }
@@ -229,6 +230,7 @@ impl KpiLedger {
             conn: Mutex::new(conn),
             generation: AtomicU64::new(0),
             token_usage_generation: AtomicU64::new(0),
+            last_read_at: AtomicU64::new(0),
             analytics_cache: Mutex::default(),
             provider_model_cache: Mutex::default(),
         })
@@ -564,6 +566,77 @@ impl KpiLedger {
         self.token_usage_generation.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Redundant/superseded indexes kept out of schema migrations so `user_version`
+    /// stays at 7 (1.24.7 compatible) and first start never stalls on DDL.
+    pub const DEAD_INDEXES: [&'static str; 3] = [
+        "idx_kpi_events_plan",
+        "idx_kpi_events_kind",
+        "idx_kpi_model_totals",
+    ];
+
+    /// Unattributed non-metric coordination events (`plan_id IS NULL` and not
+    /// `token_usage` / `tab_created`) older than 31 days are not read by analytics,
+    /// team spend, Mission Control, curator, or model rollups.
+    pub const UNREAD_COORDINATION_RETENTION_SECS: u64 = 31 * 86_400;
+
+    pub(crate) fn note_read(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.last_read_at.store(now, Ordering::Relaxed);
+    }
+
+    pub fn last_read_at(&self) -> u64 {
+        self.last_read_at.load(Ordering::Relaxed)
+    }
+
+    /// Drops at most one superseded index per call, releasing the DB lock immediately
+    /// after so background maintenance stays interruptible and never blocks startup.
+    pub fn drop_next_dead_index(&self) -> Result<Option<&'static str>, String> {
+        let conn = self.conn.lock();
+        for name in Self::DEAD_INDEXES {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    params![name],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("kpi ledger check dead index {name}: {e}"))?;
+            if exists > 0 {
+                conn.execute(&format!("DROP INDEX IF EXISTS {name}"), [])
+                    .map_err(|e| format!("kpi ledger drop dead index {name}: {e}"))?;
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn prune_unread_events(&self, now_secs: u64, batch_limit: usize) -> Result<u64, String> {
+        let cutoff = now_secs.saturating_sub(Self::UNREAD_COORDINATION_RETENTION_SECS);
+        if cutoff == 0 || batch_limit == 0 {
+            return Ok(0);
+        }
+        let conn = self.conn.lock();
+        let deleted =
+            conn.execute(
+                r#"DELETE FROM kpi_events
+                   WHERE id IN (
+                       SELECT id FROM kpi_events
+                       WHERE plan_id IS NULL
+                         AND kind NOT IN ('token_usage', 'tab_created')
+                         AND ts < ?1
+                       LIMIT ?2
+                   )"#,
+                params![cutoff as i64, batch_limit as i64],
+            )
+            .map_err(|e| format!("kpi ledger prune unread events: {e}"))? as u64;
+        if deleted > 0 {
+            self.committed();
+        }
+        Ok(deleted)
+    }
+
     /// Write-once: always appends, unlike OrchestrationLedger's UPSERT-on-report.
     pub fn insert(&self, event: &KpiEventInput) -> Result<(), String> {
         let conn = self.conn.lock();
@@ -644,6 +717,7 @@ impl KpiLedger {
     }
 
     pub fn output_tokens_for_tab(&self, tab_id: &str) -> Result<Option<u64>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let mut stmt = conn
             .prepare_cached(
@@ -775,6 +849,7 @@ impl KpiLedger {
     pub fn aggregate_token_usage_by_provider_model(
         &self,
     ) -> Result<Vec<ProviderModelUsage>, String> {
+        self.note_read();
         let generation = self.token_usage_generation.load(Ordering::SeqCst);
         if let Some((cached_gen, rows)) = self.provider_model_cache.lock().entry.as_ref() {
             if *cached_gen == generation {
@@ -825,6 +900,7 @@ impl KpiLedger {
     }
 
     pub fn aggregate_for_plan(&self, plan_id: &str) -> Result<Option<PlanAggregate>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN input_tokens IS NULL THEN bytes END), 0),

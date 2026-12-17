@@ -44,6 +44,10 @@ export function bulkCreditDue(received: number, posted: number): number | null {
 
 /** Bounds how long a suspect carrier may stay silent before it is replaced; it never proves liveness. */
 export const CARRIER_PROOF_MS = 5_000;
+/** Bounds how long opening a carrier or mux stream channel may wait before response headers arrive. */
+export const CARRIER_OPEN_TIMEOUT_MS = 30_000;
+/** Bounds how long a liveness proof may stay queued behind busy slots before settling unsent. */
+export const CARRIER_PROOF_QUEUE_MS = 60_000;
 
 export type CarrierLiveness = "trusted" | "queued" | "proving";
 export type CarrierLivenessEvent = "suspect" | "dispatched" | "proven" | "deadline" | "closed" | "unsent";

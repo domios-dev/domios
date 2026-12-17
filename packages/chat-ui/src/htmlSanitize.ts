@@ -86,6 +86,7 @@ export const CHAT_HTML_SANITIZE_SCHEMA = {
   },
   protocols: {
     ...defaultSchema.protocols,
+    href: [...new Set([...(defaultSchema.protocols?.href ?? []), "tel"])],
     src: [...new Set([...(defaultSchema.protocols?.src ?? []), "data"])],
   },
 };

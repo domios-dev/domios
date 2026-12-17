@@ -1,3 +1,4 @@
+import { openMarkdownLink } from "@codeterm/chat-ui/MarkdownLink";
 import type { NotificationAction, NotificationPromptIdentity } from "./types";
 import { openNeighbor, openNeighborPage, type NeighborFocus } from "../components/Neighbors/neighborFocus";
 
@@ -71,7 +72,7 @@ export async function runNotificationAction(action: NotificationAction): Promise
         detail: { panel: "mesh", meshTab: "inventory", cloudTopUp: action.value === "domios://cloud/top-up" },
       }));
     } else if (!handleNeighborLink(action.value)) {
-      window.open(action.value, "_blank");
+      await openMarkdownLink(action.value).catch(() => {});
     }
   }
 }

@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { validateRequestedModel } from "./controls.mjs";
 import { followMode } from "./planMode.mjs";
 import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
@@ -6,6 +8,11 @@ import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
 const NOTICE_LIMIT = 2_000;
 const URGENT = new Set(["high", "immediate"]);
 const TOLD_LIMIT = 64;
+const MAX_LEDGER_SESSIONS = 128;
+const MAX_LEDGER_BYTES = 8 * 1024;
+const MAX_PENDING_WAIT_INITS = 3;
+const NOTICE_LEDGER_FILE = ".domios-claude-notices.json";
+const HEX16_RE = /^[0-9a-f]{16}$/;
 const OUTPUT_TAGS = /<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/g;
 const ANSI_CSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 const LOCAL_STDERR = /^\s*<local-command-stderr>[\s\S]*<\/local-command-stderr>\s*$/;
@@ -18,16 +25,120 @@ const LOCAL_PATHS = [
 ];
 
 /** The folders of this machine say nothing to the reader; the file name is enough. */
-const withoutFolders = (text) => LOCAL_PATHS.reduce((shown, path) => shown.replace(path, "$1"), text);
+const withoutFolders = (text) => LOCAL_PATHS.reduce((shown, pattern) => shown.replace(pattern, "$1"), text);
+const hashKey = (value) => crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 16);
 
-function say({ emit, secrets }, threadId, text, { paths = false, once = false } = {}) {
+function claimBounded(set, key, limit = MAX_LEDGER_SESSIONS) {
+  if (set.has(key)) return false;
+  if (set.size >= limit) set.delete(set.values().next().value);
+  set.add(key);
+  return true;
+}
+
+function resolveVerifiedPadDir(env, fsPort) {
+  const raw = typeof env?.CODETERM_PAD_DIR === "string" ? env.CODETERM_PAD_DIR.trim() : "";
+  if (!raw || !path.isAbsolute(raw) || typeof fsPort?.lstatSync !== "function") return null;
+  try {
+    const stat = fsPort.lstatSync(raw);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function readLedgerSessions(env, fsPort) {
+  const sessions = new Set();
+  const padDir = resolveVerifiedPadDir(env, fsPort);
+  if (!padDir || typeof fsPort?.readFileSync !== "function") return sessions;
+  const filePath = path.join(padDir, NOTICE_LEDGER_FILE);
+  try {
+    const stat = fsPort.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_LEDGER_BYTES) return sessions;
+    const parsed = JSON.parse(String(fsPort.readFileSync(filePath, "utf8")));
+    if (!parsed || typeof parsed !== "object" || parsed.version !== 2 || !Array.isArray(parsed.sessions)) {
+      return sessions;
+    }
+    for (const sidKey of parsed.sessions.slice(-MAX_LEDGER_SESSIONS)) {
+      if (typeof sidKey === "string" && HEX16_RE.test(sidKey)) sessions.add(sidKey);
+    }
+  } catch {
+    // Missing or unreadable pad ledger falls back cleanly to in-memory tracking.
+  }
+  return sessions;
+}
+
+function isNonLinkTarget(filePath, fsPort) {
+  try {
+    const stat = fsPort.lstatSync(filePath);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch (error) {
+    return error?.code === "ENOENT";
+  }
+}
+
+function writeLedgerSessions(env, sessions, fsPort) {
+  const padDir = resolveVerifiedPadDir(env, fsPort);
+  if (!padDir || typeof fsPort?.writeFileSync !== "function" || typeof fsPort?.renameSync !== "function") return;
+  const filePath = path.join(padDir, NOTICE_LEDGER_FILE);
+  if (!isNonLinkTarget(filePath, fsPort)) return;
+
+  const list = [...sessions].slice(-MAX_LEDGER_SESSIONS);
+  let serialized = "";
+  while (list.length > 0) {
+    serialized = JSON.stringify({ version: 2, sessions: list });
+    if (Buffer.byteLength(serialized, "utf8") <= MAX_LEDGER_BYTES) break;
+    list.shift();
+  }
+  if (!serialized || Buffer.byteLength(serialized, "utf8") > MAX_LEDGER_BYTES) return;
+
+  const tmp = path.join(padDir, `${NOTICE_LEDGER_FILE}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`);
+  try {
+    fsPort.writeFileSync(tmp, serialized, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    if (!resolveVerifiedPadDir(env, fsPort) || !isNonLinkTarget(filePath, fsPort)) {
+      try { fsPort.unlinkSync?.(tmp); } catch { /* ignore cleanup error */ }
+      return;
+    }
+    fsPort.renameSync(tmp, filePath);
+  } catch {
+    try { fsPort.unlinkSync?.(tmp); } catch { /* ignore cleanup error */ }
+  }
+}
+
+/** Per-tab ledger of chats that already showed a failed-MCP-server notice (hashed, bounded, symlink-safe). */
+export function createNoticeLedger({ env = {}, fsPort = fs } = {}) {
+  const sessions = readLedgerSessions(env, fsPort);
+
+  const mergeFromDisk = () => {
+    for (const sidKey of readLedgerSessions(env, fsPort)) {
+      claimBounded(sessions, sidKey);
+    }
+  };
+
+  return {
+    hasSession(sessionId) {
+      if (!sessionId) return false;
+      mergeFromDisk();
+      return sessions.has(hashKey(sessionId));
+    },
+    recordSession(sessionId) {
+      if (!sessionId) return;
+      mergeFromDisk();
+      if (claimBounded(sessions, hashKey(sessionId))) {
+        writeLedgerSessions(env, sessions, fsPort);
+      }
+    },
+  };
+}
+
+function say({ emit, secrets }, threadId, text, { paths = false, once = false, standing = false } = {}) {
   if (typeof text !== "string") return;
   const safe = redactSecrets(text, secrets).trim();
   const message = (paths ? safe : withoutFolders(safe)).slice(0, NOTICE_LIMIT);
   // A standing warning keeps one row in the chat, also after a restart.
-  const key = once ? crypto.createHash("sha256").update(message).digest("hex").slice(0, 16) : undefined;
+  const key = once ? hashKey(message) : undefined;
   if (message) emit(makeRpcNotification("session/notice", {
-    threadId, message, timestamp: new Date().toISOString(), ...(key ? { key } : {}),
+    threadId, message, timestamp: new Date().toISOString(), ...(key ? { key } : {}), ...(standing ? { standing: true } : {}),
   }));
 }
 
@@ -51,19 +162,53 @@ export function withKnownDetails(commands, known = []) {
   return commands.map((command) => ({ ...details.get(command.name), ...command }));
 }
 
-/** The terminal says at the start which MCP servers failed; every turn repeats the list. */
+function isClaudeAiConnector(server) {
+  if (!server || typeof server !== "object") return false;
+  const source = typeof server.source === "string" ? server.source.trim().toLowerCase() : "";
+  if (source) return source === "claudeai";
+  const scope = typeof server.scope === "string" ? server.scope.trim().toLowerCase() : "";
+  if (scope) return scope === "claudeai";
+  const transport = typeof server.config?.type === "string"
+    ? server.config.type.trim().toLowerCase()
+    : typeof server.type === "string"
+      ? server.type.trim().toLowerCase()
+      : "";
+  if (transport) return transport === "claudeai-proxy";
+  return false;
+}
+
+/** One chat names failed MCP servers at most once, waiting up to the third init while any server is still pending. */
 export function reportFailedServers(ctx, threadId, servers) {
   const { session } = ctx;
   if (!session || !Array.isArray(servers)) return;
-  const told = session.failedServers ?? new Set();
-  session.failedServers = new Set(servers
-    .filter((server) => server?.status === "failed" && typeof server.name === "string")
-    .map((server) => server.name));
-  const names = [...session.failedServers].filter((name) => !told.has(name)).sort();
+  const sid = threadId || session.sessionId;
+  const alreadyTold = ctx.noticeLedger && sid
+    ? ctx.noticeLedger.hasSession(sid)
+    : session.mcpNoticeTold === true;
+  if (alreadyTold) return;
+
+  const relevant = servers.filter((server) => (
+    server && typeof server.name === "string" && server.name.trim() && !isClaudeAiConnector(server)
+  ));
+  session.mcpInitCount = (session.mcpInitCount ?? 0) + 1;
+  const hasPending = relevant.some((server) => server.status === "pending");
+  if (hasPending && session.mcpInitCount < MAX_PENDING_WAIT_INITS) return;
+
+  const names = [...new Set(relevant
+    .filter((server) => server.status === "failed")
+    .map((server) => server.name.trim()))].sort();
   if (names.length === 0) return;
-  say(ctx, threadId, names.length === 1
+
+  const text = names.length === 1
     ? `The MCP server ${names[0]} did not start, so its tools are missing. Open MCP servers in the tab menu to see why.`
-    : `These MCP servers did not start, so their tools are missing: ${names.join(", ")}. Open MCP servers in the tab menu to see why.`, { once: true });
+    : `These MCP servers did not start, so their tools are missing: ${names.join(", ")}. Open MCP servers in the tab menu to see why.`;
+  // Emit before persisting so a crash before stdout never swallows the warning forever.
+  say(ctx, threadId, text, { once: true, standing: true });
+  if (ctx.noticeLedger && sid) {
+    ctx.noticeLedger.recordSession(sid);
+  } else {
+    session.mcpNoticeTold = true;
+  }
 }
 
 function followStatus(ctx, threadId, turnId, msg) {
@@ -160,6 +305,7 @@ export function handleClaudeNotice(ctx, threadId, turnId, msg, readCommands) {
         }));
       }
       applyLocalCommandSettings(ctx, raw);
+      void ctx.onRefreshContextUsage?.();
       return true;
     }
     case "status":

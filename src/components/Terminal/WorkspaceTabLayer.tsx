@@ -62,6 +62,9 @@ import { resolveEmptyMainPane } from "./emptyMainPaneModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
 import { tabInView, useTabInView } from "./windowPresence";
 import { useTabWindowDrag } from "./useTabWindowDrag";
+import { chatChangesStore } from "./chatChangesStore";
+import { chatDocumentsStore } from "./chatDocumentsStore";
+import { estimateTabTranscriptChars } from "./transcriptStore";
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;
@@ -76,7 +79,7 @@ const MountedTabContent = memo(function MountedTabContent({
   tabId,
   ...props
 }: Omit<ComponentProps<typeof TabContent>, "tab"> & { tabId: string }) {
-  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
+  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]), Object.is, { tabId });
   return <TabContent tab={tab} {...props} />;
 });
 
@@ -127,6 +130,8 @@ export function useWorkspaceTabPrewarm(input: {
     ),
     liveTabIds: input.workspaces.flatMap((ws) => ws.tabs),
     prewarmTab: prewarmBackendTab,
+    prewarmMode: "intent",
+    tabMemoryWeight: estimateTabTranscriptChars,
   });
 }
 
@@ -196,6 +201,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     workspaceViewActive,
     workspaceCanvasVisible,
     coveredByOverlay,
+    mainCovered,
   });
   useTabInView(tabId, tabInView({
     inPortal,
@@ -210,6 +216,12 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   useEffect(() => {
     onFlushPendingFocus(key, mode, visibility.isVisible);
   }, [key, mode, visibility.isVisible, onFlushPendingFocus]);
+
+  // Evict per-tab derived caches only when this surface truly unmounts (never while docked/floating/main keeps it mounted).
+  useEffect(() => () => {
+    chatChangesStore.evict(tabId);
+    chatDocumentsStore.evict(tabId);
+  }, [tabId]);
 
   const handleRef = useCallback(
     (node: HTMLDivElement | null) => {

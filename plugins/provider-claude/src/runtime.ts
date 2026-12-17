@@ -146,9 +146,21 @@ const MCP_DISPLAY_SCOPES = new Set([
 
 const MCP_STATIC_ERRORS = new Set([
   "Authentication required",
+  "Sign-in needed",
+  "Program not found",
+  "Stopped right after start",
+  "No answer in time",
+  "Connection refused",
+  "Address not found",
   "Connection failed",
   "Ambiguous server entry",
 ]);
+const MCP_NUMBERED_ERROR_RE = /^(?:Stopped right after start \(exit code -?\d{1,4}\)|Server answered HTTP [45]\d{2})$/;
+
+function sanitizeMcpError(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  return MCP_STATIC_ERRORS.has(raw) || MCP_NUMBERED_ERROR_RE.test(raw) ? raw : undefined;
+}
 
 const MCP_STATIC_REASONS = new Set([
   "Live session handle is not active.",
@@ -195,9 +207,7 @@ function sanitizeMcpServerList(raw: unknown): JsonValue[] | null {
     const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0
       ? Math.min(1024, obj.toolCount)
       : undefined;
-    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error)
-      ? obj.error
-      : undefined;
+    const rawError = sanitizeMcpError(obj.error);
     const actionableTransport = rawTransport !== undefined && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
     const canReconnect = obj.canReconnect === true
       && hasKnownStatus

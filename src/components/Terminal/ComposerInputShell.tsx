@@ -8,6 +8,7 @@ export function ComposerInputShell({
   voiceUi,
   dictationPhase,
   children,
+  notice,
   header,
   footer,
   toolbar,
@@ -16,6 +17,7 @@ export function ComposerInputShell({
   voiceUi: ComposerVoiceHandle;
   dictationPhase?: "idle" | "starting" | "listening" | "finishing";
   children: ReactNode;
+  notice?: ReactNode;
   header?: ReactNode;
   footer?: ReactNode;
   toolbar?: ReactNode;
@@ -40,6 +42,7 @@ export function ComposerInputShell({
   return (
     <ComposerCard ref={shellRef}
       dictating={!hideEditor && dictationPhase && dictationPhase !== "idle" ? dictationPhase : undefined}
+      notice={!composerHidden ? notice : undefined}
       header={!composerHidden ? header : undefined}
       footer={!hideEditor && footer ? <div className="flex flex-wrap items-center gap-1">{footer}</div> : undefined}
       toolbar={toolbar}

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Tab } from "../../lib/types";
 import { reducer } from "./reducer";
-import { isMuxStatusDelta, statusDeltaAction, type MuxStatusDelta } from "./statusDelta";
+import {
+  isMuxStatusDelta,
+  statusDeltaAction,
+  type MuxLegacyStatusDelta,
+  type MuxTabDelta,
+} from "./statusDelta";
 import type { ExtendedState } from "./tree";
 
 function fixture(): ExtendedState {
@@ -15,7 +20,7 @@ function fixture(): ExtendedState {
   };
 }
 
-function delta(base = 10, generation = 15): MuxStatusDelta {
+function delta(base = 10, generation = 15): MuxLegacyStatusDelta {
   return { base_generation: base, generation, status_deltas: { a: { status: "Idle", agent_state: { state: "idle" } } } };
 }
 
@@ -134,4 +139,108 @@ test("126 status and 16 structural events across five 221-tab clients cut refetc
   assert.equal(reads, 80);
   assert.equal(142 * clients.length, 710);
   assert.ok(clients.every((client) => client.generation === generation && client.tabStatuses.a === "Idle"));
+});
+
+test("tab_deltas update changed live fields, remove cleared keys, hydrate runtime_assets, and preserve unchanged identities", () => {
+  const state = fixture();
+  const keptSignals: Tab["provider_signals"] = {
+    auth: null,
+    api_error: null,
+    permission_mode: null,
+    background: {
+      running: { bg1: "running" },
+      unknown: {},
+      ended: {},
+      overflow: false,
+      history_incomplete: false,
+      history_initialized: true,
+    },
+  };
+  state.tabs.a = {
+    ...state.tabs.a,
+    provider_signals: keptSignals,
+    pending_prompt: { question: "Allow?", options: [] },
+  };
+  const update: MuxTabDelta = {
+    base_generation: 10,
+    generation: 12,
+    tab_deltas: {
+      a: {
+        fields: {
+          context: { used_tokens: 4200, limit_tokens: 200_000 },
+          agent_runtime_state: {
+            state: "loaded",
+            epoch: 1,
+            iconRef: "icon-1",
+            controls: {
+              commandsRef: "cmd-1",
+              configOptionsRef: "cfg-1",
+              configOptionValues: ["m2"],
+            },
+          },
+        },
+        removed: ["pending_prompt"],
+      },
+    },
+    runtime_assets: {
+      icons: { "icon-1": "<svg/>" },
+      commands: { "cmd-1": [{ name: "plan", description: "Plan work" }] },
+      configOptions: {
+        "cfg-1": [{ id: "model", name: "Model", options: [{ value: "m1", name: "M1" }, { value: "m2", name: "M2" }] }],
+      },
+    },
+  };
+  assert.equal(isMuxStatusDelta(update), true);
+  assert.equal(statusDeltaAction(10, update), "apply");
+  assert.equal(statusDeltaAction(9, update), "refresh");
+  assert.equal("status_deltas" in update, false, "older pages must not see status_deltas on a tab_deltas frame");
+
+  const next = reducer(state, { type: "APPLY_STATUS_DELTA", delta: update });
+  assert.equal(next.generation, 12);
+  assert.equal(next.tabs.b, state.tabs.b, "unchanged tab keeps identity");
+  assert.equal(next.tabs.a.provider_signals, keptSignals, "unchanged field on changed tab keeps identity");
+  assert.equal(next.tabStatuses, state.tabStatuses, "omitted status keeps tabStatuses identity");
+  assert.deepEqual(next.tabs.a.context, { used_tokens: 4200, limit_tokens: 200_000 });
+  assert.equal("pending_prompt" in next.tabs.a, false, "removed key is deleted");
+  const runtimeState = next.tabs.a.agent_runtime_state as {
+    iconSvg?: string;
+    controls?: { commands?: unknown[]; configOptions?: Array<{ id: string; currentValue: string }> };
+  };
+  assert.equal(runtimeState.iconSvg, "<svg/>");
+  assert.deepEqual(runtimeState.controls?.commands, [{ name: "plan", description: "Plan work" }]);
+  assert.equal(runtimeState.controls?.configOptions?.[0]?.currentValue, "m2");
+
+  // Re-applying equal hydrated fields keeps tab identity untouched.
+  const same: MuxTabDelta = { ...update, base_generation: 12, generation: 13 };
+  const afterSame = reducer(next, { type: "APPLY_STATUS_DELTA", delta: same });
+  assert.equal(afterSame.generation, 13);
+  assert.equal(afterSame.tabs, next.tabs);
+  assert.equal(afterSame.tabs.a, next.tabs.a);
+});
+
+test("tab_deltas respect base_generation mismatch and pendingCloses", () => {
+  const state = fixture();
+  state.pendingCloses = ["b"];
+  const wrongBase: MuxTabDelta = {
+    base_generation: 9,
+    generation: 11,
+    tab_deltas: { a: { fields: { description: "new" } } },
+  };
+  const declined = reducer(state, { type: "APPLY_STATUS_DELTA", delta: wrongBase });
+  assert.equal(declined.muxResyncRequired, true);
+  assert.equal(declined.tabs, state.tabs);
+  assert.equal(declined.generation, 10);
+
+  const matching: MuxTabDelta = {
+    base_generation: 10,
+    generation: 11,
+    tab_deltas: {
+      b: { fields: { description: "ignored" }, status: "Idle" },
+      a: { status: null },
+    },
+  };
+  const applied = reducer(state, { type: "APPLY_STATUS_DELTA", delta: matching });
+  assert.equal(applied.tabs.b, state.tabs.b);
+  assert.equal(applied.tabStatuses.b, "Waiting");
+  assert.equal("a" in applied.tabStatuses, false);
 });

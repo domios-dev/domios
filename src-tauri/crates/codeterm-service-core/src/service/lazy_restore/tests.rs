@@ -786,3 +786,59 @@ fn initialize_clears_stale_removed_chatbackend_failure_only_when_plugin_is_regis
     assert!(missing.boot_failure_reason.is_some());
     assert!(missing.frozen);
 }
+
+#[test]
+fn pre_unfreeze_wake_refusal_clears_agent_booting_and_allows_retry_after_fix() {
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.protected = false;
+    tab.frozen = true;
+    tab.agent_booting = true;
+    tab.boot_stage = Some(BootStage::AgentLaunching);
+    tab.pty_id = None;
+    let fixture = ServiceFixture::new(mux);
+    let missing_dir = fixture
+        .temp
+        .path()
+        .join("missing-pre-unfreeze-dir")
+        .to_string_lossy()
+        .into_owned();
+    fixture.service.mux.write().get_tab_mut(&id).unwrap().cwd = Some(missing_dir);
+
+    let err = fixture.service.wake_tab_on_request(&id).unwrap_err();
+    {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&id).unwrap();
+        assert!(tab.frozen);
+        assert!(!tab.agent_booting);
+        assert_eq!(tab.boot_stage, Some(BootStage::SpawnFailed));
+        assert_eq!(tab.boot_failure_reason.as_deref(), Some(err.as_str()));
+    }
+
+    // Automatic open must not re-attempt while settled as failed.
+    fixture.service.wake_tab_on_open(&id).unwrap();
+    assert_eq!(
+        fixture.service.mux.read().get_tab(&id).unwrap().boot_stage,
+        Some(BootStage::SpawnFailed)
+    );
+
+    // Restoring a valid folder lets explicit retry unfreeze and clear the failure.
+    fixture.service.mux.write().get_tab_mut(&id).unwrap().cwd =
+        Some(fixture.temp.path().to_string_lossy().into_owned());
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    let _port = test_boundary::Boundary::install(
+        &id,
+        std::sync::Arc::new(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }),
+    );
+    fixture.service.wake_tab_on_request(&id).unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&id).unwrap();
+    assert!(!tab.frozen);
+    assert_ne!(tab.boot_stage, Some(BootStage::SpawnFailed));
+    assert!(tab.boot_failure_reason.is_none());
+}

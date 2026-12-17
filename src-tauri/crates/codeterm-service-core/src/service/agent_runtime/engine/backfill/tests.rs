@@ -608,7 +608,6 @@ async fn failed_history_checkpoint_retries_same_page_without_clearing_landed_row
 
 #[tokio::test]
 async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
-    const START: u64 = older::LOADED_ROWS_START;
     let page_of = |prefix: &str, next: &str| {
         let ids: Vec<String> = (0..200).map(|n| format!("{prefix}{n}")).collect();
         page(
@@ -635,10 +634,12 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
 
     let older = &session.older_history;
     older.keep(&session, &replay);
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 400);
     session.cache.lock().reconcile_live(row("live", "now"), 1);
     let in_memory = rows(&session);
     assert_eq!(
-        older.read(&session, &mut port, START).await.err(),
+        older.read(&session, &mut port, anchor).await.err(),
         Some(RuntimeFailure::Deadline)
     );
 
@@ -665,9 +666,9 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
             .map(|row| (row.id.clone(), row.seq))
             .collect()
     };
-    let second = older.read(&session, &mut port, START).await.unwrap();
+    let second = older.read(&session, &mut port, anchor).await.unwrap();
     let first = older.read(&session, &mut port, second.start).await.unwrap();
-    assert_eq!((second.start, first.start), (START - 2, 0));
+    assert_eq!((second.start, first.start), (anchor - 2, 0));
     let shown: Vec<_> = [seen(&first), seen(&second), in_memory.clone()].concat();
     assert_eq!(
         shown[..5]
@@ -686,7 +687,7 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
     assert_eq!(seen(&again), seen(&first), "a dropped page reads again");
     let asked = port.reads.len();
     assert_eq!(
-        older.read(&session, &mut port, START - 777).await.err(),
+        older.read(&session, &mut port, anchor - 777).await.err(),
         Some(RuntimeFailure::Superseded),
         "a place from before a restart never gets rows from another one"
     );
@@ -715,14 +716,15 @@ async fn a_revert_to_an_older_turn_continues_from_that_page() {
     let older = &session.older_history;
     older.keep(&session, &replay);
 
-    let page = older
-        .read(&session, &mut port, older::LOADED_ROWS_START)
-        .await
-        .unwrap();
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 1);
+    let page = older.read(&session, &mut port, anchor).await.unwrap();
     older.become_newest(&session, page);
     assert_eq!(ids(&session), ["c", "d"]);
+    let reverted_anchor = older.first_offset(&session).unwrap();
+    assert_eq!(reverted_anchor, older::LOADED_ROWS_START - 2);
     let page = older
-        .read(&session, &mut port, older::LOADED_ROWS_START)
+        .read(&session, &mut port, reverted_anchor)
         .await
         .unwrap();
     assert_eq!(page.messages[0].id, "a");
@@ -859,4 +861,66 @@ async fn history_concurrency_admits_only_two_restored_tabs_until_a_permit_releas
         drop(pending.await.unwrap());
     }
     assert_eq!(budget.available_permits(), HISTORY_CONCURRENCY);
+}
+
+#[tokio::test]
+async fn replay_records_restored_row_ordinal_only_when_history_has_rows() {
+    let (empty_session, epoch) = session();
+    let mut replay = replay_for(&empty_session, epoch);
+    let mut empty_port = FakePort::with(vec![(None, page(&[], None))]);
+    replay.first(&empty_session, &mut empty_port).await.unwrap();
+    assert_eq!(empty_session.context.lock().restored_row_ordinal, None);
+
+    let (desc_session, epoch) = session();
+    let mut replay = replay_for(&desc_session, epoch);
+    let mut desc_port = FakePort::with(vec![(None, page(&["m1", "a1", "m2", "a2"], None))]);
+    replay.first(&desc_session, &mut desc_port).await.unwrap();
+    assert_eq!(desc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (asc_session, epoch) = session();
+    let mut replay = replay_for(&asc_session, epoch);
+    let mut asc_port = FakePort::with(vec![
+        (
+            None,
+            page_in(&["m1", "a1"], Some("p2"), Some(HistoryOrder::Asc)),
+        ),
+        (
+            Some("p2"),
+            page_in(&["m2", "a2"], None, Some(HistoryOrder::Asc)),
+        ),
+    ]);
+    replay.first(&asc_session, &mut asc_port).await.unwrap();
+    assert_eq!(asc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (echo_session, epoch) = session();
+    echo_session.cache.lock().reconcile_live(
+        ChatMsg {
+            id: "host-u1".into(),
+            kind: "user".into(),
+            content: "m1".into(),
+            runtime_source_item_id: Some("provider-u1".into()),
+            ..Default::default()
+        },
+        1,
+    );
+    let mut replay = replay_for(&echo_session, epoch);
+    let mut echo_port = FakePort::with(vec![(
+        None,
+        Ok(RuntimeResult::HistoryPage {
+            thread_id: THREAD.into(),
+            items: vec![ChatMsg {
+                id: "provider-u1".into(),
+                kind: "user".into(),
+                content: "m1".into(),
+                ..Default::default()
+            }],
+            next_cursor: None,
+            open_items: Vec::new(),
+            questions: None,
+            order: Some(HistoryOrder::Desc),
+        }),
+    )]);
+    replay.first(&echo_session, &mut echo_port).await.unwrap();
+    assert_eq!(replay.rows, 0);
+    assert_eq!(echo_session.context.lock().restored_row_ordinal, Some(1));
 }

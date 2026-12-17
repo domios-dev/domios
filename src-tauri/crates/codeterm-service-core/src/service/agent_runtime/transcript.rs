@@ -1,7 +1,7 @@
 use super::{
     engine::Session,
     events,
-    model::{ItemCache, RuntimeFailure, REREADABLE_CACHE_ROWS},
+    model::{ItemCache, RuntimeFailure, RuntimePhase, REREADABLE_CACHE_ROWS},
 };
 use crate::service::tab_chat::chatbackend_history::{
     self,
@@ -256,27 +256,34 @@ pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Opt
     }
 }
 
+fn session_unloaded(worker: &Session) -> bool {
+    matches!(worker.state.lock().phase, RuntimePhase::Unloaded { .. })
+}
+
 fn persist_fallback_now(worker: &Session) {
     let context = worker.context.lock().clone();
     let Some(thread) = context.thread_id.as_deref() else {
         return;
     };
     let shared = ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread);
-    let mut history = shared.lock();
-    let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
-    if rows.is_empty() {
-        return;
+    let weak = Arc::downgrade(&shared);
+    {
+        let mut history = shared.lock();
+        let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
+        let current = !rows.is_empty() && {
+            let current = worker.context.lock();
+            same_binding(&current, &context)
+        };
+        if current {
+            worker
+                .transcript_io
+                .write_rows(&mut history, rows, &context.tab_id);
+        }
     }
-    let current = {
-        let current = worker.context.lock();
-        same_binding(&current, &context)
-    };
-    if !current {
-        return;
+    drop(shared);
+    if session_unloaded(worker) {
+        ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
     }
-    worker
-        .transcript_io
-        .write_rows(&mut history, rows, &context.tab_id);
 }
 
 pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
@@ -392,9 +399,13 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
             warn_once(&io.archive_failed, &tab, "withdrawal", error);
         }
         // A restart before the next settled turn reads the snapshot first.
-        ChatBackendHistory::runtime_shared(&worker.provider, &thread)
-            .lock()
-            .remove(&id);
+        let shared = ChatBackendHistory::runtime_shared(&worker.provider, &thread);
+        let weak = Arc::downgrade(&shared);
+        shared.lock().remove(&id);
+        drop(shared);
+        if session_unloaded(&worker) {
+            ChatBackendHistory::release_runtime_if_same(&worker.provider, &thread, &weak);
+        }
     }));
 }
 
@@ -576,20 +587,28 @@ pub(crate) async fn persist(session: &Arc<Session>) {
             return;
         };
         let shared = ChatBackendHistory::runtime_shared(&worker.provider, thread);
-        let mut history = shared.lock();
-        let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
-        let current = {
-            let current = worker.context.lock();
-            same_binding(&current, &context)
+        let weak = Arc::downgrade(&shared);
+        let wrote = {
+            let mut history = shared.lock();
+            let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
+            let current = {
+                let current = worker.context.lock();
+                same_binding(&current, &context)
+            };
+            if current {
+                worker
+                    .transcript_io
+                    .write_rows(&mut history, rows, &context.tab_id);
+            }
+            current
         };
-        if !current {
-            return;
+        drop(shared);
+        if session_unloaded(&worker) {
+            ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
         }
-        worker
-            .transcript_io
-            .write_rows(&mut history, rows, &context.tab_id);
-        drop(history);
-        archive_now(&worker);
+        if wrote {
+            archive_now(&worker);
+        }
     })
     .await;
     if let Err(error) = result {

@@ -95,6 +95,7 @@ pub(crate) fn build(
     std::thread::Builder::new()
         .name("repository-watch-dispatch".into())
         .spawn(move || {
+            let _ = codeterm_util::thread_priority::lower_current("repository-watch-dispatch");
             let mut handler = handler;
             while let Ok(signal) = signals.recv() {
                 handler(signal);
@@ -108,6 +109,7 @@ pub(crate) fn build(
     let thread = std::thread::Builder::new()
         .name("repository-fsevents-set".into())
         .spawn(move || {
+            let _ = codeterm_util::thread_priority::lower_current("repository-fsevents-set");
             let rescan = events.clone();
             let sink: RescanSink = Arc::new(move || {
                 let _ = rescan.send(Command::Signal(WatchSignal::Rescan));
@@ -159,6 +161,7 @@ pub(crate) fn build(
                         path: path.clone(),
                         directory: Some(event.topology),
                         replaced: event.topology,
+                        created: event.topology,
                     })
                     .collect();
                 let _ = native.send(Command::Event(event, changes));

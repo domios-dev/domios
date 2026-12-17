@@ -1,6 +1,6 @@
 import { uid } from "./uid";
 import { browserFetch, createTransportClient, MAX_SSE_FRAME_BYTES, SseCapacityError, streamClientId, TransportError, type TransportClient, type TransportOptions, type Unsubscribe } from "./transportClient";
-import { bulkCreditDue, CARRIER_PROOF_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, MUX_JSON_BODY, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxCarrier, type MuxFrame, type MuxWebSocketFactory, type MuxWebSocketLike } from "./streamMuxModel";
+import { bulkCreditDue, CARRIER_OPEN_TIMEOUT_MS, CARRIER_PROOF_MS, CARRIER_PROOF_QUEUE_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, MUX_JSON_BODY, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxCarrier, type MuxFrame, type MuxWebSocketFactory, type MuxWebSocketLike } from "./streamMuxModel";
 import { createMuxReadCapacity, EMPTY_MUX_POSTS, initialMuxRequest, MUX_READ_CAPACITY, MUX_CAPACITY_WAIT, MUX_REQUEST_TIMEOUT, muxPostCancel, muxPostEnqueue, muxPostRemove, muxPostStart, muxPostTraffic, muxRequestAdmission, muxRequestOperation, muxRequestPolicy, muxRequestPriority, muxRequestWireLimit, requestWhenMuxCapacityAvailable, transitionMuxRequest, type MuxPostState, type MuxRequestInit, type MuxRequestPriority, type MuxRequestState, type MuxTraffic } from "./streamMuxRequestModel";
 import { restRequestTimeoutMs } from "./restTimeoutPolicy";
 import { RECONNECT_FIRST_MS, shouldResetReconnectBackoff } from "./webReconnectModel";
@@ -139,6 +139,7 @@ interface Pending {
   aborter: AbortController;
   post: Promise<void> | null;
   detach: () => void;
+  clearOpenTimer?: () => void;
   unlinkBody: () => void;
   resolve: (response: Response) => void;
   reject: (error: unknown) => void;
@@ -329,6 +330,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     const response = new MuxResponse(body, { status: entry.head.status, headers: entry.head.headers }, entry.outcome, census.read, json);
     census.attach(response);
     entry.resolved = true;
+    entry.clearOpenTimer?.();
     entry.resolve(response);
     drain(entry);
   }
@@ -470,6 +472,8 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     let settle!: (alive: boolean) => void;
     const promise = new Promise<boolean>(resolve => { settle = resolve; });
     const arm = () => {
+      clearTimeout(proof);
+      proof = undefined;
       const startedAt = Date.now();
       let yielded = false;
       diagnose("proof-dispatched");
@@ -490,6 +494,13 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       proof = setTimeout(deadline, CARRIER_PROOF_MS);
     };
     proofResult = { promise, resolve: settle, aborter, arm };
+    proof = setTimeout(() => {
+      proof = undefined;
+      if (current === owner && proofResult?.aborter === aborter && liveness === "queued") {
+        diagnose("proof-queue-deadline");
+        carrier("unsent", owner);
+      }
+    }, CARRIER_PROOF_QUEUE_MS);
     diagnose("proof-start");
     mux.fetch(transport().origin() + "/api/health", {
       [CARRIER_PROBE]: true,
@@ -517,19 +528,29 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
 
   function openSse(owner: string, started: number): void {
     let sawFrame = false;
-    closeStream = transport().subscribe("/api/stream-mux?session=" + owner, (_name, value) => {
+    let openTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearOpenTimer = () => {
+      if (openTimer !== undefined) { clearTimeout(openTimer); openTimer = undefined; }
+    };
+    const unsub = transport().subscribe("/api/stream-mux?session=" + owner, (_name, value) => {
       if (current !== owner) return;
       sawFrame = true; route(value);
     }, {
       raw: true, requireEventStream: true, local: true,
+      onStarting() {
+        if (current !== owner) return;
+        clearOpenTimer();
+      },
       onReady() {
         if (current !== owner) return;
+        clearOpenTimer();
         live = owner;
         credit = { session: owner, received: 0, posted: 0 };
         const waiters = [...waiting.values()]; waiting.clear();
         for (const waiter of waiters) waiter.resolve(owner);
       },
       onEnd(end) {
+        clearOpenTimer();
         if (current !== owner) return;
         diagnose("end", { reason: end.reason, status: end.status, error: end.error instanceof Error ? end.error.name : undefined });
         if (end.reason === "http" && end.status !== undefined && muxSessionRefused(end.status)) { refused(owner, end.status); return; }
@@ -537,6 +558,16 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
         lost(owner, end.error);
       },
     });
+    closeStream = () => { clearOpenTimer(); unsub(); };
+    if (current === owner && live !== owner) {
+      openTimer = setTimeout(() => {
+        openTimer = undefined;
+        if (current !== owner || live === owner) return;
+        const close = closeStream;
+        lost(owner, new DOMException("Mux carrier open timed out.", "TimeoutError"));
+        close?.();
+      }, CARRIER_OPEN_TIMEOUT_MS);
+    }
   }
 
   function openWs(owner: string, started: number): void {
@@ -545,12 +576,17 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     let stopped = false;
     let sawFrame = false;
     let ended = false;
+    let openTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearOpenTimer = () => {
+      if (openTimer !== undefined) { clearTimeout(openTimer); openTimer = undefined; }
+    };
     const detachSocket = (active: MuxWebSocketLike | null) => {
       if (!active) return;
       active.onopen = null; active.onmessage = null; active.onerror = null; active.onclose = null;
       try { active.close(); } catch {}
     };
     closeStream = () => {
+      clearOpenTimer();
       stopped = true;
       aborter.abort();
       const active = socket;
@@ -558,6 +594,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       detachSocket(active);
     };
     const finishWs = (reason: "eof" | "error" | "capacity", error?: unknown) => {
+      clearOpenTimer();
       if (ended || stopped || current !== owner) return;
       ended = true;
       const active = socket;
@@ -567,6 +604,13 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       if (shouldResetReconnectBackoff(sawFrame, Date.now() - started)) backoff = firstBackoff;
       lost(owner, error);
     };
+    openTimer = setTimeout(() => {
+      openTimer = undefined;
+      if (stopped || current !== owner || live === owner) return;
+      const timeoutError = new DOMException("Mux carrier open timed out.", "TimeoutError");
+      aborter.abort(timeoutError);
+      finishWs("error", timeoutError);
+    }, CARRIER_OPEN_TIMEOUT_MS);
     void (async () => {
       const client = transport();
       const ticketPath = "/api/stream-mux/ws-ticket";
@@ -593,6 +637,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       const active = makeWebSocket(wsUrl);
       socket = active;
       active.onopen = () => {
+        clearOpenTimer();
         if (stopped || current !== owner) { detachSocket(active); return; }
         live = owner;
         credit = { session: owner, received: 0, posted: 0 };
@@ -728,7 +773,9 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       const deadline = linkAbortSignals([options.signal ?? undefined]);
       options.signal = deadline.signal;
       let admitted = false;
-      const timeout = stream ? null : restRequestTimeoutMs(operation.method, operation.path, options[MUX_REQUEST_TIMEOUT]);
+      const timeout = options[MUX_REQUEST_TIMEOUT] !== undefined
+        ? options[MUX_REQUEST_TIMEOUT]
+        : stream ? CARRIER_OPEN_TIMEOUT_MS : restRequestTimeoutMs(operation.method, operation.path, undefined);
       const timer = timeout === null ? undefined : setTimeout(() => deadline.controller.abort(admitted
         ? new DOMException("The operation timed out.", "TimeoutError") : new MuxDeadlineError(path)), timeout);
       const detachDeadline = () => { clearTimeout(timer); deadline.release(); };
@@ -747,7 +794,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
             postTraffic, priority, onDispatched: options[CARRIER_PROBE_DISPATCH],
             state: initialMuxRequest(stream || policy.cancellable), session: null, acked: false, head: null,
             outcome: { error: undefined }, resolved: false, ended: false, queue: [], bodyKind: null, json: muxJsonBody(), buffered: 0, bufferLimit: REQUEST_BUFFER, tracked: true, demand: false, controller: null,
-            aborter, post: null, detach: () => {}, unlinkBody: () => {}, resolve, reject,
+            aborter, post: null, detach: () => {}, clearOpenTimer: stream ? () => { clearTimeout(timer); } : undefined, unlinkBody: () => {}, resolve, reject,
           };
           const abort = () => cancel(entry, options.signal?.reason ?? new DOMException("Aborted", "AbortError"));
           entry.detach = () => { detachDeadline(); options.signal?.removeEventListener("abort", abort); earlyEnds.delete(entry.id); };

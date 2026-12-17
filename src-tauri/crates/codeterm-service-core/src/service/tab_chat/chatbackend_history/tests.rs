@@ -468,3 +468,93 @@ fn session_logs_are_distinct_from_the_restart_snapshot() {
         archive_rotated_path("fixture", "part/one")
     );
 }
+
+#[test]
+fn release_runtime_frees_both_writers_across_late_write_race_and_wake_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Mutex::new(HistoryRegistry::new());
+    let rt_path = dir.path().join("runtime.jsonl");
+    let fb_path = dir.path().join("fallback.jsonl");
+    let rt_key = ("runtime:fixture".to_owned(), "sess-1".to_owned());
+    let fb_key = ("runtime-fallback:fixture".to_owned(), "sess-1".to_owned());
+
+    // Simulate active runtime and fallback writers, plus a release racing with an in-flight write.
+    let inflight_rt = shared_in(&registry, rt_key.clone(), rt_path.clone());
+    let inflight_fb = shared_in(&registry, fb_key.clone(), fb_path.clone());
+    inflight_rt.lock().upsert(&[msg("1", "before sleep")]);
+    inflight_fb.lock().upsert(&[msg("f1", "fallback before")]);
+    let rt_weak = Arc::downgrade(&inflight_rt);
+    let fb_weak = Arc::downgrade(&inflight_fb);
+
+    // Bare provider release leaves runtime keys untouched; runtime release unpins both.
+    release_in(&mut registry.lock(), &("fixture".into(), "sess-1".into()));
+    assert!(registry
+        .lock()
+        .get(&rt_key)
+        .and_then(|e| e.live.as_ref())
+        .is_some());
+    assert!(registry
+        .lock()
+        .get(&fb_key)
+        .and_then(|e| e.live.as_ref())
+        .is_some());
+    {
+        let mut guard = registry.lock();
+        release_in(&mut guard, &rt_key);
+        release_in(&mut guard, &fb_key);
+    }
+
+    // A late write racing before the in-flight handle drops shares the exact same writer.
+    let late_rt = shared_in(&registry, rt_key.clone(), rt_path.clone());
+    assert!(Arc::ptr_eq(&inflight_rt, &late_rt));
+    late_rt.lock().upsert(&[msg("2", "late write")]);
+    drop(inflight_rt);
+    drop(late_rt);
+    drop(inflight_fb);
+    assert!(
+        rt_weak.upgrade().is_none(),
+        "runtime writer must exit once last in-flight handle drops"
+    );
+    assert!(
+        fb_weak.upgrade().is_none(),
+        "runtime-fallback writer must exit once last in-flight handle drops"
+    );
+
+    // Wake after sleep re-opens cleanly from disk without losing or doubling rows.
+    let woken_rt = shared_in(&registry, rt_key.clone(), rt_path.clone());
+    assert!(
+        !woken_rt.lock().upsert(&[msg("2", "late write")]),
+        "re-indexed row after wake must not double"
+    );
+    assert!(woken_rt.lock().upsert(&[msg("3", "after wake")]));
+    let ids: Vec<String> = read_messages(&rt_path).into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["1", "2", "3"]);
+
+    // Late unloaded cleanup for a stale writer must not unpin a newer woken writer.
+    let woken_weak = Arc::downgrade(&woken_rt);
+    drop(woken_rt);
+    release_if_same_in(&mut registry.lock(), &rt_key, &rt_weak);
+    assert!(
+        woken_weak.upgrade().is_some(),
+        "stale weak must not release a newly woken writer"
+    );
+    release_if_same_in(&mut registry.lock(), &rt_key, &woken_weak);
+    assert!(
+        woken_weak.upgrade().is_none(),
+        "matching weak must release its own writer"
+    );
+
+    // End-to-end check on the public SHARED API.
+    let session = format!("rt-release-{}", uuid::Uuid::new_v4());
+    let shared_rt = ChatBackendHistory::runtime_shared("rt-release-fixture", &session);
+    let shared_fb = ChatBackendHistory::runtime_fallback_shared("rt-release-fixture", &session);
+    let shared_rt_weak = Arc::downgrade(&shared_rt);
+    let shared_fb_weak = Arc::downgrade(&shared_fb);
+    drop(shared_rt);
+    drop(shared_fb);
+    assert!(shared_rt_weak.upgrade().is_some());
+    assert!(shared_fb_weak.upgrade().is_some());
+    ChatBackendHistory::release_runtime("rt-release-fixture", &session);
+    assert!(shared_rt_weak.upgrade().is_none());
+    assert!(shared_fb_weak.upgrade().is_none());
+}

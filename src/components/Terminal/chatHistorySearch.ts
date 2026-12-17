@@ -7,6 +7,9 @@ export const NEWER_STEP_PAGES = 8;
 /** How far a step reads on without finding a single new conversation row. */
 const SILENT_PAGES = 8;
 const SILENT_BYTES = SILENT_PAGES * MB;
+/** Initial fill stays within one 8 MB scan even when rows are sparse. */
+export const INITIAL_FILL_PAGES = SILENT_PAGES;
+export const INITIAL_FILL_BYTES = SILENT_BYTES;
 /** The most one step reads, however thinly its rows are spread. */
 const STEP_PAGES = 64;
 const STEP_BYTES = STEP_PAGES * MB;
@@ -27,12 +30,14 @@ export type OlderChatStepEnd = "enough" | "beginning" | "lost" | "silent" | "pau
 
 /** One step into older history, the same for every provider: page by page, until `onPage` has enough rows.
  *  `onPage` gets each page as it arrives and answers how many conversation rows the step has gained. */
-export async function readOlderChatStep({ before, wanted, loadPage, onPage, readerAway = () => false }: {
+export async function readOlderChatStep({ before, wanted, loadPage, onPage, readerAway = () => false, maxPages = STEP_PAGES, maxBytes = STEP_BYTES }: {
   before: number;
   wanted: number;
   loadPage: (before: number) => Promise<OlderChatPage | null>;
   onPage: (page: OlderChatPage) => number;
   readerAway?: () => boolean;
+  maxPages?: number;
+  maxBytes?: number;
 }): Promise<OlderChatStepEnd> {
   let cursor = before;
   let gained = 0;
@@ -51,6 +56,6 @@ export async function readOlderChatStep({ before, wanted, loadPage, onPage, read
     pages += 1;
     bytes += page.consumedBytes;
     if (silentPages >= SILENT_PAGES || silentBytes >= SILENT_BYTES) return "silent";
-    if (pages >= STEP_PAGES || bytes >= STEP_BYTES || readerAway()) return "paused";
+    if (pages >= maxPages || bytes >= maxBytes || readerAway()) return "paused";
   }
 }

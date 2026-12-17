@@ -175,12 +175,10 @@ impl ServiceContext {
             .with_body(body.clone())
             .to_message()
             .len();
-        let (body, _) = self.substitute_paste_limited_body(target, body, framed_bytes)?;
+        let (body, _) = self.substitute_oversized_routed_body(target, body, framed_bytes)?;
         let transport = payload.transport.clone().with_body(body);
         if self
-            .agent_registry
-            .with_provider(&saved.provider, |provider| provider.paste_limit_bytes())
-            .flatten()
+            .routed_body_spill_limit(target)
             .is_some_and(|limit| transport.to_message().len() > limit)
         {
             return Err("held delivery pointer exceeds the provider paste limit".into());

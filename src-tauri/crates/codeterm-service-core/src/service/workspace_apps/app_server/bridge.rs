@@ -10,11 +10,48 @@ const BRIDGE_SCRIPT_TAG: &str = "<script src=\"/__domios/bridge.js\"></script>";
 const BRIDGE_JS: &str = include_str!("bridge.js");
 /// Replaced with the JSON list of Domios UI origins the bridge may talk to.
 const HOST_ORIGINS_PLACEHOLDER: &str = "/*__DOMIOS_HOST_ORIGINS__*/[]";
+/// Replaced for sandboxed `/app-frames/<ticket>/` frames with the per-frame secret nonce.
+const FRAME_NONCE_PLACEHOLDER: &str = "/*__DOMIOS_FRAME_NONCE__*/null";
+/// Replaced for sandboxed `/app-frames/<ticket>/` frames with the concrete app id.
+const FRAME_APP_ID_PLACEHOLDER: &str = "/*__DOMIOS_FRAME_APP_ID__*/null";
 
 /// The bridge script bound to this instance's Domios UI origins.
 pub(super) fn bridge_js_for(host_origins: &[String]) -> String {
     let origins = serde_json::to_string(host_origins).unwrap_or_else(|_| "[]".into());
     BRIDGE_JS.replacen(HOST_ORIGINS_PLACEHOLDER, &origins, 1)
+}
+
+/// The bridge script bound to one sandboxed remote app frame (`nonce` + `app_id`).
+pub fn render_remote_frame_bridge_js(host_origins: &[String], nonce: &str, app_id: &str) -> String {
+    let nonce_json = serde_json::to_string(nonce).unwrap_or_else(|_| "null".into());
+    let app_id_json = serde_json::to_string(app_id).unwrap_or_else(|_| "null".into());
+    bridge_js_for(host_origins)
+        .replacen(FRAME_NONCE_PLACEHOLDER, &nonce_json, 1)
+        .replacen(FRAME_APP_ID_PLACEHOLDER, &app_id_json, 1)
+}
+
+/// Rewrites the injected desktop bridge `<script>` tag to a ticket-scoped path, or injects it.
+pub fn rewrite_bridge_script_src(html: &str, bridge_path: &str) -> String {
+    let tag = format!("<script src=\"{bridge_path}\"></script>");
+    if html.contains(&tag) {
+        return html.to_owned();
+    }
+    if html.contains(BRIDGE_SCRIPT_TAG) {
+        return html.replacen(BRIDGE_SCRIPT_TAG, &tag, 1);
+    }
+    let lower = html.to_ascii_lowercase();
+    if let Some(pos) = lower.find("</head>") {
+        let mut injected = String::with_capacity(html.len() + tag.len());
+        injected.push_str(&html[..pos]);
+        injected.push_str(&tag);
+        injected.push_str(&html[pos..]);
+        injected
+    } else {
+        let mut injected = String::with_capacity(html.len() + tag.len());
+        injected.push_str(&tag);
+        injected.push_str(html);
+        injected
+    }
 }
 
 pub(super) async fn serve_bridge_js(host_origins: &super::AppHostOrigins) -> Response {

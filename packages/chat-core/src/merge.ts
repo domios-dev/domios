@@ -36,7 +36,7 @@ function sameAuthorityRow(left: NormalizedChatMessage, right: NormalizedChatMess
   return true;
 }
 
-function isRunningToolCall(row: NormalizedChatMessage): boolean {
+export function isRunningToolCall(row: NormalizedChatMessage): boolean {
   if (row.type !== "tool_call") return false;
   if (row.toolStatus === "running") return true;
   return row.toolStatus == null

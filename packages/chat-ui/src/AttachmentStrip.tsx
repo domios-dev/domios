@@ -2,47 +2,72 @@ import { useCallback, useRef, useState } from "react";
 import { Film, FileText, Image as ImageIcon } from "lucide-react";
 import { attachmentFileName, inlineAttachmentSrc, type AttachmentMarker, type ChatAttachment } from "@codeterm/chat-core";
 import { VideoFullscreen } from "./VideoFullscreen";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { ImageFullscreen, REVEAL_UNAVAILABLE, revealLocalFile, type FullscreenImage } from "./ImageFullscreen";
 import { localArtifactOpeningAvailable } from "./localArtifactLoader";
+import { useLocalArtifactTabId } from "./LocalArtifactScope";
+import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { useLocalImage } from "./localImage";
 
 const TILE_BORDER = "color-mix(in srgb, var(--ct-accent, #58a6ff) 38%, transparent)";
 
 function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen: (image: FullscreenImage) => void }) {
+  const tabId = useLocalArtifactTabId();
   const inline = inlineAttachmentSrc(attachment);
   const local = useLocalImage(inline ? undefined : attachment.path);
   const src = inline ?? local.src;
   const name = attachmentFileName(attachment);
+  const canOverpaint = isImageEditorAvailable() && Boolean(src);
+  const triggerOverpaint = canOverpaint
+    ? () => { openChatImageEditor({ path: attachment.path, src, label: name, tabId }); }
+    : undefined;
   return (
-    <button
-      type="button"
-      data-testid="chat-image-attachment-button"
-      aria-label={`Open image ${name}`}
-      title={src ? name : `${name} (not available)`}
-      disabled={!src}
-      onClick={() => { if (src) onOpen({ name, src, path: attachment.path }); }}
-      className={`ct-liquid-interactive relative inline-flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]`}
-      style={{
-        borderColor: TILE_BORDER,
-        background: "color-mix(in srgb, var(--ct-bg, #0d1117) 70%, transparent)",
-        boxShadow: "0 1px 0 color-mix(in srgb, var(--ct-fg, #e6edf3) 8%, transparent) inset",
-      }}
-    >
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          onError={local.markFailed}
-          className="block h-full w-full object-contain"
-          draggable={false}
+    <div className="group relative inline-flex shrink-0">
+      <button
+        type="button"
+        data-testid="chat-image-attachment-button"
+        aria-label={`Open image ${name}`}
+        title={src ? name : `${name} (not available)`}
+        disabled={!src}
+        onClick={() => { if (src) onOpen({ name, src, path: attachment.path }); }}
+        className={`ct-liquid-interactive relative inline-flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]`}
+        style={{
+          borderColor: TILE_BORDER,
+          background: "color-mix(in srgb, var(--ct-bg, #0d1117) 70%, transparent)",
+          boxShadow: "0 1px 0 color-mix(in srgb, var(--ct-fg, #e6edf3) 8%, transparent) inset",
+        }}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            onError={local.markFailed}
+            className="block h-full w-full object-contain"
+            draggable={false}
+          />
+        ) : (
+          <span className="inline-flex h-full w-16 flex-col items-center justify-center gap-1 text-[10px]" style={{ color: "var(--ct-muted-fg)" }}>
+            <ImageIcon size={16} strokeWidth={1.75} aria-hidden className={local.failed || inline ? "" : "opacity-50"} />
+            {attachment.mimeType.replace("image/", "").split("+")[0].toUpperCase()}
+          </span>
+        )}
+      </button>
+      {triggerOverpaint && (
+        <OverpaintTileActions
+          label={name}
+          iconOnly
+          onOverpaint={triggerOverpaint}
+          menuItems={[
+            {
+              label: "Overpaint",
+              ariaLabel: `Overpaint ${name}`,
+              icon: <OverpaintGlyph size={14} />,
+              onSelect: triggerOverpaint,
+            },
+          ]}
         />
-      ) : (
-        <span className="inline-flex h-full w-16 flex-col items-center justify-center gap-1 text-[10px]" style={{ color: "var(--ct-muted-fg)" }}>
-          <ImageIcon size={16} strokeWidth={1.75} aria-hidden className={local.failed || inline ? "" : "opacity-50"} />
-          {attachment.mimeType.replace("image/", "").split("+")[0].toUpperCase()}
-        </span>
       )}
-    </button>
+    </div>
   );
 }
 

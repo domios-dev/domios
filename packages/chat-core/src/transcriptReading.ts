@@ -1,7 +1,7 @@
 import { transcriptSourceRows, type TranscriptSegment, type TranscriptState } from "./transcript";
 
 /** Raw rows kept loaded past each end of the visible rows, so the next step reveals without a read. */
-export const READING_MARGIN_ROWS = 240;
+const READING_MARGIN_ROWS = 240;
 
 /** Where the reader's loaded pages stop and newer pages were put back on disk. */
 export interface TranscriptHole {

@@ -10,6 +10,7 @@ import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { BusyState } from "../shared/BusyState";
 import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
+import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
@@ -43,6 +44,8 @@ const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[
 interface RuntimeLoginActionsProps {
   providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
   isGeneralAgent?: boolean;
+  neighborFriendshipId?: string | null;
+  providerDisplayName?: string | null;
   title?: string;
   hint?: string;
   actions?: ReactNode;
@@ -74,11 +77,12 @@ export function useReturnToWindow(enabled: boolean, check: () => void) {
   }, [enabled, latest]);
 }
 
-function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, onCheck, onLoginReply }: RuntimeLoginActionsProps) {
+function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, neighborFriendshipId, providerDisplayName, variant = "inline", onCheck, onLoginReply }: RuntimeLoginActionsProps) {
   const authority = state.authAuthority;
   const change = runtimeAccountChange(state);
-  const summary = runtimeAuthBlockedSummary(state);
-  const provider = state.loginProviderName ?? state.agentName ?? "Provider";
+  const isConcierge = Boolean(neighborFriendshipId);
+  const summary = runtimeAuthBlockedSummary(state, { isConcierge, providerName: providerDisplayName });
+  const provider = providerDisplayName?.trim() || state.loginProviderName?.trim() || state.agentName?.trim() || "Provider";
   const remote = tabId.startsWith("mesh:");
   const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
   const canRecheck = Boolean(providerId || state.loginChoices?.length || onCheck);
@@ -94,22 +98,85 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
         ? [{ id: changedTo === "api" ? "console" : changedTo, label: `Use ${mode}` }]
         : [];
   const decision = Boolean(change) || choices.length > 0;
+  const conciergeSubscription = isConcierge && !decision && authority?.billingMode === "subscription";
+  const canOpenAccountSettings = !remote && Boolean(providerId && VALID_PROVIDER_ID.test(providerId));
   const openPanel = (panel: string) => {
     window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel } }));
+  };
+  const openAccountSettings = () => openPanel(`settings:accounts:${providerId}`);
+  const openConciergeAgent = () => {
+    if (neighborFriendshipId) openNeighborPage(neighborFriendshipId, "concierge");
   };
   const recheck = () => {
     if (providerId || state.loginChoices?.length) void operate({ action: "check" });
     else onCheck?.();
   };
   useReturnToWindow(!remote && !busy && canRecheck, recheck);
+  if (!summary) return null;
+  if (variant === "dock") {
+    const accountFacts = !change ? [
+      authority?.accountLabel ? `Account: ${authority.accountLabel}` : null,
+      authority?.organization ? `Organization: ${authority.organization}` : null,
+      profile ? `Profile: ${profile}` : null,
+      mode && !authority?.billingConfirmationRequired ? `Paid with: ${mode}` : null,
+    ].filter(Boolean).join(" · ") : "";
+    const fallbackSecondary: RecoveryAction | undefined = canOpenAccountSettings
+      ? { label: "Account settings", disabled: busy, run: openAccountSettings }
+      : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+    let dockPrimary: RecoveryAction | undefined;
+    let dockSecondary: RecoveryAction | undefined;
+    if (change) {
+      dockPrimary = !remote
+        ? { label: `Continue with ${change.to}`, loading: busy, run: () => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); } }
+        : undefined;
+      dockSecondary = fallbackSecondary;
+    } else if (choices.length >= 2) {
+      dockPrimary = { label: choices[0].label, loading: busy, run: () => { void operate({ action: "confirm_billing", account: choices[0].id, ownerConfirmed: true }); } };
+      dockSecondary = { label: choices[1].label, disabled: busy, run: () => { void operate({ action: "confirm_billing", account: choices[1].id, ownerConfirmed: true }); } };
+    } else if (choices.length === 1) {
+      dockPrimary = { label: choices[0].label, loading: busy, run: () => { void operate({ action: "confirm_billing", account: choices[0].id, ownerConfirmed: true }); } };
+      dockSecondary = fallbackSecondary;
+    } else if (conciergeSubscription) {
+      dockPrimary = !remote ? { label: "Change agent", disabled: busy, run: openConciergeAgent } : undefined;
+      dockSecondary = fallbackSecondary;
+    } else if (canOpenAccountSettings) {
+      dockPrimary = { label: "Account settings", disabled: busy, run: openAccountSettings };
+      dockSecondary = !remote && isGeneralAgent
+        ? { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") }
+        : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+    } else if (!remote && isGeneralAgent) {
+      dockPrimary = { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") };
+      dockSecondary = canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+    } else if (canRecheck) {
+      dockPrimary = { label: busy ? "Checking…" : "Check again", loading: busy, run: recheck };
+    }
+    return (
+      <RecoveryNotice
+        cause="auth"
+        severity="yellow"
+        testId="chat-auth-blocked"
+        title={summary.title}
+        detail={summary.detail}
+        details={accountFacts || undefined}
+        primary={dockPrimary}
+        secondary={dockSecondary}
+        body={error ? (
+          <div className="w-full text-left">
+            <InlineErrorNotice error={error} operation={decision ? "choosing the account" : "checking the account"} blocking />
+          </div>
+        ) : undefined}
+        bodyOpen={Boolean(error)}
+      />
+    );
+  }
   return (
     <section
       role="status"
       aria-label={`${provider} account`}
       className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
     >
-      <div className="font-semibold text-[var(--ct-fg)]">{summary?.title}</div>
-      <p className="m-0 text-[var(--ct-fg)]">{summary?.detail}</p>
+      <div className="font-semibold text-[var(--ct-fg)]">{summary.title}</div>
+      <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
       {!change && (authority?.accountLabel || profile || mode) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {authority?.accountLabel && <span>Account: {authority.accountLabel}</span>}
@@ -127,9 +194,11 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
           onClick={() => { void operate({ action: "confirm_billing", account: choice.id, ownerConfirmed: true }); }}>
           {choice.label}
         </button>)}
-        {!remote && providerId && VALID_PROVIDER_ID.test(providerId) && <button type="button" className={decision ? method : primary} disabled={busy}
-          onClick={() => openPanel(`settings:accounts:${providerId}`)}>Account settings</button>}
-        {!remote && isGeneralAgent && !decision && <button type="button" className={method} disabled={busy}
+        {conciergeSubscription && !remote && <button type="button" className={primary} disabled={busy}
+          onClick={openConciergeAgent}>Change agent</button>}
+        {canOpenAccountSettings && <button type="button" className={decision || conciergeSubscription ? method : primary} disabled={busy}
+          onClick={openAccountSettings}>Account settings</button>}
+        {!remote && isGeneralAgent && !decision && !conciergeSubscription && <button type="button" className={method} disabled={busy}
           onClick={() => openPanel("settings:agents")}>Agent settings</button>}
         {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>}
       </div>

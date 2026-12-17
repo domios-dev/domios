@@ -4,14 +4,24 @@ import { describe, expect, it } from "vitest";
 import {
   APP_SHORTCUT_ACTIONS,
   APP_SHORTCUT_DEFAULTS,
+  appShortcutBinding,
   dispatchAppShortcut,
   resolveAppShortcut,
   zoomedFontSize,
   type AppShortcutAction,
   type AppShortcutHandlers,
 } from "./appShortcuts";
+import { formatBindingCaps } from "./keybindings";
 
-const CODES: Record<string, string> = { "=": "Equal", "-": "Minus", ",": "Comma", Tab: "Tab" };
+const CODES: Record<string, string> = {
+  "=": "Equal",
+  "-": "Minus",
+  ",": "Comma",
+  Tab: "Tab",
+  Space: "Space",
+  PrintScreen: "PrintScreen",
+  PrtSc: "PrintScreen",
+};
 
 /** The keydown a user produces for a chord on one platform; Ctrl means Cmd on mac unless it is Ctrl+Tab. */
 function press(chord: string, mac: boolean, target: EventTarget | null = document.body) {
@@ -19,13 +29,14 @@ function press(chord: string, mac: boolean, target: EventTarget | null = documen
   const key = parts[parts.length - 1];
   const code = CODES[key] ?? (/^[0-9]$/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`);
   const ctrl = parts.includes("Ctrl");
+  const cmd = parts.includes("Cmd");
   const literalCtrl = ctrl && key === "Tab";
   const event = {
     code,
     ctrlKey: ctrl && (!mac || literalCtrl),
-    metaKey: ctrl && mac && !literalCtrl,
+    metaKey: (cmd || (ctrl && !literalCtrl)) && mac,
     shiftKey: parts.includes("Shift"),
-    altKey: false,
+    altKey: parts.includes("Alt") || parts.includes("Option"),
     target,
     prevented: false,
     preventDefault() { event.prevented = true; },
@@ -54,7 +65,7 @@ describe("app shortcut dispatcher", () => {
     it(`runs exactly the advertised action for each default chord (${mac ? "mac" : "win/linux"})`, () => {
       for (const action of APP_SHORTCUT_ACTIONS) {
         const calls: AppShortcutAction[] = [];
-        const event = press(APP_SHORTCUT_DEFAULTS[action], mac);
+        const event = press(appShortcutBinding(action, {}, mac), mac);
         expect(dispatchAppShortcut(event, {}, recordingHandlers(calls), mac)).toBe(action);
         expect(calls).toEqual([action]);
         expect(event.prevented).toBe(true);
@@ -107,5 +118,24 @@ describe("app shortcut dispatcher", () => {
     expect(zoomedFontSize(28, "zoom_in")).toBe(28);
     expect(zoomedFontSize(8, "zoom_out")).toBe(8);
     expect(zoomedFontSize(20, "zoom_reset")).toBe(14);
+  });
+
+  it("allows clearing removable shortcuts without snapping back to defaults", () => {
+    const cleared = { screenshot: "", dictation: "" };
+    expect(appShortcutBinding("screenshot", cleared)).toBe("");
+    expect(appShortcutBinding("dictation", cleared)).toBe("");
+    expect(resolveAppShortcut(press(APP_SHORTCUT_DEFAULTS.screenshot, false), cleared, false)).toBeNull();
+    expect(resolveAppShortcut(press(APP_SHORTCUT_DEFAULTS.dictation, false), cleared, false)).toBeNull();
+    expect(appShortcutBinding("new_tab", { new_tab: "" })).toBe(APP_SHORTCUT_DEFAULTS.new_tab);
+  });
+
+  it("formats shortcut caps to match the active platform", () => {
+    expect(formatBindingCaps("Ctrl+Shift+Space", false)).toEqual(["Ctrl", "Shift", "Space"]);
+    expect(formatBindingCaps("Ctrl+Shift+Space", true)).toEqual(["⌘", "⇧", "Space"]);
+    expect(formatBindingCaps("Alt+4", false)).toEqual(["Alt", "4"]);
+    expect(formatBindingCaps("Option+4", true)).toEqual(["⌥", "4"]);
+    expect(formatBindingCaps("Ctrl+PrintScreen", false)).toEqual(["Ctrl", "PrtSc"]);
+    expect(formatBindingCaps("Ctrl+Tab", true)).toEqual(["⌃", "⇥"]);
+    expect(formatBindingCaps("", false)).toEqual([]);
   });
 });

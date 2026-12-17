@@ -4,6 +4,8 @@ import { chatWindowRows } from "./chatWindowRowsModel";
 import { chatWindowRange, timelineItemKey } from "./chatWindow";
 
 export const CHAT_PAGE_SIZE = 100;
+/** Initial open stops once a screenful of rows is visible; scrolling up loads full pages. */
+export const CHAT_INITIAL_FILL_SIZE = 20;
 export const CHAT_READING_SIZE = 300;
 
 export function conversationEntries(messages: NormalizedChatMessage[], cache: EnrichmentCache = createEnrichmentCache(), cwd?: string | null, liveTools = false) {

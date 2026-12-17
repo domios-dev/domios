@@ -90,7 +90,7 @@ it("retains compact pending and error status without adding action targets", asy
   expect(host.querySelectorAll('[role="status"]')).toHaveLength(2);
   for (const status of ["pending", "error"]) {
     const indicator = host.querySelector(`[role="status"][aria-label="${status}"]`);
-    expect(indicator?.querySelector("svg")).toBeTruthy();
+    expect(indicator?.querySelector(status === "pending" ? ".ct-motion-spinner" : "svg")).toBeTruthy();
     expect(indicator?.closest("button")).toBeNull();
     await act(async () => indicator?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   }
@@ -181,13 +181,19 @@ it("keeps the same interactive content through open, Escape, close and focus ret
 });
 
 it("reads the entire report including its final table row inline and in fullscreen", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(cb: ResizeObserverCallback) { callbacks.push(cb); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
   const rows = Array.from({ length: 90 }, (_, i) => `| row ${i} | opaque value ${i} |`).join("\n");
   await mount(<InboundReportCard sender="Lens" expanded onToggle={() => {}}
     message={{ id: "reader-report", type: "user", content: `status: in_review\n\n| Key | Value |\n| --- | --- |\n${rows}\n\nFinal report sentinel` }} />);
   const region = host.querySelector<HTMLElement>('[role="region"]')!;
   Object.defineProperties(region, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 160 } });
-  await act(async () => root.render(<InboundReportCard sender="Lens" expanded onToggle={() => {}}
-    message={{ id: "reader-report", type: "user", content: `status: in_review\n\n| Key | Value |\n| --- | --- |\n${rows}\n\nFinal report sentinel\n` }} />));
+  await act(async () => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
   await act(async () => button("Show all").click());
   expect(region.textContent).toContain("opaque value 89");
   expect(region.textContent).toContain("Final report sentinel");

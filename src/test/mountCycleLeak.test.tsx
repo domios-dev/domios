@@ -420,7 +420,9 @@ describe("chat surfaces release everything they register per mount cycle", () =>
       askAfterIndex={empty} asks={[]} deliverySends={[]} claimedSendIds={[]} agentActivityKind="working" agentActive selected={none}
       selecting={false} cursor={null} streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
       forkableMessages={none} canRevertTurns={false} rowContext={rowContext} />;
-    const tickers = () => [...ledger.live()].filter(([key]) => key.startsWith("interval @ src/components/Terminal/ChatLiveTail"))
+    const tickers = () => [...ledger.live()].filter(([key]) =>
+      key.startsWith("interval @ packages/chat-ui/src/visibleClock")
+      || key.startsWith("interval @ src/components/Terminal/ChatLiveTail"))
       .reduce((sum, [, count]) => sum + count, 0);
     const { growth } = await measure("MountedChatRows + ChatLiveTail", async (index) => {
       const mount = mountPoint();

@@ -764,6 +764,164 @@ describe("WebSocket mux carrier", () => {
       __resetStreamMuxesForTest();
     }
   });
+
+  it("bounds hung SSE carrier open, hung WS carrier open, hung stream channel open, and queued liveness proof", async () => {
+    const { CARRIER_OPEN_TIMEOUT_MS, CARRIER_PROOF_QUEUE_MS } = await import("./streamMuxModel");
+    const { withStreamMux, verifyStreamMuxes, streamMuxDiagnostics, __resetStreamMuxesForTest } = await import("./streamMux");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // 1. Hung SSE carrier open times out at CARRIER_OPEN_TIMEOUT_MS, releases current, and opens a fresh carrier.
+      let sseOpens = 0;
+      const sseClient = withStreamMux({
+        origin: "http://hung-sse.fixture",
+        token: "tok",
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/api/stream-mux") {
+            sseOpens++;
+            if (sseOpens === 1) {
+              return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+              });
+            }
+            return new Response(new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } });
+          }
+          return Response.json({ accepted: true }, { status: 202 });
+        },
+      });
+      const sseReq = sseClient.json("GET", "/api/health", undefined, { timeoutMs: null }).catch(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sseOpens).toBe(1);
+      await vi.advanceTimersByTimeAsync(CARRIER_OPEN_TIMEOUT_MS + 5_000);
+      expect(sseOpens).toBeGreaterThanOrEqual(2);
+      __resetStreamMuxesForTest();
+      await sseReq;
+
+      // 2. Hung WS carrier open (socket never fires onopen) times out at CARRIER_OPEN_TIMEOUT_MS and opens a fresh socket.
+      let wsCreated = 0;
+      let wsClosedFirst = false;
+      const wsClient = withStreamMux({
+        origin: "http://hung-ws.fixture",
+        token: "tok",
+        muxCarrier: "ws",
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/api/stream-mux/ws-ticket") return Response.json({ ticket: `t-${wsCreated + 1}` });
+          return Response.json({ accepted: true }, { status: 202 });
+        },
+        webSocket: () => {
+          const idx = ++wsCreated;
+          const sock = {
+            onopen: null as (() => void) | null,
+            onmessage: null,
+            onerror: null,
+            onclose: null,
+            close() { if (idx === 1) wsClosedFirst = true; },
+          };
+          if (idx >= 2) queueMicrotask(() => sock.onopen?.());
+          return sock;
+        },
+      });
+      const wsReq = wsClient.json("GET", "/api/health", undefined, { timeoutMs: null }).catch(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(wsCreated).toBe(1);
+      await vi.advanceTimersByTimeAsync(CARRIER_OPEN_TIMEOUT_MS + 5_000);
+      expect(wsClosedFirst).toBe(true);
+      expect(wsCreated).toBeGreaterThanOrEqual(2);
+      __resetStreamMuxesForTest();
+      await wsReq;
+
+      // 3. Hung mux stream channel open (no open frame) rejects at CARRIER_OPEN_TIMEOUT_MS.
+      let carrierCtrl!: ReadableStreamDefaultController<Uint8Array>;
+      const streamClient = withStreamMux({
+        origin: "http://hung-channel.fixture",
+        token: "tok",
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/api/stream-mux") {
+            return new Response(new ReadableStream<Uint8Array>({ start(c) { carrierCtrl = c; } }), { headers: { "Content-Type": "text/event-stream" } });
+          }
+          return Response.json({ accepted: true }, { status: 202 });
+        },
+      });
+      let streamEndReason: string | undefined;
+      let streamEndName: string | undefined;
+      const stopSub = streamClient.subscribe("/api/events/stream", () => {}, {
+        raw: true,
+        onEnd(end) {
+          streamEndReason = end.reason;
+          streamEndName = end.error instanceof Error ? end.error.name : undefined;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(CARRIER_OPEN_TIMEOUT_MS - 1);
+      expect(streamEndReason).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(streamEndReason).toBe("error");
+      expect(streamEndName).toBe("TimeoutError");
+      stopSub();
+      // An opened stream channel does NOT time out after CARRIER_OPEN_TIMEOUT_MS.
+      let openEndReason: string | undefined;
+      const openedIds: string[] = [];
+      __resetStreamMuxesForTest();
+      const openClient = withStreamMux({
+        origin: "http://open-channel.fixture",
+        token: "tok",
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/api/stream-mux") {
+            return new Response(new ReadableStream<Uint8Array>({ start(c) { carrierCtrl = c; } }), { headers: { "Content-Type": "text/event-stream" } });
+          }
+          if (url.pathname.endsWith("/channels")) {
+            const parsed = JSON.parse(String(init?.body)) as { channel: string };
+            openedIds.push(parsed.channel);
+            queueMicrotask(() => {
+              carrierCtrl.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ channel: parsed.channel, open: true, status: 200, headers: [["content-type", "text/event-stream"]] })}\n\n`));
+            });
+          }
+          return Response.json({ accepted: true }, { status: 202 });
+        },
+      });
+      const stopOpen = openClient.subscribe("/api/events/stream", () => {}, {
+        raw: true,
+        onEnd(end) { openEndReason = end.reason; },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openedIds).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(CARRIER_OPEN_TIMEOUT_MS * 2);
+      expect(openEndReason).toBeUndefined();
+      stopOpen();
+      __resetStreamMuxesForTest();
+
+      // 4. Queued liveness proof behind 4 hung control POSTs stays non-destructive past 35s, then settles false at CARRIER_PROOF_QUEUE_MS.
+      const stuckClient = withStreamMux({
+        origin: "http://queued-proof.fixture",
+        token: "tok",
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/api/stream-mux") {
+            return new Response(new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } });
+          }
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          });
+        },
+      });
+      for (let i = 0; i < 4; i++) {
+        void stuckClient.localJson("POST", `/api/tabs/stuck-${i}/send`, { i }, { timeoutMs: null }).catch(() => {});
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      const proof = verifyStreamMuxes("http://queued-proof.fixture");
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(streamMuxDiagnostics().find(d => d.origin === "http://queued-proof.fixture")?.carrier).toBe("queued");
+      await vi.advanceTimersByTimeAsync(CARRIER_PROOF_QUEUE_MS - 35_000);
+      expect(await proof).toBe(false);
+      expect(streamMuxDiagnostics().find(d => d.origin === "http://queued-proof.fixture")?.carrier).toBe("trusted");
+    } finally {
+      vi.useRealTimers();
+      __resetStreamMuxesForTest();
+    }
+  });
 });
 
 

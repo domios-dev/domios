@@ -586,3 +586,104 @@ fn docs_build_query_preempts_small_inferences_within_recall_budget() {
     drop(worker);
     thread.join().unwrap();
 }
+
+struct DropTrackedModel {
+    drops: Arc<AtomicUsize>,
+    dropped_tx: Mutex<mpsc::Sender<()>>,
+}
+
+impl Drop for DropTrackedModel {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, Ordering::SeqCst);
+        let _ = self.dropped_tx.lock().send(());
+    }
+}
+
+#[test]
+fn idle_worker_unloads_model_after_timeout_and_reloads_on_next_query() {
+    let (worker, mut receivers) = channels();
+    let (waiting, idle) = mpsc::channel();
+    receivers.waiting = Some(waiting);
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    let loads = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(AtomicUsize::new(0));
+    let thread = {
+        let loads = loads.clone();
+        let drops = drops.clone();
+        std::thread::spawn(move || {
+            run_with_idle_timeout(
+                receivers,
+                Duration::from_millis(25),
+                cpu_pool,
+                |_| {
+                    loads.fetch_add(1, Ordering::SeqCst);
+                    Ok(DropTrackedModel {
+                        drops: drops.clone(),
+                        dropped_tx: Mutex::new(dropped_tx.clone()),
+                    })
+                },
+                |_, _| Ok(vec![0.25, 0.75]),
+            )
+        })
+    };
+
+    idle.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(
+        worker.embed(L12, "first search", true).unwrap(),
+        vec![0.25, 0.75]
+    );
+    assert_eq!(loads.load(Ordering::SeqCst), 1);
+
+    // Wait for the idle timeout to drop the resident model and return to indefinite sleep.
+    dropped_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(loads.load(Ordering::SeqCst), 1);
+
+    // Next search transparently reloads the model.
+    assert_eq!(
+        worker.embed(L12, "second search", true).unwrap(),
+        vec![0.25, 0.75]
+    );
+    assert_eq!(loads.load(Ordering::SeqCst), 2);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+    drop(worker);
+    thread.join().unwrap();
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn spurious_wake_without_request_does_not_postpone_idle_unload() {
+    let (worker, receivers) = channels();
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    let loads = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(AtomicUsize::new(0));
+    let thread = {
+        let loads = loads.clone();
+        let drops = drops.clone();
+        std::thread::spawn(move || {
+            run_with_idle_timeout(
+                receivers,
+                Duration::from_millis(30),
+                cpu_pool,
+                |_| {
+                    loads.fetch_add(1, Ordering::SeqCst);
+                    Ok(DropTrackedModel {
+                        drops: drops.clone(),
+                        dropped_tx: Mutex::new(dropped_tx.clone()),
+                    })
+                },
+                |_, _| Ok(vec![1.0]),
+            )
+        })
+    };
+
+    assert_eq!(worker.embed(L12, "query", true).unwrap(), vec![1.0]);
+    let _ = worker.wake.try_send(());
+    dropped_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(loads.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+    drop(worker);
+    thread.join().unwrap();
+}

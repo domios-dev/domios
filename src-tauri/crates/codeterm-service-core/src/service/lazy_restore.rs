@@ -63,6 +63,7 @@ pub fn automatic_restore_refusal(tab: &Tab) -> Option<&'static str> {
     if !agent_launch
         || !tab.restored_from_snapshot
         || tab.boot_stage != Some(BootStage::SpawnFailed)
+        || matches!(tab.backing, TabBacking::ChatBackend { .. })
     {
         return None;
     }
@@ -318,6 +319,10 @@ impl ServiceContext {
         super::agent_runtime::engine::clear_person_stop(&resolved);
     }
 
+    pub fn record_wake_failure(&self, tab_id: &str, reason: &str) {
+        record_wake_failure(self, tab_id, reason);
+    }
+
     pub fn thaw_tab_for_restart(&self, tab_id: &str) -> Result<(), String> {
         self.clear_runtime_person_stop(tab_id);
         wake_with_intent(self, tab_id, false, WakeIntent::Restart, |_, _| Ok(()))
@@ -485,6 +490,15 @@ fn wake_automatic_refusal(
     })
 }
 
+fn record_wake_failure(svc: &ServiceContext, tab_id: &str, reason: &str) {
+    if let Some(tab) = svc.mux.write().get_tab_mut(tab_id) {
+        tab.agent_booting = false;
+        super::boot_stage::apply_boot_stage(tab, BootStage::SpawnFailed, Some(reason));
+    }
+    svc.wake_agent_deliveries_on_state_change(tab_id);
+    svc.emit_state_changed(MuxEmitCause::TabLifecycle);
+}
+
 fn wake_with_intent(
     svc: &ServiceContext,
     tab_id: &str,
@@ -548,8 +562,16 @@ fn wake_with_intent(
         .read()
         .get_tab(&id)
         .is_some_and(|tab| tab.restorable_launch.permission_bypass_requested);
-    svc.neighbors()
-        .require_neighbor_restore_grant(&id, bypass)?;
+    match svc.neighbors().admit_neighbor_restore_wake(&id, bypass) {
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::Ready) => {}
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::WaitingForNeighbors(reason)) => {
+            return Err(reason);
+        }
+        Err(reason) => {
+            record_wake_failure(svc, &id, &reason);
+            return Err(reason);
+        }
+    }
     {
         let cwd = {
             let mux = svc.mux.read();
@@ -564,11 +586,7 @@ fn wake_with_intent(
         if let Some(cwd) = cwd {
             if let Err(error) = svc.validate_request_cwd(None, Some(&id), cwd.as_deref()) {
                 let reason = error.data().to_string();
-                if let Some(tab) = svc.mux.write().get_tab_mut(&id) {
-                    tab.agent_booting = false;
-                    super::boot_stage::apply_boot_stage(tab, BootStage::SpawnFailed, Some(&reason));
-                }
-                svc.emit_state_changed(MuxEmitCause::TabLifecycle);
+                record_wake_failure(svc, &id, &reason);
                 return Err(reason);
             }
         }
@@ -592,7 +610,8 @@ fn wake_with_intent(
         let retained_pty_progress = intent != WakeIntent::Restart
             && !retry_started_agent
             && !chat_backend
-            && tab.pty_id.is_some();
+            && tab.pty_id.is_some()
+            && tab.boot_stage != Some(BootStage::SpawnFailed);
         if !retained_pty_progress {
             let stage = if chat_backend {
                 BootStage::AgentLaunching
