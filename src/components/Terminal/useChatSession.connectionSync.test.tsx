@@ -218,7 +218,7 @@ describe("useChatSession connection sync & recovery", () => {
     let starts = 0;
     let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (event, handler) => {
-      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler;
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
       return () => {};
     });
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
@@ -391,7 +391,7 @@ describe("useChatSession connection sync & recovery", () => {
     let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
     let starts = 0;
     __setListenForTest(async (event, handler) => {
-      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler;
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
       return () => {};
     });
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
