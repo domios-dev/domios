@@ -70,7 +70,13 @@ import {
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import { isAppSurfaceCrash, subscribeAppSurfaceCrashed } from "./appSurfaceFaults";
-import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX, hiddenFrameStyle } from "./appSurfaceHost";
+import { APP_FRAME_ALLOW, APP_FRAME_OPAQUE_SANDBOX, APP_FRAME_SANDBOX, hiddenFrameStyle } from "./appSurfaceHost";
+import {
+  buildRemoteAppFrameUrl,
+  extractRemotePeerEntry,
+  shouldUseRemoteAppFrame,
+} from "./remoteAppFrameModel";
+import { useRemoteAppFrame } from "./useRemoteAppFrame";
 import { NativeAppSurfaceSlot } from "./nativeSurface/NativeAppSurfaceSlot";
 import { useNativeAppSurface } from "./nativeSurface/useNativeAppSurface";
 import {
@@ -177,10 +183,12 @@ export function WorkspaceAppView({
   const [reloadNonce, setReloadNonce] = useState(0);
   const explicitPeerId = normalizeAppPeerId(peerId);
   const remotePeerId = explicitPeerId ?? relayTarget()?.id ?? null;
+  const useRemoteFrame = !isSurface && shouldUseRemoteAppFrame();
   const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
-    remotePeerId ? peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id) : null,
+    !useRemoteFrame && remotePeerId ? peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id) : null,
   );
   const [originError, setOriginError] = useState<string | null>(null);
+  const [failedActiveFrameKey, setFailedActiveFrameKey] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bodyWrapRef = useRef<HTMLDivElement | null>(null);
@@ -200,7 +208,7 @@ export function WorkspaceAppView({
   // Every open and Reload asks the daemon again (a site can move after eviction or a re-pair)
   // and holds the site for this frame until it goes away.
   useEffect(() => {
-    if (isSurface || !remotePeerId) {
+    if (isSurface || !remotePeerId || useRemoteFrame) {
       setOriginError(null);
       return;
     }
@@ -221,7 +229,20 @@ export function WorkspaceAppView({
       cancelled = true;
       releaseLocalWorkspaceAppOrigin(remotePeerId, app.app_id, frameId);
     };
-  }, [isSurface, remotePeerId, app.app_id, reloadNonce]);
+  }, [isSurface, remotePeerId, useRemoteFrame, app.app_id, reloadNonce]);
+
+  const remotePeerEntry = useMemo(
+    () => (remotePeerId ? extractRemotePeerEntry(app) : null),
+    [remotePeerId, app],
+  );
+  const remoteFrame = useRemoteAppFrame({
+    enabled: useRemoteFrame,
+    appId: app.app_id,
+    appTitle: app.title,
+    peerId: remotePeerId,
+    entry: remotePeerEntry,
+    reloadNonce,
+  });
 
   useEffect(() => {
     return () => {
@@ -245,14 +266,22 @@ export function WorkspaceAppView({
   const controllerLabel = controllerTabLabel(app, tabTitles);
   const headerAgentPart = resolveHeaderAgentPart({ controllerLabel });
   const askChrome = resolveAskButtonChrome(mode);
-  const resolvedUrls = useMemo(
-    () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),
-    [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
-  );
-  const frameAdmitted = useAppFrameOriginAdmitted(
-    resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null,
+  const resolvedUrls = useMemo(() => {
+    if (isSurface) return null;
+    if (useRemoteFrame) {
+      if (!remoteFrame.session) return null;
+      return {
+        frameUrl: remoteFrame.session.url,
+        iframeUrl: buildRemoteAppFrameUrl(remoteFrame.session.url, app, reloadNonce),
+      };
+    }
+    return resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce);
+  }, [isSurface, useRemoteFrame, remoteFrame.session, app, remotePeerId, localAppOrigin, reloadNonce]);
+  const originAdmitted = useAppFrameOriginAdmitted(
+    !useRemoteFrame && resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null,
     !remotePeerId && app.source.kind === "url",
   );
+  const frameAdmitted = useRemoteFrame ? Boolean(remoteFrame.session) : originAdmitted;
   const bridgeApp = useMemo(
     () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
@@ -275,6 +304,7 @@ export function WorkspaceAppView({
       surfaceZIndex,
       windowFocused,
       pendingIframeRef,
+      remoteFrameNonce: useRemoteFrame ? (remoteFrame.session?.nonce ?? null) : null,
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),
       onAskShortcut: () => onAskShortcutRef.current(),
@@ -319,15 +349,17 @@ export function WorkspaceAppView({
     areaAsk.toggleAsk();
   };
   const iframeUrl = frameAdmitted ? (resolvedUrls?.iframeUrl ?? null) : null;
+  const remoteSessionKey = useRemoteFrame ? (remoteFrame.session?.sessionKey ?? 0) : 0;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
     const identityKey = `${app.app_id}:${remotePeerId ?? "self"}`;
+    const sessionSuffix = useRemoteFrame ? `:${remoteSessionKey}` : "";
     return {
       identityKey,
-      frameKey: `${identityKey}:${app.revision}:${reloadNonce}`,
+      frameKey: `${identityKey}:${app.revision}:${reloadNonce}${sessionSuffix}`,
       src: iframeUrl,
     };
-  }, [app.app_id, app.revision, remotePeerId, reloadNonce, iframeUrl]);
+  }, [app.app_id, app.revision, remotePeerId, reloadNonce, iframeUrl, useRemoteFrame, remoteSessionKey]);
   const {
     frames,
     hairline,
@@ -432,7 +464,9 @@ export function WorkspaceAppView({
   const handleCopyLink = async () => {
     const urlToCopy = isSurface
       ? resolveSurfaceAppCopyUrl(app, liveSurfaceState?.url)
-      : (resolvedUrls?.iframeUrl ?? app.frame_url);
+      : useRemoteFrame
+        ? app.frame_url
+        : (resolvedUrls?.iframeUrl ?? app.frame_url);
     if (!urlToCopy) {
       showLocalNotice("No page URL yet");
       return;
@@ -969,7 +1003,17 @@ export function WorkspaceAppView({
             stopped={appStopped}
             chromeRef={rootRef}
           />
-        ) : resolvedUrls && native.backend === "pending" ? null : resolvedUrls && frameAdmitted ? (
+        ) : resolvedUrls && native.backend === "pending" ? null : remoteFrame.error || originError ? (
+          <div role="alert" data-testid="workspace-app-load-error" className="workspace-app-stopped">
+            <span>Could not load {app.title}</span>
+            {(remoteFrame.error || originError) && (
+              <span className="workspace-app-load-detail">{remoteFrame.error ?? originError}</span>
+            )}
+            <button type="button" onClick={() => setReloadNonce((count) => count + 1)}>
+              Reload
+            </button>
+          </div>
+        ) : resolvedUrls && frameAdmitted ? (
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";
@@ -985,10 +1029,20 @@ export function WorkspaceAppView({
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
                 style={framesHidden ? hiddenFrameStyle(keepAliveWhenHidden) : shieldFrame ? { pointerEvents: "none" } : undefined}
-                sandbox={APP_FRAME_SANDBOX}
+                sandbox={useRemoteFrame ? APP_FRAME_OPAQUE_SANDBOX : APP_FRAME_SANDBOX}
                 allow={APP_FRAME_ALLOW}
-                onLoad={() => handleFrameLoad(frame.role, frame.key)}
-                onError={() => handleFrameError(frame.role, frame.key)}
+                onLoad={() => {
+                  if (frame.role === "active") {
+                    setFailedActiveFrameKey((prev) => (prev === frame.key ? null : prev));
+                  }
+                  handleFrameLoad(frame.role, frame.key);
+                }}
+                onError={() => {
+                  if (frame.role === "active") {
+                    setFailedActiveFrameKey(frame.key);
+                  }
+                  handleFrameError(frame.role, frame.key);
+                }}
                 onTransitionEnd={
                   isExiting
                     ? (event) => {
@@ -1001,17 +1055,28 @@ export function WorkspaceAppView({
               />
             );
           })
-        ) : originError ? (
-          <div role="alert" className="workspace-app-notice is-warn">
-            {originError}
-          </div>
         ) : (
           <div role="status" className="workspace-app-notice">
-            Connecting to isolated app proxy…
+            {useRemoteFrame ? `Loading ${app.title}…` : "Connecting to isolated app proxy…"}
           </div>
         )}
         {canAreaAsk && (
           <WorkspaceAppAreaAskLayer app={app} ask={areaAsk} onError={setActionError} />
+        )}
+        {frameTarget && failedActiveFrameKey === frameTarget.frameKey && !appStopped && (
+          <div role="alert" data-testid="workspace-app-load-error" className="workspace-app-stopped">
+            <span>Could not load {app.title}</span>
+            <span className="workspace-app-load-detail">The app frame failed to load.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFailedActiveFrameKey(null);
+                setReloadNonce((count) => count + 1);
+              }}
+            >
+              Reload
+            </button>
+          </div>
         )}
         {appStopped && (
           <div role="alert" data-testid="workspace-app-stopped" className="workspace-app-stopped">
