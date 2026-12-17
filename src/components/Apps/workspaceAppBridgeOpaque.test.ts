@@ -16,7 +16,7 @@ const REMOTE_BRIDGE_SOURCE = readFileSync(BRIDGE_JS_PATH, "utf8")
   .replace("/*__DOMIOS_FRAME_APP_ID__*/null", JSON.stringify("app_video"));
 
 const win = new Window({
-  url: `https://my-mac.tailnet.ts.net/app-frames/${TICKET}/index.html`,
+  url: `https://my-mac.example.test/app-frames/${TICKET}/index.html`,
   settings: {
     navigation: {
       disableMainFrameNavigation: true,
@@ -100,7 +100,7 @@ try {
 
   // 4. Opaque bridge transfers a MessagePort with FRAME_NONCE targeted to the exact parent origin (never "*").
   assert.equal(parentPosts.length, 1);
-  assert.equal(parentPosts[0].targetOrigin, "https://my-mac.tailnet.ts.net");
+  assert.equal(parentPosts[0].targetOrigin, "https://my-mac.example.test");
   assert.deepEqual(
     { ...parentPosts[0].data },
     {
@@ -149,7 +149,7 @@ try {
 
   opened.length = 0;
   assert.equal(clickTrusted("escape-root").defaultPrevented, true);
-  assert.deepEqual(opened, [["https://my-mac.tailnet.ts.net/api/tabs", "_blank", "noopener,noreferrer"]]);
+  assert.deepEqual(opened, [["https://my-mac.example.test/api/tabs", "_blank", "noopener,noreferrer"]]);
 } finally {
   await win.happyDOM.close();
 }

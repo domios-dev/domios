@@ -108,7 +108,7 @@ describe("remote app frame address decision", () => {
       expect(isLoopbackHostname(local)).toBe(true);
       expect(shouldUseRemoteAppFrame({ isWeb: true, hostname: local })).toBe(false);
     }
-    for (const remote of ["100.64.1.5", "my-pc.tailnet.ts.net", "192.168.1.40", "domios.example.com"]) {
+    for (const remote of ["198.51.100.5", "my-pc.example.test", "192.0.2.40", "domios.example.com"]) {
       expect(isLoopbackHostname(remote)).toBe(false);
       expect(shouldUseRemoteAppFrame({ isWeb: false, hostname: remote })).toBe(false);
       expect(shouldUseRemoteAppFrame({ isWeb: true, hostname: remote })).toBe(true);
@@ -150,7 +150,7 @@ describe("opaque remote frame authority", () => {
     expect(isAuthorizedOpaqueBridgeHandshake("null", "nonce123", "nonce123")).toBe(true);
     expect(isAuthorizedOpaqueBridgeHandshake("null", "wrong", "nonce123")).toBe(false);
     expect(isAuthorizedOpaqueBridgeHandshake("null", undefined, "nonce123")).toBe(false);
-    expect(isAuthorizedOpaqueBridgeHandshake("https://my-pc.ts.net", "nonce123", "nonce123")).toBe(false);
+    expect(isAuthorizedOpaqueBridgeHandshake("https://my-pc.example.test", "nonce123", "nonce123")).toBe(false);
     expect(isAuthorizedOpaqueBridgeHandshake("null", "", "")).toBe(false);
   });
 
