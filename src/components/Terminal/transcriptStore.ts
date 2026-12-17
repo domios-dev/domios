@@ -3,10 +3,12 @@ import {
   createTranscriptState,
   expandTranscriptGap,
   matchesMatchedRow,
+  parseItemCountingCursor,
   reduceTranscript,
   releaseReadHistory,
   resolveLiveRowAppends,
   trimReadingHistory,
+  type ItemCountingCursor,
   type LiveRowAppend,
   type LiveRowAppendResult,
   type LiveRowHashCache,
@@ -257,6 +259,8 @@ export function releaseTranscriptReading(key: string, all = false): void {
 export interface LiveReplayEvent {
   authority: TranscriptAuthority;
   range: TranscriptRange | null;
+  itemCursor?: ItemCountingCursor | null;
+  cursor?: string | null;
   messages: NormalizedChatMessage[];
   appends?: readonly LiveRowAppend[];
 }
@@ -319,7 +323,13 @@ export function commitTranscriptReplay(
     const prevState = state;
     const reduced = reduceTranscript(
       state,
-      { kind, authority: event.authority, range: event.range, rows },
+      {
+        kind,
+        authority: event.authority,
+        range: event.range,
+        itemCursor: event.itemCursor ?? parseItemCountingCursor(event.cursor),
+        rows,
+      },
       undefined,
       kind === "snapshot" ? false : reading,
     );

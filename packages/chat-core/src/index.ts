@@ -152,6 +152,7 @@ export {
 export {
   TRANSCRIPT_RETENTION_LIMIT,
   createTranscriptState,
+  parseItemCountingCursor,
   projectTranscript,
   reduceTranscript,
   expandTranscriptGap,
@@ -162,6 +163,7 @@ export {
   transcriptRowCount,
   transcriptRows,
   transcriptSourceRows,
+  type ItemCountingCursor,
   type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptBatchKind,
