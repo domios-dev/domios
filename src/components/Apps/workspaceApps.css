@@ -935,6 +935,14 @@
   cursor: pointer;
 }
 
+.workspace-app-load-detail {
+  max-width: 360px;
+  padding: 0 16px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 .workspace-app-notice.is-warn {
   border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
 }

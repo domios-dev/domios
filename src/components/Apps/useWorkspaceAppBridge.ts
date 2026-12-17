@@ -40,6 +40,7 @@ import {
   createAppRevealGate,
   formatAppOutboundMessage,
   isAppMessageOrigin,
+  isAuthorizedOpaqueBridgeHandshake,
   handleAppRevealRequest,
   isAcceptedInboundProtocol,
   type AppRevealIntent,
@@ -70,6 +71,7 @@ import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 const STATE_DEBOUNCE_MS = 250;
 const STATUS_NOTICE_MS = 3200;
+const MAX_QUEUED_OPAQUE_OUTBOUND = 32;
 let nextInspectFrameSeq = 0;
 
 export interface BridgeNotice {
@@ -85,6 +87,10 @@ export interface WorkspaceAppBridgeOptions {
   surfaceZIndex?: number;
   windowFocused?: boolean;
   pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
+  /** Per-frame secret nonce for opaque `/app-frames/<ticket>/...` frames; null/omitted on desktop & local. */
+  remoteFrameNonce?: string | null;
+  /** Fires when a verified `domios:bridge-port` handshake connects (or promotes) for the active frame. */
+  onRemoteBridgeConnected?: () => void;
   onPendingReady?: () => void;
   onActiveReady?: () => void;
   onAskShortcut?: () => void;
@@ -115,6 +121,14 @@ export function useWorkspaceAppBridge(
   const controllerLabelRef = useRef(controllerLabel);
   controllerLabelRef.current = controllerLabel;
   const pendingIframeRef = options?.pendingIframeRef;
+  const remoteFrameNonce = options?.remoteFrameNonce ?? null;
+  const remoteFrameNonceRef = useRef<string | null>(remoteFrameNonce);
+  remoteFrameNonceRef.current = remoteFrameNonce;
+  const activePortRef = useRef<{ port: MessagePort; window: Window } | null>(null);
+  const pendingPortRef = useRef<{ port: MessagePort; window: Window } | null>(null);
+  const queuedOpaqueOutboundRef = useRef<unknown[]>([]);
+  const onRemoteBridgeConnectedRef = useRef(options?.onRemoteBridgeConnected);
+  onRemoteBridgeConnectedRef.current = options?.onRemoteBridgeConnected;
   const onPendingReadyRef = useRef(options?.onPendingReady);
   onPendingReadyRef.current = options?.onPendingReady;
   const onActiveReadyRef = useRef(options?.onActiveReady);
@@ -178,11 +192,63 @@ export function useWorkspaceAppBridge(
     }, STATUS_NOTICE_MS);
   }, []);
 
+  const closeOpaquePorts = useCallback(() => {
+    if (activePortRef.current) {
+      try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
+      activePortRef.current = null;
+    }
+    if (pendingPortRef.current) {
+      try { pendingPortRef.current.port.onmessage = null; pendingPortRef.current.port.close(); } catch { /* noop */ }
+      pendingPortRef.current = null;
+    }
+    queuedOpaqueOutboundRef.current = [];
+  }, []);
+
+  const promotePendingPortIfMatches = useCallback((targetWindow: Window | null): boolean => {
+    const pending = pendingPortRef.current;
+    if (!pending || !targetWindow || pending.window !== targetWindow) return false;
+    if (activePortRef.current && activePortRef.current.port !== pending.port) {
+      try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
+    }
+    activePortRef.current = pending;
+    pendingPortRef.current = null;
+    const queued = queuedOpaqueOutboundRef.current.splice(0);
+    for (const message of queued) pending.port.postMessage(message);
+    onRemoteBridgeConnectedRef.current?.();
+    return true;
+  }, []);
+
   const postToIframe = useCallback((message: unknown): boolean => {
+    if (remoteFrameNonceRef.current) {
+      const active = activePortRef.current;
+      if (active) {
+        active.port.postMessage(message);
+        return true;
+      }
+      if (iframeRef.current?.contentWindow) {
+        if (queuedOpaqueOutboundRef.current.length >= MAX_QUEUED_OPAQUE_OUTBOUND) {
+          queuedOpaqueOutboundRef.current.shift();
+        }
+        queuedOpaqueOutboundRef.current.push(message);
+      }
+      return false;
+    }
     const win = iframeRef.current?.contentWindow;
     const origin = appTargetOrigin(appRef.current.frame_url);
     if (!win || !origin) return false;
     win.postMessage(message, origin);
+    return true;
+  }, []);
+
+  const postToVerifiedFrameWindow = useCallback((frameWindow: Window, message: unknown): boolean => {
+    if (remoteFrameNonceRef.current) {
+      if (iframeRef.current?.contentWindow !== frameWindow || !activePortRef.current) return false;
+      activePortRef.current.port.postMessage(message);
+      return true;
+    }
+    const targetOrigin = appTargetOrigin(appRef.current.frame_url);
+    if (!targetOrigin) return false;
+    frameWindow.postMessage(message, targetOrigin);
     return true;
   }, []);
 
@@ -231,16 +297,20 @@ export function useWorkspaceAppBridge(
     setKeepAliveWhenHidden(false);
     frameReadyForMessagesRef.current = true;
     settleAllPendingInspects();
+    promotePendingPortIfMatches(iframeRef.current?.contentWindow ?? null);
     postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
     flushPendingLinkMessages();
-  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe, settleAllPendingInspects]);
+  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe, promotePendingPortIfMatches, settleAllPendingInspects]);
 
   const requestInspectSnapshot = useCallback(
     (timeoutMs = APP_ASK_INSPECT_TIMEOUT_MS): Promise<AppInspectSnapshot | null> => {
       const frameWindow = iframeRef.current?.contentWindow;
-      const inspectOrigin = appTargetOrigin(appRef.current.frame_url);
-      if (!frameWindow || !inspectOrigin) return Promise.resolve(null);
+      const isOpaque = Boolean(remoteFrameNonceRef.current);
+      const inspectOrigin = isOpaque ? null : appTargetOrigin(appRef.current.frame_url);
+      if (!frameWindow || (!isOpaque && !inspectOrigin) || (isOpaque && !activePortRef.current)) {
+        return Promise.resolve(null);
+      }
       inspectSeqRef.current += 1;
       const requestId = `ask_${inspectSeqRef.current}`;
       const generation = frameGenerationRef.current;
@@ -252,18 +322,20 @@ export function useWorkspaceAppBridge(
           entry.resolve(null);
         }, timeoutMs);
         pendingInspectsRef.current.set(requestId, { resolve, timer, generation });
-        frameWindow.postMessage(
-          {
-            protocol: "domios.app/1",
-            type: "domios:inspect",
-            requestId,
-            within: null,
-            depth: 6,
-            maxLines: 120,
-            appTarget: appRef.current.app_id,
-          },
-          inspectOrigin,
-        );
+        const inspectPayload = {
+          protocol: "domios.app/1",
+          type: "domios:inspect",
+          requestId,
+          within: null,
+          depth: 6,
+          maxLines: 120,
+          appTarget: appRef.current.app_id,
+        };
+        if (isOpaque) {
+          activePortRef.current?.port.postMessage(inspectPayload);
+        } else if (inspectOrigin) {
+          frameWindow.postMessage(inspectPayload, inspectOrigin);
+        }
       });
     },
     [],
@@ -397,41 +469,52 @@ export function useWorkspaceAppBridge(
 
   useEffect(() => {
     if (!enabled) return;
-    const onMessage = (event: MessageEvent) => {
-      if (!event.data || typeof event.data !== "object") return;
-      const data = event.data as Record<string, unknown>;
+
+    const dispatchPendingMessage = (
+      data: Record<string, unknown>,
+      pendingWindow: Window,
+      pendingPort: MessagePort | null,
+    ) => {
       if (!isAcceptedInboundProtocol(data.protocol)) return;
       const type = data.type;
       if (typeof type !== "string") return;
-      if (!isAppMessageOrigin(event.origin, appRef.current.frame_url)) return;
-
-      const pendingWindow = pendingIframeRef?.current?.contentWindow;
-      if (pendingWindow && event.source === pendingWindow) {
-        // The incoming document replaces the shown one, so its lease is the one that counts.
-        if (type === "domios:keepalive") {
-          setKeepAliveWhenHidden(data.active === true);
-          return;
-        }
-        if (type === "domios:ready") {
-          readySeenRef.current = true;
-          onPendingReadyRef.current?.();
-          const pendingOrigin = appTargetOrigin(appRef.current.frame_url);
-          if (pendingOrigin) {
-            pendingWindow.postMessage(
-              buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }),
-              pendingOrigin,
-            );
-          }
-          if (isLiveTranscriptApp(appRef.current)) {
-            notifyLiveTranscriptReady(appRef.current.app_id);
-          }
-        }
+      // The incoming document replaces the shown one, so its lease is the one that counts.
+      if (type === "domios:keepalive") {
+        setKeepAliveWhenHidden(data.active === true);
         return;
       }
+      if (type === "domios:ready") {
+        readySeenRef.current = true;
+        if (pendingPort) {
+          if (activePortRef.current && activePortRef.current.port !== pendingPort) {
+            try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
+          }
+          activePortRef.current = { port: pendingPort, window: pendingWindow };
+          if (pendingPortRef.current?.port === pendingPort) pendingPortRef.current = null;
+          onRemoteBridgeConnectedRef.current?.();
+        }
+        onPendingReadyRef.current?.();
+        const initMessage = buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() });
+        if (pendingPort) {
+          pendingPort.postMessage(initMessage);
+        } else {
+          const pendingOrigin = appTargetOrigin(appRef.current.frame_url);
+          if (pendingOrigin) pendingWindow.postMessage(initMessage, pendingOrigin);
+        }
+        if (isLiveTranscriptApp(appRef.current)) {
+          notifyLiveTranscriptReady(appRef.current.app_id);
+        }
+      }
+    };
 
-      const frameEl = iframeRef.current;
-      const frameWindow = frameEl?.contentWindow;
-      if (!frameWindow || event.source !== frameWindow) return;
+    const dispatchActiveMessage = (
+      data: Record<string, unknown>,
+      frameEl: HTMLIFrameElement,
+      frameWindow: Window,
+    ) => {
+      if (!isAcceptedInboundProtocol(data.protocol)) return;
+      const type = data.type;
+      if (typeof type !== "string") return;
 
       if (type === "domios:ask-shortcut") {
         onAskShortcutRef.current?.();
@@ -465,8 +548,7 @@ export function useWorkspaceAppBridge(
         if (requestId === null) return;
         const generation = frameGenerationRef.current;
         const currentAppId = appRef.current.app_id;
-        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
-        if (!targetOrigin) return;
+        if (!remoteFrameNonceRef.current && !appTargetOrigin(appRef.current.frame_url)) return;
         const intent: AppRevealIntent = {
           shown: surfaceVisibleRef.current && Boolean(frameEl?.isConnected),
           frameFocused: frameEl !== null && document.activeElement === frameEl,
@@ -491,7 +573,7 @@ export function useWorkspaceAppBridge(
           revealNative,
         }).then((outcome) => {
           if (isCurrent()) {
-            frameWindow.postMessage(buildDomiosRevealResultMessage(requestId, outcome), targetOrigin);
+            postToVerifiedFrameWindow(frameWindow, buildDomiosRevealResultMessage(requestId, outcome));
           }
         });
         return;
@@ -502,8 +584,7 @@ export function useWorkspaceAppBridge(
         if (requestId === null) return;
         const generation = frameGenerationRef.current;
         const currentAppId = appRef.current.app_id;
-        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
-        if (!targetOrigin) return;
+        if (!remoteFrameNonceRef.current && !appTargetOrigin(appRef.current.frame_url)) return;
         const targetPeer = peerIdRef.current;
         const intent: AppRevealIntent = {
           shown: surfaceVisibleRef.current && Boolean(frameEl?.isConnected),
@@ -542,7 +623,7 @@ export function useWorkspaceAppBridge(
           },
         }).then((outcome) => {
           if (isFrameAlive()) {
-            frameWindow.postMessage(buildDomiosOpenAppResultMessage(requestId, outcome), targetOrigin);
+            postToVerifiedFrameWindow(frameWindow, buildDomiosOpenAppResultMessage(requestId, outcome));
           }
         });
         return;
@@ -600,11 +681,109 @@ export function useWorkspaceAppBridge(
       }
     };
 
+    const bindOpaquePort = (role: "active" | "pending", port: MessagePort, sourceWindow: Window) => {
+      if (role === "pending") {
+        if (pendingPortRef.current && pendingPortRef.current.port !== port) {
+          try { pendingPortRef.current.port.onmessage = null; pendingPortRef.current.port.close(); } catch { /* noop */ }
+        }
+        pendingPortRef.current = { port, window: sourceWindow };
+      } else {
+        if (activePortRef.current && activePortRef.current.port !== port) {
+          try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
+        }
+        activePortRef.current = { port, window: sourceWindow };
+      }
+      port.onmessage = (portEvent: MessageEvent) => {
+        if (!portEvent.data || typeof portEvent.data !== "object") return;
+        const payload = portEvent.data as Record<string, unknown>;
+        if (pendingPortRef.current?.port === port) {
+          const activeWin = iframeRef.current?.contentWindow ?? null;
+          if (activeWin && pendingPortRef.current.window === activeWin) {
+            promotePendingPortIfMatches(activeWin);
+            const frameEl = iframeRef.current;
+            if (frameEl) dispatchActiveMessage(payload, frameEl, activeWin);
+            return;
+          }
+          const pendingWin = pendingIframeRef?.current?.contentWindow;
+          if (pendingWin) dispatchPendingMessage(payload, pendingWin, port);
+          return;
+        }
+        if (activePortRef.current?.port === port) {
+          const frameEl = iframeRef.current;
+          const frameWin = frameEl?.contentWindow;
+          if (frameEl && frameWin) dispatchActiveMessage(payload, frameEl, frameWin);
+        }
+      };
+      if (typeof port.start === "function") port.start();
+      if (role === "active") {
+        onRemoteBridgeConnectedRef.current?.();
+        const queued = queuedOpaqueOutboundRef.current.splice(0);
+        for (const message of queued) port.postMessage(message);
+        if (queued.length === 0) {
+          port.postMessage(buildDomiosThemeSyncMessage());
+          port.postMessage(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
+        }
+        if (frameReadyForMessagesRef.current) flushPendingLinkMessages();
+      }
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (!event.data || typeof event.data !== "object") return;
+      const data = event.data as Record<string, unknown>;
+      if (!isAcceptedInboundProtocol(data.protocol)) return;
+      const type = data.type;
+      if (typeof type !== "string") return;
+
+      const expectedNonce = remoteFrameNonceRef.current;
+      if (expectedNonce) {
+        if (type !== "domios:bridge-port") return;
+        const pendingWindow = pendingIframeRef?.current?.contentWindow ?? null;
+        const frameWindow = iframeRef.current?.contentWindow ?? null;
+        const matchesPending = pendingWindow !== null && event.source === pendingWindow;
+        const matchesActive = frameWindow !== null && event.source === frameWindow;
+        if (!matchesPending && !matchesActive) return;
+        if (
+          !isAuthorizedOpaqueBridgeHandshake(event.origin, data.frameNonce, expectedNonce) ||
+          event.ports.length !== 1
+        ) {
+          for (const port of event.ports) {
+            try { port.close(); } catch { /* noop */ }
+          }
+          return;
+        }
+        const matchedWindow = matchesPending ? pendingWindow! : frameWindow!;
+        bindOpaquePort(matchesPending ? "pending" : "active", event.ports[0], matchedWindow);
+        return;
+      }
+
+      if (!isAppMessageOrigin(event.origin, appRef.current.frame_url)) return;
+
+      const pendingWindow = pendingIframeRef?.current?.contentWindow;
+      if (pendingWindow && event.source === pendingWindow) {
+        dispatchPendingMessage(data, pendingWindow, null);
+        return;
+      }
+
+      const frameEl = iframeRef.current;
+      const frameWindow = frameEl?.contentWindow;
+      if (!frameEl || !frameWindow || event.source !== frameWindow) return;
+      dispatchActiveMessage(data, frameEl, frameWindow);
+    };
+
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [enabled, flushPendingLinkMessages, isRemoteMeshNow, pendingIframeRef, sendInit, showNotice]);
+  }, [
+    enabled,
+    flushPendingLinkMessages,
+    isRemoteMeshNow,
+    pendingIframeRef,
+    postToVerifiedFrameWindow,
+    promotePendingPortIfMatches,
+    sendInit,
+    showNotice,
+  ]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -647,8 +826,7 @@ export function useWorkspaceAppBridge(
         const dropId = `drop_${appId}_${dropSeqRef.current}_${Date.now()}`;
         const generation = frameGenerationRef.current;
         const frameWindow = iframeRef.current?.contentWindow;
-        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
-        if (!targetOrigin) return;
+        if (!frameWindow || (!remoteFrameNonceRef.current && !appTargetOrigin(appRef.current.frame_url))) return;
         void dropWorkspaceAppFiles(appId, paths, { dropId }).then((result) => {
           if (
             frameGenerationRef.current === generation &&
@@ -656,12 +834,12 @@ export function useWorkspaceAppBridge(
             iframeRef.current?.contentWindow === frameWindow &&
             frameWindow
           ) {
-            frameWindow.postMessage(buildDomiosFilesMessage(result), targetOrigin);
+            postToVerifiedFrameWindow(frameWindow, buildDomiosFilesMessage(result));
           }
         });
       },
     });
-  }, [enabled, app.app_id, postToIframe]);
+  }, [enabled, app.app_id, postToIframe, postToVerifiedFrameWindow]);
 
   useEffect(() => {
     if (!enabled) {
@@ -834,18 +1012,27 @@ export function useWorkspaceAppBridge(
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = false;
     pendingMessagesRef.current = [];
+    closeOpaquePorts();
     setKeepAliveWhenHidden(false);
     settleAllPendingInspects();
-  }, [app.app_id, settleAllPendingInspects]);
+  }, [app.app_id, closeOpaquePorts, settleAllPendingInspects]);
+
+  const prevNonceRef = useRef<string | null>(remoteFrameNonce);
+  useEffect(() => {
+    if (prevNonceRef.current === remoteFrameNonce) return;
+    prevNonceRef.current = remoteFrameNonce;
+    closeOpaquePorts();
+  }, [remoteFrameNonce, closeOpaquePorts]);
 
   useEffect(() => {
     return () => {
       frameGenerationRef.current += 1;
+      closeOpaquePorts();
       settleAllPendingInspects();
       if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, [settleAllPendingInspects]);
+  }, [closeOpaquePorts, settleAllPendingInspects]);
 
   return {
     iframeRef,

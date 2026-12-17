@@ -96,6 +96,7 @@ const INVENTORY: ForkSite[] = [
   { file: "src/store/multiplexer/index.tsx", anchor: "if (IS_WEB && !wasReconciled) window.dispatchEvent(new Event(\"codeterm-cache-reconciled\"));", ordinal: 1, cls: "capability-gate", note: "cache-reconciled signal only fires where the boot cache exists (web)" },
   { file: "src/components/Apps/nativeSurface/nativeSurfaceIpc.ts", anchor: 'return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;', ordinal: 1, cls: "capability-gate", note: "native app surfaces (child webviews) exist only in the Tauri desktop shell; the web client keeps the iframe backend" },
   { file: "src/components/Apps/workspaceAppBridgeModel.ts", anchor: 'isDesktop: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,', ordinal: 1, cls: "platform-adaptation", note: "desktop webviews need window.open for mailto/tel from app frames while browsers use native anchors to avoid an empty tab" },
+  { file: "src/components/Apps/remoteAppFrameModel.ts", anchor: "const isWeb = input?.isWeb ?? IS_WEB;", ordinal: 1, cls: "transport-shim", note: "remote non-loopback web clients frame workspace apps via same-host ticketed /app-frames/ paths instead of loopback *.localhost sites" },
   { file: "src/lib/pluginDocument.ts", anchor: 'const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;', ordinal: 1, cls: "platform-adaptation", note: "desktop webviews need window.open for mailto/tel from plugin frames while browsers use native anchors to avoid an empty tab" },
 ];
 

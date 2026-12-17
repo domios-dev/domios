@@ -69,6 +69,9 @@ export function isEmbedMessageOrigin(eventOrigin: string, targetOrigin: string):
 export interface EmbedBridgeRegistration {
   iframe: HTMLIFrameElement;
   targetOrigin: string;
+  /** Per-frame secret nonce for opaque `/app-frames/<ticket>/...` embeds; omitted on desktop/local. */
+  remoteFrameNonce?: string | null;
+  onPortReady?: (port: MessagePort) => void;
   onMessage: (data: Record<string, unknown>) => void;
   onTheme: (theme: EmbedThemeSnapshot) => void;
 }
@@ -79,6 +82,7 @@ export interface EmbedBridgeRegistration {
  */
 export function createEmbedBridgeRouter() {
   const byFrame = new Set<EmbedBridgeRegistration>();
+  const opaquePorts = new Map<EmbedBridgeRegistration, MessagePort>();
   let messageAttached = false;
   let themeObserver: MutationObserver | null = null;
 
@@ -87,6 +91,18 @@ export function createEmbedBridgeRouter() {
     callbacks: Map<Element, (visible: boolean) => void>;
   }>();
 
+  const closePortFor = (reg: EmbedBridgeRegistration) => {
+    const existing = opaquePorts.get(reg);
+    if (!existing) return;
+    opaquePorts.delete(reg);
+    try {
+      existing.onmessage = null;
+      existing.close();
+    } catch {
+      // ignore
+    }
+  };
+
   const onWindowMessage = (event: MessageEvent) => {
     if (!event.data || typeof event.data !== "object") return;
     const data = event.data as Record<string, unknown>;
@@ -94,6 +110,34 @@ export function createEmbedBridgeRouter() {
     if (typeof data.type !== "string") return;
     for (const reg of byFrame) {
       if (reg.iframe.contentWindow && event.source === reg.iframe.contentWindow) {
+        if (reg.remoteFrameNonce) {
+          if (data.type !== "domios:bridge-port") return;
+          if (
+            event.origin !== "null" ||
+            typeof data.frameNonce !== "string" ||
+            data.frameNonce !== reg.remoteFrameNonce ||
+            event.ports.length !== 1
+          ) {
+            for (const port of event.ports) {
+              try { port.close(); } catch { /* noop */ }
+            }
+            return;
+          }
+          closePortFor(reg);
+          const port = event.ports[0];
+          opaquePorts.set(reg, port);
+          port.onmessage = (portEvent: MessageEvent) => {
+            if (opaquePorts.get(reg) !== port) return;
+            if (!portEvent.data || typeof portEvent.data !== "object") return;
+            const payload = portEvent.data as Record<string, unknown>;
+            if (payload.protocol !== undefined && payload.protocol !== EMBED_APP_PROTOCOL) return;
+            if (typeof payload.type !== "string") return;
+            reg.onMessage(payload);
+          };
+          if (typeof port.start === "function") port.start();
+          reg.onPortReady?.(port);
+          return;
+        }
         // The frame's window and its exact origin: a frame that navigated elsewhere is not the app.
         if (isEmbedMessageOrigin(event.origin, reg.targetOrigin)) reg.onMessage(data);
         return;
@@ -137,6 +181,7 @@ export function createEmbedBridgeRouter() {
       byFrame.add(reg);
       ensureGlobalHooks();
       return () => {
+        closePortFor(reg);
         byFrame.delete(reg);
         releaseGlobalHooksIfUnused();
       };
@@ -192,6 +237,7 @@ export function createEmbedBridgeRouter() {
     },
 
     reset(): void {
+      for (const reg of byFrame) closePortFor(reg);
       byFrame.clear();
       releaseGlobalHooksIfUnused();
       for (const pool of scrollerPools.values()) pool.observer.disconnect();
