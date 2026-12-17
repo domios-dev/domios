@@ -1,4 +1,5 @@
 import { isRunningToolCall, mergeBatchesById, mergeById, type ReconcileMode } from "./merge";
+import { timestampMs } from "./time";
 import { releaseReadHistory } from "./transcriptReading";
 import type {
   ServerPlace,
@@ -142,6 +143,54 @@ function rowTwinId(row: NormalizedChatMessage): string | undefined {
     : undefined;
 }
 
+/** Open questions and unanswered approval rows wait on the person; answered/settled ones trim normally. */
+function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
+  if (msg.interactive && msg.interactive.length > 0) return true;
+  if (msg.systemSubtype === "approval") {
+    const input = msg.toolInput as { approved?: unknown; rejected?: unknown; resolved?: unknown; answered?: unknown } | undefined;
+    if (input?.approved === true || input?.rejected === true || input?.resolved === true || input?.answered === true) {
+      return false;
+    }
+    return true;
+  }
+  if (msg.systemSubtype === "action_denied") {
+    const input = msg.toolInput as { approval?: unknown; approved?: unknown } | undefined;
+    return Boolean(input?.approval) && input?.approved !== true;
+  }
+  return false;
+}
+
+function rowTimestampMs(row: NormalizedChatMessage): number | null {
+  let best = timestampMs(row.timestamp);
+  for (const candidate of [row.toolStartedAtMs, row.toolCompletedAtMs]) {
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+      if (best === null || candidate > best) best = candidate;
+    }
+  }
+  return best;
+}
+
+export function maxRowTimestampMs(rows: readonly NormalizedChatMessage[]): number | null {
+  let max: number | null = null;
+  for (const row of rows) {
+    const at = rowTimestampMs(row);
+    if (at !== null && (max === null || at > max)) max = at;
+  }
+  return max;
+}
+
+function isProvenNewerUnsharedLiveRow(
+  row: NormalizedChatMessage,
+  snapshotMaxTimeMs: number | null | undefined,
+): boolean {
+  const at = rowTimestampMs(row);
+  if (isOpenInteractiveRow(row)) {
+    return at == null || snapshotMaxTimeMs == null || at >= snapshotMaxTimeMs;
+  }
+  if (isRunningToolCall(row)) return false;
+  return snapshotMaxTimeMs != null && at != null && at > snapshotMaxTimeMs;
+}
+
 function sharesAnyAnchor(
   rows: readonly NormalizedChatMessage[],
   anchorIds: ReadonlySet<string>,
@@ -205,6 +254,7 @@ export function collectUnsupersededLiveTail(
   itemProof?: { epoch?: string; maxSeq?: number },
   anchorIds?: ReadonlySet<string>,
   priorKnownEnd?: number | null,
+  snapshotMaxTimeMs?: number | null,
 ): { segment: TranscriptSegment | null; evicted: number } {
   const effectiveAnchors = anchorIds ?? coveredIds;
   const mismatchedRanged = state.segments.filter(
@@ -259,9 +309,11 @@ export function collectUnsupersededLiveTail(
     ? liveRows.filter((row) =>
       !coveredIds.has(row.id)
       && isProvenNewerLiveRow(row, livePositions.get(row.id), range.end, itemProof?.epoch, itemProof?.maxSeq))
-    : disjointJump || snapshotOnlyRebase || unsharedNonZeroTail
+    : disjointJump || snapshotOnlyRebase
       ? trailingAfterCovered(liveRows, effectiveAnchors, coveredIds)
-      : liveRows.filter((row) => !coveredIds.has(row.id));
+      : unsharedNonZeroTail
+        ? liveRows.filter((row) => !coveredIds.has(row.id) && isProvenNewerUnsharedLiveRow(row, snapshotMaxTimeMs))
+        : liveRows.filter((row) => !coveredIds.has(row.id));
 
   const combined = mergeBatchesById([unsupersededMismatched, unsupersededUnranged]);
   if (combined.length === 0) return { segment: null, evicted: 0 };
@@ -449,7 +501,7 @@ export function reduceItemBatch(
     state: {
       ...state,
       ...(nextEpoch !== undefined ? { itemEpoch: nextEpoch } : {}),
-      lastKnownEnd: nextLastKnownEnd(state.lastKnownEnd, "items", tail.range.end, tail.rebased),
+      lastKnownEnd: nextLastKnownEnd(state.lastKnownEnd, "items", tail.range.end, batch.kind === "snapshot" || tail.rebased),
       segments: [
         ...oldest,
         ...keptPages,
@@ -632,15 +684,17 @@ export function retainSegmentsInRealOrder(
   const trimLivePrefix = (index: number, dropCount: number) => {
     const segment = kept[index];
     if (dropCount <= 0 || holdsHistoryGap(segment)) return 0;
-    const count = Math.min(dropCount, segment.rows.length);
     const indices = new Set<number>();
-    for (let i = 0; i < count; i += 1) indices.add(i);
+    for (let i = 0; i < segment.rows.length && indices.size < dropCount; i += 1) {
+      if (!isOpenInteractiveRow(segment.rows[i])) indices.add(i);
+    }
+    if (indices.size === 0) return 0;
     const trimmed = sliceLiveSegment(segment, indices);
     if (trimmed) kept[index] = trimmed;
     else kept.splice(index, 1);
-    total -= count;
-    evicted += count;
-    return count;
+    total -= indices.size;
+    evicted += indices.size;
+    return indices.size;
   };
 
   if (reading) {
@@ -675,9 +729,10 @@ export function retainSegmentsInRealOrder(
     // 1. Always drop pre-window / unplaced live rows strictly older than the oldest loaded ranged window first.
     if (liveIndex >= 0 && !holdsHistoryGap(kept[liveIndex])) {
       const { strictlyBeforeOldest } = classifyLiveAgainstRanged(kept[liveIndex], ranged);
-      if (strictlyBeforeOldest.length > 0) {
-        const dropCount = Math.min(strictlyBeforeOldest.length, total - limit);
-        const dropSet = new Set(strictlyBeforeOldest.slice(0, dropCount));
+      const droppableBeforeOldest = strictlyBeforeOldest.filter((i) => !isOpenInteractiveRow(kept[liveIndex].rows[i]));
+      if (droppableBeforeOldest.length > 0) {
+        const dropCount = Math.min(droppableBeforeOldest.length, total - limit);
+        const dropSet = new Set(droppableBeforeOldest.slice(0, dropCount));
         const trimmed = sliceLiveSegment(kept[liveIndex], dropSet);
         if (trimmed) kept[liveIndex] = trimmed;
         else kept.splice(liveIndex, 1);

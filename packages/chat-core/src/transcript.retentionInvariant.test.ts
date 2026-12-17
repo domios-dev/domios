@@ -398,3 +398,190 @@ test("backfill overlap, unshared non-zero bytes snapshot, and overlapping tail(2
     }
   }
 });
+
+test("M1: smaller replacement snapshot after eviction resets lastKnownEnd so later disjoint jumps still drop stale tails", () => {
+  // 1. bytes: large file [90_000, 100_000) evicted -> smaller replacement [0, 2_000) -> live running tool -> disjoint [40_000, 50_000).
+  let byteState = applyBatch(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: { unit: "bytes", start: 90 * BYTES_PER_ROW, end: 100 * BYTES_PER_ROW },
+    rows: makeSpan(90, 100),
+  });
+  for (let i = 100; i < 600; i += 10) {
+    byteState = applyBatch(byteState, { kind: "delta", authority, range: null, rows: makeSpan(i, i + 10) });
+  }
+  assert.equal(byteState.segments.some((segment) => segment.range != null), false, "ranged window should be evicted");
+  // File replaced/truncated with a smaller file [0, 2_000).
+  byteState = applyBatch(byteState, {
+    kind: "snapshot",
+    authority,
+    range: { unit: "bytes", start: 0, end: 2 * BYTES_PER_ROW },
+    rows: makeSpan(0, 2),
+  });
+  byteState = applyBatch(byteState, {
+    kind: "delta",
+    authority,
+    range: null,
+    rows: [makeServerRow(2, { toolStatus: "running", toolResult: undefined, toolPairing: undefined, timestamp: undefined })],
+  });
+  // Later disjoint jump on the smaller file [40_000, 50_000) — still below the old 100_000 end!
+  byteState = applyBatch(byteState, {
+    kind: "snapshot",
+    authority,
+    range: { unit: "bytes", start: 40 * BYTES_PER_ROW, end: 50 * BYTES_PER_ROW },
+    rows: makeSpan(40, 50),
+  });
+  const byteShown = projectTranscript(byteState, [], "source").rows;
+  assert.equal(byteShown[byteShown.length - 1].id, "t49");
+  assert.equal(byteShown.some((row) => row.id === "t2"), false, "stale running tool must drop after replacement file disjoint jump");
+
+  // 2. items: large evicted items window -> smaller replacement [S, S + 50) -> disjoint jump [S + 400, S + 450).
+  let itemState = applyBatch(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: { unit: "items", start: ITEMS_BASE + 990, end: ITEMS_BASE + 1000 },
+    itemCursor: { epoch: "ep-1" },
+    rows: makeSpan(990, 1000),
+  });
+  for (let i = 1000; i < 1500; i += 10) {
+    itemState = applyBatch(itemState, {
+      kind: "delta",
+      authority,
+      range: null,
+      itemCursor: { epoch: "ep-1", end: ITEMS_BASE + i + 10 },
+      rows: makeSpan(i, i + 10),
+    });
+  }
+  assert.equal(itemState.segments.some((segment) => segment.range != null), false, "items window should be evicted");
+  itemState = applyBatch(itemState, {
+    kind: "snapshot",
+    authority,
+    range: { unit: "items", start: ITEMS_BASE, end: ITEMS_BASE + 50 },
+    itemCursor: { epoch: "ep-1" },
+    rows: makeSpan(0, 50),
+  });
+  assert.equal(itemState.lastKnownEnd?.end, ITEMS_BASE + 50, "items snapshot must rebase lastKnownEnd down to replacement end");
+});
+
+test("M2: unshared non-zero bytes snapshot preserves proven-newer live rows & open prompts, and retention never trims open prompts", () => {
+  // 1. Cold attach (priorKnownEnd == null, range.start > 0, no shared row):
+  //    stale evening row (21:43) and untimed running tool drop, while a proven-newer live row and open prompts survive.
+  const snapRows = makeSpan(5000, 5007); // timestamps BASE_MS + 5000s..5006s
+  const staleTimed = makeServerRow(100); // BASE_MS + 100s (< 5006s)
+  const staleUntimedTool = makeServerRow(102, { toolStatus: "running", toolResult: undefined, toolPairing: undefined, timestamp: undefined });
+  const staleSkewedRunningTool = makeServerRow(106, {
+    toolStatus: "running",
+    toolResult: undefined,
+    toolPairing: undefined,
+    timestamp: new Date(BASE_MS + 6000_000).toISOString(),
+  });
+  const staleOldQuestion: NormalizedChatMessage = {
+    id: "q-old-evening",
+    type: "system",
+    content: "Old question?",
+    timestamp: new Date(BASE_MS + 105_000).toISOString(),
+    interactive: [{ type: "question", id: "q-old", prompt: "Old?", options: [{ label: "Yes", value: "yes" }] }],
+  };
+  const answeredDenied: NormalizedChatMessage = {
+    id: "denied-answered",
+    type: "system",
+    systemSubtype: "action_denied",
+    content: "Blocked",
+    toolInput: { title: "Blocked", subject: "rm", approval: { id: "a0" }, approved: true },
+  };
+  const answeredApproval: NormalizedChatMessage = {
+    id: "approval-answered",
+    type: "system",
+    systemSubtype: "approval",
+    content: "Allow command?",
+    toolInput: { approved: true },
+  };
+  const pendingDenied: NormalizedChatMessage = {
+    id: "denied-pending",
+    type: "system",
+    systemSubtype: "action_denied",
+    content: "Blocked",
+    toolInput: { title: "Blocked", subject: "rm", approval: { id: "a1" } },
+  };
+  const newerLiveReply = makeServerRow(5010); // BASE_MS + 5010s (> 5006s)
+  const openUntimedApproval: NormalizedChatMessage = {
+    id: "approval-untimed",
+    type: "system",
+    systemSubtype: "approval",
+    content: "Allow command?",
+  };
+  const openCurrentQuestion: NormalizedChatMessage = {
+    id: "q-current",
+    type: "system",
+    content: "Proceed?",
+    timestamp: new Date(BASE_MS + 5007_000).toISOString(),
+    interactive: [{ type: "question", id: "q-cur", prompt: "Proceed?", options: [{ label: "Yes", value: "yes" }] }],
+  };
+
+  let cold = applyBatch(createTranscriptState(), {
+    kind: "delta",
+    authority,
+    range: null,
+    rows: [
+      staleTimed, staleUntimedTool, staleSkewedRunningTool, staleOldQuestion,
+      answeredDenied, answeredApproval, pendingDenied,
+      newerLiveReply, openUntimedApproval, openCurrentQuestion,
+    ],
+  });
+  cold = applyBatch(cold, {
+    kind: "snapshot",
+    authority,
+    range: { unit: "bytes", start: 5000 * BYTES_PER_ROW, end: 5007 * BYTES_PER_ROW },
+    rows: snapRows,
+  });
+  const coldIds = projectTranscript(cold, [], "source").rows.map((row) => row.id);
+  assert.equal(coldIds.includes(staleTimed.id), false, "older timed row must drop");
+  assert.equal(coldIds.includes(staleUntimedTool.id), false, "untimed stale running tool must drop");
+  assert.equal(coldIds.includes(staleSkewedRunningTool.id), false, "running tool must never survive via proven-newer timestamp rule");
+  assert.equal(coldIds.includes("q-old-evening"), false, "question proven older than snapshot must drop");
+  assert.equal(coldIds.includes("denied-answered"), false, "answered action_denied must drop on unshared snapshot");
+  assert.equal(coldIds.includes("approval-answered"), false, "answered approval must drop on unshared snapshot");
+  assert.ok(coldIds.includes(newerLiveReply.id), "proven-newer live row must survive unshared non-zero snapshot");
+  assert.ok(coldIds.includes("approval-untimed"), "open untimed approval must survive unshared non-zero snapshot");
+  assert.ok(coldIds.includes("denied-pending"), "pending action_denied approval must survive unshared non-zero snapshot");
+  assert.ok(coldIds.includes("q-current"), "open current question must survive unshared non-zero snapshot");
+
+  // 2. Long live run past retention limit (440) keeps open interactive/approval rows while trimming answered ones.
+  let liveRun = applyBatch(createTranscriptState(), {
+    kind: "delta",
+    authority,
+    range: null,
+    rows: [answeredDenied, answeredApproval, openUntimedApproval, pendingDenied, openCurrentQuestion],
+  });
+  for (let i = 0; i < 500; i += 20) {
+    liveRun = applyBatch(liveRun, { kind: "delta", authority, range: null, rows: makeSpan(i, i + 20) });
+  }
+  const liveRunIds = projectTranscript(liveRun, [], "source").rows.map((row) => row.id);
+  assert.equal(liveRunIds.includes("denied-answered"), false, "answered action_denied must trim normally");
+  assert.equal(liveRunIds.includes("approval-answered"), false, "answered approval must trim normally");
+  assert.ok(liveRunIds.includes("approval-untimed"), "open approval must survive live retention trim");
+  assert.ok(liveRunIds.includes("denied-pending"), "pending action_denied must survive live retention trim");
+  assert.ok(liveRunIds.includes("q-current"), "open question must survive live retention trim");
+
+  // Pre-window trim path (strictlyBeforeOldest) also preserves open prompts while trimming answered ones.
+  let preWin = applyBatch(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: { unit: "bytes", start: 500 * BYTES_PER_ROW, end: 510 * BYTES_PER_ROW },
+    rows: makeSpan(500, 510),
+  });
+  preWin = applyBatch(preWin, {
+    kind: "delta",
+    authority,
+    range: null,
+    rows: [answeredDenied, answeredApproval, openUntimedApproval, pendingDenied, ...makeSpan(300, 510)],
+  });
+  for (let i = 510; i < 820; i += 20) {
+    preWin = applyBatch(preWin, { kind: "delta", authority, range: null, rows: makeSpan(i, i + 20) });
+  }
+  const preWinIds = preWin.segments.flatMap((segment) => segment.rows.map((row) => row.id));
+  assert.equal(preWinIds.includes("denied-answered"), false, "answered action_denied must trim in pre-window trim");
+  assert.equal(preWinIds.includes("approval-answered"), false, "answered approval must trim in pre-window trim");
+  assert.ok(preWinIds.includes("approval-untimed"), "open approval must survive pre-window retention trim");
+  assert.ok(preWinIds.includes("denied-pending"), "pending action_denied must survive pre-window retention trim");
+});

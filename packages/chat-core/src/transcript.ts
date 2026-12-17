@@ -11,6 +11,7 @@ import { refillShedPage } from "./transcriptReading";
 import {
   collectUnsupersededLiveTail,
   dropStaleRunningOlderSegments,
+  maxRowTimestampMs,
   mergeLiveItemPositions,
   mergeUnrangedRows,
   nextLastKnownEnd,
@@ -717,10 +718,11 @@ function reduceSnapshot(
     ...keptBaseIds,
     ...segmentRowIds(sameUnitSegments),
   ]);
+  const snapshotMaxTimeMs = maxRowTimestampMs(keptBase.flatMap((segment) => segment.rows));
   const liveTail = collectUnsupersededLiveTail(
-    state, unit, range, coveredIds, disjointJump, limit, serverPlaces, undefined, keptBaseIds, sameUnitEnd,
+    state, unit, range, coveredIds, disjointJump, limit, serverPlaces, undefined, keptBaseIds, sameUnitEnd, snapshotMaxTimeMs,
   );
-  const nextKnownEnd = nextLastKnownEnd(state.lastKnownEnd, unit, contiguousEnd);
+  const nextKnownEnd = nextLastKnownEnd(state.lastKnownEnd, unit, contiguousEnd, true);
   const nextState: TranscriptState = {
     ...state,
     lastKnownEnd: nextKnownEnd,
