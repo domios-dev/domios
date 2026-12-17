@@ -1,14 +1,71 @@
 use super::HistoryBackfill;
 use codeterm_types::agent::chat_types::ChatMsg;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock,
+    },
+};
 
 mod missed;
 mod settled;
 
 pub const REREADABLE_CACHE_ROWS: usize = 400;
 pub const REREADABLE_CACHE_BYTES: usize = 4 * 1024 * 1024;
+/// Anchor for item offsets so negative `row.seq` values from history backfill still map
+/// to positive `u64` offsets well within JS `Number.MAX_SAFE_INTEGER` (2^53 - 1).
+pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
+/// A backfill position past every source; matches `SOURCE_END` in `transcript.ts`.
+pub(in crate::service::agent_runtime) const SOURCE_END: u64 = (1 << 53) - 1;
 
-#[derive(Default)]
+static BOOT_COUNTING_PREFIX: LazyLock<String> = LazyLock::new(|| {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    id[..8].to_owned()
+});
+static NEXT_COUNTING_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(in crate::service::agent_runtime) fn next_counting_epoch() -> String {
+    format!(
+        "{}-{}",
+        *BOOT_COUNTING_PREFIX,
+        NEXT_COUNTING_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+pub(in crate::service::agent_runtime) fn kept_counting_epoch(tab: &str) -> String {
+    format!("kept-{}-{tab}", *BOOT_COUNTING_PREFIX)
+}
+
+pub(in crate::service::agent_runtime) fn seq_to_offset(seq: i64) -> u64 {
+    LOADED_ROWS_START.saturating_add_signed(seq)
+}
+
+pub(in crate::service::agent_runtime) fn offset_to_seq(offset: u64) -> Option<i64> {
+    (offset > 0)
+        .then(|| i64::try_from(i128::from(offset) - i128::from(LOADED_ROWS_START)).ok())
+        .flatten()
+}
+
+pub(in crate::service::agent_runtime) fn encode_items_cursor(
+    epoch: &str,
+    end: Option<u64>,
+) -> String {
+    match end {
+        Some(end) => serde_json::json!({
+            "kind": "items",
+            "epoch": epoch,
+            "end": end,
+        })
+        .to_string(),
+        None => serde_json::json!({
+            "kind": "items",
+            "epoch": epoch,
+        })
+        .to_string(),
+    }
+}
+
 pub struct ItemCache {
     pub(super) items: VecDeque<ChatMsg>,
     rereadable: bool,
@@ -24,12 +81,52 @@ pub struct ItemCache {
     archive_tracking: bool,
     archive_dirty: HashSet<String>,
     evicted: settled::EvictedRows,
+    evicted_any: bool,
+    pub(super) counting_epoch: String,
+}
+
+impl Default for ItemCache {
+    fn default() -> Self {
+        Self {
+            items: VecDeque::new(),
+            rereadable: false,
+            cached_bytes: 0,
+            positions: HashMap::new(),
+            user_source_ids: HashSet::new(),
+            head: 0,
+            backfill_generation: 0,
+            backfill: HistoryBackfill::default(),
+            history_pages: 0,
+            live_during_backfill: HashSet::new(),
+            history_origin: HashSet::new(),
+            archive_tracking: false,
+            archive_dirty: HashSet::new(),
+            evicted: settled::EvictedRows::default(),
+            evicted_any: false,
+            counting_epoch: next_counting_epoch(),
+        }
+    }
 }
 impl ItemCache {
     pub(in crate::service::agent_runtime) fn rows(
         &self,
     ) -> std::collections::vec_deque::Iter<'_, ChatMsg> {
         self.items.iter()
+    }
+    pub(in crate::service::agent_runtime) fn counting_epoch(&self) -> &str {
+        &self.counting_epoch
+    }
+    pub(in crate::service::agent_runtime) fn has_evicted(&self) -> bool {
+        self.evicted_any
+    }
+    pub(in crate::service::agent_runtime) fn items_cursor_for(&self, row: &ChatMsg) -> String {
+        self.items_cursor_for_seq(row.seq)
+    }
+    pub(in crate::service::agent_runtime) fn items_cursor_for_seq(&self, seq: i64) -> String {
+        encode_items_cursor(
+            &self.counting_epoch,
+            Some(seq_to_offset(seq.saturating_add(1))),
+        )
     }
     /// Start noting changed rows for the host's append-only session log.
     pub fn track_archive(&mut self) {
@@ -63,6 +160,7 @@ impl ItemCache {
             rereadable: self.rereadable,
             archive_tracking: self.archive_tracking,
             backfill_generation: self.backfill_generation + 1,
+            counting_epoch: next_counting_epoch(),
             ..Self::default()
         };
     }
@@ -89,6 +187,7 @@ impl ItemCache {
             };
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
             self.evicted.remember(&row);
+            self.evicted_any = true;
             self.positions.remove(&row.id);
             if let Some(source) = Self::user_source_id(&row) {
                 self.user_source_ids.remove(source);
@@ -113,6 +212,7 @@ impl ItemCache {
     /// so every history row of this replay can sit below the surviving minimum.
     pub fn begin_backfill(&mut self) -> u64 {
         self.begin_cached_backfill();
+        self.counting_epoch = next_counting_epoch();
         if !self.history_origin.is_empty() {
             let origin = std::mem::take(&mut self.history_origin);
             self.items.retain(|row| !origin.contains(&row.id));
@@ -397,8 +497,10 @@ impl ItemCache {
         else {
             return false;
         };
+        let mut truncated = false;
         while self.items.len() > end + 1 {
             if let Some(item) = self.items.pop_back() {
+                truncated = true;
                 self.positions.remove(&item.id);
                 if let Some(source) = Self::user_source_id(&item) {
                     self.user_source_ids.remove(source);
@@ -409,6 +511,9 @@ impl ItemCache {
                     self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&item));
                 }
             }
+        }
+        if truncated {
+            self.counting_epoch = next_counting_epoch();
         }
         true
     }

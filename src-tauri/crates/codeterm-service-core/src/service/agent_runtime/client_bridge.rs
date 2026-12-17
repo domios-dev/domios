@@ -967,7 +967,7 @@ fn publish_terminal_output(
     else {
         return;
     };
-    let item = {
+    let (item, cursor) = {
         let mut cache = session.cache.lock();
         let Some(mut item) = cache.get(&row.id).cloned().filter(|item| {
             item.tool_background_task_id.as_deref() == Some(terminal_id)
@@ -982,13 +982,16 @@ fn publish_terminal_output(
         }
         item.tool_result = row.tool_result;
         item.tool_exit_code = row.tool_exit_code;
-        cache.reconcile(item)
+        let item = cache.reconcile(item);
+        let cursor = cache.items_cursor_for(&item);
+        (item, cursor)
     };
     if public {
         crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
             svc.ui.as_ref(),
             &current.tab_id,
             &item,
+            Some(&cursor),
             current.thread_id.as_deref(),
             Some(&current.binding_nonce),
             None,

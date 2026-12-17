@@ -608,7 +608,6 @@ async fn failed_history_checkpoint_retries_same_page_without_clearing_landed_row
 
 #[tokio::test]
 async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
-    const START: u64 = older::LOADED_ROWS_START;
     let page_of = |prefix: &str, next: &str| {
         let ids: Vec<String> = (0..200).map(|n| format!("{prefix}{n}")).collect();
         page(
@@ -635,10 +634,12 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
 
     let older = &session.older_history;
     older.keep(&session, &replay);
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 400);
     session.cache.lock().reconcile_live(row("live", "now"), 1);
     let in_memory = rows(&session);
     assert_eq!(
-        older.read(&session, &mut port, START).await.err(),
+        older.read(&session, &mut port, anchor).await.err(),
         Some(RuntimeFailure::Deadline)
     );
 
@@ -665,9 +666,9 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
             .map(|row| (row.id.clone(), row.seq))
             .collect()
     };
-    let second = older.read(&session, &mut port, START).await.unwrap();
+    let second = older.read(&session, &mut port, anchor).await.unwrap();
     let first = older.read(&session, &mut port, second.start).await.unwrap();
-    assert_eq!((second.start, first.start), (START - 2, 0));
+    assert_eq!((second.start, first.start), (anchor - 2, 0));
     let shown: Vec<_> = [seen(&first), seen(&second), in_memory.clone()].concat();
     assert_eq!(
         shown[..5]
@@ -686,7 +687,7 @@ async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
     assert_eq!(seen(&again), seen(&first), "a dropped page reads again");
     let asked = port.reads.len();
     assert_eq!(
-        older.read(&session, &mut port, START - 777).await.err(),
+        older.read(&session, &mut port, anchor - 777).await.err(),
         Some(RuntimeFailure::Superseded),
         "a place from before a restart never gets rows from another one"
     );
@@ -715,14 +716,15 @@ async fn a_revert_to_an_older_turn_continues_from_that_page() {
     let older = &session.older_history;
     older.keep(&session, &replay);
 
-    let page = older
-        .read(&session, &mut port, older::LOADED_ROWS_START)
-        .await
-        .unwrap();
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 1);
+    let page = older.read(&session, &mut port, anchor).await.unwrap();
     older.become_newest(&session, page);
     assert_eq!(ids(&session), ["c", "d"]);
+    let reverted_anchor = older.first_offset(&session).unwrap();
+    assert_eq!(reverted_anchor, older::LOADED_ROWS_START - 2);
     let page = older
-        .read(&session, &mut port, older::LOADED_ROWS_START)
+        .read(&session, &mut port, reverted_anchor)
         .await
         .unwrap();
     assert_eq!(page.messages[0].id, "a");

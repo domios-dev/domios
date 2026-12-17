@@ -2,7 +2,7 @@ use super::{is_current, prepared, HistoryPort, Replay, RpcPort, Session};
 use crate::service::{
     agent_runtime::{
         engine::recovery::called_off,
-        model::{HistoryBackfill, RuntimeFailure},
+        model::{seq_to_offset, HistoryBackfill, RuntimeFailure},
     },
     tab_chat::fork_history::sanitize_row_fork_cursor,
     ServiceContext,
@@ -12,9 +12,9 @@ use codeterm_types::agent::chat_types::ChatMsg;
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc};
 
-/// Item offset of the first row in memory when older ones lie with the agent or in this host's
-/// session log. Older rows count down from it, so a new row never moves an offset.
-pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
+/// Anchor for item offsets; re-exported for tests and transport callers.
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use crate::service::agent_runtime::model::LOADED_ROWS_START;
 /// The most pages a fork or revert reads to find its message.
 const FIND_PAGES: usize = 64;
 
@@ -25,6 +25,8 @@ struct Place {
     thread: String,
     /// Order number of the first row in memory; older ones are numbered down from it.
     first_seq: i64,
+    /// Monotonic item offset of `first_seq` (`seq_to_offset(first_seq)`).
+    first_offset: u64,
     /// The agent's cursor for each page, by the offset where that page ends.
     cursors: HashMap<u64, String>,
 }
@@ -46,12 +48,16 @@ impl OlderHistory {
         let first_seq = session.cache.lock().rows().next().map(|row| row.seq);
         *place = first_seq
             .zip(replay.cursor.clone())
-            .map(|(first_seq, cursor)| Place {
-                epoch: replay.epoch,
-                generation: replay.generation,
-                thread: replay.thread.clone(),
-                first_seq,
-                cursors: HashMap::from([(LOADED_ROWS_START, cursor)]),
+            .map(|(first_seq, cursor)| {
+                let first_offset = seq_to_offset(first_seq);
+                Place {
+                    epoch: replay.epoch,
+                    generation: replay.generation,
+                    thread: replay.thread.clone(),
+                    first_seq,
+                    first_offset,
+                    cursors: HashMap::from([(first_offset, cursor)]),
+                }
             });
     }
 
@@ -70,6 +76,11 @@ impl OlderHistory {
     /// Whether the agent holds rows above the ones in memory.
     pub(in crate::service::agent_runtime) fn available(&self, session: &Session) -> bool {
         self.place(session).is_some()
+    }
+
+    /// Item offset where the agent's older history begins; `None` when unavailable.
+    pub(in crate::service::agent_runtime) fn first_offset(&self, session: &Session) -> Option<u64> {
+        self.place(session).map(|place| place.first_offset)
     }
 
     /// Reads the one page ending at `before`. An offset from before a restart names no page any
@@ -113,7 +124,7 @@ impl OlderHistory {
             messages.retain(|row| cache.get(&row.id).is_none());
         }
         let from = before.saturating_sub(messages.len().max(1) as u64);
-        let first_seq = place.first_seq + from as i64 - LOADED_ROWS_START as i64;
+        let first_seq = place.first_seq + from as i64 - place.first_offset as i64;
         for (seq, row) in (first_seq..).zip(&mut messages) {
             row.seq = seq;
             row.runtime_source_item_id = None;
@@ -149,12 +160,14 @@ impl OlderHistory {
         cache.reconcile_backfill(page.messages);
         cache.finish_backfill(generation, HistoryBackfill::Complete);
         let first_seq = cache.rows().next().map_or(0, |row| row.seq);
+        let first_offset = seq_to_offset(first_seq);
         *place = place.take().and_then(|mut place| {
             let cursor = place.cursors.remove(&page.start)?;
             Some(Place {
                 generation,
                 first_seq,
-                cursors: HashMap::from([(LOADED_ROWS_START, cursor)]),
+                first_offset,
+                cursors: HashMap::from([(first_offset, cursor)]),
                 ..place
             })
         });
@@ -187,7 +200,9 @@ pub(in crate::service::agent_runtime) async fn find(
 ) -> Result<Option<OlderPage>, String> {
     let mut stop = session.recovery.observe();
     let search = async {
-        let mut before = LOADED_ROWS_START;
+        let Some(mut before) = session.older_history.first_offset(session) else {
+            return Ok(None);
+        };
         for _ in 0..FIND_PAGES {
             if before == 0 || !session.older_history.available(session) {
                 return Ok(None);
