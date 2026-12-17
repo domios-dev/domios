@@ -66,6 +66,13 @@ pub(in crate::service::agent_runtime) fn encode_items_cursor(
     }
 }
 
+fn row_timestamp_ms(row: &ChatMsg) -> Option<i64> {
+    row.timestamp
+        .as_deref()
+        .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+        .map(|dt| dt.timestamp_millis())
+}
+
 pub struct ItemCache {
     pub(super) items: VecDeque<ChatMsg>,
     rereadable: bool,
@@ -265,18 +272,31 @@ impl ItemCache {
     pub fn note_history_page(&mut self) {
         self.history_pages = self.history_pages.saturating_add(1);
     }
-    /// Lands history rows older than every cached row without renumbering: known rows update
-    /// in place unless a live delta superseded them, unknown rows take seqs below the minimum.
+    /// Lands history rows in provider order: rows before the first known row prepend below the
+    /// minimum, rows after a known row land after it, and a strictly newer disjoint respawn page
+    /// appends at the tail so newer answers never land above older surviving live rows.
     pub fn reconcile_backfill(&mut self, page: Vec<ChatMsg>) -> usize {
         let mut landed = 0;
-        let mut block: Vec<ChatMsg> = Vec::new();
+        let mut before_front: Vec<ChatMsg> = Vec::new();
+        let mut after_anchors: Vec<(String, ChatMsg)> = Vec::new();
+        let mut anchor_id: Option<String> = None;
         for mut item in page {
             // A history echo preserves the host row's body, routing metadata and sequence.
-            if item.kind == "user"
-                && (self.user_source_ids.contains(&item.id)
-                    || self.get(&item.id).and_then(Self::user_source_id).is_some())
-            {
-                continue;
+            if item.kind == "user" {
+                let twin = if self.user_source_ids.contains(&item.id) {
+                    self.items
+                        .iter()
+                        .find(|row| Self::user_source_id(row) == Some(item.id.as_str()))
+                        .map(|row| row.id.clone())
+                } else {
+                    self.get(&item.id)
+                        .filter(|row| Self::user_source_id(row).is_some())
+                        .map(|row| row.id.clone())
+                };
+                if let Some(id) = twin {
+                    anchor_id = Some(id);
+                    continue;
+                }
             }
             let provider_terminal_tool = item.kind == "tool_call"
                 && item.tool_completed_at_ms.is_some()
@@ -289,22 +309,68 @@ impl ItemCache {
                         && current.tool_result.is_none()
                 });
             if self.live_during_backfill.contains(&item.id) && !provider_terminal_tool {
+                if self.positions.contains_key(&item.id) {
+                    anchor_id = Some(item.id);
+                }
                 continue;
             }
             item.runtime_source_item_id = None;
             crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(&mut item);
             if self.positions.contains_key(&item.id) {
-                self.reconcile(item);
+                let id = item.id.clone();
+                self.reconcile_inner(item);
+                anchor_id = Some(id);
                 landed += 1;
                 continue;
             }
             item = item.with_segments();
-            match block.iter_mut().find(|row| row.id == item.id) {
-                Some(row) => *row = item,
-                None => block.push(item),
+            match &anchor_id {
+                None => match before_front.iter_mut().find(|row| row.id == item.id) {
+                    Some(row) => *row = item,
+                    None => before_front.push(item),
+                },
+                Some(after) => match after_anchors.iter_mut().find(|(_, row)| row.id == item.id) {
+                    Some((_, row)) => *row = item,
+                    None => after_anchors.push((after.clone(), item)),
+                },
             }
         }
-        landed += block.len();
+        if !before_front.is_empty() && !after_anchors.is_empty() {
+            let later_ids: HashSet<String> = after_anchors
+                .iter()
+                .map(|(_, row)| row.id.clone())
+                .collect();
+            before_front.retain(|row| !later_ids.contains(&row.id));
+        }
+        let append_disjoint_newer = after_anchors.is_empty()
+            && !before_front.is_empty()
+            && !self.items.is_empty()
+            && self.live_during_backfill.is_empty()
+            && self
+                .items
+                .back()
+                .and_then(row_timestamp_ms)
+                .zip(before_front.first().and_then(row_timestamp_ms))
+                .is_some_and(|(cached_last, page_first)| cached_last < page_first);
+        if append_disjoint_newer {
+            landed += before_front.len();
+            self.append_history_rows(before_front);
+            self.evict();
+            return landed;
+        }
+        landed += before_front.len();
+        self.prepend_history_rows(before_front);
+        if !after_anchors.is_empty() {
+            landed += after_anchors.len();
+            self.insert_anchored_history_rows(after_anchors);
+        }
+        self.evict();
+        landed
+    }
+    fn prepend_history_rows(&mut self, block: Vec<ChatMsg>) {
+        if block.is_empty() {
+            return;
+        }
         let base = self.items.front().map_or(0, |row| row.seq) - block.len() as i64;
         for (offset, mut item) in block.into_iter().enumerate().rev() {
             item.seq = base + offset as i64;
@@ -316,8 +382,76 @@ impl ItemCache {
             }
             self.items.push_front(item);
         }
-        self.evict();
-        landed
+    }
+    fn append_history_rows(&mut self, rows: Vec<ChatMsg>) {
+        for mut item in rows {
+            item.seq = self.items.back().map_or(0, |row| row.seq + 1);
+            self.positions
+                .insert(item.id.clone(), self.head + self.items.len() as i64);
+            self.history_origin.insert(item.id.clone());
+            if self.rereadable {
+                self.cached_bytes = self.cached_bytes.saturating_add(Self::row_bytes(&item));
+            }
+            self.items.push_back(item);
+        }
+    }
+    fn insert_anchored_history_rows(&mut self, entries: Vec<(String, ChatMsg)>) {
+        let count = entries.len();
+        let len = self.items.len();
+        let slotted: Vec<(usize, ChatMsg)> = entries
+            .into_iter()
+            .map(|(after_id, row)| {
+                let slot = self.index(&after_id).map_or(len, |index| index + 1);
+                (slot, row)
+            })
+            .collect();
+        if slotted.iter().all(|(slot, _)| *slot == len) {
+            self.append_history_rows(slotted.into_iter().map(|(_, row)| row).collect());
+            return;
+        }
+        let known = std::mem::take(&mut self.items);
+        let known_len = known.len();
+        let mut buckets: Vec<Vec<ChatMsg>> = vec![Vec::new(); known_len + 1];
+        for (slot, item) in slotted {
+            buckets[slot.min(known_len)].push(item);
+        }
+        let mut items = VecDeque::with_capacity(known_len + count);
+        let mut next = known.front().map_or(0, |row| row.seq);
+        let mut renumbered = false;
+        for (index, mut row) in known.into_iter().enumerate() {
+            for mut inserted in std::mem::take(&mut buckets[index]) {
+                inserted.seq = next;
+                next += 1;
+                self.history_origin.insert(inserted.id.clone());
+                items.push_back(inserted);
+            }
+            if row.seq < next {
+                row.seq = next;
+                renumbered = true;
+            }
+            next = row.seq + 1;
+            items.push_back(row);
+        }
+        for mut inserted in std::mem::take(&mut buckets[known_len]) {
+            inserted.seq = next;
+            next += 1;
+            self.history_origin.insert(inserted.id.clone());
+            items.push_back(inserted);
+        }
+        self.items = items;
+        self.head = 0;
+        self.positions = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id.clone(), index as i64))
+            .collect();
+        if self.rereadable {
+            self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
+        }
+        if renumbered {
+            self.counting_epoch = next_counting_epoch();
+        }
     }
     pub fn reconcile_live(&mut self, item: ChatMsg, at: u64) -> ChatMsg {
         if self.backfill != HistoryBackfill::Complete {
@@ -385,6 +519,11 @@ impl ItemCache {
         item.with_segments()
     }
     pub fn reconcile(&mut self, item: ChatMsg) -> ChatMsg {
+        let item = self.reconcile_inner(item);
+        self.evict();
+        item
+    }
+    fn reconcile_inner(&mut self, item: ChatMsg) -> ChatMsg {
         let mut item = Self::normalized(item);
         if self.archive_tracking {
             self.archive_dirty.insert(item.id.clone());
@@ -415,7 +554,6 @@ impl ItemCache {
         if let Some(source) = Self::user_source_id(&item) {
             self.user_source_ids.insert(source.into());
         }
-        self.evict();
         item
     }
     pub fn next_ordinal(&self) -> u64 {
@@ -794,3 +932,7 @@ macro_rules! terminal_struct {
 }
 terminal_struct!(SerializeStruct);
 terminal_struct!(SerializeStructVariant);
+
+#[cfg(test)]
+#[path = "item_cache/respawn_tests.rs"]
+mod respawn_tests;
