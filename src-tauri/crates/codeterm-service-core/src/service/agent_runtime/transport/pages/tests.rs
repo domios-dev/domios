@@ -111,9 +111,8 @@ fn evicted_cache_pages_never_repeat_offsets_and_detect_disjoint_jump() {
         if advance == 4000 {
             assert!(
                 prev.2 < start,
-                "4000-row jump must be strictly disjoint (prev_end={} < new_start={})",
-                prev.2,
-                start
+                "4000-row jump must be strictly disjoint (prev_end={} < new_start={start})",
+                prev.2
             );
         }
         prev = (rows, start, end);
@@ -385,6 +384,9 @@ impl AgentProvider for LoggedFixtureProvider {
     fn detect_from_output(&self, _: &str) -> bool {
         false
     }
+    fn session_file_path(&self, _: &str, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
     fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
         None
     }
@@ -484,7 +486,7 @@ fn logged_page_after_eviction_and_sleep_wake_keeps_monotonic_offsets_and_rotates
 
     // Sleep: drop live runtime and mark degraded/stopped so attach serves Rows::Kept.
     drop(live);
-    let _stopped = test_support::stopped_unloaded_runtime(&tab);
+    let stopped = test_support::stopped_unloaded_runtime(&tab);
     let kept_snap = transcript_page(&fixture.service, &tab_id, None).unwrap();
     let kept_epoch = epoch_of(&kept_snap.cursor);
     assert_ne!(kept_epoch, live_epoch);
@@ -499,7 +501,7 @@ fn logged_page_after_eviction_and_sleep_wake_keeps_monotonic_offsets_and_rotates
     assert_eq!((kept_disk.start, kept_disk.end), (0, kept_mid.start));
 
     // Wake: new live runtime gets a fresh counting epoch distinct from both kept and prior live.
-    drop(_stopped);
+    drop(stopped);
     let _woken = test_support::loaded_runtime(&tab, adapter);
     {
         let session = engine::for_tab(&tab_id).unwrap();
