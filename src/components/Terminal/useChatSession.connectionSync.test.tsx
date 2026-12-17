@@ -6,6 +6,13 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { fireResync } from "../../lib/resync";
 import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import type { StreamEnd, TransportClient } from "../../lib/transportClient";
+import {
+  __resetWebEventsForTest,
+  bindWebEventsTransport,
+  claimChatStartInterest,
+  webListen,
+} from "../../lib/webEvents";
 import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { useChatSession } from "./useChatSession";
@@ -104,6 +111,7 @@ describe("useChatSession connection sync & recovery", () => {
 
   beforeEach(() => {
     clearTranscriptWindows();
+    __resetWebEventsForTest();
     setDocumentVisibility("visible");
     latest = undefined;
     host = document.createElement("div");
@@ -116,6 +124,7 @@ describe("useChatSession connection sync & recovery", () => {
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
+    __resetWebEventsForTest();
     clearTranscriptWindows();
   });
 
@@ -448,5 +457,159 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
     expect(starts).toBe(2);
     expect(latest?.attachmentState).toBe("attached");
+  });
+
+  it("supersedes an in-flight attach when SSE reconnects with a new stream_id (s-1 -> s-2)", async () => {
+    const tabId = `conn-stream-id-race-${++tabSeq}`;
+    interface Sub {
+      emit: (frame: unknown) => void;
+      ready: () => void;
+      end: (outcome: StreamEnd) => void;
+    }
+    const subs: Sub[] = [];
+    const mockClient = {
+      origin: () => "http://127.0.0.1:7686",
+      currentToken: () => "tok",
+      json: async () => ({ ok: true, applied: true }),
+      subscribe: (_path: string, handler: (name: string, data: unknown) => void, init?: { onReady?: () => void; onEnd?: (e: StreamEnd) => void }) => {
+        const sub: Sub = {
+          emit: frame => handler("message", frame),
+          ready: () => init?.onReady?.(),
+          end: outcome => init?.onEnd?.(outcome),
+        };
+        subs.push(sub);
+        return () => {};
+      },
+    } as unknown as TransportClient;
+    bindWebEventsTransport(mockClient);
+
+    let resolveSecondStart!: (value: unknown) => void;
+    const claimedStreams: Array<string | null> = [];
+    let starts = 0;
+
+    __setListenForTest(async (event, handler) => webListen(event, handler as (e: { payload: unknown }) => void));
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      claimedStreams.push(claimChatStartInterest(tabId)?.eventStreamId ?? null);
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-s2", "Anchored to s-2")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    await act(async () => {
+      subs[0].ready();
+      subs[0].emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
+    });
+    await flush();
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(2);
+    expect(claimedStreams[1]).toBe("s-1");
+    expect(latest?.attachmentState).toBe("attaching");
+
+    await act(async () => {
+      subs[0].end({ reason: "eof" });
+    });
+    await flush();
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(subs.length).toBeGreaterThanOrEqual(2);
+
+    await act(async () => {
+      subs[subs.length - 1].ready();
+      subs[subs.length - 1].emit({ event_type: "placement-stream-ready", data: { stream_id: "s-2" } });
+    });
+    await flush();
+
+    await act(async () => {
+      resolveSecondStart(itemSnapshot("sub-stale", [runningBashRow()]));
+    });
+    await flush();
+
+    expect(claimedStreams).toContain("s-2");
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("defers reconnect chat_start on onReady until placement-stream-ready publishes the new stream id", async () => {
+    const tabId = `conn-onready-stream-id-${++tabSeq}`;
+    interface Sub {
+      emit: (frame: unknown) => void;
+      ready: () => void;
+      end: (outcome: StreamEnd) => void;
+    }
+    const subs: Sub[] = [];
+    const mockClient = {
+      origin: () => "http://127.0.0.1:7686",
+      currentToken: () => "tok",
+      json: async () => ({ ok: true, applied: true }),
+      subscribe: (_path: string, handler: (name: string, data: unknown) => void, init?: { onReady?: () => void; onEnd?: (e: StreamEnd) => void }) => {
+        const sub: Sub = {
+          emit: frame => handler("message", frame),
+          ready: () => init?.onReady?.(),
+          end: outcome => init?.onEnd?.(outcome),
+        };
+        subs.push(sub);
+        return () => {};
+      },
+    } as unknown as TransportClient;
+    bindWebEventsTransport(mockClient);
+
+    const claimedStreams: Array<string | null> = [];
+    __setListenForTest(async (event, handler) => webListen(event, handler as (e: { payload: unknown }) => void));
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      claimedStreams.push(claimChatStartInterest(tabId)?.eventStreamId ?? null);
+      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    await act(async () => {
+      subs[0].ready();
+      subs[0].emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
+    });
+    await flush();
+    const startsBeforeReconnect = claimedStreams.length;
+
+    // Network reconnect without visibility toggle: onReady arrives before placement-stream-ready(s-2).
+    await act(async () => {
+      subs[0].end({ reason: "eof" });
+    });
+    await flush();
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    // Open stream 2 via wakeWebEvents (simulated by visibilitychange hidden->visible or direct wake):
+    const { wakeWebEvents } = await import("../../lib/webEvents");
+    await act(async () => {
+      wakeWebEvents();
+    });
+    await flush();
+    expect(subs.length).toBe(2);
+
+    // onReady fires BEFORE placement-stream-ready: must NOT run a premature chat_start with null stream id.
+    await act(async () => {
+      subs[1].ready();
+    });
+    await flush();
+    expect(claimedStreams).toHaveLength(startsBeforeReconnect);
+
+    // placement-stream-ready(s-2) arrives -> ONE reconnect chat_start runs claiming s-2.
+    await act(async () => {
+      subs[1].emit({ event_type: "placement-stream-ready", data: { stream_id: "s-2" } });
+    });
+    await flush();
+    expect(claimedStreams).toHaveLength(startsBeforeReconnect + 1);
+    expect(claimedStreams[claimedStreams.length - 1]).toBe("s-2");
   });
 });
