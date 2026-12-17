@@ -79,7 +79,8 @@ unsafe extern "C" fn carbon_hotkey_callback(
     _event: EventRef,
     _user_data: *mut c_void,
 ) -> OSStatus {
-    if let Some(app) = STATE.lock().app.clone() {
+    let app = STATE.lock().app.clone();
+    if let Some(app) = app {
         emit_global_hotkey(&app);
     }
     0

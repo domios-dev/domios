@@ -167,7 +167,8 @@ unsafe extern "system" fn hotkey_wnd_proc(
     match msg {
         WM_HOTKEY => {
             if wparam.0 == HOTKEY_ID as usize {
-                if let Some(app) = ACTIVE_APP.lock().clone() {
+                let app = ACTIVE_APP.lock().clone();
+                if let Some(app) = app {
                     emit_global_hotkey(&app);
                 }
             }
