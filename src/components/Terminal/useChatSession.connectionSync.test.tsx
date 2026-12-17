@@ -703,4 +703,91 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
     expect(claimedStreams).toHaveLength(startsBeforeOverflow + 1);
   });
+
+  it("wires item-counting cursors on chat_start snapshots, live events, and replayed buffered events", async () => {
+    const tabId = `conn-item-cursor-${++tabSeq}`;
+    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
+    let resolveSecondStart!: (value: unknown) => void;
+    let starts = 0;
+    __setListenForTest(async (event, handler) => {
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
+      return () => {};
+    });
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) {
+        return {
+          ...itemSnapshot(args.subscriptionId, [runningBashRow()], 0, 1),
+          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1" }),
+        };
+      }
+      if (starts === 2) {
+        return new Promise(resolve => { resolveSecondStart = resolve; });
+      }
+      return {
+        ...itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2")], 0, 2),
+        cursor: JSON.stringify({ kind: "items", epoch: "epoch-2" }),
+      };
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("running");
+
+    // Live delta with an epoch-1 end advances cleanly, then wake triggers attach #2 while a stale epoch-1
+    // event buffers during attaching and replays after an epoch-2 snapshot.
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1", end: 2 }),
+          messages: [assistantRow("a-e1-live", "Epoch 1 live")],
+        },
+      });
+    });
+    await flush();
+    expect(latest?.allMessages.map(m => m.id)).toContain("a-e1-live");
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(2);
+
+    // Stale epoch-1 live event arrives while attach #2 is in flight, followed by fresh epoch-2 live event.
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1", end: 3 }),
+          messages: [assistantRow("a-stale-e1", "Stale epoch-1")],
+        },
+      });
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          cursor: JSON.stringify({ kind: "items", epoch: "epoch-2", end: 3 }),
+          messages: [assistantRow("a-fresh-e2", "Fresh epoch-2 live")],
+        },
+      });
+    });
+
+    await act(async () => {
+      resolveSecondStart({
+        ...itemSnapshot("sub-e2", [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2")], 0, 2),
+        cursor: JSON.stringify({ kind: "items", epoch: "epoch-2" }),
+      });
+    });
+    await flush();
+
+    // Epoch-2 snapshot supersedes epoch-1 rows and replay keeps epoch-2 live event without losing completion.
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+    expect(latest?.allMessages.map(m => m.id)).toContain("a-e2");
+    expect(latest?.allMessages.map(m => m.id)).toContain("a-fresh-e2");
+  });
 });

@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
+import { parseItemCountingCursor, SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
 import type {
   NormalizedChatMessage as ChatMessage,
   TranscriptBatch,
@@ -437,6 +437,7 @@ export function useChatSession({
           sessionBindingNonce: payload.session_binding_nonce,
         },
         range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
+        cursor: payload.cursor,
         messages: payload.messages,
         appends: payload.appends,
       })),
@@ -463,6 +464,7 @@ export function useChatSession({
       kind: "delta",
       authority,
       range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
+      itemCursor: parseItemCountingCursor(payload.cursor),
       rows: appended ? [...payload.messages, ...appended.rows] : payload.messages,
     };
     const snapshot = snapshotOnNextLiveEventRef.current;
@@ -980,6 +982,7 @@ export function useChatSession({
               sessionBindingNonce: res.session_binding_nonce,
             },
             range: snapshotRange,
+            itemCursor: parseItemCountingCursor(res.cursor),
             rows: res.messages ?? [],
           },
           );
