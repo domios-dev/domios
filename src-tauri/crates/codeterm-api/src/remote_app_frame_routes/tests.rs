@@ -181,6 +181,7 @@ async fn remote_frame_mint_serves_rewritten_html_bridge_module_cors_and_private_
         Some(OWNER_TOKEN),
         &[],
         Some(json!({
+            "scope": { "kind": "general" },
             "title": "Video Studio",
             "icon": "film",
             "description": "Remote frame test app",
@@ -341,13 +342,14 @@ async fn remote_frame_cors_preflight_is_scoped_and_api_still_refuses_null_origin
     )
     .unwrap();
 
-    let (_, _, opened) = send_json(
+    let (status, _, opened) = send_json(
         &h.state,
         Method::POST,
         "/api/apps/open",
         Some(OWNER_TOKEN),
         &[],
         Some(json!({
+            "scope": { "kind": "general" },
             "title": "CorsApp",
             "icon": "box",
             "description": "CORS test",
@@ -355,6 +357,7 @@ async fn remote_frame_cors_preflight_is_scoped_and_api_still_refuses_null_origin
         })),
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "open CorsApp failed: {opened}");
     let app_id = opened["app_id"].as_str().unwrap().to_owned();
     let (_, _, minted) = send_json(
         &h.state,
@@ -477,13 +480,14 @@ async fn remote_frame_enforces_owner_authority_cross_app_isolation_path_escape_a
     std::fs::write(dir_b.path().join("index.html"), "<html>App B</html>").unwrap();
     std::fs::write(dir_b.path().join("only-b.txt"), "beta").unwrap();
 
-    let (_, _, open_a) = send_json(
+    let (status_a, _, open_a) = send_json(
         &h.state,
         Method::POST,
         "/api/apps/open",
         Some(OWNER_TOKEN),
         &[],
         Some(json!({
+            "scope": { "kind": "general" },
             "title": "App A",
             "icon": "box",
             "description": "App A",
@@ -491,13 +495,15 @@ async fn remote_frame_enforces_owner_authority_cross_app_isolation_path_escape_a
         })),
     )
     .await;
-    let (_, _, open_b) = send_json(
+    assert_eq!(status_a, StatusCode::OK, "open App A failed: {open_a}");
+    let (status_b, _, open_b) = send_json(
         &h.state,
         Method::POST,
         "/api/apps/open",
         Some(OWNER_TOKEN),
         &[],
         Some(json!({
+            "scope": { "kind": "general" },
             "title": "App B",
             "icon": "box",
             "description": "App B",
@@ -505,6 +511,7 @@ async fn remote_frame_enforces_owner_authority_cross_app_isolation_path_escape_a
         })),
     )
     .await;
+    assert_eq!(status_b, StatusCode::OK, "open App B failed: {open_b}");
     let app_a = open_a["app_id"].as_str().unwrap().to_owned();
     let app_b = open_b["app_id"].as_str().unwrap().to_owned();
 
@@ -576,7 +583,7 @@ async fn remote_frame_enforces_owner_authority_cross_app_isolation_path_escape_a
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    for escape in ["../etc/passwd", "%2e%2e/secret.txt", "..\\secret.txt"] {
+    for escape in ["../etc/passwd", "%2e%2e/secret.txt", "..%5csecret.txt"] {
         let (status, headers, _) = send_raw(
             &h.state,
             Method::GET,
@@ -792,6 +799,7 @@ async fn remote_frame_proxy_strips_cookies_and_confines_redirects_and_supports_p
         Some(OWNER_TOKEN),
         &[],
         Some(json!({
+            "scope": { "kind": "general" },
             "title": "LocalUrlApp",
             "icon": "globe",
             "description": "Loopback mock app",
