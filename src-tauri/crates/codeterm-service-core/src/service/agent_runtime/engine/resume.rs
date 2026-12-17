@@ -255,7 +255,11 @@ pub(crate) async fn load(
         {
             session_id.clear();
         }
-        session.context.lock().thread_id = None;
+        {
+            let mut context = session.context.lock();
+            context.thread_id = None;
+            context.restored_row_ordinal = None;
+        }
         session.state.lock().thread_id = None;
     }
     run(

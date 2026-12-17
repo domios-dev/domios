@@ -171,6 +171,7 @@ pub(super) struct Terminal {
     command_line: String,
     cwd: String,
     pid: u32,
+    boundary: Arc<super::super::process_boundary::Boundary>,
     stop: watch::Sender<bool>,
     ended: watch::Receiver<Option<Result<Value, String>>>,
     limit: usize,
@@ -201,7 +202,7 @@ impl Terminal {
         env: &BTreeMap<String, String>,
         on_exit: Option<Arc<tokio::sync::Notify>>,
     ) -> Result<Arc<Self>, String> {
-        Self::spawn_with_callbacks(spec, cwd, directory, env, on_exit, None)
+        Self::spawn_with_callbacks(spec, cwd, directory, env, on_exit, None, false)
     }
 
     pub fn spawn_with_callbacks(
@@ -211,6 +212,7 @@ impl Terminal {
         env: &BTreeMap<String, String>,
         on_exit: Option<Arc<tokio::sync::Notify>>,
         on_output: Option<OutputCallback>,
+        lower_priority: bool,
     ) -> Result<Arc<Self>, String> {
         #[cfg(windows)]
         let resolved_program = windows::program(
@@ -241,10 +243,11 @@ impl Terminal {
         #[cfg(windows)]
         command.current_dir(super::fs::windows::cwd(&directory)?);
         #[cfg(windows)]
-        crate::process_util::no_window_tokio_suspended(&mut command);
+        crate::process_util::no_window_tokio_suspended_with_priority(&mut command, lower_priority);
         #[cfg(unix)]
-        let lease = super::super::lease::Lease::configure(&mut command)
-            .map_err(|error| error.to_string())?;
+        let lease =
+            super::super::lease::Lease::configure_with_priority(&mut command, lower_priority)
+                .map_err(|error| error.to_string())?;
         #[cfg(unix)]
         unsafe {
             command.pre_exec(move || {
@@ -328,6 +331,7 @@ impl Terminal {
             }
         });
         let final_capture = capture.clone();
+        let owned_boundary = boundary.clone();
         crate::async_runtime::spawn(async move {
             #[cfg(unix)]
             tokio::select! { _ = stopping.changed() => {}, _ = &mut witnessed => {} }
@@ -384,12 +388,16 @@ impl Terminal {
             command_line,
             cwd: cwd_text,
             pid,
+            boundary: owned_boundary,
             stop,
             ended,
             limit,
             #[cfg(test)]
             changes,
         }))
+    }
+    pub(super) fn apply_priority(&self, lower: bool) {
+        self.boundary.apply_priority(lower);
     }
     pub fn running(&self) -> bool {
         self.ended.borrow().is_none()

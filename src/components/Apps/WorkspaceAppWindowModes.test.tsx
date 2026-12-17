@@ -1128,4 +1128,47 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 900, clientY: 160, shiftKey: true }); dispatchPointer(window, "pointerup", { clientX: 900, clientY: 160, shiftKey: true }); });
     expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("floating");
   });
+
+  it("re-rendering with fresh sidebar JSX elements keeps one viewport ResizeObserver and re-observes only when sidebar mounts or unmounts", async () => {
+    let observerCreates = 0;
+    const observedTargets: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor() { observerCreates += 1; }
+      observe(target: Element) { observedTargets.push(target); }
+      disconnect() {}
+    });
+    try {
+      const renderWith = (sidebar?: React.ReactNode) => renderNode(
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1"
+          tabs={{ "tab-dante": makeAgentTab() }}
+          onActivateWorkspace={vi.fn()}
+          onClearOverlays={vi.fn()}
+          sidebar={sidebar}
+        >
+          <div>Chat</div>
+        </WorkspaceAppHostLayer>,
+      );
+
+      await renderWith(<aside>Sidebar v1</aside>);
+      expect(observerCreates).toBe(1);
+      // 5 parent re-renders with new JSX element references must NOT recreate ResizeObserver or re-read layout.
+      for (let i = 2; i <= 6; i++) {
+        await renderWith(<aside>Sidebar v{i}</aside>);
+      }
+      expect(observerCreates).toBe(1);
+
+      // Unmounting and remounting sidebar slot re-attaches the observer cleanly.
+      await renderWith(undefined);
+      expect(observerCreates).toBe(2);
+      await renderWith(<aside>Sidebar back</aside>);
+      expect(observerCreates).toBe(3);
+      expect(observedTargets.some((el) => el.classList.contains("workspace-app-host-sidebar"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

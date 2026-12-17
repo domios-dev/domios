@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openMarkdownLink } from "@codeterm/chat-ui/MarkdownLink";
 import { KebabGlyph } from "../../shared/RowMenuButton";
 import { AnchoredPopover } from "../../shared/AnchoredPopover";
 
@@ -118,7 +119,7 @@ function KebabMenu({
           role="menuitem"
           className="ct-menu-row"
           onClick={() => {
-            window.open(plan.docUrl!, "_blank", "noreferrer");
+            void openMarkdownLink(plan.docUrl!).catch(() => {});
             onClose();
           }}
         >

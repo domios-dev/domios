@@ -588,6 +588,8 @@ fn external_link_decision_table() {
         ("HTTPS://EXAMPLE.COM/path", Some("https://example.com/path")),
         ("HTTP://EXAMPLE.COM/", Some("http://example.com/")),
         ("MAILTO:owner@example.com", Some("mailto:owner@example.com")),
+        ("tel:+15551234567", Some("tel:+15551234567")),
+        ("TEL:+15551234567", Some("tel:+15551234567")),
         ("javascript:alert(1)", None),
         ("JAVASCRIPT:alert(1)", None),
         ("data:text/html,unavailable", None),

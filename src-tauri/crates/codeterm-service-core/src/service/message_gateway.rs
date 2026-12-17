@@ -316,6 +316,29 @@ impl super::ServiceContext {
         class: DeliveryClass,
         attachments: Option<&super::local_preview::PadAttachments>,
     ) -> Result<(Delivery, Option<std::path::PathBuf>), String> {
+        self.gateway_deliver_inner(target, envelope, body, class, attachments, false)
+    }
+
+    pub fn gateway_deliver_explicit_send(
+        &self,
+        target: &str,
+        envelope: MessageEnvelope,
+        body: &str,
+        class: DeliveryClass,
+        attachments: Option<&super::local_preview::PadAttachments>,
+    ) -> Result<(Delivery, Option<std::path::PathBuf>), String> {
+        self.gateway_deliver_inner(target, envelope, body, class, attachments, true)
+    }
+
+    fn gateway_deliver_inner(
+        &self,
+        target: &str,
+        envelope: MessageEnvelope,
+        body: &str,
+        class: DeliveryClass,
+        attachments: Option<&super::local_preview::PadAttachments>,
+        refuse_over_limit: bool,
+    ) -> Result<(Delivery, Option<std::path::PathBuf>), String> {
         let policy = self.role_policy_for_tab(&envelope.from_tab);
         let role_body = match policy {
             Some(policy) => policy.prepare_message(self, &envelope.from_tab, target, body)?,
@@ -323,6 +346,19 @@ impl super::ServiceContext {
         };
         let sender = envelope.from_tab.clone();
         let body = role_body.as_deref().unwrap_or(body);
+        let explicit_limit = refuse_over_limit
+            .then(|| self.tab_max_message_bytes(target))
+            .flatten();
+        if let Some(limit) = explicit_limit {
+            let bytes = self.delivered_routed_bytes(target, &envelope, body);
+            if bytes > limit {
+                return Err(super::message_limit::format_message_limit_error(
+                    bytes,
+                    limit,
+                    super::message_limit::MessageLimitAdvice::CliSend,
+                ));
+            }
+        }
         let shareable = class == DeliveryClass::AgentTraffic
             && envelope.from_mesh.is_none()
             && envelope.peer.is_none()
@@ -342,13 +378,22 @@ impl super::ServiceContext {
             }
             _ => None,
         };
+        let final_body = shared.unwrap_or_else(|| body.to_string());
+        if let Some(limit) = explicit_limit {
+            let bytes = self.delivered_routed_bytes(target, &envelope, &final_body);
+            if bytes > limit {
+                return Err(super::message_limit::format_message_limit_error(
+                    bytes,
+                    limit,
+                    super::message_limit::MessageLimitAdvice::CliSend,
+                ));
+            }
+        }
         let receipt = self.gateway.submit(
             self,
             OutboundMessage {
                 target: target.to_string(),
-                body: MessageBody::Text {
-                    body: shared.unwrap_or_else(|| body.to_string()),
-                },
+                body: MessageBody::Text { body: final_body },
                 envelope: Some(envelope),
                 class,
                 origin: MessageOrigin::System,
@@ -377,7 +422,10 @@ pub(crate) fn classify(target: &str, err: String) -> DeliveryError {
         DeliveryError::ReadOnly {
             target: target.to_string(),
         }
-    } else if err.starts_with("tab_busy_refused:") || err.starts_with("concierge_read_only:") {
+    } else if err.starts_with("tab_busy_refused:")
+        || err.starts_with("concierge_read_only:")
+        || err.starts_with(super::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
+    {
         DeliveryError::BusyRefused { detail: err }
     } else if low.contains("not found")
         || low.contains("Tab missing")

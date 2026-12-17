@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restartObserved } from "../../restart-endurance/restart.mjs";
+import { DEFAULT_HISTORY_BYTES, PROFILE_HISTORY_LIMITS } from "./fixtures.mjs";
 import { JOURNEYS, renderMarkdown, verdict } from "./results.mjs";
 import { modelEvidenceErrors } from "./model-evidence.mjs";
 import { journeyIds, loadAreas, runs, selectionErrors } from "./selection.mjs";
@@ -61,6 +62,55 @@ function checkChecks(results, journeys, skipped, errors) {
   }
 }
 
+function checkLongHistoryEvidence(results, check, tab, errors) {
+  const first = results.checks.find(entry => entry?.journey === "J1" && entry.name === "send_reply_own_session"
+    && entry.subject === check.subject && entry.verdict === "pass")?.evidence;
+  if (!first?.session || first.session === tab?.session || first.tab === tab?.id) {
+    errors.push(`results.json: ${check.subject} history reply lacks a session distinct from the stop fixture`);
+  }
+  const ev = check.evidence;
+  const at = `results.json: J1 long_history_turn for ${check.subject}`;
+  if (!Number.isSafeInteger(ev?.history_bytes) || ev.history_bytes <= 0 || tab?.long_history_bytes !== ev.history_bytes) {
+    errors.push(`${at} lacks matching recorded history_bytes`);
+    return;
+  }
+  if (typeof ev.provider_limited !== "boolean" || tab?.long_history_provider_limited !== ev.provider_limited) {
+    errors.push(`${at} lacks matching provider_limited flag`);
+    return;
+  }
+  const profile = results.state.model_policy?.catalogues?.[check.subject]?.launch_profile ?? null;
+  const declared = typeof profile === "string" && Object.hasOwn(PROFILE_HISTORY_LIMITS, profile)
+    ? PROFILE_HISTORY_LIMITS[profile]
+    : null;
+  if (!declared) {
+    if (ev.provider_limited) errors.push(`${at} claimed provider_limited without a declared profile limit`);
+    if (ev.history_bytes < DEFAULT_HISTORY_BYTES) {
+      errors.push(`${at} used ${ev.history_bytes} bytes (< ${DEFAULT_HISTORY_BYTES}) without a declared profile limit`);
+    }
+    return;
+  }
+  if (ev.history_bytes < declared.bytes) {
+    errors.push(`${at} used ${ev.history_bytes} bytes (< declared ${profile} limit ${declared.bytes})`);
+    return;
+  }
+  if (ev.history_bytes < DEFAULT_HISTORY_BYTES) {
+    if (!ev.provider_limited) {
+      errors.push(`${at} used ${ev.history_bytes} bytes (< ${DEFAULT_HISTORY_BYTES}) without provider_limited=true`);
+    }
+    if (ev.limit_profile !== profile || tab?.long_history_limit_profile !== profile) {
+      errors.push(`${at} lacks matching limit_profile ${profile}`);
+    }
+    if (!isText(ev.limit_reason) || !isText(tab?.long_history_limit_reason)) {
+      errors.push(`${at} lacks recorded provider limit_reason`);
+    }
+    if (!isText(check.summary) || !check.summary.includes(String(ev.history_bytes)) || !check.summary.includes("provider-limited")) {
+      errors.push(`${at} summary must state actual byte size ${ev.history_bytes} and provider-limited`);
+    }
+  } else if (ev.provider_limited) {
+    errors.push(`${at} claimed provider_limited=true at full size ${ev.history_bytes}`);
+  }
+}
+
 function checkIds(results, expected, errors) {
   const state = results.state;
   if (!isObject(state)) { errors.push("results.json: state missing"); return; }
@@ -77,11 +127,7 @@ function checkIds(results, expected, errors) {
       errors.push(`results.json: ${check.journey} ${check.name} for ${check.subject} lacks matching tab and session evidence`);
     }
     if (check.name === "long_history_turn") {
-      const first = results.checks.find(entry => entry?.journey === "J1" && entry.name === "send_reply_own_session"
-        && entry.subject === check.subject && entry.verdict === "pass")?.evidence;
-      if (!first?.session || first.session === tab?.session || first.tab === tab?.id) {
-        errors.push(`results.json: ${check.subject} history reply lacks a session distinct from the stop fixture`);
-      }
+      checkLongHistoryEvidence(results, check, tab, errors);
     }
   }
   if (!expected.includes("verify")) return;

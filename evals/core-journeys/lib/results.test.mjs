@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { emptyResults, journeySummary, recorder, renderMarkdown, verdict } from "./results.mjs";
-import { historyFiller, marker, runId } from "./fixtures.mjs";
+import { historyFiller, longHistoryPrompt, marker, runId } from "./fixtures.mjs";
 
 test("an empty run is never a pass", () => {
   assert.deepEqual(verdict(emptyResults()), { pass: false, reason: "no checks executed" });
@@ -35,4 +35,12 @@ test("fixtures: filler has the exact size, markers are alphanumeric and run ids 
   assert.match(marker("ab1", "open-code", "h"), /^CJ[A-Z0-9]+$/);
   assert.notEqual(marker("ab1", "open-code", "a"), marker("ab1", "open-code", "h"));
   assert.notEqual(runId(1, 0.1), runId(1, 0.9));
+  const prompt = longHistoryPrompt("CJCHECK123456", 327_680);
+  const start = prompt.indexOf("--- START SAMPLE LINES ---\n");
+  const end = prompt.indexOf("\n--- END SAMPLE LINES ---\n");
+  assert.ok(start > 0 && end > start);
+  const body = prompt.slice(start + "--- START SAMPLE LINES ---\n".length, end);
+  assert.equal(body.length, 327_680);
+  assert.equal(prompt.slice(0, end).includes("CJCHECK123456"), false);
+  assert.equal(prompt.slice(end).includes("CJCHECK123456"), true);
 });

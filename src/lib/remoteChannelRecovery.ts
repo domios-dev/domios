@@ -115,6 +115,7 @@ export interface SilenceDeadline {
 export interface SilenceDeadlineScheduler {
   schedule(callback: () => void, timeoutMs: number): unknown;
   cancel(handle: unknown): void;
+  now?: () => number;
 }
 
 const systemSilenceDeadlineScheduler: SilenceDeadlineScheduler = {
@@ -126,9 +127,10 @@ const systemSilenceDeadlineScheduler: SilenceDeadlineScheduler = {
   cancel(handle) {
     clearTimeout(handle as ReturnType<typeof setTimeout>);
   },
+  now: Date.now,
 };
 
-// Re-arm the deadline on open and each byte so only sustained silence parks the channel, and clear it on teardown.
+// Keep one running deadline timer when a clock is available so per-byte activity avoids setTimeout/clearTimeout churn.
 export function createSilenceDeadline<C>(
   recovery: RemoteChannelRecovery<C>,
   generation: number,
@@ -137,17 +139,39 @@ export function createSilenceDeadline<C>(
   scheduler: SilenceDeadlineScheduler = systemSilenceDeadlineScheduler,
 ): SilenceDeadline {
   let timer: unknown | null = null;
+  let lastActivityAt = 0;
   const clear = (): void => {
     if (timer === null) return;
     scheduler.cancel(timer);
     timer = null;
   };
-  const arm = (): void => {
-    clear();
+  const scheduleFor = (delayMs: number): void => {
     timer = scheduler.schedule(() => {
       timer = null;
+      if (scheduler.now) {
+        const now = scheduler.now();
+        let remaining = lastActivityAt + timeoutMs - now;
+        if (remaining > timeoutMs) {
+          lastActivityAt = now;
+          remaining = timeoutMs;
+        }
+        if (remaining > 0) {
+          scheduleFor(remaining);
+          return;
+        }
+      }
       parkStalledConnection(recovery, generation, controller);
-    }, timeoutMs);
+    }, delayMs);
+  };
+  const arm = (): void => {
+    if (scheduler.now) {
+      lastActivityAt = scheduler.now();
+      if (timer !== null) return;
+      scheduleFor(timeoutMs);
+      return;
+    }
+    clear();
+    scheduleFor(timeoutMs);
   };
   return { arm, clear };
 }

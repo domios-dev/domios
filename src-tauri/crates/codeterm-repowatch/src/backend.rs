@@ -192,6 +192,31 @@ enum Command {
 }
 
 #[cfg(not(target_os = "macos"))]
+fn coalesce_queued_batches(
+    incoming: &std::sync::mpsc::Receiver<Command>,
+    mut paths: Vec<PathBuf>,
+    mut changes: Vec<crate::coverage::Change>,
+) -> (Vec<PathBuf>, Vec<crate::coverage::Change>, Option<Command>) {
+    let mut coalesced = false;
+    let deferred = loop {
+        match incoming.try_recv() {
+            Ok(Command::Batch(more_paths, more_changes)) => {
+                paths.extend(more_paths);
+                crate::coverage::merge_changes(&mut changes, more_changes);
+                coalesced = true;
+            }
+            Ok(other) => break Some(other),
+            Err(_) => break None,
+        }
+    };
+    if coalesced {
+        paths.sort();
+        paths.dedup();
+    }
+    (paths, changes, deferred)
+}
+
+#[cfg(not(target_os = "macos"))]
 struct NotifyWatch {
     commands: std::sync::mpsc::Sender<Command>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -235,6 +260,8 @@ impl WatchBackend for NotifyBackend {
             std::thread::Builder::new()
                 .name("repository-watch-dispatch".into())
                 .spawn(move || {
+                    let _ =
+                        codeterm_util::thread_priority::lower_current("repository-watch-dispatch");
                     while let Ok(signal) = signals.recv() {
                         handler(signal);
                     }
@@ -247,6 +274,7 @@ impl WatchBackend for NotifyBackend {
             let thread = std::thread::Builder::new()
                 .name("repository-watch-set".into())
                 .spawn(move || {
+                    let _ = codeterm_util::thread_priority::lower_current("repository-watch-set");
                     let on_rescan = events.clone();
                     let changes = Arc::new(parking_lot::Mutex::new(
                         crate::coverage::PendingChanges::default(),
@@ -294,7 +322,8 @@ impl WatchBackend for NotifyBackend {
                     if ready.send(result.map(|_| ())).is_err() || failed {
                         return;
                     }
-                    while let Ok(command) = incoming.recv() {
+                    let mut next_command = None;
+                    while let Some(command) = next_command.take().or_else(|| incoming.recv().ok()) {
                         match command {
                             Command::Stop => break,
                             Command::Set(updated, reply) => {
@@ -317,6 +346,9 @@ impl WatchBackend for NotifyBackend {
                                 let _ = reply.send(result.map(|_| ()));
                             }
                             Command::Batch(paths, changes) => {
+                                let (paths, changes, deferred) =
+                                    coalesce_queued_batches(&incoming, paths, changes);
+                                next_command = deferred;
                                 match coverage.reconcile(
                                     debouncer.watcher(),
                                     &mut active,
@@ -392,4 +424,58 @@ pub(crate) fn refresh_coverage(
         Ok(false) => Vec::new(),
         Err(error) => vec![WatchSignal::Failed(error)],
     }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+#[test]
+fn coalesce_queued_batches_merges_burst_and_preserves_following_command() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Command::Batch(
+        vec![PathBuf::from("b.rs"), PathBuf::from("a.rs")],
+        vec![crate::coverage::Change {
+            path: PathBuf::from("b.rs"),
+            directory: Some(false),
+            replaced: false,
+            created: false,
+        }],
+    ))
+    .unwrap();
+    tx.send(Command::Batch(
+        vec![PathBuf::from("a.rs"), PathBuf::from("c.rs")],
+        vec![crate::coverage::Change {
+            path: PathBuf::from("b.rs"),
+            directory: Some(true),
+            replaced: true,
+            created: false,
+        }],
+    ))
+    .unwrap();
+    tx.send(Command::Stop).unwrap();
+
+    let (paths, changes, deferred) = coalesce_queued_batches(
+        &rx,
+        vec![PathBuf::from("a.rs")],
+        vec![crate::coverage::Change {
+            path: PathBuf::from("a.rs"),
+            directory: Some(false),
+            replaced: false,
+            created: false,
+        }],
+    );
+    assert_eq!(
+        paths,
+        vec![
+            PathBuf::from("a.rs"),
+            PathBuf::from("b.rs"),
+            PathBuf::from("c.rs")
+        ]
+    );
+    assert_eq!(changes.len(), 2);
+    let b = changes
+        .iter()
+        .find(|c| c.path == PathBuf::from("b.rs"))
+        .unwrap();
+    assert_eq!(b.directory, Some(true));
+    assert!(b.replaced);
+    assert!(matches!(deferred, Some(Command::Stop)));
 }

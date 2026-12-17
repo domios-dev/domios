@@ -1,3 +1,4 @@
+import { MarkdownLink } from "@codeterm/chat-ui";
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { checklistStateLabel, type AgentChecklistItem } from "./agentChecklistModel";
@@ -20,7 +21,7 @@ export function ChecklistItemDetail({ item, plans, tabId, id, onClose }: { item:
         <p>{checklistStateLabel(item.state)} · {item.locked ? "Task criterion (locked)" : "Agent item"}</p>
         {item.state === "in_progress" && item.activeForm && <p>{item.activeForm}</p>}
         {item.reason && <p>Reason: {item.reason}</p>}
-        {item.link?.kind === "url" && <a className="text-[var(--ct-accent)] underline" href={item.link.url} target="_blank" rel="noopener noreferrer">{item.link.label} · {item.link.url}</a>}
+        {item.link?.kind === "url" && <MarkdownLink className="text-[var(--ct-accent)] underline" href={item.link.url}>{item.link.label} · {item.link.url}</MarkdownLink>}
         {taskTarget && <ChecklistTaskLink target={taskTarget} label={task ? `${task.key ?? task.id} · ${task.name}` : linked?.label ?? ""} onOpen={onClose} />}
       </section>
   );

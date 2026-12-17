@@ -1,6 +1,7 @@
 import { DsBlockScanner, type DsSegment } from "@codeterm/chat-core";
 import { parsedMarkdown } from "./markdownParse";
 import { normalizeMultilineHtmlBlocks } from "./htmlSanitize";
+import { sharedCacheBudget } from "./cacheBudget";
 
 export interface MessagePart { id: string; start: number; end: number; renderedStart: number; renderedEnd: number }
 interface Edit { start: number; end: number; text: string }
@@ -20,9 +21,35 @@ export function normalizedMarkdown(source: string) {
   const text = normalizeMultilineHtmlBlocks(source, (start, end) => edits.push({ start, end, text: "\n" }));
   return { text, hasEdits: edits.length > 0, start: (offset: number) => originalOffset(offset, edits), end: (offset: number) => originalOffset(offset, edits) };
 }
-const MESSAGE_PARTS_CACHE_CHARS = 2_000_000;
-const cache = new Map<string, { scanner: DsBlockScanner; parts: MessagePart[] }>();
+const MESSAGE_PARTS_CACHE_CHARS = 600_000;
+const MAX_SINGLE_PARTS_CHARS = 300_000;
+const cache = new Map<string, { scanner: DsBlockScanner; parts: MessagePart[]; chars: number; tick: number }>();
 let cachedChars = 0;
+
+function removePartsEntry(key: string): number {
+  const entry = cache.get(key);
+  if (!entry) return 0;
+  cachedChars -= entry.chars;
+  cache.delete(key);
+  sharedCacheBudget.release(entry.chars);
+  return entry.chars;
+}
+
+sharedCacheBudget.register({
+  name: "messageParts",
+  oldestTick: () => cache.values().next().value?.tick ?? Infinity,
+  evictOldest: () => {
+    const oldest = cache.keys().next().value;
+    return oldest === undefined ? 0 : removePartsEntry(oldest);
+  },
+  chars: () => cachedChars,
+  clear: () => {
+    if (cachedChars > 0) sharedCacheBudget.release(cachedChars);
+    cache.clear();
+    cachedChars = 0;
+  },
+});
+
 export function messageParts(id: string, source: string, baseOffset = 0): MessagePart[] {
   return cachedMessageParts(`source:${id}:${baseOffset}`, id, source, baseOffset, true);
 }
@@ -31,17 +58,28 @@ export function markdownMessageParts(id: string, source: string, baseOffset: num
 }
 function cachedMessageParts(key: string, id: string, source: string, baseOffset: number, wholeSource: boolean): MessagePart[] {
   let entry = cache.get(key);
-  if (entry?.scanner.text === source) { cache.delete(key); cache.set(key, entry); return entry.parts; }
-  if (entry) { cachedChars -= entry.scanner.text.length; cache.delete(key); }
-  if (!entry || !source.startsWith(entry.scanner.text)) entry = { scanner: new DsBlockScanner({ id: key, trusted: true }), parts: [] };
+  if (entry?.scanner.text === source) {
+    entry.tick = sharedCacheBudget.nextTick();
+    cache.delete(key);
+    cache.set(key, entry);
+    return entry.parts;
+  }
+  if (entry) removePartsEntry(key);
+  if (!entry || !source.startsWith(entry.scanner.text)) {
+    entry = { scanner: new DsBlockScanner({ id: key, trusted: true }), parts: [], chars: 0, tick: 0 };
+  }
   entry.scanner.append(source.slice(entry.scanner.text.length));
   entry.parts = parseParts(id, source, entry.scanner.segments, baseOffset, wholeSource);
-  if (source.length <= MESSAGE_PARTS_CACHE_CHARS) {
-    cache.set(key, entry); cachedChars += source.length;
+  if (source.length <= MAX_SINGLE_PARTS_CHARS) {
+    entry.chars = source.length;
+    entry.tick = sharedCacheBudget.nextTick();
+    cache.set(key, entry);
+    cachedChars += source.length;
+    sharedCacheBudget.charge(source.length);
     while (cache.size > 256 || cachedChars > MESSAGE_PARTS_CACHE_CHARS) {
       const oldest = cache.keys().next().value;
       if (oldest === undefined) break;
-      cachedChars -= cache.get(oldest)!.scanner.text.length; cache.delete(oldest);
+      removePartsEntry(oldest);
     }
   }
   return entry.parts;

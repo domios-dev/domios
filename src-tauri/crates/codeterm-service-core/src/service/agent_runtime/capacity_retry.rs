@@ -459,12 +459,17 @@ fn publish_line(
     at: u64,
 ) {
     let context = session.context.lock().clone();
-    let item = session.cache.lock().reconcile_live(line, at);
+    let (item, cursor) = {
+        let mut cache = session.cache.lock();
+        let item = cache.reconcile_live(line, at);
+        let cursor = cache.items_cursor_for(&item);
+        (item, cursor)
+    };
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
         &[item],
-        None,
+        Some(&cursor),
         context.thread_id.as_deref(),
         Some(&context.binding_nonce),
     );

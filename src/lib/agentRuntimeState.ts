@@ -112,6 +112,7 @@ export interface RuntimeAuthBlockedSummary {
 
 export function runtimeAuthBlockedSummary(
   state: AgentRuntimeState | null | undefined,
+  options?: { isConcierge?: boolean; providerName?: string | null },
 ): RuntimeAuthBlockedSummary | null {
   if (!runtimeAuthBlockedAfterSignIn(state)) return null;
   const change = runtimeAccountChange(state);
@@ -128,7 +129,7 @@ export function runtimeAuthBlockedSummary(
     return {
       title: `Use your ${signIn} or your API key?`,
       detail: "Both are set up on this computer. An API key is paid for separately. Domios remembers your choice.",
-      composerReason: `Choose your ${signIn} or your API key to send messages.`,
+      composerReason: "Confirm how to pay before sending.",
     };
   }
   const changedTo = runtimeBillingChanged(authority);
@@ -138,13 +139,24 @@ export function runtimeAuthBlockedSummary(
     return {
       title: `You chose ${chosen}, but this computer now uses ${now}`,
       detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
-      composerReason: "Choose how to pay before sending messages.",
+      composerReason: "Confirm the billing change before sending.",
+    };
+  }
+  if (options?.isConcierge && authority.billingMode === "subscription") {
+    const rawProvider = (options.providerName ?? state!.loginProviderName ?? state!.agentName)?.trim() ?? "";
+    const provider = rawProvider && rawProvider.toLowerCase() !== "the agent" ? rawProvider : "";
+    return {
+      title: provider
+        ? `This concierge can't answer with your personal ${provider} subscription`
+        : "This concierge can't answer with your personal subscription",
+      detail: "Choose an API key or another agent for it.",
+      composerReason: "Sending is paused until this concierge uses another account or agent.",
     };
   }
   return {
     title: "This account can't be used in this tab",
     detail: "You're signed in, but this account isn't available here. Choose another one in Account settings.",
-    composerReason: "Choose another account to send messages.",
+    composerReason: "Account settings needed before sending.",
   };
 }
 

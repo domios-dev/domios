@@ -137,7 +137,7 @@ function Markdown({ text }: { text: string }) {
 function TextBox({ children, scrolls, fill }: { children: ReactNode; scrolls: boolean; fill: boolean }) {
   const ref = useOwnWheel(scrolls);
   return (
-    <div ref={ref} className={`h-full w-full p-3 text-xs [&_p+p]:mt-[0.5em] ${scrolls ? "overflow-auto" : "overflow-hidden"} ${fill ? "rounded-md" : "border border-[var(--ct-border)]"}`}
+    <div ref={ref} className={`h-full w-full p-3 text-xs [&_p+p]:mt-[0.5em] [&_a]:pointer-events-auto [&_a]:cursor-pointer [&_a]:relative [&_a]:z-[1] ${scrolls ? "overflow-auto" : "overflow-hidden"} ${fill ? "rounded-md" : "border border-[var(--ct-border)]"}`}
       style={{ background: fill ? "var(--ct-surface)" : "var(--ct-bg)", color: "var(--ct-fg)", pointerEvents: scrolls ? "auto" : "none" }}>
       {children}
     </div>
@@ -329,12 +329,16 @@ export function CanvasItemView({
         ...outline,
         ...editStyle,
       }}
-      onPointerDown={edit && !editing && !handMode ? edit.onBodyPointerDown : undefined}
+      onPointerDown={edit && !editing && !handMode ? (event) => {
+        if ((event.target as Element | null)?.closest?.("a[href]")) return;
+        edit.onBodyPointerDown(event);
+      } : undefined}
       onMouseDown={edit && !handMode ? (event) => event.stopPropagation() : undefined}
       onDoubleClick={edit && !handMode && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
       onClick={
         interactive && !handMode
           ? (event) => {
+              if ((event.target as Element | null)?.closest?.("a[href]")) return;
               event.stopPropagation();
               onSelect?.(item.id, { shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
             }

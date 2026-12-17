@@ -46,6 +46,10 @@ export type ContextUsage =
       remaining: number;
       usedPercent: number;
       remainingPercent: number;
+      /** Used occupancy scaled to the full model window for the Context bar. */
+      windowPercent: number;
+      /** Compaction point position on the full-window bar (`(compactionThreshold / window) * 100`), when below the window. */
+      compactionMarkPercent: number | null;
     })
   | (ContextUsageBase & {
       kind: "occupancy_only";
@@ -57,6 +61,8 @@ export type ContextUsage =
       remaining: null;
       usedPercent: null;
       remainingPercent: null;
+      windowPercent: null;
+      compactionMarkPercent: null;
       state: "neutral";
     })
   | (ContextUsageBase & {
@@ -69,6 +75,8 @@ export type ContextUsage =
       remaining: null;
       usedPercent: null;
       remainingPercent: null;
+      windowPercent: null;
+      compactionMarkPercent: null;
       state: "neutral";
     });
 
@@ -166,9 +174,12 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       const chipText = `${Math.round(usedPercent)}%`;
       const label = "Context";
       const effectiveWindow = window!;
-      const detailNote = limitKind === "compaction" && effectiveWindow > limit
-        ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText} (${formatCompactTokens(effectiveWindow)} window)`
-        : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText}`;
+      const windowPercent = Math.min(100, (used * 100) / effectiveWindow);
+      const hasCompactionMark = limitKind === "compaction" && effectiveWindow > limit;
+      const compactionMarkPercent = hasCompactionMark ? (limit * 100) / effectiveWindow : null;
+      const detailNote = hasCompactionMark
+        ? `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · Summarizes at about ${formatCompactTokens(limit)}`
+        : `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · ${remainingText}`;
       const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)})`;
       const ariaLabel = `context ${chipText} used (${formatCompactTokens(used)} of ${formatCompactTokens(limit)})`;
       return {
@@ -181,6 +192,8 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
         remaining,
         usedPercent,
         remainingPercent,
+        windowPercent,
+        compactionMarkPercent,
         state: classify(usedPercent),
         chipText,
         detailValue: chipText,
@@ -203,6 +216,8 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       remaining: null,
       usedPercent: null,
       remainingPercent: null,
+      windowPercent: null,
+      compactionMarkPercent: null,
       state: "neutral",
       chipText: usedText,
       detailValue: `${usedText} used`,
@@ -225,6 +240,8 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       remaining: null,
       usedPercent: null,
       remainingPercent: null,
+      windowPercent: null,
+      compactionMarkPercent: null,
       state: "neutral",
       chipText: "—",
       detailValue: "—",

@@ -80,3 +80,13 @@ pub use git::{git_command, git_diagnostics};
 
 mod capture;
 pub use capture::{bounded_capture, bounded_output, CaptureExit};
+
+mod priority;
+pub use priority::apply_process_priority;
+#[cfg(unix)]
+pub use priority::{lower_current_process_for_agent, AGENT_CHILD_NICE};
+#[cfg(windows)]
+pub use priority::{
+    no_window_std_suspended_with_priority, no_window_tokio_suspended_with_priority,
+    BELOW_NORMAL_PRIORITY_CLASS,
+};

@@ -336,3 +336,42 @@ fn shutdown_completes_queued_emission_and_releases_service_handles_before_return
     assert_eq!(focuses(), 1, "shutdown seals admission and is idempotent");
     assert_eq!(Arc::strong_count(&service.usage_store), handles);
 }
+
+#[test]
+fn non_structural_burst_is_paced_while_structural_and_focus_emit_at_once() {
+    let mut pacer = EmitPacer::new(MUX_PACE_INTERVAL);
+    let base = Instant::now();
+    let mut emissions = 0usize;
+    let volatile = MuxEmitCause::TabStatus.bit()
+        | MuxEmitCause::ContextFeed.bit()
+        | MuxEmitCause::RuntimeSignal.bit();
+
+    // 50 volatile updates spaced 5ms apart (250ms total) collapse to 4 paced emissions.
+    for step in 0..50u64 {
+        let now = base + Duration::from_millis(step * 5);
+        if pacer.wait_for(volatile, false, now).is_none() {
+            emissions += 1;
+            pacer.note_emitted(now);
+        }
+    }
+    assert_eq!(emissions, 4);
+
+    // Mid-window (5ms after last emit), volatile waits while structural and focus emit at once.
+    let mid = base + Duration::from_millis(245);
+    assert!(pacer.wait_for(volatile, false, mid).is_some());
+    assert_eq!(pacer.wait_for(volatile, true, mid), None);
+    for structural in [
+        MuxEmitCause::TabLifecycle,
+        MuxEmitCause::Workspace,
+        MuxEmitCause::Title,
+        MuxEmitCause::Prompt,
+        MuxEmitCause::Model,
+        MuxEmitCause::SessionBinding,
+    ] {
+        assert_eq!(
+            pacer.wait_for(volatile | structural.bit(), false, mid),
+            None,
+            "{structural:?} must bypass non-structural pacing"
+        );
+    }
+}

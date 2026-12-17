@@ -362,6 +362,17 @@ describe("chatRowVisible", () => {
     expect(chatRowVisible(textRow, { ...frame1, snapshotReady: true })).toBe(true);
     expect(chatRowVisible(runtimeNotice, { ...frame1, snapshotReady: true })).toBe(true);
     expect(chatRowVisible(accountNotice, { ...frame1, hasHeldWindow: true })).toBe(true);
+
+    // A lasting attach/authority failure after rows are loaded keeps those rows readable beside the recovery notice.
+    expect(chatBodyView({ snapshotReady: true, hasTranscript: true, chatLoading: false,
+      unavailable: "authority_mismatch", bootView: { kind: "none" } }))
+      .toEqual({ kind: "failed", reason: "authority_mismatch" });
+    expect(chatRowVisible(textRow, { ...frame1, snapshotReady: true,
+      setupView: { kind: "attach_failed", reason: "Carrier lost" } })).toBe(true);
+    expect(chatRowVisible(textRow, { ...frame1, snapshotReady: true,
+      setupView: { kind: "failed", reason: "authority_mismatch" } })).toBe(true);
+    expect(chatRowVisible(textRow, { ...frame1, snapshotReady: false, hasHeldWindow: false,
+      setupView: { kind: "attach_failed", reason: "Carrier lost" } })).toBe(false);
   });
 });
 

@@ -172,3 +172,15 @@ pub async fn answer_question(
 
 pub use engine::refresh_provider_profile_icons;
 pub use restore::tab as restore_tab;
+
+/// Applies the agent child process priority policy to every running runtime session
+/// and active bridge terminal (hot config toggle).
+pub fn apply_child_priority(lower: bool) {
+    for (_, session) in engine::all_sessions() {
+        let process = session.process.lock().clone();
+        if let Some(process) = process {
+            process.apply_priority(lower);
+        }
+    }
+    client_bridge::apply_priority(lower);
+}

@@ -59,6 +59,7 @@ export interface DomiosInitMessage {
   openHandles: string[];
   state: unknown;
   isRemoteMesh: boolean;
+  isDesktop?: boolean;
   theme: DomiosAppTheme;
 }
 
@@ -128,7 +129,7 @@ export function buildAppIframeUrl(
   }
 }
 
-function extractAppEntryAndQuery(
+export function extractAppEntryAndQuery(
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
 ): { entry: string; search: string; hash: string } {
   let parsedPath = "";
@@ -244,6 +245,40 @@ export function isAppMessageOrigin(eventOrigin: string, frameUrl: string): boole
   return expected !== null && eventOrigin === expected;
 }
 
+export type AppFrameBridgeAuth =
+  | { mode: "origin"; frameUrl: string }
+  | { mode: "opaque-nonce"; nonce: string };
+
+/**
+ * Remote ticketed frames run with an opaque origin (`"null"`) and prove document identity via a
+ * per-frame secret nonce injected into their ticketed `bridge.js`. Desktop/local frames never use
+ * this path and keep the strict concrete-origin check in {@link isAppMessageOrigin}.
+ */
+export function isAuthorizedOpaqueBridgeHandshake(
+  eventOrigin: string,
+  messageNonce: unknown,
+  expectedNonce: string | null | undefined,
+): boolean {
+  return (
+    eventOrigin === "null" &&
+    typeof expectedNonce === "string" &&
+    expectedNonce.length > 0 &&
+    typeof messageNonce === "string" &&
+    messageNonce === expectedNonce
+  );
+}
+
+export function isAuthorizedAppMessage(
+  eventOrigin: string,
+  auth: AppFrameBridgeAuth,
+  messageNonce?: unknown,
+): boolean {
+  if (auth.mode === "origin") {
+    return isAppMessageOrigin(eventOrigin, auth.frameUrl);
+  }
+  return isAuthorizedOpaqueBridgeHandshake(eventOrigin, messageNonce, auth.nonce);
+}
+
 export function collectDomiosTheme(): DomiosAppTheme {
   const root = document.documentElement;
   const computed = getComputedStyle(root);
@@ -278,6 +313,7 @@ export function buildDomiosInitMessage(
     openHandles: Array.isArray(app.open_handles) ? [...app.open_handles] : [],
     state: app.state ?? null,
     isRemoteMesh: options?.isRemoteMesh === true,
+    isDesktop: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
     theme: collectDomiosTheme(),
   };
 }

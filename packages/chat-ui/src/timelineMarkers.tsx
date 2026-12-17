@@ -4,6 +4,7 @@ import type {
   ChatTimelineMarker,
   NormalizedChatMessage as ChatMessage,
 } from "@codeterm/chat-core";
+import { MotionSpinner } from "./motion/MotionSpinner";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -184,7 +185,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
 
   const centerContent = (
     <>
-      {running && <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" className="motion-safe:animate-spin"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.2" /><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>}
+      {running && <MotionSpinner size={12} />}
       {label}
       {duration != null && <span className="tabular-nums opacity-70">{(duration / 1000).toFixed(1)}s</span>}
     </>

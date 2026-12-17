@@ -248,15 +248,15 @@ export function createTransportClient(options: TransportOptions): TransportClien
             const chunk = await reader.read();
             if (chunk.done || controller.signal.aborted) break;
             init.onActivity?.();
-            await accumulator.push(chunk.value, async (frame, bytes) => {
+            await accumulator.push(chunk.value, (frame, bytes) => {
               const message = parseSseFrame(frame, bytes);
-              if (message && !controller.signal.aborted) {
-                let data: unknown = message.data;
-                try { data = JSON.parse(message.data); } catch {}
-                if (!init.raw && typeof data === "object" && data !== null && "event_type" in data && typeof data.event_type === "string" && "data" in data) {
-                  await handler(data.event_type, data.data);
-                } else await handler(message.event, data);
+              if (!message || controller.signal.aborted) return;
+              let data: unknown = message.data;
+              try { data = JSON.parse(message.data); } catch {}
+              if (!init.raw && typeof data === "object" && data !== null && "event_type" in data && typeof data.event_type === "string" && "data" in data) {
+                return handler(data.event_type, data.data);
               }
+              return handler(message.event, data);
             });
           }
           accumulator.finish();

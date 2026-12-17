@@ -9,6 +9,7 @@ import { usePersistedRowUiState } from "../chatRowUiState";
 import { SyntaxHighlighter } from "../syntaxHighlighter";
 import { commandGroupSummary, type CommandRow } from "../codeterm/commandShape";
 import { DIFF_HIGHLIGHT_MAX_LINES } from "../MarkdownBody";
+import { LinkifiedText } from "../MarkdownLink";
 import { SYNTAX_HIGHLIGHT_ROOT_CLASS, themeAwarePrismStyle } from "../syntaxTheme";
 import { ToolOutputContent } from "../ToolOutputContent";
 import { CodetermActionDetail, type CodetermNavigationProps } from "./CodetermActionCard";
@@ -35,7 +36,7 @@ function ScriptBody({ script }: { script: ShellScript }) {
       className={`${SYNTAX_HIGHLIGHT_ROOT_CLASS} px-2 py-1 font-mono text-[11.5px]`}
       style={{ background: "var(--ct-surface)" }}
     >
-      {plain ? <pre className="m-0 whitespace-pre" style={{ color: "var(--ct-fg)" }}>{script.body}</pre> : (
+      {plain ? <pre className="m-0 whitespace-pre" style={{ color: "var(--ct-fg)" }}><LinkifiedText text={script.body} /></pre> : (
         <SyntaxHighlighter
           language={script.language}
           style={themeAwarePrismStyle}
@@ -56,7 +57,7 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
     ? <ScriptBody script={row.script} />
     : (
       <BoundedMessageContent collapsedHeight={"12rem"} as="pre" data-testid="chat-command-group-segment-text" className="m-0 whitespace-pre-wrap break-words font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-        {row.segment.text}
+        <LinkifiedText text={row.segment.text} />
       </BoundedMessageContent>
     );
   if (row.event) {

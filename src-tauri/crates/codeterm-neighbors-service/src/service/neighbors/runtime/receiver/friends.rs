@@ -281,6 +281,8 @@ impl NeighborsExt for ServiceContext {
             },
         );
         let version = cell.version.fetch_add(1, Ordering::AcqRel) + 1;
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
         Ok(vec![Change {
             version,
             friendship_id: friendship.into(),
@@ -336,6 +338,8 @@ impl NeighborsExt for ServiceContext {
                 change.version = version;
             }
         }
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
         Ok(changes)
     }
 
@@ -377,6 +381,8 @@ impl NeighborsExt for ServiceContext {
             known.remove(friendship);
         }
         cell.version.fetch_add(1, Ordering::AcqRel);
+        drop(known);
+        self.notify_neighbor_restore_ready(None);
     }
 
     #[cfg(any(test, feature = "test-support"))]

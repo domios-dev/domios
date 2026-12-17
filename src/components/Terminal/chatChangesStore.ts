@@ -1,11 +1,23 @@
 import { useSyncExternalStore } from "react";
 import { sessionChanges, type SessionChanges, type NormalizedChatMessage } from "@codeterm/chat-core";
 
+const MAX_CACHED_TABS = 12;
 const empty = sessionChanges([]);
 const entries = new Map<string, SessionChanges>();
 const projections = new Map<string, ReturnType<typeof createChangesInventory>>();
 const authorities = new Map<string, string>();
 const listeners = new Set<() => void>();
+
+function trimChangesCache(): void {
+  while (projections.size > MAX_CACHED_TABS) {
+    const oldest = projections.keys().next().value;
+    if (oldest === undefined) break;
+    entries.delete(oldest);
+    projections.delete(oldest);
+    authorities.delete(oldest);
+  }
+}
+
 export const chatChangesStore = {
   bind(tabId: string, authority: string) {
     if (authorities.get(tabId) === authority) return;
@@ -17,13 +29,29 @@ export const chatChangesStore = {
   },
   set(tabId: string, messages: readonly NormalizedChatMessage[]) {
     let project = projections.get(tabId);
-    if (!project) { project = createChangesInventory(); projections.set(tabId, project); }
+    if (!project) project = createChangesInventory();
+    projections.delete(tabId);
+    projections.set(tabId, project);
     const next = project(messages);
-    if (next === (entries.get(tabId) ?? empty)) return;
+    if (next === (entries.get(tabId) ?? empty)) {
+      trimChangesCache();
+      return;
+    }
+    entries.delete(tabId);
     entries.set(tabId, next);
+    trimChangesCache();
     for (const listener of listeners) listener();
   },
   get(tabId: string) { return entries.get(tabId) ?? empty; },
+  evict(tabId: string) {
+    const previous = entries.get(tabId);
+    const hadEntry = entries.delete(tabId);
+    const hadProjection = projections.delete(tabId);
+    const hadAuthority = authorities.delete(tabId);
+    if ((hadEntry || hadProjection || hadAuthority) && previous && (previous.turns.length || previous.cumulative.length)) {
+      for (const listener of listeners) listener();
+    }
+  },
   clear() { entries.clear(); authorities.clear(); projections.clear(); for (const listener of listeners) listener(); },
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 };

@@ -8,7 +8,7 @@ import type { RestoreStageView } from "../../lib/restoreStageView";
 import { useAccountMachineNames, useMeshMachineChoices, useMeshPeerName } from "../../lib/useMeshMachineIdentities";
 import type { Tab } from "../../lib/types";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
-import { BrandMark } from "../brand/BrandMark";
+import { BusyBrand } from "../shared/BusyBrand";
 import { useDeferredPresence } from "../shared/DeferredPresence";
 import { roleShieldLabel } from "../Sidebar/orchestrationSections";
 import { ptyPromptStatusBadge } from "../../lib/ptyStartupPromptState";
@@ -80,9 +80,7 @@ export function TabHeaderTitle({ tab, restore }: { tab: Tab; restore?: RestoreSt
                 aria-live="polite"
                 aria-label={activeLabel ?? undefined}
               >
-                <span className="ct-busy-brand" aria-hidden="true" data-active="true">
-                  <BrandMark size={14} />
-                </span>
+                <BusyBrand size={14} active={restoringRevealed && Boolean(restoringLabel)} />
                 <span>{activeLabel}</span>
               </span>
             </span>

@@ -62,6 +62,7 @@ import {
   normalizeCommandsList,
   processTurnMessage,
   resolveTurnOutcome,
+  applyContextUsageSnapshot,
   validateAndBindRootSession,
 } from "./stream.mjs";
 import { createElicitationHandler } from "./elicitation.mjs";
@@ -75,6 +76,7 @@ import {
   markTranscript,
   readHistoryPage,
 } from "./transcriptWindow.mjs";
+import { createNoticeLedger } from "./claudeNotices.mjs";
 import { runCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
@@ -143,6 +145,7 @@ export class ClaudeSdkSessionManager {
     this.settingsTimeoutMs = SETTINGS_TIMEOUT_MS;
     this.settingsQueue = Promise.resolve();
     this.liveHandleMeta = new WeakMap();
+    this.noticeLedger = createNoticeLedger({ env: this.env, fsPort: this.fsPort });
   }
 
   #fail(code, message, data) {
@@ -393,7 +396,7 @@ export class ClaudeSdkSessionManager {
     if (this.#runsTurnFor(threadId)) return this.#sessionView();
 
     await requireRecordedSession({
-      env: this.env, threadId, cwd, launchScope: this.launchScope, authState: this.authState,
+      env: this.env, threadId, cwd, launchScope: this.launchScope,
       fail: (...refusal) => this.#fail(...refusal),
     });
 
@@ -709,6 +712,7 @@ export class ClaudeSdkSessionManager {
         }),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
+        onContextUsage: (raw) => { applyContextUsageSnapshot(ownerSession, raw, this.emit); },
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
           this.#endQuestionsOfEndedWork();
@@ -782,6 +786,7 @@ export class ClaudeSdkSessionManager {
   #streamContext(reusable = null, handleGeneration = 0) {
     return {
       emit: this.emit, session: this.session, secrets: this.secrets,
+      noticeLedger: this.noticeLedger,
       handleGeneration, knownCommands: () => this.cachedCommands,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
       liveModels: () => this.liveModels,
@@ -790,6 +795,7 @@ export class ClaudeSdkSessionManager {
         onObservedRuntimeState: reusable.noteObservedState,
         onAdoptedSettings: reusable.adoptSettings,
         isChangingSettings: reusable.isChanging,
+        onRefreshContextUsage: reusable.refreshContextUsage,
         onUnchosenFullAccess: () => { void leaveFullAccess(reusable, this.session, this.emit); },
       } : {}),
     };
@@ -1041,7 +1047,7 @@ export class ClaudeSdkSessionManager {
       emit: this.emit,
       timeoutMs: this.settingsTimeoutMs,
       dropQuery: () => { this.#cancelSuggestionTail(); },
-      onChanged: () => this.#emitSessionUpdated(),
+      onChanged: () => { this.#emitSessionUpdated(); void this.reusableQuery?.refreshContextUsage?.(); },
       fail: (code, message) => this.#fail(code, message),
     };
   }

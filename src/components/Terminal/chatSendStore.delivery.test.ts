@@ -5,8 +5,9 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   addChatSend, beginChatSendRetry, failChatSendRequest, forgetChatSendsInMemory, removeChatSend,
-  observeChatSendDismissal, observeDeliveryStatus, readChatSends, reconcileChatSendAdmission,
+  observeChatSendDismissal, observeDeliveryStatus, readChatSendDismissalMarkers, readChatSends, reconcileChatSendAdmission,
   reconcileDeliveryStatuses, recordChatSendAdmissionFailure, setChatSendDraft, useChatSends,
+  __setChatSendClockForTest,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState, isChatSendTabHydrated,
   retryChatSendTabHydration,
   useChatSendSnapshot,
@@ -15,7 +16,7 @@ import { deliveryState } from "./chatDeliveryModel";
 import type { MessageSegment } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { MemoryChatSendDatabase, MemoryChatSendRepository } from "./chatSendRepository.testSupport";
-import { encodeChatSend, encodeChatSendTombstone } from "./chatSendDurableModel";
+import { encodeChatSend, encodeChatSendTombstone, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import { createChatSendRepository, type ChatSendRepositoryPort } from "./chatSendRepository";
 
 test("the snapshot counts held sends this window has no record of, once its ledger has loaded", async () => {
@@ -646,3 +647,105 @@ test("restoring a system_send publishes atomically with status and accepts same-
     __setChatSendRepositoryForTest(null);
   }
 });
+
+test("settled local sends are pruned by age across reconnect and reload while unresolved sends survive", async () => {
+  const tabId = "age-prune-store";
+  let clock = 1_800_000_000_000;
+  const repository = new MemoryChatSendRepository(() => clock);
+  __setChatSendClockForTest(() => clock);
+  __setChatSendRepositoryForTest(repository);
+  try {
+    await ensureChatSendTabHydrated(tabId);
+    addChatSend(tabId, { id: "done-send", correlationId: "tok-done", content: "delivered text", sentAtMs: clock });
+    addChatSend(tabId, { id: "uncertain-send", correlationId: "tok-unc", content: "uncertain text", sentAtMs: clock });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "tx-done", correlationId: "tok-done", state: "delivered",
+      sequence: 1, ledger_id: "ledger", retained_from: 1, error: null,
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "tx-unc", correlationId: "tok-unc", state: "submit_unconfirmed",
+      sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
+    });
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+
+    clock += SETTLED_SEND_MAX_AGE_MS - 1;
+    reconcileDeliveryStatuses(tabId, []);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+
+    clock += 1;
+    reconcileDeliveryStatuses(tabId, []);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+    assert.equal(repository.records.get(JSON.stringify([tabId, "done-send"]))?.deleted, true);
+  } finally {
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
+for (const mode of ["pending", "failing"] as const) {
+  test(`expired dismissed records stay suppressed when pruneSettled is ${mode} during hydration`, async () => {
+    const tabId = `dismissed-race-${mode}`;
+    const clock = 1_800_000_000_000;
+    const expiredAt = clock - SETTLED_SEND_MAX_AGE_MS - 1_000;
+    const database = new MemoryChatSendDatabase(() => clock);
+    let releasePrune = () => {};
+    database.pruneSettled = async () => {
+      if (mode === "failing") throw new Error("pruneSettled failed");
+      await new Promise<void>((resolve) => { releasePrune = resolve; });
+    };
+    const repo = createChatSendRepository({
+      openDatabase: async () => database,
+      createChannel: () => null,
+      now: () => clock,
+    });
+    const sysStatus: ChatSendStatus = {
+      tab_id: tabId, send_id: "sys-dismissed", correlationId: "sys-tok", state: "delivered",
+      sequence: 1, ledger_id: "ledger", retained_from: 1, error: null,
+      system_send: { content: "closed system note", sent_at_ms: expiredAt },
+    };
+    const userStatus: ChatSendStatus = {
+      tab_id: tabId, send_id: "tx-user-dismissed", correlationId: "user-tok", state: "delivered",
+      sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
+    };
+    database.records.set(JSON.stringify([tabId, "sys-dismissed"]), encodeChatSend(tabId, {
+      id: "sys-dismissed", correlationId: "sys-tok", content: "closed system note",
+      sentAtMs: expiredAt, settledAtMs: expiredAt, dismissed: true, status: sysStatus,
+    }, 0, 0));
+    database.records.set(JSON.stringify([tabId, "user-dismissed"]), encodeChatSend(tabId, {
+      id: "user-dismissed", correlationId: "user-tok", content: "closed user message",
+      sentAtMs: expiredAt, settledAtMs: expiredAt, dismissed: true, status: userStatus,
+    }, 0, 1));
+
+    __setChatSendClockForTest(() => clock);
+    __setChatSendRepositoryForTest(repo);
+    try {
+      await ensureChatSendTabHydrated(tabId);
+      assert.equal(database.dismissals.size, 0, "database dismissal store has not been written yet");
+
+      await observeDeliveryStatus(sysStatus);
+      assert.equal(
+        readChatSends(tabId).some((send) => send.id === "sys-dismissed"),
+        false,
+        "a host status arriving before pruneSettled must not resurrect a dismissed bubble",
+      );
+
+      const markers = readChatSendDismissalMarkers(tabId, [{
+        id: "provider-row", type: "user", content: "closed user message", correlationId: "user-tok",
+      }]);
+      assert.deepEqual(
+        markers.map((marker) => marker.sendId),
+        ["user-dismissed"],
+        "dismissal marker must remain immediately visible before pruneSettled commits",
+      );
+    } finally {
+      releasePrune();
+      repo.close();
+      __setChatSendClockForTest(null);
+      __setChatSendRepositoryForTest(null);
+    }
+  });
+}

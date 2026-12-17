@@ -513,7 +513,7 @@ test("read_file renders inline row with pending muted spinner", async () => {
   try {
     const inline = host.querySelector('[data-testid="chat-tool-call"]');
     assert(inline, "read_file should render read tool card");
-    assert(inline.querySelector('[data-testid="toolcard-status"][aria-label="pending"] svg'), "pending spinner glyph");
+    assert(inline.querySelector('[data-testid="toolcard-status"][aria-label="pending"] .ct-motion-spinner'), "pending spinner glyph");
   } finally {
     await act(async () => root.unmount());
     host.remove();

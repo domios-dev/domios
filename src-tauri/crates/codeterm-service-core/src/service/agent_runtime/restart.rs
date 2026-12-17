@@ -177,8 +177,10 @@ pub async fn restart_with_selection(
         .get_tab(tab)
         .is_none_or(|target| target.session_binding_nonce.as_deref() != Some(old_nonce));
     if let Err(reason) = &result {
-        if (account.is_some() || selection.is_some() || clear.is_some()) && !changed {
-            svc.clear_runtime_restart_binding(tab);
+        svc.clear_runtime_restart_binding(tab);
+        if matches!(reason, RuntimeFailure::Superseded)
+            || ((account.is_some() || selection.is_some() || clear.is_some()) && !changed)
+        {
             return AccountRestartResult {
                 session: result,
                 target_refusal,
@@ -186,7 +188,6 @@ pub async fn restart_with_selection(
                 account_refusal_nonce,
             };
         }
-        svc.clear_runtime_restart_binding(tab);
         let nonce = svc
             .mux
             .read()
@@ -510,17 +511,22 @@ async fn restart_inner(
         )
         .await;
     }
-    let (old_thread, tab_cwd, tab_restored_from_snapshot) = {
+    let (old_thread, old_thread_unused, tab_cwd, tab_restored_from_snapshot) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
+                let thread = target.agent_session_id.clone();
+                let unused = thread
+                    .as_deref()
+                    .is_some_and(|id| engine::is_unused_thread(target, id));
                 (
-                    target.agent_session_id.clone(),
+                    thread,
+                    unused,
                     target.cwd.clone().unwrap_or_default(),
                     target.restored_from_snapshot,
                 )
             })
-            .unwrap_or((None, String::new(), false))
+            .unwrap_or((None, false, String::new(), false))
     };
     let rebound = session
         .as_ref()
@@ -609,6 +615,7 @@ async fn restart_inner(
             }
             if fresh {
                 context.thread_id = None;
+                context.restored_row_ordinal = None;
             }
         }
         super::declared_controls::reset(session, epoch);
@@ -773,14 +780,15 @@ async fn restart_inner(
         }
         Err(reason) => return Err(reason),
     };
-    if fresh && old_thread.is_some() && loaded.context.lock().thread_id == old_thread {
-        return Err(RuntimeFailure::Refused(
-            "Fresh runtime returned the previous thread".into(),
-        ));
-    }
-    if !fresh && old_thread.is_some() && loaded.context.lock().thread_id != old_thread {
-        return Err(RuntimeFailure::Superseded);
-    }
+    engine::verify_restarted_thread(
+        svc,
+        tab,
+        &nonce,
+        fresh,
+        old_thread.as_deref(),
+        old_thread_unused,
+        &loaded,
+    )?;
     if !fresh && account.is_none() && matches!(trigger, Trigger::Request | Trigger::RetryRefused) {
         super::user_delivery::release_held_after_stop(svc, tab);
     }

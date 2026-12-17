@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -35,6 +35,8 @@ export interface UseXtermOptions {
   // Visible/focused tabs init ahead of backgrounded ones in the stagger queue.
   priority?: boolean;
   renderEnabled?: boolean;
+  /** Defers constructing the Terminal (10k-line scrollback + addons) until first needed. */
+  initEnabled?: boolean;
   viewerLocalGeometry?: boolean;
 }
 
@@ -54,6 +56,7 @@ export function useXterm({
   terminalConfig,
   priority = false,
   renderEnabled = true,
+  initEnabled = true,
   viewerLocalGeometry = false,
 }: UseXtermOptions): UseXtermReturn {
   const termRef = useRef<Terminal | null>(null);
@@ -61,14 +64,52 @@ export function useXterm({
   const searchAddonRef = useRef<SearchAddon | null>(null);
   const hoveredLinkRef = useRef<string | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
+  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webglViewportCleanupRef = useRef<(() => void) | null>(null);
+  const disposingWebglRef = useRef(false);
   const initialized = useRef(false);
+  const everEnabledRef = useRef(initEnabled);
+  if (initEnabled) everEnabledRef.current = true;
+  const everEnabled = everEnabledRef.current;
   const viewerLocalGeometryRef = useRef(viewerLocalGeometry);
   viewerLocalGeometryRef.current = viewerLocalGeometry;
+  const renderEnabledRef = useRef(renderEnabled);
+  renderEnabledRef.current = renderEnabled;
+  const [winBuildNumber, setWinBuildNumber] = useState(knownWindowsBuildNumber);
+  const latestConfigRef = useRef({ theme, fontConfig, terminalConfig, priority, winBuildNumber });
+  latestConfigRef.current = { theme, fontConfig, terminalConfig, priority, winBuildNumber };
 
   const [bellFlash, setBellFlash] = useState(false);
   const [termReady, setTermReady] = useState(false);
-  const [winBuildNumber, setWinBuildNumber] = useState(knownWindowsBuildNumber);
+
+  const releaseWebgl = useRef(() => {
+    webglViewportCleanupRef.current?.();
+    webglViewportCleanupRef.current = null;
+    const webgl = webglRef.current;
+    const canvas = webglCanvasRef.current;
+    webglRef.current = null;
+    webglCanvasRef.current = null;
+    if (webgl) {
+      disposingWebglRef.current = true;
+      try {
+        webgl.dispose();
+      } finally {
+        disposingWebglRef.current = false;
+      }
+    }
+    if (canvas) {
+      try {
+        const gl = canvas.getContext("webgl2");
+        if (gl && !gl.isContextLost?.()) {
+          gl.getExtension("WEBGL_lose_context")?.loseContext();
+        }
+      } catch {
+        // Context already lost or unavailable.
+      }
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  });
 
   useEffect(() => {
     if (navigator.platform.startsWith("Win")) void readWindowsBuildNumber().then(setWinBuildNumber);
@@ -76,6 +117,7 @@ export function useXterm({
 
   // staggered one-per-frame so parallel tab mounts don't stack into one long task.
   useEffect(() => {
+    if (!everEnabled) return;
     if (!containerRef.current) return;
     if (initialized.current) return;
     initialized.current = true;
@@ -86,6 +128,12 @@ export function useXterm({
         initialized.current = false;
         return;
       }
+      const {
+        theme: currentTheme,
+        fontConfig: currentFont,
+        terminalConfig: currentTerminalConfig,
+        winBuildNumber: currentWinBuild,
+      } = latestConfigRef.current;
 
       const handleActivateLink = (_event: MouseEvent, uri: string) => {
         void openTerminalLink(uri, { isRemoteTab: viewerLocalGeometryRef.current });
@@ -99,13 +147,13 @@ export function useXterm({
       };
 
       const term = new Terminal({
-        cursorBlink: terminalConfig?.cursor_blink ?? true,
-        cursorStyle: mapCursorStyle(terminalConfig?.cursor_style),
-        fontSize: fontConfig?.size ?? 14,
-        fontFamily: fontConfig?.family ??
+        cursorBlink: renderEnabledRef.current ? (currentTerminalConfig?.cursor_blink ?? true) : false,
+        cursorStyle: mapCursorStyle(currentTerminalConfig?.cursor_style),
+        fontSize: currentFont?.size ?? 14,
+        fontFamily: currentFont?.family ??
           "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace",
-        scrollback: terminalConfig?.scrollback ?? 10000,
-        theme: buildXtermTheme(theme),
+        scrollback: currentTerminalConfig?.scrollback ?? 10000,
+        theme: buildXtermTheme(currentTheme),
         overviewRuler: { width: 4 },
         allowProposedApi: true,
         macOptionClickForcesSelection: true,
@@ -118,7 +166,7 @@ export function useXterm({
         // DOM accessibility mirror for Playwright/e2e (`/?a11y=1`).
         // It disables truecolor, so normal/dev sessions keep WebGL.
         screenReaderMode: E2E_TEST_MODE,
-        ...terminalXtermOptions(viewerLocalGeometryRef.current, winBuildNumber),
+        ...terminalXtermOptions(viewerLocalGeometryRef.current, currentWinBuild),
       });
       // Renderer status queries must not become input on a shared PTY.
       term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, () => true);
@@ -164,14 +212,11 @@ export function useXterm({
       termRef.current = term;
       fitAddonRef.current = fitAddon;
       setTermReady(true);
-    }, { priority });
+    }, { priority: latestConfigRef.current.priority });
 
     return () => {
       cancel();
-      webglViewportCleanupRef.current?.();
-      webglViewportCleanupRef.current = null;
-      webglRef.current?.dispose();
-      webglRef.current = null;
+      releaseWebgl.current();
       created?.dispose();
       if (containerRef.current && DEV_BUILD) {
         delete (containerRef.current as HTMLDivElement & { __codetermTerminal?: Terminal }).__codetermTerminal;
@@ -183,28 +228,32 @@ export function useXterm({
       initialized.current = false;
       setTermReady(false);
     };
-  }, []);
+  }, [everEnabled]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const term = termRef.current;
     if (!term || !termReady || E2E_TEST_MODE) return;
 
-    if (!renderEnabled || webglRef.current) return;
+    if (!renderEnabled) {
+      releaseWebgl.current();
+      return;
+    }
+
+    if (webglRef.current) return;
 
     try {
       const screen = containerRef.current?.querySelector(".xterm-screen") ?? null;
       const priorCanvases = new Set(screen ? screen.querySelectorAll("canvas") : []);
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => {
-        webglViewportCleanupRef.current?.();
-        webglViewportCleanupRef.current = null;
-        webgl.dispose();
-        webglRef.current = null;
+        if (disposingWebglRef.current || webglRef.current !== webgl) return;
+        releaseWebgl.current();
         invoke("report_webgl_status", { state: "context_lost", detail: null }).catch(() => {});
       });
       term.loadAddon(webgl);
       webglRef.current = webgl;
       const webglCanvas = findAddedWebglCanvas(screen, priorCanvases);
+      webglCanvasRef.current = webglCanvas;
       if (webglCanvas) {
         webglViewportCleanupRef.current?.();
         webglViewportCleanupRef.current = observeXtermWebglViewport(
@@ -212,6 +261,7 @@ export function useXterm({
           () => { if (term.rows > 0) term.refresh(0, term.rows - 1); },
         );
       }
+      if (term.rows > 0) term.refresh(0, term.rows - 1);
       invoke("report_webgl_status", { state: "loaded", detail: null }).catch(() => {});
     } catch (e) {
       const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
@@ -222,13 +272,19 @@ export function useXterm({
 
   useEffect(() => {
     const term = termRef.current;
+    if (!term || !termReady) return;
+    term.options.cursorBlink = renderEnabled ? (terminalConfig?.cursor_blink ?? true) : false;
+  }, [renderEnabled, termReady, terminalConfig?.cursor_blink]);
+
+  useEffect(() => {
+    const term = termRef.current;
     if (!term) return;
 
     term.options.theme = buildXtermTheme(theme);
     term.options.fontSize = fontConfig?.size ?? 14;
     term.options.fontFamily = fontConfig?.family ??
       "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace";
-    term.options.cursorBlink = terminalConfig?.cursor_blink ?? true;
+    term.options.cursorBlink = renderEnabledRef.current ? (terminalConfig?.cursor_blink ?? true) : false;
     term.options.cursorStyle = mapCursorStyle(terminalConfig?.cursor_style);
     term.options.scrollback = terminalConfig?.scrollback ?? 10000;
     const geometryOptions = terminalXtermOptions(viewerLocalGeometry, winBuildNumber);

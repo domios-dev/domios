@@ -1,6 +1,6 @@
 import { act, useRef, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedChatMessage, TimelineItem } from "@codeterm/chat-core";
 import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
 import { timelineSourceIds } from "./chatPagingModel";
@@ -16,6 +16,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -26,7 +27,7 @@ const command = (id: string): NormalizedChatMessage => ({ id, type: "tool_call",
 const many = (count: number, row: (at: number) => NormalizedChatMessage) => Array.from({ length: count }, (_, at) => row(at));
 
 /** A chat of `pages` stored megabytes whose top always stays within reach of the sentinel, as short rows leave it. */
-async function open(pages: number, pageAt: PageAt, openPages = 1) {
+async function open(pages: number, pageAt: PageAt, openPages = 1, viewport?: { clientHeight: number; rowHeight: number }) {
   let view!: ReturnType<typeof useChatWindowView>;
   let followTail!: MutableRefObject<boolean>;
   const reads: number[] = [];
@@ -47,14 +48,26 @@ async function open(pages: number, pageAt: PageAt, openPages = 1) {
     const userScrolling = useRef(true);
     followTail = useRef(true);
     const { anchorKey, transcript } = useTranscriptWindow(KEY);
-    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage });
+    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage,
+      ...(viewport ? { scrollRef } : {}) });
     useOlderRowsReveal(view, false);
-    return <div ref={scrollRef} role="log">
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node && viewport) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => viewport.clientHeight });
+        Object.defineProperty(node, "scrollHeight", {
+          configurable: true,
+          get: () => node.querySelectorAll("[data-row]").length * viewport.rowHeight,
+        });
+      }
+    };
+    return <div ref={attachLog} role="log">
       <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
         loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
         olderMessageLabel={view.olderMessageLabel} sessionKey={KEY} userScrollingRef={userScrolling}
-        onReadUp={view.resumeOlder} onLoadOlder={() => view.loadOlder(followTail.current) !== false}
+        onReadUp={view.resumeOlder} onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
         createObserver={callback => ({ observe: () => { observers++; queueMicrotask(() => callback(true)); }, disconnect() {} })} />
+      {viewport && view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
     </div>;
   }
   const host = document.createElement("div");
@@ -114,10 +127,27 @@ it("a chat of 30 rows shows all of them and reads nothing", async () => {
   expect(chat.sources().size).toBe(30);
 });
 
-it("a short newest page fills while the reader is still at the bottom", async () => {
-  const chat = await open(20, page => many(30, at => text(`f${page}-${at}`)));
-  expect(chat.view().enrichedMessages).toHaveLength(100);
-  expect(chat.reads).toEqual([18, 17, 16]);
+it("a tail with 25 rows reads no extra pages on open, then loads older pages on scroll up", async () => {
+  const chat = await open(20, page => many(25, at => text(`t${page}-${at}`)));
+  expect(chat.reads).toEqual([]);
+  expect(chat.view().enrichedMessages).toHaveLength(25);
+  await chat.leaveBottom();
+  expect(chat.reads[0]).toBe(18);
+  expect(chat.view().canBackfillOlder).toBe(false);
+  expect(chat.sources().has("t0-0")).toBe(true);
+});
+
+it("a 0-row tail behind silent image pages scans within the 8 MB budget until a screenful appears, then stops", async () => {
+  const chat = await open(20, page => page >= 14 ? [] : many(25, at => text(`img${page}-${at}`)));
+  expect(chat.reads).toEqual([18, 17, 16, 15, 14, 13]);
+  expect(chat.view().enrichedMessages).toHaveLength(25);
+  expect(chat.sources().has("img13-0")).toBe(true);
+});
+
+it("a short newest page below a screenful fills to a screenful while at the bottom", async () => {
+  const chat = await open(20, page => many(10, at => text(`f${page}-${at}`)));
+  expect(chat.view().enrichedMessages).toHaveLength(20);
+  expect(chat.reads).toEqual([18]);
 });
 
 it("a command-heavy chat reaches its first message, counting a run over many pages as one row", async () => {
@@ -155,4 +185,269 @@ it("one huge output spread over silent pages is crossed in bounded steps", async
   expect(chat.button()!.textContent).toContain("Keep looking");
   for (let step = 0; step < 3; step++) await chat.wheel(-120);
   expect(chat.reads).toContain(19);
+});
+
+it("a tall phone with 25 one-line rows keeps filling until the view overflows, then stops", async () => {
+  // 25 rows * 24px = 600px <= 900px viewport: user cannot scroll yet, so initial fill must load another page.
+  // After page 18 adds 25 more rows (50 * 24px = 1200px > 900px), the view overflows and initial fill stops.
+  const chat = await open(20, page => many(25, at => text(`tall-${page}-${at}`)), 1, { clientHeight: 900, rowHeight: 24 });
+  expect(chat.reads).toEqual([18]);
+  expect(chat.view().enrichedMessages).toHaveLength(50);
+  expect(chat.view().olderResting).toBe(false);
+});
+
+it("an already-overflowing tail reads zero extra pages even on a tall phone", async () => {
+  // 15 rows * 80px = 1200px > 900px viewport: user can already scroll, so initial fill reads 0 extra pages.
+  const chat = await open(20, page => many(15, at => text(`big-${page}-${at}`)), 1, { clientHeight: 900, rowHeight: 80 });
+  expect(chat.reads).toEqual([]);
+  expect(chat.view().enrichedMessages).toHaveLength(15);
+  expect(chat.view().olderResting).toBe(false);
+});
+
+it("3 short rows after 8 MB stop at the 8 MB bound and show the manual load-older button visibly", async () => {
+  // 7 silent 1 MB pages + 1 page with 3 short rows = 8 MB consumed, 3 * 24px = 72px <= 900px (still cannot scroll).
+  const chat = await open(20, page => page === 11 ? many(3, at => text(`sparse-${at}`)) : page < 11 ? many(40, at => text(`old-${page}-${at}`)) : [],
+    1, { clientHeight: 900, rowHeight: 24 });
+  expect(chat.reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  expect(chat.view().enrichedMessages).toHaveLength(3);
+  expect(chat.view().backfillNotice).toBeNull();
+  const button = chat.button()!;
+  expect(button).not.toBeNull();
+  expect(button.parentElement?.className).not.toContain("sr-only");
+  // Clicking the visible button loads older history past the 8 MB initial-fill bound.
+  await act(async () => button.click());
+  expect(chat.reads).toContain(10);
+  expect(chat.sources().has("old-0-0")).toBe(true);
+});
+
+it("calling fill before readOlder can start does not burn the one-shot initial-fill guard", async () => {
+  let view!: ReturnType<typeof useChatWindowView>;
+  const reads: number[] = [];
+  // Initial snapshot starts at offset 0 (canBackfillOlder === false).
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 0, end: MB }, rows: many(5, at => text(`early-${at}`)) });
+  const loadOlderPage = async (before: number) => {
+    const start = before - MB;
+    reads.push(start / MB);
+    const rows = many(25, at => text(`p${start / MB}-${at}`));
+    return commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, false) === "adopted"
+      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null;
+  };
+  function Harness() {
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    return <div />;
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+  // Fill called while canBackfillOlder is false returns false and must not burn the guard.
+  expect(view.canBackfillOlder).toBe(false);
+  expect(view.loadOlder(true)).toBe(false);
+  expect(reads).toEqual([]);
+  // Later the snapshot arrives with older history at offset 19 MB: initial fill still runs.
+  await act(async () => {
+    commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 19 * MB, end: 20 * MB }, rows: many(5, at => text(`tail-${at}`)) });
+  });
+  expect(reads).toEqual([18]);
+  expect(view.enrichedMessages.length).toBeGreaterThanOrEqual(20);
+});
+
+it("derives short-viewport fill and button visibility from scroller/content ResizeObserver without re-firing IntersectionObserver or running while scrollable", async () => {
+  let clientHeight = 400;
+  let rowHeight = 36;
+  let loadOlderCalls = 0;
+  let view!: ReturnType<typeof useChatWindowView>;
+  let scrollerEl: HTMLDivElement | null = null;
+  let contentEl: HTMLDivElement | null = null;
+  const reads: number[] = [];
+
+  // Real ResizeObserver: delivers only entry sizes (no DOM reads in callback).
+  const roListeners = new Set<{ targets: Set<Element>; cb: ResizeObserverCallback }>();
+  vi.stubGlobal("ResizeObserver", class {
+    private entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+    constructor(cb: ResizeObserverCallback) {
+      this.entry = { targets: new Set(), cb };
+      roListeners.add(this.entry);
+    }
+    observe(target: Element) { this.entry.targets.add(target); }
+    unobserve(target: Element) { this.entry.targets.delete(target); }
+    disconnect() { this.entry.targets.clear(); roListeners.delete(this.entry); }
+  });
+  const currentContentHeight = () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight;
+  const notifyResize = (targets: Array<{ el: Element; height: number }>) => act(async () => {
+    for (const listener of Array.from(roListeners)) {
+      const entries = targets
+        .filter(({ el }) => listener.targets.has(el))
+        .map(({ el, height }) => ({
+          target: el,
+          contentRect: { height, width: 390 },
+          borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
+        }));
+      if (entries.length) listener.cb(entries as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+    }
+  });
+
+  // Real IntersectionObserver semantics: fires callback(true) ONCE on observe and NEVER again while still intersecting.
+  let ioObserveCount = 0;
+  const realIoFactory = (callback: (isIntersecting: boolean) => void) => ({
+    observe() {
+      ioObserveCount += 1;
+      queueMicrotask(() => callback(true));
+    },
+    disconnect() {},
+  });
+
+  // Page 19: 20 rows (720px > 400px with keyboard up, <= 900px once dismissed).
+  // Pages 18..11: 1 row each (8 MB budget).
+  const pageAt = (page: number) => page === 19 ? many(20, at => text(`kb-${at}`))
+    : page >= 11 ? [text(`mid-${page}`)] : many(40, at => text(`old-${page}-${at}`));
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 19 * MB, end: 20 * MB }, rows: pageAt(19) });
+  const loadOlderPage = async (before: number) => {
+    const start = before - MB;
+    reads.push(start / MB);
+    const rows = pageAt(start / MB);
+    return commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, false) === "adopted"
+      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null;
+  };
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const userScrolling = useRef(true);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      scrollerEl = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => currentContentHeight() });
+      }
+    };
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} sessionKey={KEY} userScrollingRef={userScrolling}
+            onReadUp={view.resumeOlder}
+            onLoadOlder={source => { loadOlderCalls += 1; return view.loadOlder(source === "sentinel" && followTail.current) !== false; }}
+            createObserver={realIoFactory} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+  const button = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]')!;
+
+  // 1. Opened with keyboard up (720px > 400px): overflows, 0 reads, button hidden.
+  expect(reads).toEqual([]);
+  expect(button().parentElement?.className).toContain("sr-only");
+  const ioCountAfterMount = ioObserveCount;
+
+  // 2. Keyboard closes (clientHeight 400 -> 900, 720px <= 900px): IO does NOT re-fire; ResizeObserver triggers fill.
+  clientHeight = 900;
+  await notifyResize([{ el: scrollerEl!, height: 900 }]);
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13]);
+  // After page 13 (26 * 36 = 936px > 900px), content resizes past 900px -> scrollable again, button stays hidden.
+  await notifyResize([{ el: contentEl!, height: currentContentHeight() }]);
+  expect(button().parentElement?.className).toContain("sr-only");
+
+  // 3. Mild shrink (26 * 33 = 858px <= 900px): ResizeObserver spends remaining 2 MB (pages 12, 11 -> 28 * 33 = 924px > 900px).
+  rowHeight = 33;
+  await notifyResize([{ el: contentEl!, height: currentContentHeight() }]);
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  await notifyResize([{ el: contentEl!, height: currentContentHeight() }]);
+  expect(button().parentElement?.className).toContain("sr-only");
+
+  // 4. Group collapses while 8 MB budget is spent (28 * 14 = 392px <= 900px): IO never re-fired; ResizeObserver exposes button directly (no notice latch).
+  const ioBeforeCollapse = ioObserveCount;
+  rowHeight = 14;
+  await notifyResize([{ el: contentEl!, height: currentContentHeight() }]);
+  expect(ioObserveCount).toBe(ioBeforeCollapse);
+  expect(view.backfillNotice).toBeNull();
+  expect(button().parentElement?.className).not.toContain("sr-only");
+
+  // 5. Group re-expands / new messages make the view scrollable again (28 * 40 = 1120px > 900px): button hides automatically.
+  rowHeight = 40;
+  await notifyResize([{ el: contentEl!, height: currentContentHeight() }]);
+  expect(button().parentElement?.className).toContain("sr-only");
+
+  // 6. Streamed chunks arriving while scrollable must NOT call onLoadOlder or toggle the button.
+  const callsBeforeStreaming = loadOlderCalls;
+  for (let chunk = 1; chunk <= 10; chunk++) {
+    await notifyResize([{ el: contentEl!, height: 1120 + chunk * 24 }]);
+  }
+  expect(loadOlderCalls).toBe(callsBeforeStreaming);
+  expect(button().parentElement?.className).toContain("sr-only");
+  expect(ioCountAfterMount).toBeGreaterThan(0);
+});
+
+it("reveals in-memory hidden older rows when a view becomes short and shows the button once at the reading cap", async () => {
+  let clientHeight = 900;
+  let rowHeight = 2; // 100 rows * 2px = 200px <= 900px (even 300 rows * 2px = 600px <= 900px).
+  let view!: ReturnType<typeof useChatWindowView>;
+  let contentEl: HTMLDivElement | null = null;
+  const roListeners = new Set<{ targets: Set<Element>; cb: ResizeObserverCallback }>();
+  vi.stubGlobal("ResizeObserver", class {
+    private entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+    constructor(cb: ResizeObserverCallback) { this.entry = { targets: new Set(), cb }; roListeners.add(this.entry); }
+    observe(target: Element) { this.entry.targets.add(target); }
+    disconnect() { this.entry.targets.clear(); roListeners.delete(this.entry); }
+  });
+  const notifyContent = () => act(async () => {
+    const height = (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight;
+    for (const listener of Array.from(roListeners)) {
+      if (contentEl && listener.targets.has(contentEl)) {
+        listener.cb([{ target: contentEl, contentRect: { height, width: 390 }, borderBoxSize: [{ blockSize: height, inlineSize: 390 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  });
+  // 350 rows already in memory (start=0 -> canBackfillOlder === false, hasHiddenOlder === true).
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 0, end: MB }, rows: many(350, at => text(`mem-${at}`)) });
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "scroll-back", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage: async () => null });
+    useOlderRowsReveal(view, false);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight });
+      }
+    };
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} stalled={false} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} sessionKey={KEY}
+            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+  // First short pass reveals in-memory older rows (100 -> 200 -> 300), then at CHAT_READING_SIZE (300, still 50 hidden) exposes the button.
+  await notifyContent();
+  await notifyContent();
+  await notifyContent();
+  expect(view.enrichedMessages).toHaveLength(300);
+  expect(view.hiddenMessageCount).toBe(50);
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]')!;
+  expect(button.parentElement?.className).not.toContain("sr-only");
 });

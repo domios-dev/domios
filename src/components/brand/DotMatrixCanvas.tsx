@@ -127,6 +127,7 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
       if (draw(performance.now())) schedule();
     }
     const resize = () => {
+      if (!visible()) return;
       measure();
       draw(performance.now());
       schedule();
@@ -135,8 +136,12 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
       if (!visible()) {
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
+        // Release GPU backing store while minimized/hidden; restored synchronously on visibility return.
+        canvas.width = 0;
+        canvas.height = 0;
+        measured = false;
       } else {
-        readColor();
+        measure();
         draw(performance.now());
         schedule();
       }
@@ -172,6 +177,8 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
       resizeObserver.disconnect();
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", visibilityChange);
+      canvas.width = 0;
+      canvas.height = 0;
     };
   }, [mode, reducedMotion, intensity, restIntensity, waveDurationMs]);
 

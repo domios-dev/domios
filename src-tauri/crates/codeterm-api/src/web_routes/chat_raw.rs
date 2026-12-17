@@ -20,6 +20,12 @@ pub struct ChatSubscriptionBody {
     known_window: Option<codeterm_service_core::service::tab_chat::results::KnownChatWindow>,
     #[serde(default = "default_follow_tail")]
     follow_tail: bool,
+    #[serde(default)]
+    event_stream_id: Option<String>,
+    #[serde(default)]
+    chat_tab_generation: Option<u64>,
+    #[serde(default)]
+    chat_tabs: Option<Vec<String>>,
 }
 
 /// Same semantics and result shape as the Tauri `chat_start`: returns the
@@ -27,11 +33,27 @@ pub struct ChatSubscriptionBody {
 /// arrive as `tab-chat-msg-{id}` over the SSE stream.
 pub async fn chat_raw_start(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     Path(tab_id): Path<String>,
     Json(body): Json<ChatSubscriptionBody>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     use axum::response::IntoResponse;
+    let caller = caller.map(|extension| extension.0);
+    let ChatSubscriptionBody {
+        subscription_id,
+        known_window,
+        follow_tail,
+        event_stream_id,
+        chat_tab_generation,
+        chat_tabs,
+    } = body;
+    super::chat_interest::apply_from_chat_start(
+        caller.as_ref(),
+        event_stream_id.as_deref(),
+        &tab_id,
+        chat_tab_generation,
+        chat_tabs,
+    );
     let slot =
         crate::request_bound::RequestSlot::acquire_when_available(format!("chat-start:{tab_id}"))
             .await
@@ -44,9 +66,9 @@ pub async fn chat_raw_start(
         let result = commands::chat_start_core_with_follow(
             &svc,
             tab_id,
-            body.subscription_id,
-            body.known_window,
-            body.follow_tail,
+            subscription_id,
+            known_window,
+            follow_tail,
         );
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",
@@ -83,22 +105,43 @@ pub struct ChatBackfillBody {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatResumeBody {
     cursor: String,
+    #[serde(default)]
+    event_stream_id: Option<String>,
+    #[serde(default)]
+    chat_tab_generation: Option<u64>,
+    #[serde(default)]
+    chat_tabs: Option<Vec<String>>,
 }
 
 pub async fn chat_raw_resume(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     Path(tab_id): Path<String>,
     Json(body): Json<ChatResumeBody>,
 ) -> Result<
     Json<codeterm_service_core::service::tab_chat::resume::ChatResumeResult>,
     (StatusCode, String),
 > {
+    let caller = caller.map(|extension| extension.0);
+    let ChatResumeBody {
+        cursor,
+        event_stream_id,
+        chat_tab_generation,
+        chat_tabs,
+    } = body;
+    super::chat_interest::apply_from_chat_start(
+        caller.as_ref(),
+        event_stream_id.as_deref(),
+        &tab_id,
+        chat_tab_generation,
+        chat_tabs,
+    );
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &body.cursor)
+        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &cursor)
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?

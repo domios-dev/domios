@@ -289,10 +289,12 @@ pub(super) async fn publish_written_inputs(
                     &mut item,
                 );
                 super::model::omit_user_image_data(&mut item);
-                let item = session
-                    .cache
-                    .lock()
-                    .reconcile_live(item, pending.started_at);
+                let (item, cursor) = {
+                    let mut cache = session.cache.lock();
+                    let item = cache.reconcile_live(item, pending.started_at);
+                    let cursor = cache.items_cursor_for(&item);
+                    (item, cursor)
+                };
                 super::events::fold(
                     &mut session.maps.lock(),
                     epoch,
@@ -306,7 +308,7 @@ pub(super) async fn publish_written_inputs(
                     svc.ui.as_ref(),
                     &pending.context.tab_id,
                     &[item],
-                    None,
+                    Some(&cursor),
                     Some(thread),
                     Some(&pending.context.binding_nonce),
                 );

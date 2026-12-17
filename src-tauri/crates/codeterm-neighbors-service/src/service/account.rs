@@ -101,6 +101,11 @@ impl codeterm_account::IdentityObserver for AccountIdentity {
             service.neighbor_identity_changed();
             if identity.is_some() {
                 service.restore_neighbor_updates_once();
+            } else {
+                service.settle_neighbor_restore_startup(
+                    None,
+                    Some(codeterm_neighbors::Error::SessionRevoked.to_string()),
+                );
             }
             service.ui.emit("account-changed", serde_json::Value::Null);
         }

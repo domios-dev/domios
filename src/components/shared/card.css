@@ -555,14 +555,8 @@ button.ct-card__head {
   inset: 0 12px auto 12px;
   height: 1px;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ct-fg) 27%, transparent), transparent) no-repeat;
-  background-size: 35% 100%;
-  /* Fades out toward both ends of the row instead of stopping at a hard edge. */
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
-  animation: ct-live-flow 1.8s linear infinite;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ct-fg) 24%, transparent), transparent);
 }
-@keyframes ct-live-flow { from { background-position: -35% 0; } to { background-position: 135% 0; } }
 
 /* The running call's newest line (output, changed line, arguments), inline in its own header: muted, one line,
    cut at the row's edge. It adds no row, so a card never changes height when its call starts, streams or ends. */

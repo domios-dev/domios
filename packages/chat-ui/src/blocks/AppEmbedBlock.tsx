@@ -29,15 +29,68 @@ import {
   type EmbedHeaderStatus,
 } from "./chatEmbedPresentation";
 import {
+  buildChatEmbedUrl,
   embedBoardId,
   resolveChatEmbed,
   type EmbedAppScope,
   type EmbedAppsCatalogSnapshot,
+  type EmbedRemoteFrameSession,
   type EmbedTabScope,
   type ResolvedChatEmbed,
 } from "./chatEmbedResolver";
 
-const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms";
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox";
+const EMBED_OPAQUE_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
+
+export interface EmbedRemoteFrameHookInput {
+  enabled: boolean;
+  appId: string;
+  appTitle: string;
+  peerId: string | null;
+  entry: string | null;
+  reloadNonce: number;
+}
+
+export interface EmbedRemoteFrameHookResult {
+  session: EmbedRemoteFrameSession | null;
+  error: string | null;
+  loading: boolean;
+}
+
+const EMPTY_REMOTE_FRAME_STATE: EmbedRemoteFrameHookResult = {
+  session: null,
+  error: null,
+  loading: false,
+};
+
+function RemoteEmbedTicketBridge({
+  useRemoteFrame,
+  enabled,
+  appId,
+  appTitle,
+  peerId,
+  entry,
+  reloadNonce,
+  onChange,
+}: EmbedRemoteFrameHookInput & {
+  useRemoteFrame: (input: EmbedRemoteFrameHookInput) => EmbedRemoteFrameHookResult;
+  onChange: (state: EmbedRemoteFrameHookResult) => void;
+}) {
+  const state = useRemoteFrame({ enabled, appId, appTitle, peerId, entry, reloadNonce });
+  const ticket = state.session?.ticket ?? null;
+  const baseUrl = state.session?.baseUrl ?? null;
+  const nonce = state.session?.nonce ?? null;
+  const sessionKey = state.session?.sessionKey ?? 0;
+  useEffect(() => {
+    onChange({
+      session: ticket && baseUrl && nonce ? { ticket, baseUrl, nonce, sessionKey } : null,
+      error: state.error,
+      loading: state.loading,
+    });
+  }, [onChange, ticket, baseUrl, nonce, sessionKey, state.error, state.loading]);
+  useEffect(() => () => onChange(EMPTY_REMOTE_FRAME_STATE), [onChange]);
+  return null;
+}
 
 export interface AppEmbedBlockHost {
   tabScope: EmbedTabScope;
@@ -56,6 +109,8 @@ export interface AppEmbedBlockHost {
   openAppsCatalog?: () => void;
   /** Owner-authority lookup of the scope that holds a canvas board. */
   resolveBoardScope?: (boardId: string) => Promise<EmbedAppScope>;
+  /** Remote web clients mint a same-host `/app-frames/<ticket>/...` frame per live embed. */
+  useRemoteAppFrame?: (input: EmbedRemoteFrameHookInput) => EmbedRemoteFrameHookResult;
 }
 
 /** `undefined`: no owner constraint (not a board embed, or the lookup failed); `null`: still looking. */
@@ -243,6 +298,7 @@ function buildEmbedInitPayload(
     openHandles: Array.isArray(resolved.instance.open_handles) ? [...resolved.instance.open_handles] : [],
     state: resolved.instance.state ?? null,
     isRemoteMesh: resolved.isRemoteMesh,
+    isDesktop: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
     theme,
     embed: {
       mode: "embed",
@@ -311,10 +367,14 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
   const [notice, setNotice] = useState<{ kind: "info" | "warn"; text: string } | null>(null);
   const [frameLoaded, setFrameLoaded] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
+  const [remoteFrameState, setRemoteFrameState] = useState<EmbedRemoteFrameHookResult>(EMPTY_REMOTE_FRAME_STATE);
+  const [remoteReloadNonce, setRemoteReloadNonce] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const opaquePortRef = useRef<MessagePort | null>(null);
 
   const isReady = resolved.status === "ready";
+  const isRemoteOpaque = isReady && resolved.needsRemoteFrame === true;
   const readyRef = useRef<Extract<ResolvedChatEmbed, { status: "ready" }> | null>(null);
   readyRef.current = isReady ? resolved : null;
 
@@ -376,86 +436,143 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
   );
 
   const isLive = isReady && slotState?.lifecycle === "live";
+  const remoteBuilt = useMemo(() => {
+    if (!isRemoteOpaque || !isReady || !remoteFrameState.session) return null;
+    return buildChatEmbedUrl(
+      resolved.instance,
+      resolved.view,
+      params,
+      embedHost?.tabScope.peerId,
+      null,
+      remoteFrameState.session,
+    );
+  }, [isRemoteOpaque, isReady, remoteFrameState.session, resolved, params, embedHost?.tabScope.peerId]);
+  const liveIframeUrl = isRemoteOpaque ? (remoteBuilt?.iframeUrl ?? null) : (isReady ? resolved.iframeUrl : null);
+  const liveTargetOrigin = isReady ? resolved.targetOrigin : "";
+  const liveRemoteNonce = isRemoteOpaque ? (remoteBuilt?.remoteFrameNonce ?? null) : null;
+  const mountedIframeUrl = isLive && isReady && !(isRemoteOpaque && remoteFrameState.error) ? liveIframeUrl : null;
+  const remoteEmbedEntry = useMemo(() => {
+    if (!isReady) return null;
+    const clean = resolved.view.route.trim().replace(/^\/+/, "").split(/[?#]/, 1)[0] ?? "";
+    return clean || null;
+  }, [isReady, resolved]);
 
   // Reset load/ready flags whenever iframe unmounts.
   useEffect(() => {
-    if (!isLive) {
+    if (!isLive || !liveIframeUrl) {
+      opaquePortRef.current = null;
       setFrameLoaded(false);
       setBridgeReady(false);
     }
-  }, [isLive]);
+  }, [isLive, liveIframeUrl]);
 
   // Failure bound only: tear down a misbehaving embed that fails to call window.domios.ready() in time.
   const readyTimeoutMs = embedHost?.readyTimeoutMs ?? DEFAULT_EMBED_READY_TIMEOUT_MS;
   useEffect(() => {
-    if (!isLive || bridgeReady || readyTimeoutMs <= 0) return;
+    if (!isLive || !liveIframeUrl || bridgeReady || readyTimeoutMs <= 0) return;
     const handle = window.setTimeout(() => {
       manager.markReadyTimeout(slotKey);
     }, readyTimeoutMs);
     return () => {
       window.clearTimeout(handle);
     };
-  }, [bridgeReady, isLive, manager, readyTimeoutMs, slotKey]);
+  }, [bridgeReady, isLive, liveIframeUrl, manager, readyTimeoutMs, slotKey]);
+
+  const postToEmbedFrame = useCallback(
+    (frame: HTMLIFrameElement, targetOrigin: string, message: unknown) => {
+      if (isRemoteOpaque) {
+        opaquePortRef.current?.postMessage(message);
+        return;
+      }
+      if (!targetOrigin) return;
+      frame.contentWindow?.postMessage(message, targetOrigin);
+    },
+    [isRemoteOpaque],
+  );
 
   const postInitAndTheme = useCallback((frame: HTMLIFrameElement, current: Extract<ResolvedChatEmbed, { status: "ready" }>) => {
-    const win = frame.contentWindow;
-    if (!win) return;
     const theme = collectEmbedTheme();
-    win.postMessage(
-      { protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars },
+    postToEmbedFrame(frame, current.targetOrigin, {
+      protocol: EMBED_APP_PROTOCOL,
+      type: "theme",
+      theme: theme.mode,
+      vars: theme.vars,
+    });
+    postToEmbedFrame(
+      frame,
       current.targetOrigin,
-    );
-    win.postMessage(
       buildEmbedInitPayload(current, embedId, tabId, params, reservedHeight, theme),
-      current.targetOrigin,
     );
-  }, [embedId, params, reservedHeight, tabId]);
+  }, [embedId, params, postToEmbedFrame, reservedHeight, tabId]);
+
+  // Keep volatile callbacks/state in refs so catalog refreshes, resizes, or visibility toggles
+  // never re-run `registerFrame` and close an opaque iframe's one-shot MessagePort.
+  const actionControllerRef = useRef(actionController);
+  actionControllerRef.current = actionController;
+  const blockHostRef = useRef(blockHost);
+  blockHostRef.current = blockHost;
+  const managerRef = useRef(manager);
+  managerRef.current = manager;
+  const slotKeyRef = useRef(slotKey);
+  slotKeyRef.current = slotKey;
+  const visibleRef = useRef(slotState?.visible);
+  visibleRef.current = slotState?.visible;
+  const postInitAndThemeRef = useRef(postInitAndTheme);
+  postInitAndThemeRef.current = postInitAndTheme;
+  const postToEmbedFrameRef = useRef(postToEmbedFrame);
+  postToEmbedFrameRef.current = postToEmbedFrame;
 
   // Bind mounted iframe to the SINGLE global bridge message router + theme observer.
+  // Keyed strictly on the mounted iframe's lifetime (URL + target origin + remote nonce).
   useEffect(() => {
-    if (!isLive || !isReady) return;
+    if (!mountedIframeUrl) return;
     const iframe = iframeRef.current;
     if (!iframe) return;
-    const targetOrigin = resolved.targetOrigin;
+    const targetOrigin = liveTargetOrigin;
     const unregister = embedBridgeRouter.registerFrame({
       iframe,
       targetOrigin,
+      remoteFrameNonce: liveRemoteNonce,
+      onPortReady: (port) => {
+        opaquePortRef.current = port;
+        if (readyRef.current) postInitAndThemeRef.current(iframe, readyRef.current);
+      },
       onTheme: (theme) => {
-        const win = iframe.contentWindow;
-        if (!win) return;
-        win.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars }, targetOrigin);
-        win.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:theme", theme }, targetOrigin);
+        postToEmbedFrameRef.current(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars });
+        postToEmbedFrameRef.current(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "domios:theme", theme });
       },
       onMessage: (data) => {
         const current = readyRef.current;
         if (!current) return;
+        const activeSlotKey = slotKeyRef.current;
+        const activeManager = managerRef.current;
         const type = data.type;
         if (type === "domios:ready") {
           setBridgeReady(true);
           setFrameLoaded(true);
-          manager.markReady(slotKey);
-          postInitAndTheme(iframe, current);
+          activeManager.markReady(activeSlotKey);
+          postInitAndThemeRef.current(iframe, current);
           return;
         }
         if (type === "domios:resize") {
           if (typeof data.height === "number" && Number.isFinite(data.height)) {
-            manager.acceptResize(slotKey, data.height);
+            activeManager.acceptResize(activeSlotKey, data.height);
           }
           return;
         }
         if (type === "domios:embed-state" || type === "domios:state") {
           const payload = type === "domios:embed-state" ? data.snapshot : data.state;
-          manager.publishSnapshot(slotKey, payload, current.targetOrigin);
+          activeManager.publishSnapshot(activeSlotKey, payload, current.targetOrigin);
           return;
         }
         if (type === "domios:action" || type === "domios:send") {
-          manager.touch(slotKey);
+          activeManager.touch(activeSlotKey);
           const intent = {
-            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            shown: Boolean(iframe.isConnected && visibleRef.current !== false),
             frameFocused: document.activeElement === iframe,
             activated: globalThis.navigator?.userActivation?.isActive === true,
           };
-          void actionController
+          void actionControllerRef.current
             .handleBridgeAction(
               {
                 appSlug: current.appSlug,
@@ -468,41 +585,40 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             )
             .then((outcome) => {
               if (outcome.ok) {
-                observeBlockInteraction(blockHost, "app", "submit");
+                observeBlockInteraction(blockHostRef.current, "app", "submit");
                 setNotice({ kind: "info", text: "Sent to agent" });
               } else {
                 setNotice({ kind: "warn", text: outcome.message });
               }
-              iframe.contentWindow?.postMessage(
-                {
-                  protocol: EMBED_APP_PROTOCOL,
-                  type: "domios:action-result",
-                  ok: outcome.ok,
-                  ...(outcome.ok ? {} : { error: outcome.error, message: outcome.message }),
-                },
-                current.targetOrigin,
-              );
+              postToEmbedFrameRef.current(iframe, current.targetOrigin, {
+                protocol: EMBED_APP_PROTOCOL,
+                type: "domios:action-result",
+                ok: outcome.ok,
+                ...(outcome.ok ? {} : { error: outcome.error, message: outcome.message }),
+              });
             });
           return;
         }
         if (type === "domios:open-app") {
           const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
           if (requestId === null) return;
-          manager.touch(slotKey);
+          activeManager.touch(activeSlotKey);
           const intent = {
-            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            shown: Boolean(iframe.isConnected && visibleRef.current !== false),
             frameFocused: document.activeElement === iframe,
             activated: globalThis.navigator?.userActivation?.isActive === true,
           };
-          void actionController
+          void actionControllerRef.current
             .handleBridgeOpenApp({ readOnly: current.readOnly }, data, intent)
             .then((outcome) => {
               if (outcome.ok) {
-                observeBlockInteraction(blockHost, "app", "open");
+                observeBlockInteraction(blockHostRef.current, "app", "open");
               } else {
                 setNotice({ kind: "warn", text: outcome.message });
               }
-              iframe.contentWindow?.postMessage(
+              postToEmbedFrameRef.current(
+                iframe,
+                current.targetOrigin,
                 outcome.ok
                   ? {
                       protocol: EMBED_APP_PROTOCOL,
@@ -523,7 +639,6 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
                       message: outcome.message,
                       ...(outcome.installHint ? { installHint: outcome.installHint } : {}),
                     },
-                current.targetOrigin,
               );
             });
           return;
@@ -531,23 +646,23 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         if (type === "domios:reveal") {
           const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
           if (requestId !== null) {
-            iframe.contentWindow?.postMessage(
-              {
-                protocol: EMBED_APP_PROTOCOL,
-                type: "domios:reveal-result",
-                id: requestId,
-                ok: false,
-                error: "reveal_unavailable",
-                message: "Open the full app to reveal files",
-              },
-              current.targetOrigin,
-            );
+            postToEmbedFrameRef.current(iframe, current.targetOrigin, {
+              protocol: EMBED_APP_PROTOCOL,
+              type: "domios:reveal-result",
+              id: requestId,
+              ok: false,
+              error: "reveal_unavailable",
+              message: "Open the full app to reveal files",
+            });
           }
         }
       },
     });
-    return unregister;
-  }, [actionController, blockHost, isLive, isReady, manager, postInitAndTheme, resolved, slotKey, slotState?.visible]);
+    return () => {
+      opaquePortRef.current = null;
+      unregister();
+    };
+  }, [mountedIframeUrl, liveTargetOrigin, liveRemoteNonce]);
 
   const handleOpenInApp = useCallback(async () => {
     if (!embedHost || busy) return;
@@ -636,7 +751,10 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             <HeaderStatus
               status={headerStatus}
               busy={busy}
-              onRetry={() => manager.retryLoad(slotKey)}
+              onRetry={() => {
+                if (isRemoteOpaque) setRemoteReloadNonce((count) => count + 1);
+                manager.retryLoad(slotKey);
+              }}
               onLaunch={() => void handleOpenInApp()}
             />
           )}
@@ -685,60 +803,112 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             <p className="m-0 text-[11px]">App embeds run inside an active tab chat.</p>
           </div>
         ) : resolved.status === "ready" ? (
-          isLive ? (
-            <iframe
-              key={resolved.iframeUrl}
-              ref={iframeRef}
-              src={resolved.iframeUrl}
-              title={resolved.title}
-              data-ds-app-embed="true"
-              data-embed-slot={slotKey}
-              data-embed-loaded={frameLoaded ? "true" : "false"}
-              data-embed-ready={bridgeReady ? "true" : "false"}
-              sandbox={EMBED_SANDBOX}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              className="block h-full w-full border-0"
-              onLoad={() => {
-                setFrameLoaded(true);
-                if (iframeRef.current && readyRef.current) {
-                  postInitAndTheme(iframeRef.current, readyRef.current);
-                }
-              }}
-            />
-          ) : slotState?.evictionReason === "ready_timeout" ? (
-            <div
-              data-testid="ds-app-timeout-fallback"
-              className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
-            >
-              <div className="space-y-1">
-                <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
-                {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
-                <p className="m-0 text-[11px]">
-                  This view did not finish loading in time and was unloaded to keep chat responsive.
-                </p>
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  data-testid="ds-app-retry-btn"
-                  onClick={() => manager.retryLoad(slotKey)}
-                  className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+          <>
+            {isRemoteOpaque && embedHost?.useRemoteAppFrame && (
+              <RemoteEmbedTicketBridge
+                useRemoteFrame={embedHost.useRemoteAppFrame}
+                enabled={isLive}
+                appId={resolved.instance.app_id}
+                appTitle={resolved.appTitle}
+                peerId={embedHost.tabScope.peerId ?? null}
+                entry={remoteEmbedEntry}
+                reloadNonce={remoteReloadNonce}
+                onChange={setRemoteFrameState}
+              />
+            )}
+            {isLive ? (
+              isRemoteOpaque && remoteFrameState.error ? (
+                <div
+                  role="alert"
+                  data-testid="ds-app-remote-error"
+                  className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
                 >
-                  <RefreshCw size={11} aria-hidden="true" />
-                  <span>Retry</span>
-                </button>
+                  <div className="space-y-1">
+                    <p className="m-0 font-medium text-[var(--ct-fg)]">Could not load {resolved.title}</p>
+                    <p className="m-0 text-[11px]">{remoteFrameState.error}</p>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid="ds-app-retry-btn"
+                      onClick={() => setRemoteReloadNonce((count) => count + 1)}
+                      className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+                    >
+                      <RefreshCw size={11} aria-hidden="true" />
+                      <span>Reload</span>
+                    </button>
+                  </div>
+                </div>
+              ) : liveIframeUrl ? (
+                <iframe
+                  key={liveIframeUrl}
+                  ref={iframeRef}
+                  src={liveIframeUrl}
+                  title={resolved.title}
+                  data-ds-app-embed="true"
+                  data-embed-slot={slotKey}
+                  data-embed-loaded={frameLoaded ? "true" : "false"}
+                  data-embed-ready={bridgeReady ? "true" : "false"}
+                  sandbox={isRemoteOpaque ? EMBED_OPAQUE_SANDBOX : EMBED_SANDBOX}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  className="block h-full w-full border-0"
+                  onLoad={() => {
+                    setFrameLoaded(true);
+                    if (iframeRef.current && readyRef.current) {
+                      postInitAndTheme(iframeRef.current, readyRef.current);
+                    }
+                  }}
+                  onError={() => {
+                    manager.markReadyTimeout(slotKey);
+                  }}
+                />
+              ) : (
+                <div
+                  role="status"
+                  data-testid="ds-app-remote-loading"
+                  className="flex h-full items-center justify-center p-3 text-xs text-[var(--ct-muted-fg)]"
+                >
+                  Loading {resolved.title}…
+                </div>
+              )
+            ) : slotState?.evictionReason === "ready_timeout" ? (
+              <div
+                data-testid="ds-app-timeout-fallback"
+                className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
+              >
+                <div className="space-y-1">
+                  <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+                  {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+                  <p className="m-0 text-[11px]">
+                    This view did not finish loading in time and was unloaded to keep chat responsive.
+                  </p>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    data-testid="ds-app-retry-btn"
+                    onClick={() => {
+                      if (isRemoteOpaque) setRemoteReloadNonce((count) => count + 1);
+                      manager.retryLoad(slotKey);
+                    }}
+                    className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+                  >
+                    <RefreshCw size={11} aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <OverflowPlaceholder
-              viewTitle={title ?? resolved.view.title}
-              snapshot={slotState?.snapshot ?? null}
-              humanSummary={resolved.paramSummary}
-              capped={slotState?.evictionReason === "cap_lru"}
-              onShow={() => manager.requestLoad(slotKey)}
-            />
-          )
+            ) : (
+              <OverflowPlaceholder
+                viewTitle={title ?? resolved.view.title}
+                snapshot={slotState?.snapshot ?? null}
+                humanSummary={resolved.paramSummary}
+                capped={slotState?.evictionReason === "cap_lru"}
+                onShow={() => manager.requestLoad(slotKey)}
+              />
+            )}
+          </>
         ) : resolved.status === "stopped" ? (
           <div
             data-testid="ds-app-fallback"

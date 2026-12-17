@@ -37,16 +37,23 @@
   grid-area: 1 / 1 / 2 / 2;
 }
 
-/* Ring and fill are pseudo layers so the pulse animates only transform and opacity on the compositor. */
+/* Pending delivery dot shares the 12 fps APNG pulse mask; settled/failed states stay static. */
 .ct-delivery__dot {
   --ct-delivery-fill: var(--ct-accent);
-  --ct-delivery-duration: 1.6s;
   position: relative;
   flex-shrink: 0;
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  animation: ct-delivery-breathe var(--ct-delivery-duration) var(--ct-ease-liquid-settle, ease-in-out) infinite;
+  background: var(--ct-delivery-fill);
+  -webkit-mask-image: var(--ct-motion-dots-1);
+  mask-image: var(--ct-motion-dots-1);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
 }
 
 .ct-delivery__trigger {
@@ -68,26 +75,8 @@
   border-radius: 999px;
 }
 
-.ct-delivery__dot::before,
-.ct-delivery__dot::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.ct-delivery__dot::before {
-  background: color-mix(in srgb, var(--ct-accent) 40%, transparent);
-  animation: ct-delivery-ring var(--ct-delivery-duration) var(--ct-ease-liquid-settle, ease-in-out) infinite;
-}
-
-.ct-delivery__dot::after {
-  background: var(--ct-delivery-fill);
-}
-
 .ct-delivery[data-state="queued"] .ct-delivery__dot {
   --ct-delivery-fill: var(--ct-muted-fg);
-  --ct-delivery-duration: 2.4s;
 }
 
 /* Turn evidence normally lands within a second, so the uncertain dot only appears if it lingers. */
@@ -97,22 +86,16 @@
 
 .ct-delivery[data-state="uncertain"] .ct-delivery__dot {
   --ct-delivery-fill: var(--ct-muted-fg);
+  -webkit-mask-image: var(--ct-motion-dots-1-still);
+  mask-image: var(--ct-motion-dots-1-still);
   animation: ct-delivery-reveal 0.2s ease 1.5s both;
-}
-
-.ct-delivery[data-state="uncertain"] .ct-delivery__dot::before {
-  animation: none;
-  opacity: 0;
 }
 
 .ct-delivery[data-state="failed"] .ct-delivery__dot {
   --ct-delivery-fill: var(--ct-err);
+  -webkit-mask-image: var(--ct-motion-dots-1-still);
+  mask-image: var(--ct-motion-dots-1-still);
   animation: none;
-}
-
-.ct-delivery[data-state="failed"] .ct-delivery__dot::before {
-  animation: none;
-  opacity: 0;
 }
 
 /* Inside a card header the state reads as text after its dot. */
@@ -159,25 +142,13 @@
   outline: none;
 }
 
-@keyframes ct-delivery-breathe {
-  0%, 100% { transform: scale(0.85); opacity: 0.55; }
-  50% { transform: scale(1); opacity: 1; }
-}
-
 @keyframes ct-delivery-reveal {
   from { opacity: 0; visibility: hidden; }
   to { opacity: 1; visibility: visible; }
 }
 
-/* 15/7: the old 4px box-shadow spread around the 7px dot. */
-@keyframes ct-delivery-ring {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(2.143); opacity: 0; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ct-delivery__dot { animation: none; opacity: 0.8; }
-  .ct-delivery__dot::before { animation: none; opacity: 0; }
+  .ct-delivery__dot { opacity: 0.8; }
 }
 
 /* Queue: messages still waiting for the agent sit under one "Queued" line, a little quieter than delivered ones.

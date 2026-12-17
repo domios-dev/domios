@@ -201,6 +201,10 @@ impl AgentProvider for JsProvider {
         self.manifest.spawn.paste_limit_bytes
     }
 
+    fn max_message_bytes(&self) -> Option<usize> {
+        self.manifest.spawn.max_message_bytes.filter(|&n| n > 0)
+    }
+
     fn paste_capability(&self) -> Option<provider::PasteCapability> {
         self.manifest.spawn.paste.clone()
     }

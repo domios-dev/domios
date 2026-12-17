@@ -77,6 +77,36 @@ impl InputStamp {
 }
 
 const MAX_INPUT_DIGEST_BYTES: u64 = 1024 * 1024;
+const INPUT_DEBOUNCE_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+const INPUT_DEBOUNCE_MAX: std::time::Duration = std::time::Duration::from_millis(1500);
+const VOLATILE_JSON_TIMESTAMP_KEYS: &[&str] = &[
+    "fetched_at",
+    "updated_at",
+    "refreshed_at",
+    "last_fetched_at",
+    "checked_at",
+];
+
+fn normalize_json_cache_bytes(contents: &[u8]) -> Option<Vec<u8>> {
+    let start = contents
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())?;
+    let trimmed = &contents[start..];
+    if !trimmed.starts_with(b"{") {
+        return None;
+    }
+    let serde_json::Value::Object(mut map) = serde_json::from_slice(trimmed).ok()? else {
+        return None;
+    };
+    let mut stripped = false;
+    for key in VOLATILE_JSON_TIMESTAMP_KEYS {
+        stripped |= map.remove(*key).is_some();
+    }
+    if !stripped {
+        return None;
+    }
+    serde_json::to_vec(&serde_json::Value::Object(map)).ok()
+}
 
 fn bounded_content_digest(path: &std::path::Path, len: u64) -> Option<[u8; 32]> {
     if len > MAX_INPUT_DIGEST_BYTES {
@@ -89,6 +119,9 @@ fn bounded_content_digest(path: &std::path::Path, len: u64) -> Option<[u8; 32]> 
     reader.read_to_end(&mut contents).ok()?;
     if contents.len() as u64 > MAX_INPUT_DIGEST_BYTES {
         return None;
+    }
+    if let Some(normalized) = normalize_json_cache_bytes(&contents) {
+        return Some(Sha256::digest(&normalized).into());
     }
     Some(Sha256::digest(&contents).into())
 }
@@ -269,6 +302,39 @@ impl ProviderBinaryWatchers {
     }
 }
 
+fn drive_input_events(
+    events: std::sync::mpsc::Receiver<()>,
+    quiet: std::time::Duration,
+    max_wait: std::time::Duration,
+    mut on_burst: impl FnMut(),
+) {
+    while events.recv().is_ok() {
+        let started = std::time::Instant::now();
+        let mut disconnected = false;
+        loop {
+            let Some(max_remaining) = max_wait.checked_sub(started.elapsed()) else {
+                break;
+            };
+            let wait = quiet.min(max_remaining);
+            if wait.is_zero() {
+                break;
+            }
+            match events.recv_timeout(wait) {
+                Ok(()) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        on_burst();
+        if disconnected {
+            break;
+        }
+    }
+}
+
 fn start_stream(targets: &[PathBuf], mut handler: StreamHandler) -> Option<Box<dyn Send>> {
     let (wake, events) = std::sync::mpsc::sync_channel(1);
     let guards = targets
@@ -280,11 +346,12 @@ fn start_stream(targets: &[PathBuf], mut handler: StreamHandler) -> Option<Box<d
     std::thread::Builder::new()
         .name("catalogue-input-events".into())
         .spawn(move || {
-            while events.recv().is_ok() {
+            let _ = codeterm_util::thread_priority::lower_current("catalogue-input-events");
+            drive_input_events(events, INPUT_DEBOUNCE_QUIET, INPUT_DEBOUNCE_MAX, || {
                 let mut event = Event::new(EventKind::Modify(ModifyKind::Any));
                 event.paths = targets.clone();
                 handler(Ok(event));
-            }
+            });
         })
         .ok()?;
     Some(Box::new(guards))

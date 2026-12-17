@@ -20,7 +20,7 @@ import { matchesBinding } from "../../lib/keybindings";
 import type { MessageRowHandlers } from "./ChatMessageRow";
 import { insertIntoComposer } from "./composerInsertion";
 import { replyInComposer } from "./composerReply";
-import { clipsForParts, indexMessageParts, partSelectionSummary } from "./messagePartSelection";
+import { clipsForParts, indexLazyMessageParts, partSelectionSummary } from "./messagePartSelection";
 import { EMPTY_SELECTION, orderedSelection, reduceMessageSelection, selectionActive } from "./messageSelection";
 
 export interface SelectableRow {
@@ -98,7 +98,18 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
 }) {
   const [state, dispatch] = useReducer(reduceMessageSelection, EMPTY_SELECTION);
   const renderingStreamId = useDeferredValue(streamingMessageId);
-  const index = useMemo(() => indexMessageParts(rows.map((row) => rowClip(row, chatClipNames(agent))), renderingStreamId), [rows, agent, renderingStreamId]);
+  const clipCacheRef = useRef(new WeakMap<NormalizedChatMessage, { item: TimelineItem; agent: string; clip: ClipMessage }>());
+  const index = useMemo(() => {
+    const names = chatClipNames(agent);
+    const cache = clipCacheRef.current;
+    return indexLazyMessageParts(rows, (row) => {
+      const cached = cache.get(row.msg);
+      if (cached && cached.item === row.item && cached.agent === agent) return cached.clip;
+      const clip = rowClip(row, names);
+      cache.set(row.msg, { item: row.item, agent, clip });
+      return clip;
+    }, renderingStreamId);
+  }, [rows, agent, renderingStreamId]);
   const live = useRef({ index, state });
   live.current = { index, state };
   const focusCursor = useRef(false);

@@ -199,20 +199,25 @@ export function useComposerPrewriteRefusal({
     tracker.pendingAccess = undefined;
   }, [tabId]);
 
+  const heldRef = useRef(held);
+  heldRef.current = held;
+
+  const notifyRefusal = useLatestCallback(onRefusal, []);
+
   useEffect(() => {
     const tracker = trackerRef.current!;
     const pending = tracker.pendingAccess;
     if (!accountRecheckKey || !pending || pending.sendKey !== tracker.latestSend) return;
     tracker.pendingAccess = undefined;
-    onRefusal("", { kind: pending.kind, key: accountRecheckKey, startedAt: pending.startedAt });
-  }, [accountRecheckKey, onRefusal]);
+    notifyRefusal("", { kind: pending.kind, key: accountRecheckKey, startedAt: pending.startedAt });
+  }, [accountRecheckKey, notifyRefusal]);
 
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
     const refusal = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
     const { resolvedKey } = refusal;
     const extras = refusal.entry?.extras ?? NO_EXTRAS;
-    const restorePortable = onlyHolds(held(), extras) ? refusal.restorePortable : null;
+    const restorePortable = onlyHolds(heldRef.current(), extras) ? refusal.restorePortable : null;
     if (restorePortable !== null) {
       const restored = restoreDraft(restorePortable, extras);
       markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
@@ -226,12 +231,12 @@ export function useComposerPrewriteRefusal({
       if (kind && resolvedKey === tracker.latestSend) {
         tracker.pendingAccess = { kind, sendKey: resolvedKey, startedAt };
       }
-      onRefusal(authoredCause(formatPrewriteAuthRefusal(reason)));
+      notifyRefusal(authoredCause(formatPrewriteAuthRefusal(reason)));
     } else if (resolvedKey === tracker.latestSend) {
       tracker.pendingAccess = undefined;
-      onRefusal("", { kind, key: recheckKey, startedAt });
+      notifyRefusal("", { kind, key: recheckKey, startedAt });
     }
-  }, [tabId, restoreDraft, held, onRefusal, accountRecheckKey]);
+  }, []);
 
   useEffect(() => subscribePrewriteAuthRefusal(tabId, (status) => {
     applyRefusal(status.correlationId ?? status.send_id, status.error, status.send_id);
@@ -239,7 +244,7 @@ export function useComposerPrewriteRefusal({
 
   const trackSend = useLatestCallback((sendKey: string, portable: string, extras?: DraftExtras) => {
     trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey, extras);
-  }, [input, accountRecheckKey]);
+  }, []);
 
   /** The text with every upload finished, so a refusal gives back files and not empty places. */
   const trackReady = useLatestCallback((sendKey: string, portable: string) => {
@@ -255,7 +260,7 @@ export function useComposerPrewriteRefusal({
     if (!isProvenPrewriteAuthRefusal(error)) return false;
     applyRefusal(sendKey, error);
     return true;
-  }, [applyRefusal]);
+  }, []);
 
   return { trackSend, trackReady, bindSendId, handleRequestError };
 }

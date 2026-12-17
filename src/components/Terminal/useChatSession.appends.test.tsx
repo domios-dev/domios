@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { liveRowHash, liveRowHashHex, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { forgetChatSendsInMemory } from "./chatSendStore";
@@ -25,7 +25,11 @@ const snapshot = (args: Record<string, unknown> | undefined, messages: Normalize
 });
 
 /** Mounts one chat session; `respond` answers the n-th `chat_start` (0-based). */
-async function mountSession(tabId: string, respond: (start: number, args?: Record<string, unknown>) => unknown) {
+async function mountSession(
+  tabId: string,
+  respond: (start: number, args?: Record<string, unknown>) => unknown,
+  onRender?: (rendered: string) => void,
+) {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
   const handlers = new Set<(event: { payload: unknown }) => void>();
   __setListenForTest(async <T,>(event: string, handler: (event: { payload: T }) => void) => {
@@ -45,6 +49,7 @@ async function mountSession(tabId: string, respond: (start: number, args?: Recor
   });
   function Harness() {
     const view = useChatSession({ tabId, agentSessionId: "thread", sessionBindingNonce: "binding", active: true });
+    onRender?.(view.enrichedMessages.map(({ msg }) => msg.content).join(""));
     return createElement("div", null, view.enrichedMessages.map(({ msg }) => createElement("article", { key: msg.id }, msg.content)));
   }
   const host = document.createElement("div");
@@ -66,7 +71,7 @@ test("live appends extend the stored row in place and a missed base re-attaches 
   expect(host.textContent).toBe("Hel");
 
   await append("Hel", "lo", 2);
-  expect(host.textContent).toBe("Hello");
+  await act(async () => { await vi.waitFor(() => expect(host.textContent).toBe("Hello")); });
   expect(starts).toHaveLength(1);
 
   await append("Hello there", "!", 4);
@@ -74,7 +79,45 @@ test("live appends extend the stored row in place and a missed base re-attaches 
   expect(starts, "a missed base requests a fresh snapshot").toHaveLength(2);
   expect(host.textContent).toBe("Hello world");
   await append("Hello world", "!", 10);
-  expect(host.textContent).toBe("Hello world!");
+  await act(async () => { await vi.waitFor(() => expect(host.textContent).toBe("Hello world!")); });
+});
+
+test("a paced live append delayed by adaptive cooldown still reaches the DOM by itself with no further events", async () => {
+  const realNow = performance.now.bind(performance);
+  let clockOffset = 0;
+  let bumpedOnHello = false;
+  const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => realNow() + clockOffset);
+  try {
+    const snapshots = [row("Hel", 1), row("Hello world", 9)];
+    const { host, append } = await mountSession(
+      "paced-self-delivery",
+      (start, args) => snapshot(args, [snapshots[start]]),
+      (rendered) => {
+        if (!bumpedOnHello && rendered === "Hello") {
+          bumpedOnHello = true;
+          clockOffset += 30;
+        }
+      },
+    );
+    await act(async () => {});
+    expect(host.textContent).toBe("Hel");
+
+    await append("Hel", "lo", 2);
+    await act(async () => { await vi.waitFor(() => expect(host.textContent).toBe("Hello")); });
+    expect(bumpedOnHello).toBe(true);
+
+    await append("Hello there", "!", 4);
+    await act(async () => {});
+    expect(host.textContent).toBe("Hello world");
+
+    // Next prose append lands during the 30 ms adaptive cooldown from the prior commit:
+    // it is delayed (not yet painted right after dispatch), then reaches the DOM by itself with zero further events.
+    await append("Hello world", "!", 10);
+    expect(host.textContent).toBe("Hello world");
+    await act(async () => { await vi.waitFor(() => expect(host.textContent).toBe("Hello world!")); });
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 test("an append queued while the store was pending re-attaches instead of leaving the row missing", async () => {

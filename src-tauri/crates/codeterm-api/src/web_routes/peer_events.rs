@@ -84,7 +84,13 @@ pub(super) fn limited(caller: Option<&CallerIdentity>) -> bool {
 pub(super) fn shown(event: &SeqEvent, limited: bool) -> std::borrow::Cow<'_, SeqEvent> {
     use std::borrow::Cow;
     if !limited
-        || !matches!(&event.event, SystemEvent::Generic { event_type, .. } if event_type == "agent-runtime-state")
+        || !matches!(
+            &event.event,
+            SystemEvent::Generic { event_type, .. }
+                if event_type == "agent-runtime-state"
+                    || (event_type == "mux-state-changed"
+                        && event.frame.bytes.contains("\"tab_deltas\""))
+        )
     {
         return Cow::Borrowed(event);
     }

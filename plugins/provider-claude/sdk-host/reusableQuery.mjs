@@ -103,21 +103,48 @@ export function createReusableQuerySession({
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
   onModels = null,
+  onContextUsage = null,
   onDead = () => {},
 }) {
   const iterator = queryHandle[Symbol.asyncIterator]();
   const observed = { model: null, permissionMode: null };
+  let contextUsageInFlight = null;
+  let contextUsagePending = false;
+  let dead = false;
+  const refreshContextUsage = () => {
+    if (dead || isClosed() || !isCurrentSession(fingerprint.sessionRef)) return Promise.resolve();
+    if (typeof queryHandle?.getContextUsage !== "function") return Promise.resolve();
+    if (contextUsageInFlight) {
+      contextUsagePending = true;
+      return contextUsageInFlight;
+    }
+    contextUsageInFlight = Promise.resolve()
+      .then(() => queryHandle.getContextUsage())
+      .then((usage) => {
+        if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef) && usage) {
+          onContextUsage?.(usage);
+        }
+      }, () => {})
+      .finally(() => {
+        contextUsageInFlight = null;
+        if (contextUsagePending) {
+          contextUsagePending = false;
+          void refreshContextUsage();
+        }
+      });
+    return contextUsageInFlight;
+  };
   let initAck = typeof queryHandle?.initializationResult === "function" ? "pending" : "unsupported";
   if (initAck === "pending") {
     Promise.resolve(queryHandle.initializationResult()).then(
       (init) => {
         initAck = "ok";
         if (init?.models) onModels?.(init.models);
+        void refreshContextUsage();
       },
       () => { initAck = "error"; },
     );
   }
-  let dead = false;
   let distrusted = false;
   let changingSettings = false;
   let sendCount = 0;
@@ -455,6 +482,7 @@ export function createReusableQuerySession({
       for (const msg of heldFrames.splice(0)) receive(msg);
       return Promise.resolve();
     },
+    refreshContextUsage,
     close: (reason = "cancelled") => {
       sessionObj.activeToolHandler = null;
       sessionObj.activeElicitationHandler = null;

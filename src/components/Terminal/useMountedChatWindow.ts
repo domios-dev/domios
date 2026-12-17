@@ -229,10 +229,15 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const anchor = shiftAnchorRef.current;
     const base = live.current.range.top;
     if (followTailRef.current) {
-      writeSpacerLayout(spacer, base, driftRef.current);
+      if (driftRef.current !== 0 || renderedSpacerRef.current !== base || renderedTranslationRef.current !== 0) {
+        writeSpacerLayout(spacer, base, 0);
+      }
       if (DEV_BUILD && chatTraceActive(keyRef.current)) chatTraceEdge(keyRef.current, "absorb", [chatAnchorShift(anchor,
         anchor ? measureRows(el).rows.find(row => row.id === anchor.id) : null), 0, driftRef.current]);
       driftRef.current = 0;
+      shiftAnchorRef.current = null;
+      anchorRef.current = null;
+      return;
     }
     else {
       const prefix = spacerPrefix(el, spacer);
@@ -296,8 +301,40 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const el = scrollRef.current;
     const spacer = topSpacerRef.current;
     if (!el || !spacer || el.clientHeight === 0) return;
-    const velocity = velocityRef.current?.velocity ?? 0;
     const current = live.current;
+    // A pinned tail with zero drift derives its mounted slice purely from geometry and clientHeight,
+    // avoiding forced spacer/row layout reads on every streamed chunk or scroll-to-bottom write.
+    if (followTailRef.current && driftRef.current === 0) {
+      anchorRef.current = null;
+      if (!current.active) return;
+      const height = el.clientHeight;
+      const total = current.transcript.geometry.offset(current.transcript.geometry.count);
+      const top = Math.max(0, total - height);
+      viewport.current = { top, height };
+      const targetIndex = targetRef.current == null ? undefined : current.transcript.byId.get(targetRef.current);
+      const next = mountedChatWindowFromGeometry({
+        geometry: current.transcript.geometry,
+        scrollTop: top,
+        viewportHeight: height,
+        active: current.active,
+        pinned: true,
+        targetIndex,
+        velocity: 0,
+      });
+      if (!sameMountedChatWindow(pendingRangeRef.current, next)) {
+        pendingRangeRef.current = next;
+        writeMountedRangeKeys(current.transcript, next);
+        const needsSync = flush && !mountedChatWindowCoversVisibleViewport(
+          current.range,
+          current.transcript.geometry,
+          top,
+          height,
+        );
+        commitRevision(needsSync);
+      }
+      return;
+    }
+    const velocity = velocityRef.current?.velocity ?? 0;
     const { top, driftClamped } = clampTopSpacerDrift(el, spacer, current.range.top);
     const captured = !skipShiftAnchor || driftClamped ? captureShiftAnchor() : null;
     if (!current.active) return;
@@ -399,8 +436,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     // Commit synchronously only when the current mounted slice does not cover the visible viewport (blank imminent).
     const onScroll = () => {
       targetRef.current = null;
-      if (!isProgrammaticScrollWrite(el)) {
+      const programmatic = isProgrammaticScrollWrite(el);
+      if (!programmatic) {
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, el.scrollTop, performance.now());
+      } else if (followTailRef.current && driftRef.current === 0) {
+        return;
       }
       if (frame != null) return;
       frame = window.requestAnimationFrame(() => {

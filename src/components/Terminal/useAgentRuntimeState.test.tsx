@@ -155,3 +155,40 @@ it("clears pre-sleep runtime state and accepts a fresh lower-epoch loaded sessio
     await act(async () => root.unmount());
   }
 });
+
+it("does not trigger an extra render when snapshotQuestions is a fresh equal array, and updates when a real question arrives", async () => {
+  bridge.listen.mockResolvedValue(() => {});
+  const root = createRoot(document.createElement("div"));
+  let renders = 0;
+  let view!: ReturnType<typeof useAgentRuntimeState>;
+  function Harness(props: { snapshot: AgentRuntimeState; questions: import("../../lib/agentRuntimeQuestions").AgentRuntimeQuestion[] }) {
+    renders += 1;
+    view = useAgentRuntimeState("tab-q", "nonce-q", props.snapshot, props.questions);
+    return null;
+  }
+  const snap = (): AgentRuntimeState => ({ state: "loaded", epoch: 1, auth: "signedIn" });
+  try {
+    await act(async () => root.render(<Harness snapshot={snap()} questions={[]} />));
+    const afterMount = renders;
+    const initialView = view;
+    // Fresh cloned snapshot + fresh empty questions array must not schedule a second render.
+    await act(async () => root.render(<Harness snapshot={snap()} questions={[]} />));
+    expect(renders).toBe(afterMount + 1);
+    expect(view).toBe(initialView);
+
+    // Real waiting question must update immediately.
+    const question = { threadId: "t1", itemId: "item-1", questions: [{ id: "q1", header: "Confirm", question: "Continue?", options: [] }] } as unknown as import("../../lib/agentRuntimeQuestions").AgentRuntimeQuestion;
+    await act(async () => root.render(<Harness snapshot={snap()} questions={[question]} />));
+    expect(view.questions).toHaveLength(1);
+    expect(view.questions[0].itemId).toBe("item-1");
+
+    // Re-rendering with a cloned equal question array must not trigger an extra render.
+    const afterQuestion = renders;
+    const questionView = view;
+    await act(async () => root.render(<Harness snapshot={snap()} questions={[structuredClone(question)]} />));
+    expect(renders).toBe(afterQuestion + 1);
+    expect(view).toBe(questionView);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

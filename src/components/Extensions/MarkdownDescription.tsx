@@ -4,7 +4,7 @@
  * aren't fetched (a README could beacon arbitrary hosts) — rendered as a caption instead.
  */
 import Markdown from "react-markdown";
-import { MarkdownLink } from "@codeterm/chat-ui/MarkdownLink";
+import { MarkdownLink, markdownUrlTransform } from "@codeterm/chat-ui/MarkdownLink";
 import remarkGfm from "remark-gfm";
 import type { CSSProperties } from "react";
 
@@ -15,6 +15,7 @@ export function MarkdownDescription({ markdown }: { markdown: string }) {
     <div style={{ ...baseText, wordBreak: "break-word" }} data-testid="extensions-markdown-description">
       <Markdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={(url, key) => markdownUrlTransform(url, key, false)}
         // No rehypePlugins → no raw HTML. Keep it that way.
         components={{
           h1: ({ children }) => <h2 style={{ fontSize: 17, fontWeight: 640, margin: "14px 0 8px" }}>{children}</h2>,

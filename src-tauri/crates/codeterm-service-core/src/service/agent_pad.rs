@@ -939,6 +939,18 @@ impl super::ServiceContext {
         })
     }
 
+    pub fn substitute_oversized_routed_body(
+        &self,
+        tab_id: &str,
+        body: String,
+        delivered_bytes: usize,
+    ) -> Result<(String, Option<PathBuf>), String> {
+        let limit = self.routed_body_spill_limit(tab_id);
+        substitute_body_with_limit(body, delivered_bytes, limit, |bytes| {
+            self.ensure_agent_pad(tab_id)?.write_inbox_body(bytes)
+        })
+    }
+
     pub fn revoke_agent_pad(&self, tab_id: &str) -> Result<(), String> {
         revoke(
             &self.agent_pad_data_dir.join("runtime").join("agent-pads"),

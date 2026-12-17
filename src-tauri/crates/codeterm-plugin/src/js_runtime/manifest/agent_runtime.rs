@@ -226,6 +226,9 @@ impl AgentRuntimeCapability {
         if !valid_infrastructure_processes(&self.infrastructure_processes) {
             return Err(RuntimeManifestError::InvalidCommand);
         }
+        if self.max_message_bytes == Some(0) {
+            return Err(RuntimeManifestError::InvalidMethods);
+        }
         if !crate::agent_runtime::limits_source::valid_registry_defaults(&self.registry_defaults) {
             return Err(RuntimeManifestError::InvalidProfile);
         }
@@ -307,6 +310,7 @@ impl AgentRuntimeCapability {
                         .limits_source
                         .as_ref()
                         .is_some_and(|source| !source.valid_for(profile))
+                    || profile.max_message_bytes == Some(0)
                 {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }

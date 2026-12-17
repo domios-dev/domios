@@ -64,7 +64,7 @@ export function createWindowPresence(ports: PresencePorts) {
   let closed = false;
   const silent = new Map<string | null, { misses: number; until: number }>();
 
-  const attended = () => !closed && ports.now() - lastInput < IDLE_MS && ports.inFront();
+  const attended = () => !closed && shown.size > 0 && ports.now() - lastInput < IDLE_MS && ports.inFront();
   const deliver = (peerId: string | null, tabIds: string[]) => {
     if (ports.now() < (silent.get(peerId)?.until ?? 0)) return;
     sequence += 1;
@@ -80,6 +80,7 @@ export function createWindowPresence(ports: PresencePorts) {
   };
 
   const publish = (repeat: boolean) => {
+    if (!shown.size && !told.size) return;
     const groups = new Map<string | null, string[]>([...told.keys()].map((peerId) => [peerId, []]));
     if (attended()) {
       for (const tabId of [...shown.keys()].sort()) {
@@ -121,11 +122,12 @@ export function createWindowPresence(ports: PresencePorts) {
         changed();
       };
     },
-    input() {
-      // Every move of the pointer ends here, so the window itself is asked only after an absence.
-      const away = !told.size || ports.now() - lastInput >= IDLE_MS;
+    input(recheckFront = true) {
+      // Every move of the pointer ends here, so only idle return or explicit recheck asks the window.
+      const wasIdle = ports.now() - lastInput >= IDLE_MS;
       lastInput = ports.now();
-      if (away) publish(false);
+      if (closed || !shown.size) return;
+      if (wasIdle || (!told.size && recheckFront)) publish(false);
     },
     windowChanged: () => publish(false),
     /** The page goes away or comes back from the browser's cache. */
@@ -175,13 +177,14 @@ function windowPresence(): WindowPresence {
   const pointer = { x: -1, y: -1 };
   const onInput = (event: Event) => {
     if (!event.isTrusted) return;
-    if (event.type === "pointermove") {
+    const isPointerMove = event.type === "pointermove";
+    if (isPointerMove) {
       // Browsers repeat the last position when the page moves under a resting pointer.
       const { screenX: x, screenY: y } = event as PointerEvent;
       if (x === pointer.x && y === pointer.y) return;
       Object.assign(pointer, { x, y });
     }
-    presence.input();
+    presence.input(!isPointerMove);
   };
   for (const type of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]) {
     window.addEventListener(type, onInput, { capture: true, passive: true });

@@ -20,9 +20,9 @@ use super::{
 
 mod cors;
 mod frontend_missing;
-pub use cors::cors_layer;
 #[cfg(test)]
 use cors::{configured_origin, FRONTEND_REQUEST_HEADERS};
+pub use cors::{cors_layer, ScopedCorsLayer, ScopedCorsService};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -399,6 +399,7 @@ pub(super) fn create_router_with_preview_admission(
             post(web_routes::agent_runtime_answer_question),
         )
         .route("/api/events/stream", get(web_routes::events_stream))
+        .merge(web_routes::chat_interest::router())
         .route("/api/output/stream", get(output_stream::output_stream))
         .merge(stream_mux::router())
         .route("/api/transcribe-voice", post(web_routes::transcribe_voice))
@@ -1021,7 +1022,9 @@ pub(super) fn create_router_with_preview_admission(
             .layer(CompressionLayer::new()),
     );
 
-    let router = router.merge(retired_web_routes());
+    let router = router
+        .merge(retired_web_routes())
+        .merge(super::remote_app_frame_routes::frame_router());
     let router = if let Some(dist) = &state.web_dist {
         let root_serve = tower_http::services::ServeDir::new(dist).fallback(
             tower_http::services::ServeFile::new(dist.join("index.html")),
@@ -1075,7 +1078,7 @@ pub(super) fn apply_middleware(router: Router<AppState>, state: AppState) -> Rou
         super::local_preview_routes::secure_headers,
     ));
     let configured_origins = state.config.lock().api.cors_allow_origins.clone();
-    let router = router.layer(cors_layer(&frontend_origins, &configured_origins));
+    let router = router.layer(cors::cors_layer(&frontend_origins, &configured_origins));
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),
         super::auth::remote::middleware,

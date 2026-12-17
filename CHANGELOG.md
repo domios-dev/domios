@@ -7,6 +7,34 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.8]
+
+### Highlights
+
+- On phones, typing, switching chats, opening images and scrolling stay much more responsive while agents are working, and open pages receive live text only for the chats you currently have open (cutting live traffic by about 75% when four agents are writing at once).
+- On desktop, hidden panels, off-screen tabs, minimized windows and inactive terminal or canvas views pause background work and release graphics memory until you return, and activity indicators use lighter animations that stop when hidden or when reduced motion is enabled. Idle background tabs unload after a few minutes while keeping tabs with drafts, uploads or active work pinned, and background tab status updates no longer redraw the whole window.
+- The background service stays lighter under load: memory indexing and file watching run at lower system priority, agent-started processes run below normal priority by default (toggleable in **Settings > Agents**), the idle embedding model unloads after five minutes until needed again, streaming replies show first characters and turn boundaries right away while batching bursts smoothly, routine workspace saves pace themselves without delaying direct actions, and closed or sleeping chats release their history files promptly.
+- Capture a screenshot straight from the `@` menu or a global keyboard shortcut (`Alt+4` on Windows and Linux, `Option+4` on macOS) with clean, flicker-free overlay reveal and live shortcut labels in the `@` menu and shortcut settings.
+- Every captured screenshot is also copied automatically to the system clipboard so you can paste it directly into other apps while keeping it attached in the chat.
+- Mark up images in a full-window drawing editor with three pressure-sensitive brushes, seamless highlighter strokes, color and size controls, and smoother ink rendering. A **Draw** bubble appears briefly above newly pasted images, and Overpaint lets you annotate images already in a chat or in full-screen view without overwriting the original file.
+- When a message is too long for a provider's message size limit, the message field warns you before sending and offers **Attach as file** to send it as an attachment instead; direct sends over the limit return a clear size error, and oversized routed messages between agents spill automatically into a linked file.
+- In Claude chats, the context gauge shows a tick mark at the session's real automatic compaction point and notes roughly when the conversation will summarize.
+- Workspace Apps and in-chat app cards now open in the web client from a phone or another computer.
+
+### Fixed
+
+- A message that fails before reaching the agent now retries quietly within safe bounds on the same bubble instead of asking you to click **Retry** right away, stopping immediately if you click **Stop** or send a newer message.
+- Messages that went unread before you clicked **Stop** stay above their interrupted divider (including across back-to-back stops), daemon warning notices carry accurate timestamps so they keep their place in the chat, and old finished send records clean up automatically while keeping active messages and dismissed notices intact.
+- Opening a long chat now loads only what fits on screen instead of pulling in a large chunk of older history up front.
+- Closing a full-screen view returns focus to where you were before opening it.
+- A chat now tells you only once that an MCP server did not start, instead of repeating it, and startup setup warnings in Codex no longer reappear at the bottom of a chat after waking from sleep.
+- The MCP servers menu of a Claude chat shows a short reason when a server failed.
+- Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, never-used Claude concierge tabs no longer ask for recovery on every startup, account and subscription prompts stay visible above the chat background with direct actions, and any tab whose start is refused settles immediately with a plain-language recovery notice.
+- The `@` menu in the message field scrolls in one clean list with a single active row highlight.
+- Links open everywhere: clicking links in chats, HTML cards, pages, apps and plugin views opens them directly on desktop and web without leaving the current view.
+- Returning to a long chat after sleep or a dropped connection (including on phones) now shows the latest messages right away instead of getting stuck on stale history or leaving a finished tool row marked **Running**.
+- Links inside HTML cards, pages and plugin views open on the desktop.
+
 ## [1.24.7]
 
 This release includes the changes from 1.24.5 and 1.24.6, which were withdrawn before public release.

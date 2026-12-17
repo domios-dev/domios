@@ -669,6 +669,27 @@ export interface WorkspaceAppsClient {
    */
   localOrigin(peerId: string, appId: string, frameId?: string): Promise<string>;
   releaseLocalOrigin?(peerId: string, appId: string, frameId: string): Promise<void>;
+  /**
+   * Mints or renews in place a same-host ticketed remote frame (`/app-frames/<ticket>/...`)
+   * for web clients that are not on the daemon's machine.
+   */
+  requestRemoteFrame?(appId: string, req?: RemoteAppFrameRequest): Promise<RemoteAppFrameResponse>;
+  revokeRemoteFrame?(appId: string, ticket: string): Promise<void>;
+}
+
+export interface RemoteAppFrameRequest {
+  peer_id?: string | null;
+  ticket?: string | null;
+  entry?: string | null;
+}
+
+export interface RemoteAppFrameResponse {
+  ticket: string;
+  url: string;
+  base_url: string;
+  expires_at: number;
+  ttl_ms: number;
+  nonce: string;
 }
 
 export type WorkspaceAppsClientOverride =

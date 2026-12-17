@@ -146,6 +146,27 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     }
   }, [commit, textareaRef]);
 
+  const attachTextAsFile = useCallback(async (
+    prose: string,
+    replacementWithToken: (token: string) => string,
+    snapshotDisplay: string,
+  ): Promise<boolean> => {
+    const el = textareaRef.current;
+    if (!el || !prose.trim()) return false;
+    const lines = countLines(prose);
+    try {
+      const path = await storeBlob(new Blob([prose], { type: "text/plain" }), `message-${Date.now()}.txt`);
+      if (!path.trim() || !el.isConnected || textareaRef.current !== el || el.value !== snapshotDisplay) return false;
+      const added = addCapsule(registryRef.current, { kind: "text", path, lines }, el.value);
+      commit(added.registry);
+      replaceTextareaRange(el, 0, el.value.length, replacementWithToken(capsuleToken(added.capsule.label)), true);
+      return true;
+    } catch (error) {
+      onErrorRef.current(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }, [commit, textareaRef]);
+
   /** True when the pasted text became capsules. */
   const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>, text: string): boolean => {
     if (!text) return false;
@@ -230,5 +251,5 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     return absorbed.text;
   }, [commit]);
 
-  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, replacePath, toPortable, fromPortable, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
+  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, attachTextAsFile, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, replacePath, toPortable, fromPortable, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
 }

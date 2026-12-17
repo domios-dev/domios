@@ -1,4 +1,4 @@
-import { catalogueSelection, modelIdentity, selectedModel } from "./model-policy.mjs";
+import { catalogueSelection, concreteAliasMatch, modelIdentity, selectedModel } from "./model-policy.mjs";
 import { REQUIRED_PROVIDERS } from "./oracle.mjs";
 import { fixtureProviderId } from "./fixture-control.mjs";
 import { profileSelection, profileIdentity, selectionDefault } from "./profile-policy.mjs";
@@ -87,30 +87,35 @@ export function modelEvidenceErrors(state, { verify = true, builds = {}, selecti
   for (const path of paths) check(() => {
     require(policy.launches?.some((launch) => launch.path === path), `${path} prelaunch evidence absent`);
   });
-  const identity = (entry, tab) => {
+  const identity = (entry, tab, previous = null) => {
     const selected = selectedModel(policy.selections, tab.provider ?? tab.agent_type);
     require(entry?.selected === selected, `tab ${tab.id} selected identity absent`);
     const provider = tab.provider ?? tab.agent_type;
     const record = { id: tab.id, agent_type: entry.provider, agent_requested_model: entry.requested,
       agent_provider_resolved_model: entry.resolved, agent_session_model: entry.actual, agent_session_id: entry.session };
     if (policy.catalogues?.[provider]?.kind === "profile") {
-      profileIdentity({ ...record, agent_runtime_config: { launchProfile: entry.launch_profile } }, provider, policy.catalogues[provider]);
+      profileIdentity({ ...record, agent_runtime_config: { launchProfile: entry.launch_profile } }, provider, policy.catalogues[provider], { previous });
       return;
     }
-    modelIdentity({ id: tab.id, agent_type: entry.provider, agent_requested_model: entry.requested,
-      agent_provider_resolved_model: entry.resolved, agent_session_model: entry.actual,
-      agent_session_id: entry.session }, tab.provider ?? tab.agent_type, selected);
+    const observed = modelIdentity(record, provider, selected, { previous });
+    if (entry.concrete !== undefined) {
+      require(observed.concrete ? entry.concrete === observed.concrete : concreteAliasMatch(provider, selected, entry.concrete),
+        `tab ${tab.id} concrete identity mismatched`);
+    }
   };
   for (const tab of state.tabs?.filter((tab) => tab.id !== controlId) ?? []) check(() => {
-    identity(policy.identities?.[tab.id], tab);
-    if (verify) require(state.before_restart?.tabs?.some((before) => before.id === tab.id), `tab ${tab.id} restart snapshot absent`);
+    const before = verify ? state.before_restart?.tabs?.find((entry) => entry.id === tab.id) : null;
+    if (verify) require(Boolean(before), `tab ${tab.id} restart snapshot absent`);
+    identity(policy.identities?.[tab.id], tab, before?.model_identity ?? null);
   });
   if (verify) for (const tab of state.before_restart?.tabs ?? []) {
     if (tab.id === controlId) continue;
     check(() => {
       identity(tab.model_identity, tab);
-      identity(policy.restored_identities?.[tab.id], tab);
-      require(tab.model_identity.session === policy.restored_identities[tab.id].session, `tab ${tab.id} restored policy session changed`);
+      const restored = policy.restored_identities?.[tab.id];
+      require(restored?.selected === selectedModel(policy.selections, tab.provider ?? tab.agent_type), `tab ${tab.id} selected identity absent`);
+      require(tab.model_identity.session === restored.session, `tab ${tab.id} restored policy session changed`);
+      identity(restored, tab, tab.model_identity);
     });
   }
   return errors;

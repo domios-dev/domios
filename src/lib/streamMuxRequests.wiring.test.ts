@@ -300,10 +300,11 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
   };
 
   const message = (content: string, seq: number) => ({ id: content, content, type: "assistant", seq });
-  const tail = Array.from({ length: 20 }, (_, index) => message(`tail-${index}`, index + 1));
+  // Keep the fixture tail below CHAT_INITIAL_FILL_SIZE (20) so the headless Probe without a scrollRef runs one initial backfill per settled attach.
+  const tail = Array.from({ length: 10 }, (_, index) => message(`tail-${index}`, index + 1));
   const snapshot = (post: Posted) => finish(post, {
     ...authority, subscription_id: JSON.parse(String(post.init.body)).body.subscriptionId,
-    kind: "snapshot", pending: false, start_offset: 1, offset: 21, messages: tail,
+    kind: "snapshot", pending: false, start_offset: 1, offset: tail.length + 1, messages: tail,
   });
   const backfill = (post: Posted, content: string) => finish(post, {
     ...authority, start_offset: 0, end_offset: 1, messages: [message(content, 0)],

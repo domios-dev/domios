@@ -141,21 +141,34 @@ pub async fn spawn_pty_core(
 
     let owner = svc.clone();
     let requested_tab = tab_id.clone();
-    let (profile, spawn_gate) = timing::blocking("profile", move || {
-        let profile = requested_tab.as_deref().and_then(|id| {
+    let (profile, spawn_gate, priority) = timing::blocking("profile", move || {
+        let (profile, agent_started) = requested_tab.as_deref().map_or((None, false), |id| {
             let mux = owner.mux.read();
-            mux.get_tab(id)
-                .filter(|tab| tab.agent_type.is_none())
-                .and_then(|tab| tab.shell_profile.clone())
+            mux.get_tab(id).map_or((None, false), |tab| {
+                let profile = tab
+                    .agent_type
+                    .is_none()
+                    .then(|| tab.shell_profile.clone())
+                    .flatten();
+                let agent_started = tab.agent_type.is_some() || tab.spawned_by_tab_id.is_some();
+                (profile, agent_started)
+            })
         });
+        let priority = if agent_started {
+            codeterm_service_core::pty::manager::PtyPriorityPolicy::agent(
+                owner.configuration().agent.lower_agent_child_priority,
+            )
+        } else {
+            codeterm_service_core::pty::manager::PtyPriorityPolicy::user()
+        };
         let gate = owner.pty.lock().spawn_gate();
-        (profile, gate)
+        (profile, gate, priority)
     })
     .await
     .map_err(|error| format!("spawn profile task failed: {error}"))?;
     let t0 = std::time::Instant::now();
     let built = timing::blocking("build", move || {
-        codeterm_service_core::pty::manager::build_session_with_profile(
+        codeterm_service_core::pty::manager::build_session_with_profile_and_priority(
             spawn_gate,
             command,
             cwd,
@@ -163,6 +176,7 @@ pub async fn spawn_pty_core(
             rows,
             env_vars,
             profile.as_ref(),
+            priority,
         )
     })
     .await

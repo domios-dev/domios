@@ -48,7 +48,17 @@ describe("the shared context projection model", () => {
     expect(compactionReading.detailValue).toBe("40%");
     expect(compactionReading.label).toBe("Context");
     expect(compactionReading.tooltip).toBe("Context · 40% used (45.5K / 114.7K)");
-    expect(compactionReading.detailNote).toBe("45.5K of 114.7K used · 69.2K left (131.1K window)");
+    expect(compactionReading.detailNote).toBe("45.5K of 131.1K used · Summarizes at about 114.7K");
+    expect(compactionReading.windowPercent).toBeCloseTo((45_500 * 100) / 131_072, 4);
+    expect(compactionReading.compactionMarkPercent).toBeCloseTo((114_688 * 100) / 131_072, 4);
+
+    // Claude 1M window with 650K real compaction point
+    const claudeCompact = contextUsage({ used_tokens: 45_500, window_tokens: 1_000_000, compaction_threshold_tokens: 650_000 }, null)!;
+    expect(claudeCompact.kind).toBe("remaining");
+    if (claudeCompact.kind !== "remaining") throw new Error("expected remaining");
+    expect(claudeCompact.windowPercent).toBeCloseTo(4.55, 4);
+    expect(claudeCompact.compactionMarkPercent).toBe(65);
+    expect(claudeCompact.detailNote).toBe("45.5K of 1M used · Summarizes at about 650K");
 
     // After compaction occupancy drops while cumulative session tokens remain separate
     const sessionReading = {
@@ -88,7 +98,7 @@ describe("the shared context projection model", () => {
     expect(lowRemaining.remainingPercent).toBe(10);
     expect(lowRemaining.chipText).toBe("90%");
     expect(lowRemaining.detailValue).toBe("90%");
-    expect(lowRemaining.detailNote).toBe("162K of 180K used · 18K left (200K window)");
+    expect(lowRemaining.detailNote).toBe("162K of 200K used · Summarizes at about 180K");
     expect(lowRemaining.state).toBe("danger");
 
     // Unknown window keeps occupancy honest without fabricating a remaining value, even if a stale threshold is present
@@ -190,7 +200,12 @@ describe("the usage bubble for a harness without quota", () => {
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(popover.textContent).toContain("Context");
     expect(popover.textContent).toContain("40%");
-    expect(popover.textContent).toContain("45.5K of 114.7K used · 69.2K left (131.1K window)");
+    expect(popover.textContent).toContain("45.5K of 131.1K used · Summarizes at about 114.7K");
+    const tick = popover.querySelector<HTMLElement>(".ct-usage-threshold-tick");
+    expect(tick).not.toBeNull();
+    expect(Number.parseFloat(tick!.style.left)).toBeCloseTo((114_688 * 100) / 131_072, 2);
+    const fillBar = popover.querySelector<HTMLElement>(".ct-usage-gauge .bar > .fill");
+    expect(Number.parseFloat(fillBar!.style.width)).toBeCloseTo((45_500 * 100) / 131_072, 2);
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
     expect(sessionSection.textContent).toContain("Session tokens18,400");

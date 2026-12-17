@@ -4,6 +4,7 @@ import { actionVisual } from "../toolcard/toolVisualModel";
 import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
 import type { CodetermInvocation } from "./recognize";
 import { renderTemplate, isSend, type TabNameResolver } from "./templates";
+import { useLiveTabNameResolver } from "./TabNames";
 import { SentMessageBubble } from "./SentMessageBubble";
 import { LinkedText, type OpenPlan, type ResolvedChatPlanRef } from "./LinkedText";
 import { hasPlanRefs } from "./planRefs";
@@ -20,12 +21,13 @@ interface Props {
 }
 
 export function CodetermCard({ inv, result, expanded, onToggle, resolveTabName, onOpenPlan, resolvePlanRef, fontScale }: Props) {
+  const liveResolveTabName = useLiveTabNameResolver(resolveTabName);
   if (isSend(inv)) {
     return (
       <SentMessageBubble
         inv={inv}
         result={result}
-        resolveTabName={resolveTabName}
+        resolveTabName={liveResolveTabName}
         onOpenPlan={onOpenPlan}
         resolvePlanRef={resolvePlanRef}
         fontScale={fontScale}
@@ -33,7 +35,7 @@ export function CodetermCard({ inv, result, expanded, onToggle, resolveTabName, 
     );
   }
 
-  const card = renderTemplate(inv, result, resolveTabName);
+  const card = renderTemplate(inv, result, liveResolveTabName);
   const canOpenPlan = card.link != null && onOpenPlan != null;
   const visual = actionVisual(inv);
   const Glyph = visual.glyph;

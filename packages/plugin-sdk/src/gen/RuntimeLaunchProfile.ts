@@ -31,4 +31,8 @@ fullAccessMode?: string,
 /**
  * How far the agent's own permission questions reach; absent makes no claim about them.
  */
-askScope?: RuntimeAskScope, };
+askScope?: RuntimeAskScope,
+/**
+ * Maximum UTF-8 byte length accepted in a single prompt message; absent means undeclared.
+ */
+maxMessageBytes?: number, };

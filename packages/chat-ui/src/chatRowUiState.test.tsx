@@ -1,9 +1,10 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { CodeBlock } from "./CodeBlock";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import { MessageBubble } from "./MessageBubble";
 import {
   ChatRowMeasurementCache,
   ChatRowUiScopeProvider,
@@ -220,5 +221,283 @@ describe("row UI state survives windowed unmount and remount", () => {
     expect(
       Array.from(host.querySelectorAll<HTMLButtonElement>("button")).some((btn) => btn.textContent?.includes("Show all")),
     ).toBe(true);
+  });
+});
+
+class TrackedResizeObserver {
+  static instances: TrackedResizeObserver[] = [];
+  static created = 0;
+  static disconnected = 0;
+  static observeCalls = 0;
+  static unobserveCalls = 0;
+
+  readonly callback: ResizeObserverCallback;
+  readonly observed = new Set<Element>();
+  isDisconnected = false;
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    TrackedResizeObserver.created += 1;
+    TrackedResizeObserver.instances.push(this);
+  }
+
+  observe(target: Element): void {
+    TrackedResizeObserver.observeCalls += 1;
+    this.observed.add(target);
+  }
+
+  unobserve(target: Element): void {
+    TrackedResizeObserver.unobserveCalls += 1;
+    this.observed.delete(target);
+  }
+
+  disconnect(): void {
+    this.isDisconnected = true;
+    this.observed.clear();
+    TrackedResizeObserver.disconnected += 1;
+  }
+
+  trigger(target: Element): void {
+    if (this.isDisconnected || !this.observed.has(target)) return;
+    this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+
+  static reset(): void {
+    TrackedResizeObserver.instances = [];
+    TrackedResizeObserver.created = 0;
+    TrackedResizeObserver.disconnected = 0;
+    TrackedResizeObserver.observeCalls = 0;
+    TrackedResizeObserver.unobserveCalls = 0;
+  }
+}
+
+describe("BoundedMessageContent ResizeObserver reuse", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let originalResizeObserver: typeof ResizeObserver | undefined;
+
+  beforeEach(() => {
+    resetChatRowUiState();
+    TrackedResizeObserver.reset();
+    originalResizeObserver = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: typeof ResizeObserver }).ResizeObserver =
+      TrackedResizeObserver as unknown as typeof ResizeObserver;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    if (originalResizeObserver === undefined) {
+      delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+    } else {
+      (globalThis as { ResizeObserver: typeof ResizeObserver }).ResizeObserver = originalResizeObserver;
+    }
+    resetChatRowUiState();
+  });
+
+  function mockHeights(el: HTMLElement, heights: { scrollHeight: number; clientHeight: number }): { reads: () => number } {
+    let reads = 0;
+    Object.defineProperty(el, "scrollHeight", {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return heights.scrollHeight;
+      },
+    });
+    Object.defineProperty(el, "clientHeight", {
+      configurable: true,
+      get: () => heights.clientHeight,
+    });
+    return { reads: () => reads };
+  }
+
+  function showAllButton(): HTMLButtonElement | undefined {
+    return Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.trim() === "Show all",
+    );
+  }
+
+  it("reuses one ResizeObserver when text grows inside an existing child, and observes appended or replaced children", async () => {
+    const renderContent = (node: React.ReactNode) =>
+      act(async () => {
+        root.render(
+          <BoundedMessageContent collapsedHeight="320px" data-testid="bounded">
+            {node}
+          </BoundedMessageContent>,
+        );
+      });
+
+    await renderContent(<div data-testid="child-a">chunk 0</div>);
+    const box = host.querySelector<HTMLElement>('[data-testid="bounded"]')!;
+    const childA = host.querySelector<HTMLElement>('[data-testid="child-a"]')!;
+    const heights = { scrollHeight: 120, clientHeight: 120 };
+    const counter = mockHeights(box, heights);
+
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(TrackedResizeObserver.disconnected).toBe(0);
+    const observer = TrackedResizeObserver.instances[0];
+    expect(observer.observed.has(box)).toBe(true);
+    expect(observer.observed.has(childA)).toBe(true);
+    const initialObserveCalls = TrackedResizeObserver.observeCalls;
+
+    // 1. Text grows inside an existing child across 10 streamed updates: 0 teardowns, 0 recreates, 0 sync reads.
+    for (let i = 1; i <= 10; i += 1) {
+      await renderContent(<div data-testid="child-a">{`chunk ${i}`}</div>);
+    }
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(TrackedResizeObserver.disconnected).toBe(0);
+    expect(TrackedResizeObserver.observeCalls).toBe(initialObserveCalls);
+    expect(TrackedResizeObserver.unobserveCalls).toBe(0);
+    expect(counter.reads()).toBe(0);
+
+    // At max-height the box itself stops resizing, so growth reported on childA must still reveal "Show all".
+    heights.scrollHeight = 640;
+    heights.clientHeight = 320;
+    await act(async () => observer.trigger(childA));
+    expect(showAllButton()).toBeTruthy();
+
+    // Shrink back below cap before testing append.
+    heights.scrollHeight = 180;
+    heights.clientHeight = 180;
+    await act(async () => observer.trigger(box));
+    expect(showAllButton()).toBeUndefined();
+
+    // 2. Appending a new child element observes only the added child on the same observer.
+    await renderContent(
+      <>
+        <div data-testid="child-a">chunk 10</div>
+        <div data-testid="child-b">appended</div>
+      </>,
+    );
+    const childB = host.querySelector<HTMLElement>('[data-testid="child-b"]')!;
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(TrackedResizeObserver.disconnected).toBe(0);
+    expect(observer.observed.has(childA)).toBe(true);
+    expect(observer.observed.has(childB)).toBe(true);
+
+    heights.scrollHeight = 700;
+    heights.clientHeight = 320;
+    await act(async () => observer.trigger(childB));
+    expect(showAllButton()).toBeTruthy();
+
+    // Shrink back below cap before testing replacement.
+    heights.scrollHeight = 180;
+    heights.clientHeight = 180;
+    await act(async () => observer.trigger(box));
+    expect(showAllButton()).toBeUndefined();
+
+    // 3. Replacing a child unobserves the removed element and observes the replacement on the same observer.
+    await renderContent(
+      <>
+        <div data-testid="child-a">chunk 10</div>
+        <section data-testid="child-c">replacement</section>
+      </>,
+    );
+    const childC = host.querySelector<HTMLElement>('[data-testid="child-c"]')!;
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(TrackedResizeObserver.disconnected).toBe(0);
+    expect(observer.observed.has(childB)).toBe(false);
+    expect(observer.observed.has(childC)).toBe(true);
+    expect(TrackedResizeObserver.unobserveCalls).toBe(1);
+
+    heights.scrollHeight = 760;
+    heights.clientHeight = 320;
+    await act(async () => observer.trigger(childC));
+    expect(showAllButton()).toBeTruthy();
+  });
+
+  it("still reveals Show all for direct text-only pre content without recreating the ResizeObserver", async () => {
+    const renderPre = (text: string) =>
+      act(async () => {
+        root.render(
+          <BoundedMessageContent as="pre" collapsedHeight="192px" data-testid="bounded-pre">
+            {text}
+          </BoundedMessageContent>,
+        );
+      });
+
+    await renderPre("line 1");
+    const pre = host.querySelector<HTMLElement>('[data-testid="bounded-pre"]')!;
+    const heights = { scrollHeight: 192, clientHeight: 192 };
+    mockHeights(pre, heights);
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(showAllButton()).toBeUndefined();
+
+    // Once pre hits max-height its own box stops resizing; raw text growth must still measure and reveal Show all.
+    heights.scrollHeight = 640;
+    heights.clientHeight = 192;
+    await renderPre("line 1\nline 2\nline 3");
+    expect(TrackedResizeObserver.created).toBe(1);
+    expect(TrackedResizeObserver.disconnected).toBe(0);
+    expect(showAllButton()).toBeTruthy();
+  });
+});
+
+describe("MessageBubble onContentLayout", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    resetChatRowUiState();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    resetChatRowUiState();
+  });
+
+  it("skips initial mount and non-layout prop churn, and fires once per real content or layout change", async () => {
+    const onContentLayout = vi.fn();
+    const baseMsg = {
+      id: "assistant-1",
+      type: "assistant" as const,
+      content: "hello",
+      timestamp: "2026-10-11T08:00:00.000Z",
+    };
+
+    const renderBubble = (props: Partial<React.ComponentProps<typeof MessageBubble>> = {}) =>
+      act(async () => {
+        root.render(<MessageBubble message={baseMsg} onContentLayout={onContentLayout} {...props} />);
+      });
+
+    // Initial mount: useChatScroll already repairs/pins in its own commit layout effect.
+    await renderBubble({ streaming: true });
+    expect(onContentLayout).toHaveBeenCalledTimes(0);
+
+    // Non-layout prop changes must not trigger extra scroll writes.
+    await renderBubble({ streaming: true, resolveTabName: () => "Other", onFocusTab: () => {} });
+    expect(onContentLayout).toHaveBeenCalledTimes(0);
+
+    // Real streamed content change fires once.
+    await renderBubble({ message: { ...baseMsg, content: "hello world" }, streaming: true });
+    expect(onContentLayout).toHaveBeenCalledTimes(1);
+
+    // Real streaming completion fires once.
+    await renderBubble({ message: { ...baseMsg, content: "hello world" }, streaming: false });
+    expect(onContentLayout).toHaveBeenCalledTimes(2);
+
+    // Expanding a collapsed thinking bubble fires once.
+    const thinkingMsg = {
+      id: "think-1",
+      type: "thinking" as const,
+      content: "step 1\nstep 2",
+      timestamp: "2026-10-11T08:00:01.000Z",
+    };
+    const thinkLayout = vi.fn();
+    await act(async () => {
+      root.render(<MessageBubble key={thinkingMsg.id} message={thinkingMsg} onContentLayout={thinkLayout} />);
+    });
+    expect(thinkLayout).toHaveBeenCalledTimes(0);
+    const toggle = host.querySelector<HTMLButtonElement>("button");
+    expect(toggle).toBeTruthy();
+    await act(async () => toggle!.click());
+    expect(thinkLayout).toHaveBeenCalledTimes(1);
   });
 });

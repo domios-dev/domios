@@ -156,6 +156,16 @@ async fn the_chat_says_the_same_thing_once_in_a_turn_and_again_in_the_next() {
         bookkeeping::tell_in_turn(&svc, &scene.session, "opaque");
     }
     assert_eq!(notices(&scene), 2);
+    assert!(
+        scene
+            .session
+            .cache
+            .lock()
+            .rows()
+            .filter(|row| row.system_subtype.as_deref() == Some("runtime_warning"))
+            .all(|row| row.timestamp.is_some()),
+        "daemon-made runtime_warning rows must carry host timestamps"
+    );
 }
 
 #[tokio::test]

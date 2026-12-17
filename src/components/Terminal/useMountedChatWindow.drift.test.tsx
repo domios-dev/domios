@@ -305,4 +305,47 @@ describe("useMountedChatWindow spacer drift", () => {
     const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${anchorId}"]`)!;
     expect(retained.getBoundingClientRect().top).toBe(beforeTop + 60);
   });
+
+  it("skips row and spacer getBoundingClientRect reads during pinned streaming and still anchors cleanly on first scroll up", async () => {
+    for (let index = 0; index < 45; index++) heights.set(`m${index}`, 40);
+    for (let index = 45; index < rows.length; index++) heights.set(`m${index}`, 120);
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness />));
+
+    let rectReads = 0;
+    onRectRead = () => { rectReads += 1; };
+
+    // Stream 20 height growths on the tail row while pinned (plus syncViewport from scroll-to-bottom writes).
+    const tailRow = mountedRows()[mountedRows().length - 1]!;
+    const tailId = tailRow.dataset.chatWindowRow!;
+    for (let chunk = 1; chunk <= 20; chunk++) {
+      heights.set(tailId, 120 + chunk * 12);
+      resize(tailRow);
+      act(() => { api.syncViewport(); });
+    }
+    // Late image growth above while pinned must also avoid row/spacer rect reads.
+    const aboveRow = mountedRows()[1]!;
+    heights.set(aboveRow.dataset.chatWindowRow!, 420);
+    resize(aboveRow);
+    act(() => { api.syncViewport(); });
+
+    expect(rectReads).toBe(0);
+
+    // First scroll up directly after pinned streaming must capture a fresh anchor and keep the view steady without jumping.
+    onRectRead = null;
+    const bottomScrollHeight = scroller!.scrollHeight;
+    scrollTop = bottomScrollHeight - VIEWPORT;
+    userScrolling.current = true;
+    followTailRef.current = false;
+    writes = 0;
+    const targetAnchor = mountedRows().find((row) => row.getBoundingClientRect().top <= 0 && row.getBoundingClientRect().bottom > 0)!;
+    const targetAnchorId = targetAnchor.dataset.chatWindowRow!;
+    const topBeforeScroll = targetAnchor.getBoundingClientRect().top;
+    await scrollTo(scrollTop - 60);
+
+    expect(writes).toBe(0);
+    const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${targetAnchorId}"]`)!;
+    expect(retained.getBoundingClientRect().top).toBe(topBeforeScroll + 60);
+  });
 });

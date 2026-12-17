@@ -262,22 +262,29 @@ pub(super) fn publish(
         return;
     }
     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    let item = session.cache.lock().reconcile_live(
-        ChatMsg {
-            id: format!("{subtype}:{}", uuid::Uuid::new_v4().simple()),
-            kind: "system".into(),
-            system_subtype: Some(subtype.into()),
-            content,
-            tool_input: Some(serde_json::json!({"model":model})),
-            ..Default::default()
-        },
-        at,
-    );
+    let (item, cursor) = {
+        let mut cache = session.cache.lock();
+        let item = cache.reconcile_live(
+            ChatMsg {
+                id: format!("{subtype}:{}", uuid::Uuid::new_v4().simple()),
+                kind: "system".into(),
+                system_subtype: Some(subtype.into()),
+                content,
+                timestamp: chrono::DateTime::from_timestamp_millis(at as i64)
+                    .map(|t| t.to_rfc3339()),
+                tool_input: Some(serde_json::json!({"model":model})),
+                ..Default::default()
+            },
+            at,
+        );
+        let cursor = cache.items_cursor_for(&item);
+        (item, cursor)
+    };
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
         &[item],
-        None,
+        Some(&cursor),
         context.thread_id.as_deref(),
         Some(&context.binding_nonce),
     );

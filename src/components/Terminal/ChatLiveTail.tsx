@@ -1,6 +1,7 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { useVisibleSecondClock } from "@codeterm/chat-ui";
 import { ArrowUp } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { formatDuration } from "../../lib/timeLabels";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { ActivityDots } from "../shared/ActivityDots";
@@ -10,16 +11,6 @@ export function liveTailSummary(message: NormalizedChatMessage): string | undefi
   return chatLiveTailPresentation(message).summary;
 }
 
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return now;
-}
-
 /**
  * The still-running call, echoed at the transcript's tail once the agent wrote below it.
  * The call's own card stays in place; this line only says the turn is still waiting on it.
@@ -27,7 +18,7 @@ function useNow(active: boolean): number {
 export function ChatLiveTail({ message }: { message: NormalizedChatMessage }) {
   const reducedMotion = usePrefersReducedMotion();
   const started = message.toolStartedAtMs;
-  const now = useNow(started !== undefined);
+  const now = useVisibleSecondClock(started !== undefined);
   const { label, summary } = useMemo(() => chatLiveTailPresentation(message), [message]);
   const reveal = () => document.querySelector(`[data-chat-window-row="${CSS.escape(message.id)}"]`)
     ?.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });

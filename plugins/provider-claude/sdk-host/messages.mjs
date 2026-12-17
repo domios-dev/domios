@@ -471,6 +471,44 @@ export function compactionThresholdFromWindow(autoCompactWindow, windowTokens) {
   return threshold;
 }
 
+/** Reads Claude Code's reported auto-compact window and threshold from Query.getContextUsage(); never guesses. */
+export function extractAutoCompactInfo(contextUsage) {
+  if (!contextUsage || typeof contextUsage !== "object") return null;
+  if (contextUsage.isAutoCompactEnabled === false) {
+    return { enabled: false, autoCompactWindow: null, compactionThreshold: null };
+  }
+  const threshold = typeof contextUsage.autoCompactThreshold === "number"
+    && Number.isFinite(contextUsage.autoCompactThreshold) && contextUsage.autoCompactThreshold > 0
+    ? Math.round(contextUsage.autoCompactThreshold)
+    : null;
+  const rawWindow = typeof contextUsage.rawMaxTokens === "number"
+    && Number.isFinite(contextUsage.rawMaxTokens) && contextUsage.rawMaxTokens > 0
+    ? Math.round(contextUsage.rawMaxTokens)
+    : typeof contextUsage.maxTokens === "number"
+      && Number.isFinite(contextUsage.maxTokens) && contextUsage.maxTokens > 0
+      ? Math.round(contextUsage.maxTokens)
+      : null;
+  if (threshold === null && rawWindow === null) return null;
+  return {
+    enabled: true,
+    autoCompactWindow: rawWindow ?? (threshold + COMPACTION_BUFFER_TOKENS),
+    compactionThreshold: threshold,
+  };
+}
+
+export function resolveSessionCompactionThreshold(session, windowTokens) {
+  if (!session) return undefined;
+  if (typeof session.lastCompactionThreshold === "number"
+    && Number.isFinite(session.lastCompactionThreshold)
+    && session.lastCompactionThreshold > 0) {
+    const threshold = Math.round(session.lastCompactionThreshold);
+    return windowTokens > 0 && threshold >= windowTokens ? undefined : threshold;
+  }
+  return session.lastAutoCompactWindow
+    ? compactionThresholdFromWindow(session.lastAutoCompactWindow, windowTokens)
+    : undefined;
+}
+
 export function mapRateLimitEvent(info) {
   if (!info || typeof info !== "object") return null;
   const type = typeof info.rateLimitType === "string" ? info.rateLimitType : "";

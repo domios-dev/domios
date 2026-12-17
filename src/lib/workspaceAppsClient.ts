@@ -1,5 +1,5 @@
 import { daemonTransportForPeer } from "./daemonBootstrap";
-import { daemonFetch, localJson, WebApiError, webFetch, webJson } from "./webApi";
+import { daemonFetch, localFetch, localJson, WebApiError, webFetch, webJson } from "./webApi";
 import {
   exportDomappForTarget,
   importDomappForTarget,
@@ -14,6 +14,7 @@ import type {
   OpenAppLinkRequest,
   OpenAppLinkResult,
   OpenAppLinkSuccess,
+  RemoteAppFrameResponse,
   RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
   WorkspaceAppPlacementResultResponse,
@@ -315,6 +316,36 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
         throw new Error("Local daemon did not return an isolated workspace app origin");
       }
       return res.origin;
+    },
+    async requestRemoteFrame(appId, req = {}) {
+      const res = await localJson<RemoteAppFrameResponse>(
+        "POST",
+        `/api/apps/${encodeURIComponent(appId)}/remote-frame`,
+        req,
+      );
+      if (
+        !res ||
+        typeof res.ticket !== "string" ||
+        !res.ticket ||
+        typeof res.url !== "string" ||
+        !res.url.startsWith("/app-frames/") ||
+        typeof res.nonce !== "string" ||
+        !res.nonce ||
+        typeof res.expires_at !== "number" ||
+        !Number.isFinite(res.expires_at)
+      ) {
+        throw new Error("Daemon did not return a valid remote app frame ticket");
+      }
+      return res;
+    },
+    async revokeRemoteFrame(appId, ticket) {
+      if (!ticket) return;
+      await localFetch(`/api/apps/${encodeURIComponent(appId)}/remote-frame/revoke`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket }),
+        keepalive: true,
+      });
     },
   };
 }

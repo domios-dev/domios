@@ -12,7 +12,9 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { DsSegmentView } from "./blocks/DsSegmentView";
 import { PRE_WRAP_CLASS } from "./CodeBlock";
 import { VideoFullscreen } from "./VideoFullscreen";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { ImageFullscreen, revealLocalFile, type FullscreenImage } from "./ImageFullscreen";
+import { OverpaintGlyph } from "./OverpaintTileActions";
 import { localArtifactOpeningAvailable } from "./localArtifactLoader";
 import { useLocalImage, type LocalImage } from "./localImage";
 import { useLocalTextPreview } from "./localText";
@@ -137,6 +139,7 @@ export function AttachmentCapsule(props: AttachmentCapsuleProps) {
 }
 
 function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelContent, actions, decoration, spanProps }: AttachmentCapsuleProps) {
+  const tabId = useLocalArtifactTabId();
   const { kind, path } = attachment;
   const label = attachment.label ?? fileName(path);
   const accessibleName = attachmentAccessibleName(kind, path, label);
@@ -172,6 +175,7 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
   const canReveal = localArtifactOpeningAvailable();
   const showReveal = opensFilePreview && canReveal;
   const showExpand = opensImage || kind === "video";
+  const showOverpaint = opensImage && isImageEditorAvailable();
   const restoringFocus = useRef(false);
   const skipPreviewFocus = useRef(false);
   const closePreview = useCallback(() => {
@@ -226,7 +230,8 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
         <CapsuleContent attachment={attachment} labelContent={labelContent} decoration={decoration} spanProps={spanProps} />
       </button>
       <AnchoredPopover open={previewing && !open && !playing && !(kind === "image" && image.failed)} anchor={triggerRef} floatingRef={previewRef} placement="top-start" gap={0} onClose={closePreview} style={{ overflow: "auto" }} onPointerEnter={() => setPreviewing(true)} onPointerLeave={(event) => { if (event.pointerType === "mouse") setPreviewing(false); }}>
-          <CapsulePreview kind={kind} path={path} label={label} image={image} onClose={closePreview} closeLabel={`Close preview ${accessibleName}`} actions={(actions || showReveal || showExpand) && <>{actions}
+          <CapsulePreview kind={kind} path={path} label={label} image={image} onClose={closePreview} closeLabel={`Close preview ${accessibleName}`} actions={(actions || showReveal || showExpand || showOverpaint) && <>{actions}
+            {showOverpaint && <Button size="compact" aria-label={`Overpaint ${accessibleName}`} title="Overpaint" onClick={() => { setPreviewing(false); openChatImageEditor({ path, src: image.src, label: accessibleName, tabId }); }}><OverpaintGlyph size={13} />Overpaint</Button>}
             {showReveal && <button ref={revealRef} type="button" className={CANVAS_GHOST_BUTTON} aria-label={`Reveal ${accessibleName}`} title="Reveal in file manager" onClick={() => { closePreview(); revealLocalFile(path); }} style={{ minWidth: 44, minHeight: 44 }}><FolderOpen size={13} aria-hidden /><span className="@max-[560px]:hidden">Reveal</span></button>}
             {showExpand && <Button variant="icon" aria-label={`Expand ${kind} ${accessibleName}`} title="Expand" onClick={() => { triggerRef.current?.focus(); skipPreviewFocus.current = true; setPreviewing(false); if (kind === "video") setPlaying(true); else if (image.src) setOpen({ name: accessibleName, src: image.src, path }); }} style={{ minWidth: 44, minHeight: 44 }}><Maximize2 size={16} aria-hidden /></Button>}
           </>} />

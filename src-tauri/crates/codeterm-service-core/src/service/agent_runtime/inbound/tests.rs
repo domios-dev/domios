@@ -1027,3 +1027,13 @@ fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
         .count();
     assert_eq!(member_mentions, 1);
 }
+
+#[test]
+fn digest_budget_respects_provider_max_message_bytes() {
+    assert_eq!(digest_budget_bytes(None), DIGEST_BUDGET_BYTES);
+    assert_eq!(digest_budget_bytes(Some(180_000)), 180_000);
+    assert_eq!(
+        digest_budget_bytes(Some(DIGEST_BUDGET_BYTES * 2)),
+        DIGEST_BUDGET_BYTES
+    );
+}

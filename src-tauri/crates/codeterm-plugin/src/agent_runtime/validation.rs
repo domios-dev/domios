@@ -8,7 +8,7 @@ mod restricted_cli;
 mod size;
 
 pub(crate) use size::serialize_runtime_value;
-pub use size::validate_runtime_size;
+pub use size::{measured_runtime_size, validate_runtime_size};
 
 fn invalid(message: &str) -> RuntimeFailure {
     RuntimeFailure::new(RuntimeFailureCode::InvalidSchema, message)
@@ -774,8 +774,10 @@ pub fn validate_runtime_reduction(
     ctx: &RuntimeContext,
     reduction: &RuntimeReduction,
 ) -> Result<(), RuntimeFailure> {
-    validate_runtime_size(reduction, MAX_RUNTIME_VALUE_BYTES)?;
-    validate_runtime_size(&reduction.state, MAX_RUNTIME_STATE_BYTES)?;
+    let state_bytes = measured_runtime_size(&reduction.state, MAX_RUNTIME_STATE_BYTES)?;
+    let events_limit =
+        MAX_RUNTIME_VALUE_BYTES.saturating_sub(state_bytes + r#"{"state":,"events":}"#.len());
+    measured_runtime_size(&reduction.events, events_limit)?;
     if reduction.events.len() > MAX_RUNTIME_BATCH {
         return Err(RuntimeFailure::new(
             RuntimeFailureCode::SizeLimit,

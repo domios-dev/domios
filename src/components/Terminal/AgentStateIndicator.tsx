@@ -2,7 +2,8 @@ import { runtimeActivityLabel } from "../../lib/agentRuntimeTiming";
 import { activityCommand, statusActivityLabel, type ActivityTool } from "../../../packages/plugin-sdk/src/activityLabel";
 import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { memo, type ReactNode } from "react";
-import { RotateCw, Square, Terminal, X } from "lucide-react";
+import { Square, Terminal, X } from "lucide-react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { ActivityDots } from "../shared/ActivityDots";
 import { FloatingTooltip } from "../shared/FloatingTooltip";
 import { TabLoadingIndicator } from "../shared/TabLoadingIndicator";
@@ -110,7 +111,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
     ? (
       <FloatingTooltip content={recoveringTip} placement="top-end" touchMode>
         <span data-testid="agent-recovering-indicator" role="status" aria-label="Recovering session" className="inline-flex w-6 shrink-0 items-center justify-center text-[var(--ct-muted-fg)]">
-          <RotateCw size={13} strokeWidth={2} className="motion-safe:animate-spin" aria-hidden="true" />
+          <MotionSpinner size={13} />
         </span>
       </FloatingTooltip>
     )

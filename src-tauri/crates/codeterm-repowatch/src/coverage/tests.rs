@@ -314,3 +314,37 @@ fn ignore_edit_matches_windows_event_path_case() {
     assert_eq!(builds() - before, 1);
     assert!(!fixture.active.contains_key(&fixture.path("source")));
 }
+
+#[test]
+fn file_write_burst_skips_per_file_stats_and_coverage_reexpansion() {
+    let mut fixture = Fixture::new();
+    let mut pending = PendingChanges::default();
+    let mut paths = Vec::with_capacity(1000);
+    for index in 0..1000 {
+        let path = fixture.path(&format!("source/file_{index}.rs"));
+        let kind = if index % 2 == 0 {
+            EventKind::Modify(ModifyKind::Data(DataChange::Content))
+        } else {
+            EventKind::Modify(ModifyKind::Any)
+        };
+        pending.record(&Event::new(kind).add_path(path.clone()));
+        paths.push(path);
+    }
+    let changes = pending.take(&paths);
+    let before_builds = builds();
+    let before_stats = STAT_PROBES.with(|count| count.get());
+    let before_expansions = EXPANSIONS.with(|count| count.get());
+
+    assert!(!fixture
+        .coverage
+        .reconcile(
+            &mut fixture.backend,
+            &mut fixture.active,
+            &fixture.specs,
+            &changes
+        )
+        .unwrap());
+    assert_eq!(builds() - before_builds, 0);
+    assert_eq!(STAT_PROBES.with(|count| count.get()) - before_stats, 0);
+    assert_eq!(EXPANSIONS.with(|count| count.get()) - before_expansions, 0);
+}

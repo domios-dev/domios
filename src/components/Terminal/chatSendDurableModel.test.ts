@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, durableRecordByteLength,
-  encodeChatSend, encodeChatSendDismissalMarker, mergeChatSendDismissalMarker, mergeChatSendRecord,
-  orderChatSendRecords, sameDurableSend } from "./chatSendDurableModel";
+  encodeChatSend, encodeChatSendDismissalMarker, isSettledSendExpired, mergeChatSendDismissalMarker,
+  mergeChatSendRecord, orderChatSendRecords, retainChatSends, sameDurableSend, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import type { DeliverySend } from "./chatDeliveryModel";
 
 test("a send that was held keeps its place behind the turn across a reload", () => {
@@ -221,4 +221,61 @@ test("synthetic multi-tab records serialize a changed send independently", (t) =
   assert.equal(changed.bodies.length, 1);
   assert(durableRecordByteLength(changed) < globalCollectionBytes);
   t.diagnostic(`synthetic records: global collection bytes=${globalCollectionBytes}; one changed record bytes=${durableRecordByteLength(changed)}`);
+});
+
+test("settled local sends are pruned by age while active and recent sends survive", () => {
+  const now = 1_800_000_000_000;
+  const expiredAt = now - SETTLED_SEND_MAX_AGE_MS;
+  const freshAt = now - SETTLED_SEND_MAX_AGE_MS + 1;
+  const makeStatus = (id: string, state: "delivered" | "failed" | "held" | "written" | "submit_unconfirmed") => ({
+    send_id: `tx-${id}`, tab_id: "tab", state, error: null,
+    ledger_id: "ledger", sequence: 1, retained_from: 1, correlationId: `tok-${id}`,
+  });
+
+  const oldDelivered: DeliverySend = {
+    id: "old-delivered", correlationId: "tok-old-delivered", content: "old", sentAtMs: expiredAt - 1000,
+    settledAtMs: expiredAt, status: makeStatus("old-delivered", "delivered"),
+  };
+  const freshDelivered: DeliverySend = {
+    id: "fresh-delivered", correlationId: "tok-fresh-delivered", content: "fresh", sentAtMs: expiredAt - 5000,
+    settledAtMs: freshAt, status: makeStatus("fresh-delivered", "delivered"),
+  };
+  const oldFailed: DeliverySend = {
+    id: "old-failed", correlationId: "tok-old-failed", content: "old-fail", sentAtMs: expiredAt,
+    settledAtMs: expiredAt, status: makeStatus("old-failed", "failed"),
+  };
+  const legacyExpired: DeliverySend = {
+    id: "legacy-expired", correlationId: "tok-legacy-expired", content: "legacy", sentAtMs: expiredAt,
+    status: makeStatus("legacy-expired", "delivered"),
+  };
+  const legacyRetriedFresh: DeliverySend = {
+    id: "legacy-retried-fresh", correlationId: "tok-legacy-retried-fresh", content: "retried",
+    sentAtMs: expiredAt - 86_400_000, retriedAtMs: freshAt,
+    status: makeStatus("legacy-retried-fresh", "delivered"),
+  };
+  const oldActiveUnconfirmed: DeliverySend = {
+    id: "old-uncertain", correlationId: "tok-old-uncertain", content: "uncertain",
+    sentAtMs: now - SETTLED_SEND_MAX_AGE_MS * 5, status: makeStatus("old-uncertain", "submit_unconfirmed"),
+  };
+  const oldActiveHeld: DeliverySend = {
+    id: "old-held", correlationId: "tok-old-held", content: "held",
+    sentAtMs: now - SETTLED_SEND_MAX_AGE_MS * 5, status: makeStatus("old-held", "held"),
+  };
+
+  assert.equal(isSettledSendExpired(oldDelivered, now), true);
+  assert.equal(isSettledSendExpired(freshDelivered, now), false);
+  assert.equal(isSettledSendExpired(oldFailed, now), true);
+  assert.equal(isSettledSendExpired(legacyExpired, now), true);
+  assert.equal(isSettledSendExpired(legacyRetriedFresh, now), false);
+  assert.equal(isSettledSendExpired(oldActiveUnconfirmed, now), false);
+  assert.equal(isSettledSendExpired(oldActiveHeld, now), false);
+
+  const retained = retainChatSends([
+    oldDelivered, freshDelivered, oldFailed, legacyExpired, legacyRetriedFresh, oldActiveUnconfirmed, oldActiveHeld,
+  ], now);
+  assert.deepEqual(
+    retained.map((send) => send.id),
+    ["fresh-delivered", "legacy-retried-fresh", "old-uncertain", "old-held"],
+  );
+  assert.equal(decodeChatSend(encodeChatSend("tab", freshDelivered))?.settledAtMs, freshAt);
 });

@@ -12,7 +12,7 @@ interface State {
   stats: { node_count: number; edge_count: number };
 }
 
-export function useGraphData(api: ApiConfig) {
+export function useGraphData(api: ApiConfig, enabled = true) {
   const [state, setState] = useState<State>({
     nodes: new Map(),
     edges: [],
@@ -22,6 +22,7 @@ export function useGraphData(api: ApiConfig) {
   });
 
   useEffect(() => {
+    if (!enabled) return;
     const ctrl = new AbortController();
 
     fetchGraphFull(api, ctrl.signal)
@@ -43,7 +44,7 @@ export function useGraphData(api: ApiConfig) {
       });
 
     return () => ctrl.abort();
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, enabled]);
 
   const updateNode = useCallback(
     (id: string, patch: Partial<MemNode>) => {
@@ -77,6 +78,7 @@ export function useGraphData(api: ApiConfig) {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let unlisten: (() => void) | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,7 +123,7 @@ export function useGraphData(api: ApiConfig) {
       if (unlisten) unlisten();
       if (debounceTimer != null) clearTimeout(debounceTimer);
     };
-  }, [api.host, api.port, api.token]);
+  }, [api.host, api.port, api.token, enabled]);
 
   return {
     ...state,

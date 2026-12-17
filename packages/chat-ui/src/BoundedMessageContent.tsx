@@ -12,6 +12,21 @@ import { useFullscreenViewer } from "./FullscreenOverlay";
 
 const MessageBoundsContext = createContext(false);
 
+function directTextSnapshot(content: HTMLElement): string | null {
+  let snapshot = "";
+  let hasText = false;
+  for (let node = content.firstChild; node; node = node.nextSibling) {
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      if (value.length > 0) {
+        hasText = true;
+        snapshot += value;
+      }
+    }
+  }
+  return hasText ? snapshot : null;
+}
+
 export function useParentMessageBounds(): boolean {
   return useContext(MessageBoundsContext);
 }
@@ -50,23 +65,111 @@ export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unboun
   if (clippedState.key !== clipHintKey) {
     setClippedState({ key: clipHintKey, value: clipped });
   }
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const observedContentRef = useRef<HTMLElement | null>(null);
+  const observedChildrenRef = useRef<Set<Element>>(new Set());
+  const measureRef = useRef<(() => void) | null>(null);
+  const lastDirectTextRef = useRef<string | null>(null);
+  const syncedInLifecycleRef = useRef(false);
+
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content || !ownsBounds || hidden) return;
     const measure = () => {
-      if (content.style.maxHeight !== "none") {
-        const next = boundedMessageIsClipped(content.scrollHeight, content.clientHeight);
-        if (clipHintKey) writeChatRowMeasurementHint(clipHintKey, next);
-        setClippedState((prev) => (prev.key === clipHintKey && prev.value === next ? prev : { key: clipHintKey, value: next }));
-      }
+      const node = contentRef.current;
+      if (!node || node.style.maxHeight === "none") return;
+      const next = boundedMessageIsClipped(node.scrollHeight, node.clientHeight);
+      if (clipHintKey) writeChatRowMeasurementHint(clipHintKey, next);
+      setClippedState((prev) => (prev.key === clipHintKey && prev.value === next ? prev : { key: clipHintKey, value: next }));
     };
+    measureRef.current = measure;
     measure();
-    if (typeof ResizeObserver === "undefined") return;
+    lastDirectTextRef.current = directTextSnapshot(content);
+    syncedInLifecycleRef.current = true;
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        measureRef.current = null;
+        lastDirectTextRef.current = null;
+        syncedInLifecycleRef.current = false;
+      };
+    }
     const observer = new ResizeObserver(measure);
+    observerRef.current = observer;
+    observedContentRef.current = content;
     observer.observe(content);
-    for (const child of content.children) observer.observe(child);
-    return () => observer.disconnect();
-  }, [children, hidden, ownsBounds, clipHintKey]);
+    const observed = observedChildrenRef.current;
+    observed.clear();
+    for (let i = 0; i < content.children.length; i += 1) {
+      const child = content.children[i];
+      observer.observe(child);
+      observed.add(child);
+    }
+    return () => {
+      measureRef.current = null;
+      lastDirectTextRef.current = null;
+      syncedInLifecycleRef.current = false;
+      observedContentRef.current = null;
+      observed.clear();
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [Tag, hidden, ownsBounds, clipHintKey]);
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content || !ownsBounds || hidden) return;
+    if (syncedInLifecycleRef.current) {
+      syncedInLifecycleRef.current = false;
+      return;
+    }
+    const observer = observerRef.current;
+    if (!observer) {
+      measureRef.current?.();
+      return;
+    }
+    let structureChanged = false;
+    if (observedContentRef.current !== content) {
+      if (observedContentRef.current) observer.unobserve(observedContentRef.current);
+      observer.observe(content);
+      observedContentRef.current = content;
+      structureChanged = true;
+    }
+    const observed = observedChildrenRef.current;
+    const nextChildren = content.children;
+    let childrenChanged = nextChildren.length !== observed.size;
+    if (!childrenChanged) {
+      for (let i = 0; i < nextChildren.length; i += 1) {
+        if (!observed.has(nextChildren[i])) {
+          childrenChanged = true;
+          break;
+        }
+      }
+    }
+    if (childrenChanged) {
+      structureChanged = true;
+      const current = new Set<Element>();
+      for (let i = 0; i < nextChildren.length; i += 1) {
+        const child = nextChildren[i];
+        current.add(child);
+        if (!observed.has(child)) {
+          observer.observe(child);
+          observed.add(child);
+        }
+      }
+      for (const prev of Array.from(observed)) {
+        if (!current.has(prev)) {
+          observer.unobserve(prev);
+          observed.delete(prev);
+        }
+      }
+    }
+    const directText = directTextSnapshot(content);
+    const directTextChanged = directText !== lastDirectTextRef.current;
+    lastDirectTextRef.current = directText;
+    if (structureChanged || directTextChanged) {
+      measureRef.current?.();
+    }
+  }, [children, Tag, hidden, ownsBounds, clipHintKey]);
   const content = (full = false) => (
     <Tag {...props} hidden={hidden} id={contentId} ref={(node: HTMLDivElement | HTMLPreElement | null) => { contentRef.current = node; }}
       data-bounded-message={!ownsBounds ? undefined : expanded ? "expanded" : "collapsed"}

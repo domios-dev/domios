@@ -138,6 +138,7 @@ impl ItemCache {
         }
         self.items = items;
         self.head = 0;
+        self.counting_epoch = next_counting_epoch();
         self.positions = self
             .items
             .iter()

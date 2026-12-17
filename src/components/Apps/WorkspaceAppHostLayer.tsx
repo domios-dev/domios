@@ -457,6 +457,7 @@ export function WorkspaceAppHostLayer({
     }
   }, [navigationReady, tabs, workspaces]);
 
+  const hasSidebar = Boolean(sidebar);
   useEffect(() => {
     const syncViewport = () => {
       const rect = shellRef.current?.getBoundingClientRect();
@@ -491,7 +492,7 @@ export function WorkspaceAppHostLayer({
       window.removeEventListener("resize", syncViewport);
       observer?.disconnect();
     };
-  }, [sidebar]);
+  }, [hasSidebar]);
 
   useEffect(() => {
     return () => {

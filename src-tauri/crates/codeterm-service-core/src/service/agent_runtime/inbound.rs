@@ -585,6 +585,17 @@ fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
     Some(item)
 }
 
+fn digest_budget_bytes(limit: Option<usize>) -> usize {
+    limit.map_or(DIGEST_BUDGET_BYTES, |limit| DIGEST_BUDGET_BYTES.min(limit))
+}
+
+fn framed_digest_bytes(entries: &[(UserSendRecord, String)]) -> usize {
+    Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
+        .framed_delivery(&section(entries))
+        .to_message()
+        .len()
+}
+
 /// Folds the sends queued behind an already claimed head into one prompt, so a finished turn costs
 /// one more turn however many messages it held. `None` when the head travels alone.
 pub(super) fn begin_digest(
@@ -605,9 +616,12 @@ pub(super) fn begin_digest(
     {
         return None;
     }
+    let provider_limit = svc.tab_max_message_bytes(tab);
+    let max_digest_bytes = digest_budget_bytes(provider_limit);
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
+    let mut trial = provider_limit.map(|_| vec![(head.clone(), head_text.to_owned())]);
     for next in store
         .queued(tab)
         .ok()?
@@ -629,8 +643,15 @@ pub(super) fn begin_digest(
         let Ok(text) = store.prepared(&next) else {
             break;
         };
-        if !foldable(&next, &text) || bytes + text.len() > DIGEST_BUDGET_BYTES {
+        if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
             break;
+        }
+        if let Some(entries) = trial.as_mut() {
+            entries.push((next.clone(), text.clone()));
+            if framed_digest_bytes(entries) > max_digest_bytes {
+                entries.pop();
+                break;
+            }
         }
         bytes += text.len();
         candidates.push((next, text));

@@ -12,6 +12,8 @@ import {
   encodeChatSendDismissalMarker,
   encodeChatSend,
   encodeChatSendTombstone,
+  isSettledRecordExpired,
+  MAX_SETTLED_SENDS_PER_TAB,
   mergeChatSendDismissalMarker,
   mergeChatSendRecord,
   orderChatSendRecords,
@@ -23,7 +25,7 @@ import {
 } from "./chatSendDurableModel";
 import type { DeliverySend } from "./chatDeliveryModel";
 
-const MAX_SETTLED_RECORDS = 64;
+const MAX_SETTLED_RECORDS = MAX_SETTLED_SENDS_PER_TAB;
 
 class MemoryDismissalIndex extends Map<string, ChatSendDismissalMarker> {
   private readonly byCorrelation = new Map<string, Set<string>>();
@@ -106,14 +108,28 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
   failRead = false;
   closed = false;
 
-  async loadTab(tabId: string): Promise<{ records: ChatSendDurableRecord[]; rowsRead: number }> {
+  constructor(private readonly now: () => number = Date.now) {}
+
+  async loadTab(tabId: string): Promise<{ records: ChatSendDurableRecord[]; rowsRead: number; expiredSettled?: boolean }> {
     if (this.failRead) throw new Error("read failed");
+    const currentNow = this.now();
     const tabRecords = [...this.records.values()].filter((record) => record.tabId === tabId);
     const active = tabRecords.filter((record) => record.retention === "active" && !record.deleted);
-    const settled = tabRecords.filter((record) => record.retention === "settled" && !record.deleted)
-      .sort((left, right) => right.order - left.order).slice(0, MAX_SETTLED_RECORDS);
+    const allSettled = tabRecords.filter((record) => record.retention === "settled" && !record.deleted)
+      .sort((left, right) => right.order - left.order);
+    let expiredSettled = false;
+    const settled: ChatSendDurableRecord[] = [];
+    for (const record of allSettled) {
+      if (isSettledRecordExpired(record, currentNow)) {
+        expiredSettled = true;
+        if (record.send?.dismissed) settled.push(record);
+      } else {
+        settled.push(record);
+      }
+      if (settled.length >= MAX_SETTLED_RECORDS) break;
+    }
     const records = orderChatSendRecords([...active, ...settled]);
-    return { records, rowsRead: records.length };
+    return { records, rowsRead: records.length, expiredSettled };
   }
 
   async loadDismissals(tabId: string, identities: readonly ChatSendDismissalIdentity[]): Promise<ChatSendDismissalMarker[]> {
@@ -152,7 +168,7 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
       this.records.set(identity, durable);
       this.writes.push({ tabId, sendId: send.id, bytes: durableRecordByteLength(durable) });
     }
-    this.compactSettledOverflow(tabId);
+    this.compactSettled(tabId);
     return markerChanged || recordChanged;
   }
 
@@ -176,7 +192,11 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
       return { record: prior, changed: true };
     }
     const current = prior ? decodeChatSend(prior) ?? undefined : undefined;
-    const merged = mergeChatSendRecord(current, previous, next);
+    let merged = mergeChatSendRecord(current, previous, next);
+    if (chatSendRetention(merged) === "settled" && merged.settledAtMs === undefined
+      && (!prior || prior.retention !== "settled")) {
+      merged = { ...merged, settledAtMs: this.now() };
+    }
     const order = prior?.order ?? this.nextOrder(tabId);
     const revision = (prior?.revision ?? -1) + 1;
     let markerChanged = false;
@@ -198,8 +218,12 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
       this.records.set(identity, durable);
       this.writes.push({ tabId, sendId: next.id, bytes: durableRecordByteLength(durable) });
     }
-    this.compactSettledOverflow(tabId);
+    this.compactSettled(tabId);
     return { record: durable, changed: true };
+  }
+
+  async pruneSettled(tabId: string): Promise<void> {
+    this.compactSettled(tabId);
   }
 
   async remove(tabId: string, sendId: string, _previous: DeliverySend | undefined) {
@@ -222,10 +246,16 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
     return Math.max(-1, ...[...this.records.values()].filter((record) => record.tabId === tabId).map((record) => record.order)) + 1;
   }
 
-  private compactSettledOverflow(tabId: string): void {
+  private compactSettled(tabId: string): void {
+    const currentNow = this.now();
     const settled = [...this.records.values()].filter((record) => record.tabId === tabId
       && record.retention === "settled" && !record.deleted).sort((left, right) => right.order - left.order);
-    for (const record of settled.slice(MAX_SETTLED_RECORDS)) {
+    let retained = 0;
+    for (const record of settled) {
+      if (!isSettledRecordExpired(record, currentNow) && retained < MAX_SETTLED_RECORDS) {
+        retained += 1;
+        continue;
+      }
       const send = decodeChatSend(record);
       if (send?.dismissed) {
         const marker = encodeChatSendDismissalMarker(tabId, send, record.revision + 1, record.order);
@@ -254,17 +284,32 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
   persistGate: Promise<void> | null = null;
   failHydration = false;
 
+  constructor(private readonly now: () => number = Date.now) {}
+
   async hydrateTab(tabId: string) {
     if (this.hydrationGate) await this.hydrationGate;
     if (this.failHydration) {
       this.persistenceState = "error";
       throw new Error("hydration failed");
     }
+    const currentNow = this.now();
     const tabRecords = [...this.records.values()].filter((record) => record.tabId === tabId);
     const active = tabRecords.filter((record) => record.retention === "active" && !record.deleted);
-    const settled = tabRecords.filter((record) => record.retention === "settled" && !record.deleted)
-      .sort((left, right) => right.order - left.order).slice(0, MAX_SETTLED_RECORDS);
+    const allSettled = tabRecords.filter((record) => record.retention === "settled" && !record.deleted)
+      .sort((left, right) => right.order - left.order);
+    let expiredSettled = false;
+    const settled: ChatSendDurableRecord[] = [];
+    for (const record of allSettled) {
+      if (isSettledRecordExpired(record, currentNow)) {
+        expiredSettled = true;
+        if (record.send?.dismissed) settled.push(record);
+      } else {
+        settled.push(record);
+      }
+      if (settled.length >= MAX_SETTLED_RECORDS) break;
+    }
     const records = orderChatSendRecords([...active, ...settled]);
+    if (expiredSettled) this.compactSettled(tabId);
     this.persistenceState = "ready";
     return {
       records,
@@ -301,7 +346,11 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
       return;
     }
     const current = prior ? decodeChatSend(prior) ?? undefined : undefined;
-    const merged = mergeChatSendRecord(current, previous, next);
+    let merged = mergeChatSendRecord(current, previous, next);
+    if (chatSendRetention(merged) === "settled" && merged.settledAtMs === undefined
+      && (!prior || prior.retention !== "settled")) {
+      merged = { ...merged, settledAtMs: this.now() };
+    }
     const order = prior?.order ?? this.nextOrder(tabId);
     const revision = (prior?.revision ?? -1) + 1;
     if (merged.dismissed) {
@@ -322,7 +371,11 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
       this.writes.push({ tabId, sendId: next.id, bytes: durableRecordByteLength(record) });
     }
     if (!recordChanged) return;
-    this.compactSettledOverflow(tabId);
+    this.compactSettled(tabId);
+  }
+
+  async pruneSettled(tabId: string): Promise<void> {
+    this.compactSettled(tabId);
   }
 
   async remove(tabId: string, sendId: string, _previous: DeliverySend | undefined): Promise<void> {
@@ -387,14 +440,20 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
       this.records.set(identity, durable);
       this.writes.push({ tabId, sendId: send.id, bytes: durableRecordByteLength(durable) });
     }
-    this.compactSettledOverflow(tabId);
+    this.compactSettled(tabId);
     return markerChanged || recordChanged;
   }
 
-  private compactSettledOverflow(tabId: string): void {
+  private compactSettled(tabId: string): void {
+    const currentNow = this.now();
     const settled = [...this.records.values()].filter((record) => record.tabId === tabId
       && record.retention === "settled" && !record.deleted).sort((left, right) => right.order - left.order);
-    for (const record of settled.slice(MAX_SETTLED_RECORDS)) {
+    let retained = 0;
+    for (const record of settled) {
+      if (!isSettledRecordExpired(record, currentNow) && retained < MAX_SETTLED_RECORDS) {
+        retained += 1;
+        continue;
+      }
       const send = decodeChatSend(record);
       if (send?.dismissed) {
         const marker = encodeChatSendDismissalMarker(tabId, send, record.revision + 1, record.order);

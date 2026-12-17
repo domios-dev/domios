@@ -193,6 +193,33 @@ fn registry_profiles_inherit_a_declared_full_access_mode_and_own_declarations_wi
 }
 
 #[test]
+fn registry_and_manifest_validate_max_message_bytes_declarations() {
+    let defaults: std::collections::BTreeMap<String, RuntimeRegistryDefaults> =
+        serde_json::from_value(json!({"fixture-acp":{"maxMessageBytes":180000}})).unwrap();
+    assert!(valid_registry_defaults(&defaults));
+    let mut installed = registry_profile(json!({"binary":"npx","args":["fixture@1.0.0"],
+        "ownerConfigured":true,"registryId":"fixture-acp"}));
+    resolve_registry_defaults(&mut installed, &defaults);
+    assert_eq!(installed.max_message_bytes, Some(180000));
+    let mut explicit = registry_profile(json!({"binary":"npx","args":["fixture@1.0.0"],
+        "ownerConfigured":true,"registryId":"fixture-acp","maxMessageBytes":64000}));
+    resolve_registry_defaults(&mut explicit, &defaults);
+    assert_eq!(explicit.max_message_bytes, Some(64000));
+    let zero_default: std::collections::BTreeMap<String, RuntimeRegistryDefaults> =
+        serde_json::from_value(json!({"fixture-acp":{"maxMessageBytes":0}})).unwrap();
+    assert!(!valid_registry_defaults(&zero_default));
+
+    let valid_profile = json!({"binary":"fixture-agent","args":[],"maxMessageBytes":180000});
+    assert!(
+        crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&valid_profile)).is_ok()
+    );
+    let zero_profile = json!({"binary":"fixture-agent","args":[],"maxMessageBytes":0});
+    assert!(
+        crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&zero_profile)).is_err()
+    );
+}
+
+#[test]
 fn manifest_accepts_only_exact_mid_turn_prompt_declarations() {
     for (version, boundary, valid) in [
         ("1.5.1", "agent.turnUsage", true),

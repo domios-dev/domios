@@ -14,22 +14,29 @@ function isTurnStart(row: NormalizedChatMessage): boolean {
   return row.type === "user" || row.type === "local_command";
 }
 
-function boundaryFloor(committed: readonly NormalizedChatMessage[], send: ChatSend): number {
-  const lastRowId = send.echoBoundary?.lastRowId;
-  if (!lastRowId) return 0;
-  const session = send.echoBoundary!.sourceSessionId;
+function isInterruptedDivider(row: NormalizedChatMessage): boolean {
+  return row.type === "system"
+    && (row.systemSubtype === "turn_interrupted" || row.systemSubtype === "turn_aborted");
+}
+
+function boundaryFloor(committed: readonly NormalizedChatMessage[], send: ChatSend): { floor: number; anchored: boolean } {
+  if (!send.echoBoundary) return { floor: 0, anchored: false };
+  const lastRowId = send.echoBoundary.lastRowId;
+  if (!lastRowId) return { floor: 0, anchored: true };
+  const session = send.echoBoundary.sourceSessionId;
   const index = committed.findIndex(row =>
     row.sourceSessionId === session
     && row.inheritedFromSessionId == null
     && (row.id === lastRowId || row.sourceMessageId === lastRowId),
   );
-  return index >= 0 ? index + 1 : 0;
+  return index >= 0 ? { floor: index + 1, anchored: true } : { floor: 0, anchored: false };
 }
 
 export function pendingSendPosition(committed: readonly NormalizedChatMessage[], send: ChatSend): number {
   const record = send.matchedRow && claimedRecordLoaded(committed, send.matchedRow) ? send.matchedRow.source.record : undefined;
   const flowAtMs = send.held ? undefined : send.flowAtMs;
-  const floor = send.afterTurn ? boundaryFloor(committed, send) : 0;
+  const boundary = send.afterTurn ? boundaryFloor(committed, send) : { floor: 0, anchored: false };
+  const floor = boundary.floor;
   let index = record?.kind === "jsonl" ? committed.findIndex(row => {
     const source = row.sourceRecord;
     return row.sourceSessionId === send.matchedRow!.source.source_session_id
@@ -42,6 +49,28 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
     const time = rowTimeMs(row);
     return time != null && time > flowAtMs;
   });
+  if (send.afterTurn === "before_interrupt" || send.afterTurn === "between_interrupts") {
+    const start = boundary.anchored ? floor : index;
+    if (start >= 0 && start < committed.length) {
+      let turnEnd = start;
+      const dividers: number[] = [];
+      while (turnEnd < committed.length && !isTurnStart(committed[turnEnd])) {
+        if (isInterruptedDivider(committed[turnEnd])) dividers.push(turnEnd);
+        turnEnd += 1;
+      }
+      if (send.afterTurn === "before_interrupt") {
+        if (dividers.length === 0) return turnEnd;
+        if (boundary.anchored || dividers.length === 1 || flowAtMs == null) return dividers[0];
+        return dividers.find(at => {
+          const time = rowTimeMs(committed[at]);
+          return time == null || time >= flowAtMs;
+        }) ?? dividers[0];
+      }
+      if (dividers.length >= 2) return dividers[1];
+      return turnEnd;
+    }
+    return committed.length;
+  }
   if (index >= 0) {
     if (send.afterTurn) {
       while (index < committed.length && !isTurnStart(committed[index])) index += 1;

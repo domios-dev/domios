@@ -1,7 +1,9 @@
 use crate::prelude::*;
 use codeterm_account::account_mesh::AccountMesh;
 use codeterm_neighbors::permissions::{MachineAccess, Permission};
-use codeterm_service_core::ports::neighbors::{NeighborFuture, NeighborsPort};
+use codeterm_service_core::ports::neighbors::{
+    NeighborFuture, NeighborWakeAdmission, NeighborsPort,
+};
 use codeterm_service_core::service::ExtensionsBuilder;
 use codeterm_service_core::service::ServiceContext;
 use codeterm_service_core::service::{
@@ -199,6 +201,16 @@ impl NeighborsPort for NeighborPortImpl {
         bypass: bool,
     ) -> std::result::Result<(), String> {
         self.svc().require_neighbor_restore_grant(tab_id, bypass)
+    }
+    fn admit_neighbor_restore_wake(
+        &self,
+        tab_id: &str,
+        bypass: bool,
+    ) -> std::result::Result<NeighborWakeAdmission, String> {
+        self.svc().admit_neighbor_restore_wake(tab_id, bypass)
+    }
+    fn forget_neighbor_restore_wake(&self, tab_id: &str) {
+        self.svc().forget_neighbor_restore_wake(tab_id)
     }
     fn session_revocations(
         &self,

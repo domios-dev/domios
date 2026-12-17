@@ -62,6 +62,8 @@ const CLIENT_METHODS: Record<keyof WorkspaceAppsClient, true> = {
   submitPlacementResult: true,
   localOrigin: true,
   releaseLocalOrigin: true,
+  requestRemoteFrame: true,
+  revokeRemoteFrame: true,
 };
 
 /**

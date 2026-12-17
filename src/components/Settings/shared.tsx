@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { CheckIcon, CopyIcon } from "../Icons";
-import { isMac } from "../../lib/keybindings";
+import { formatBindingCaps } from "../../lib/keybindings";
 import type { LucideIcon } from "lucide-react";
 import { UI_PANEL } from "../shared/design";
 import { Button } from "../shared/Button";
@@ -330,61 +330,21 @@ export function AboutLink({ href, label, Icon, icon, onOpen }: { href: string; l
   );
 }
 
-const KEY_SYMBOLS: Record<string, string> = isMac ? {
-  ctrl: "⌃",
-  shift: "⇧",
-  alt: "⌥",
-  cmd: "⌘",
-  mod: "⌘",
-  super: "⌘",
-  opt: "⌥",
-  option: "⌥",
-  tab: "⇥",
-  enter: "↩",
-  backspace: "⌫",
-  delete: "⌦",
-  escape: "⎋",
-  arrowleft: "←",
-  arrowright: "→",
-  arrowup: "↑",
-  arrowdown: "↓",
-  " ": "Space",
-} : {
-  ctrl: "Ctrl",
-  shift: "Shift",
-  alt: "Alt",
-  cmd: "Ctrl",
-  mod: "Ctrl",
-  super: "Win",
-  tab: "Tab",
-  enter: "Enter",
-  backspace: "Bksp",
-  delete: "Del",
-  escape: "Esc",
-  arrowleft: "←",
-  arrowright: "→",
-  arrowup: "↑",
-  arrowdown: "↓",
-  " ": "Space",
-};
-
 export function renderKbd(binding: string) {
-  const parts = binding.split("+").map((p) => p.trim());
+  const caps = formatBindingCaps(binding);
+  if (caps.length === 0) {
+    return <span className="text-[11px] text-[var(--ct-muted-fg)]">Not set</span>;
+  }
   return (
     <span className="flex items-center gap-0.5">
-      {parts.map((part, i) => {
-        const sym = KEY_SYMBOLS[part.toLowerCase()] || part.toUpperCase();
-        const display = isMac && part.toLowerCase() === "ctrl" && parts.some(p => /^[a-zA-Z0-9]$/.test(p))
-          ? "⌘" : sym;
-        return (
-          <kbd
-            key={i}
-            className={UI_PANEL.kbd}
-          >
-            {display}
-          </kbd>
-        );
-      })}
+      {caps.map((cap, i) => (
+        <kbd
+          key={`${cap}-${i}`}
+          className={UI_PANEL.kbd}
+        >
+          {cap}
+        </kbd>
+      ))}
     </span>
   );
 }

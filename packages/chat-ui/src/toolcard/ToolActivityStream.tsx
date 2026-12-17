@@ -9,6 +9,7 @@ import { MemberBranches } from "./MemberBranches";
 import { ThoughtLine } from "./ThoughtLine";
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
+import { MotionSpinner } from "../motion/MotionSpinner";
 
 import { toolStepVisual, toolOutcomeVisual } from "./toolVisualModel";
 
@@ -32,10 +33,10 @@ export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; ev
   const testId = status === "pending" ? "chat-tool-stream-spinner"
     : status === "unresolved" ? "chat-tool-stream-no-result"
     : status === "interrupted" ? "chat-tool-stream-interrupted" : undefined;
-  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className="flex shrink-0"><Glyph data-testid={testId} aria-hidden="true" size={12}
-    className={`shrink-0${status === "pending" ? " motion-safe:animate-spin motion-reduce:hidden" : ""}`}
-    style={{ color: status === "pending" ? "var(--ct-muted-fg)" : visual.color }} />
-    {status === "pending" && <span aria-hidden="true" className="hidden motion-reduce:inline">…</span>}
+  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className="flex shrink-0">
+    {status === "pending"
+      ? <MotionSpinner size={12} data-testid={testId} style={{ color: "var(--ct-muted-fg)" }} />
+      : <Glyph data-testid={testId} aria-hidden="true" size={12} className="shrink-0" style={{ color: visual.color }} />}
   </span>;
 }
 

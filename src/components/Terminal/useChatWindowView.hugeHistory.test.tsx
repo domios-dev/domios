@@ -160,7 +160,7 @@ it("stops reading and leaves the window alone once the reader has scrolled away 
   const chat = await mount(60);
   await chat.step(() => chat.view().loadOlder());
   const shown = shownIds(chat.view());
-  const far = [...timelineSourceIds([chat.view().enrichedMessages[150].item as TimelineItem])][0];
+  const far = [...timelineSourceIds([chat.view().enrichedMessages[120].item as TimelineItem])][0];
   chat.mountedRange.current = { key: KEY, startKey: far, endKey: null, atTail: false };
   expect(await chat.step(() => chat.view().loadOlder())).toBe(1);
   expect(shownIds(chat.view())).toEqual(shown);

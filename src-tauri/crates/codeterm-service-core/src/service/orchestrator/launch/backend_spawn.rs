@@ -19,6 +19,8 @@ pub(super) fn spawn_backend_pty(
     );
     env_vars.extend(svc.tab_env(tab_id).map_err(LaunchFailure::PtySpawn)?);
     crate::service::agent_lifecycle::timing::stage(tab_id, "pending", "relaunch-pty-request");
+    let lower_priority = svc.configuration().agent.lower_agent_child_priority;
+    let priority = crate::pty::manager::PtyPriorityPolicy::agent(lower_priority);
     let (pty_id, _) = {
         let gate = svc.pty.lock().spawn_gate();
         let built = match direct {
@@ -64,7 +66,7 @@ pub(super) fn spawn_backend_pty(
                     &base_path,
                 )
                 .map_err(LaunchFailure::PtySpawn)?;
-                crate::pty::manager::build_direct_session(
+                crate::pty::manager::build_direct_session_with_priority(
                     gate,
                     crate::pty::shell_profiles::ShellLaunch {
                         executable: resolved.spec.program,
@@ -75,9 +77,12 @@ pub(super) fn spawn_backend_pty(
                     40,
                     env_vars,
                     &resolved.spec.env_unset,
+                    priority,
                 )
             }
-            None => crate::pty::manager::build_session(gate, None, cwd, 120, 40, env_vars),
+            None => crate::pty::manager::build_session_with_profile_and_priority(
+                gate, None, cwd, 120, 40, env_vars, None, priority,
+            ),
         };
         built.map(|built| {
             svc.pty

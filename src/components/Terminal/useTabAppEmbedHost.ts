@@ -29,6 +29,8 @@ import {
   useAppFrameAdmissionVersion,
 } from "../../lib/appFrameAdmission";
 import { appTargetOrigin } from "../Apps/workspaceAppBridgeModel";
+import { shouldUseRemoteAppFrame } from "../Apps/remoteAppFrameModel";
+import { useRemoteAppFrame } from "../Apps/useRemoteAppFrame";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
@@ -97,10 +99,11 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   }, []);
 
   const apps = useAllApps(input.isActive, explicitPeerId);
+  const useRemoteFrame = shouldUseRemoteAppFrame();
   const [remoteAppOrigins, setRemoteAppOrigins] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
-    if (!effectivePeerId || !input.isActive) return;
+    if (useRemoteFrame || !effectivePeerId || !input.isActive) return;
     let cancelled = false;
     const record = (appId: string, origin: string) =>
       setRemoteAppOrigins((prev) => (prev[appId] === origin ? prev : { ...prev, [appId]: origin }));
@@ -121,7 +124,7 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
         releaseLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id, frameId);
       }
     };
-  }, [apps.active, effectivePeerId, input.isActive]);
+  }, [apps.active, effectivePeerId, input.isActive, useRemoteFrame]);
 
   const catalogFeed = useMemo(
     () =>
@@ -137,6 +140,16 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   // An embed frames an app only once the native shell admits its origin (see appFrameAdmission).
   const admissionVersion = useAppFrameAdmissionVersion();
   useLayoutEffect(() => {
+    if (useRemoteFrame) {
+      catalogFeed.set({
+        active: apps.active,
+        saved: apps.saved,
+        remoteAppOrigins: {},
+        remoteFrameMode: true,
+        loaded: apps.loaded,
+      });
+      return;
+    }
     const frameable = (url: string, urlSource = false) => {
       const origin = appTargetOrigin(url);
       if (origin && !isAppFrameOriginAdmitted(origin)) void admitAppFrameOrigin(origin, urlSource);
@@ -146,9 +159,10 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
       active: apps.active.map((app) => (frameable(app.frame_url, app.source.kind === "url") ? app : { ...app, frame_url: "" })),
       saved: apps.saved,
       remoteAppOrigins: Object.fromEntries(Object.entries(remoteAppOrigins).filter(([, origin]) => frameable(origin))),
+      remoteFrameMode: false,
       loaded: apps.loaded,
     });
-  }, [admissionVersion, apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins]);
+  }, [admissionVersion, apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins, useRemoteFrame]);
 
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -177,6 +191,7 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   return useMemo<AppEmbedBlockHost>(
     () => ({
       resolveBoardScope,
+      ...(useRemoteFrame ? { useRemoteAppFrame } : {}),
       tabScope,
       manager: chatEmbedManager,
       catalog: {
@@ -247,6 +262,6 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
         }
       },
     }),
-    [catalogFeed, resolveBoardScope, tabScope],
+    [catalogFeed, resolveBoardScope, tabScope, useRemoteFrame],
   );
 }

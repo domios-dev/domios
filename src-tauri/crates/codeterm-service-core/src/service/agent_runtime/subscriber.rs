@@ -47,6 +47,7 @@ pub fn start(
     let mut exited = process.ended.clone();
     let epoch = session.context.lock().epoch;
     crate::async_runtime::spawn(async move {
+        let mut coalescer = batch::DeltaCoalescer::default();
         loop {
             if session.context.lock().epoch != epoch
                 || engine::validate_binding(&svc, &session).is_err()
@@ -89,6 +90,28 @@ pub fn start(
                 },
                 MAX_RUNTIME_BATCH,
             );
+            let drained = match drained {
+                batch::Drained::Ready {
+                    frames,
+                    lagged: false,
+                } if coalescer.should_hold(
+                    &frames,
+                    MAX_RUNTIME_BATCH,
+                    tokio::time::Instant::now(),
+                ) =>
+                {
+                    batch::collect_delta_window(
+                        frames,
+                        &mut events,
+                        &mut ended,
+                        &mut exited,
+                        MAX_RUNTIME_BATCH,
+                        batch::DELTA_COALESCE_WINDOW,
+                    )
+                    .await
+                }
+                other => other,
+            };
             let step = match drained {
                 batch::Drained::Closed { frames } => {
                     if !frames.is_empty() {
@@ -103,7 +126,14 @@ pub fn start(
                     break;
                 }
                 batch::Drained::Ready { frames, lagged } => {
-                    batch::handle_stamped(&svc, &session, &process, epoch, frames, lagged).await
+                    let deltas_only = !lagged
+                        && !frames.is_empty()
+                        && frames.iter().all(batch::is_coalescable_delta);
+                    let step =
+                        batch::handle_stamped(&svc, &session, &process, epoch, frames, lagged)
+                            .await;
+                    coalescer.note_flushed(deltas_only, tokio::time::Instant::now());
+                    step
                 }
             };
             match step {
@@ -357,6 +387,13 @@ pub fn start(
                         interrupted,
                     );
                 }
+            } else if session.context.lock().epoch == epoch {
+                if let Some(thread_id) = expired.thread_id.as_deref() {
+                    crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                        &session.provider,
+                        thread_id,
+                    );
+                }
             }
         }
     })
@@ -426,17 +463,23 @@ fn publish_runtime_ended(
     let rows = {
         let mut cache = session.cache.lock();
         rows.into_iter()
-            .map(|row| cache.reconcile_live(row, at))
+            .map(|row| {
+                let item = cache.reconcile_live(row, at);
+                let cursor = cache.items_cursor_for(&item);
+                (item, cursor)
+            })
             .collect::<Vec<_>>()
     };
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
-        svc.ui.as_ref(),
-        &expired.tab_id,
-        &rows,
-        None,
-        expired.thread_id.as_deref(),
-        Some(&expired.binding_nonce),
-    );
+    for (row, cursor) in rows {
+        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+            svc.ui.as_ref(),
+            &expired.tab_id,
+            &[row],
+            Some(&cursor),
+            expired.thread_id.as_deref(),
+            Some(&expired.binding_nonce),
+        );
+    }
 }
 
 const MAX_OUTSTANDING_REQUESTS: usize = 64;

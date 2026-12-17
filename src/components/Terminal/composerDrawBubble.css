@@ -1,0 +1,88 @@
+.ct-draw-bubble {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 4px 5px;
+  gap: 6px;
+  border-radius: calc(12px * var(--ct-roundness, 1));
+  border: 1px solid color-mix(in srgb, var(--ct-border) 85%, transparent);
+  background: color-mix(in srgb, var(--ct-surface) 88%, transparent);
+  background-image: var(--ct-glass-sheen, none);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: var(--ct-glass-edge), var(--ct-shadow-capsule);
+  animation: ct-draw-bubble-in var(--ct-duration-liquid-toggle, 380ms) var(--ct-ease-liquid-settle);
+}
+
+@keyframes ct-draw-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ct-draw-bubble__thumb {
+  width: 36px;
+  height: 26px;
+  border-radius: calc(7px * var(--ct-roundness, 1));
+  object-fit: cover;
+  box-shadow: inset 0 0 0 1px var(--ct-border-subtle);
+  background: color-mix(in srgb, var(--ct-bg) 70%, transparent);
+}
+
+.ct-draw-bubble__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 30%, transparent);
+  color: var(--ct-fg);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--ct-duration-fast) ease;
+}
+
+.ct-draw-bubble__action:hover {
+  background: color-mix(in srgb, var(--ct-accent) 24%, transparent);
+}
+
+.ct-draw-bubble__action:focus-visible,
+.ct-draw-bubble__dismiss:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.ct-draw-bubble__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  cursor: pointer;
+}
+
+.ct-draw-bubble__dismiss:hover {
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-fg) 8%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-draw-bubble {
+    animation: none;
+  }
+}

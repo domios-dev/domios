@@ -6,7 +6,16 @@ use std::sync::{Arc, OnceLock};
 mod status_delta;
 
 #[cfg(test)]
-thread_local! { static JSON_ENCODINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    static JSON_ENCODINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static EQUAL_EXCEPT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn snapshots_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    #[cfg(test)]
+    EQUAL_EXCEPT_CALLS.with(|count| count.set(count.get() + 1));
+    status_delta::equal_except(a, b, &["generation"])
+}
 
 fn encode(value: &serde_json::Value) -> Result<Bytes, serde_json::Error> {
     #[cfg(test)]
@@ -114,10 +123,13 @@ impl PublishedMuxState {
         }
         let value = Arc::new(serde_json::to_value(value)?);
         let mut changed: Option<Arc<Snapshot>> = None;
+        let mut published_change = false;
         let previous = self.current.rcu(|current| {
             if generation <= current.latest {
+                published_change = false;
                 current.clone()
-            } else if status_delta::equal_except(&value, &current.value, &["generation"]) {
+            } else if snapshots_equal(&value, &current.value) {
+                published_change = false;
                 Arc::new(Snapshot {
                     generation: current.generation,
                     latest: generation,
@@ -125,14 +137,13 @@ impl PublishedMuxState {
                     value: current.value.clone(),
                 })
             } else {
+                published_change = true;
                 changed
                     .get_or_insert_with(|| Arc::new(Snapshot::of(generation, value.clone())))
                     .clone()
             }
         });
-        if generation <= previous.latest
-            || status_delta::equal_except(&value, &previous.value, &["generation"])
-        {
+        if !published_change {
             return Ok(None);
         }
         let (event, ticker_only) =

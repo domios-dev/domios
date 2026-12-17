@@ -8,8 +8,8 @@ sandbox.exports = sandbox.module.exports;
 vm.runInContext(fs.readFileSync(new URL("../plugin.js",import.meta.url),"utf8"),sandbox);
 const hooks = sandbox.module.exports.default as AgentRuntime;
 type Note = [string, Record<string,JsonValue>];
-const context = (threadId?: string): RuntimeContext => ({epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",...(threadId ? {threadId} : {}),
-  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[]});
+const context = (threadId?: string, extra: Partial<RuntimeContext> = {}): RuntimeContext => ({epoch:1,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",...(threadId ? {threadId} : {}),
+  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[],...extra});
 const reduce = (ctx: RuntimeContext, state: JsonValue, ...notes: Note[]) => {
   const step = JSON.parse(JSON.stringify(hooks.runtimeReduce(ctx,state,notes.map(([method,params]) => ({kind:"notification",method,params}))))) as ReturnType<AgentRuntime["runtimeReduce"]>;
   const rows = step.events.flatMap(event => event.kind === "chatItem" ? [event.item] : []);
@@ -28,13 +28,51 @@ assert.equal(reduce(context("root"),first.state,["turn/completed",{threadId:"roo
 
 const startup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
   ["mcpServer/startupStatus/updated",{threadId:"root",name,environmentId:null,status,error:null,failureReason:null,...extra}];
+// While `slow` is still starting, failed MCP servers wait instead of emitting partial rows.
 const setup = reduce(context("root"),null,turn("a"),
   ["windows/worldWritableWarning",{samplePaths:["C:\\shared"],extraCount:2,failedScan:false}],["windows/worldWritableWarning",{samplePaths:[],extraCount:0,failedScan:true}],
   ["deprecationNotice",{summary:"`old` is deprecated.",details:"Use `new`."}],
   startup("slow","starting"),startup("fine","ready"),startup("gone","cancelled"),startup("child","failed",{threadId:"other"}),
   startup("broken","failed",{error:"spawn npx ENOENT"}),startup("broken","failed",{error:"spawn npx ENOENT"}),startup("login","failed",{failureReason:"reauthenticationRequired"}));
-assert.equal(setup.rows.length,4);
-for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/,/broken did not start.*ENOENT/,/login needs you to sign in again/].entries()) assert.match(String(setup.rows[index].content),words);
+assert.equal(setup.rows.length,2,"MCP failure notice must wait while slow is still starting");
+for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/].entries()) assert.match(String(setup.rows[index].content),words);
+
+// Once `slow` settles, ONE combined row names all failed servers for this chat.
+const settled = reduce(context("root"),setup.state,startup("slow","ready"));
+assert.equal(settled.rows.length,1,"multiple failing MCP servers must emit one combined row per chat");
+assert.equal(settled.rows[0].id,"root:setup-warning:mcp-failed");
+assert.match(String(settled.rows[0].content),/These MCP servers did not start.*broken, login/);
+assert.equal(settled.rows[0].toolFlowId,undefined,"setup warning row must not bind to a turnId");
+assert.equal(settled.rows[0].timestamp,undefined,"setup warning row must not carry a fresh turn timestamp");
+
+// After that, the chat stays silent for flapping, changing reasons, or newly failing servers.
+const afterTold = reduce(context("root"),settled.state,
+  startup("broken","ready"),
+  startup("broken","failed",{error:"ECONNREFUSED"}),
+  startup("extra","failed",{error:"timeout"}));
+assert.equal(afterTold.rows.length,0,"chat must never emit another MCP failure row after telling once");
+
+// Wait is bounded: if a server stays `starting` forever, turn completion still emits ONE row naming what failed.
+const stuckWait = reduce(context("root"),null,turn("a"),
+  startup("stuck","starting"),
+  startup("broken","failed",{error:"spawn npx ENOENT"}));
+assert.equal(stuckWait.rows.length,0);
+const bounded = reduce(context("root"),stuckWait.state,["turn/completed",{threadId:"root",turn:{id:"a",status:"completed"}}]);
+assert.equal(bounded.rows.length,1);
+assert.match(String(bounded.rows[0].content),/broken did not start.*ENOENT/);
+assert.equal(reduce(context("root"),bounded.state,turn("b"),startup("stuck","failed",{error:"timeout"})).rows.length,0);
+
+// A single needs-auth failure keeps the Sign in wording; a restarted process with the same failed servers keeps the identical session-scoped row id.
+const singleAuth = reduce(context("root"),null,startup("login","failed",{failureReason:"reauthenticationRequired"}),turn("a"));
+assert.equal(singleAuth.rows.length,1);
+assert.match(String(singleAuth.rows[0].content),/login needs you to sign in again/);
+const restartedTurn = reduce(context("root"),null,
+  startup("broken","failed",{error:"spawn npx ENOENT"}),
+  startup("login","failed",{failureReason:"reauthenticationRequired"}),
+  turn("b"));
+assert.equal(restartedTurn.rows.length,1);
+assert.equal(restartedTurn.rows[0].id,settled.rows[0].id,"restarted process must keep identical session-scoped MCP row id");
+assert.equal(restartedTurn.rows[0].content,settled.rows[0].content);
 
 const run = (status: string, eventName: string): Note => ["hook/completed",{threadId:"root",turnId:"a",run:{id:"h",eventName,status,statusMessage:null,sourcePath:"/home/me/hooks.json",entries:[{kind:"error",text:"exit code 1"}]}}];
 assert.deepEqual(reduce(context("root"),null,run("failed","postToolUse")).rows.map(row => row.content),
@@ -195,4 +233,56 @@ for (const item of nonMatchingItems) {
     ["item/completed", {threadId:`neg-${item.id}`,turnId:"t1",item}]);
   assert.equal(res.rows.filter(row => row.systemSubtype === "runtime_warning").length, 0, `unexpected warning for ${item.id}`);
 }
+// Sleep/wake (M1 -> M2 -> sleep -> wake -> M3): Codex does not persist Domios's setup warnings in rollout history,
+// so re-emitting them after wake would append them below M3 and move an old row to the bottom. Once history is
+// restored (restoredRowOrdinal > 0), neither MCP startup nor config/worldWritable/deprecation warnings emit again.
+const wakeThread = "codex-wake-chat";
+const wakeTurn = (id: string): Note => ["turn/started", {threadId:wakeThread, turn:{id}}];
+const wakeDone = (id: string): Note => ["turn/completed", {threadId:wakeThread, turn:{id, status:"completed"}}];
+const wakeStartup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
+  ["mcpServer/startupStatus/updated", {threadId:wakeThread, name, environmentId:null, status, error:null, failureReason:null, ...extra}];
+const wakeWorldWritable: Note = ["windows/worldWritableWarning", {samplePaths:["C:\\shared"], extraCount:1, failedScan:false}];
+const wakeDeprecation: Note = ["deprecationNotice", {summary:"`legacy` is deprecated.", details:"Use `modern`."}];
+
+// M1 (fresh chat, 0 restored rows): all four setup warnings emit once.
+const m1Pre = reduce(context(undefined, {epoch:1}), null,
+  broken, wakeWorldWritable, wakeDeprecation,
+  wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}),
+  wakeStartup("beta_fail", "failed", {error:"spawn beta ENOENT"}));
+assert.equal(m1Pre.rows.length, 0);
+const m1 = reduce(context(wakeThread, {epoch:1}), m1Pre.state, wakeTurn("m1"), wakeDone("m1"));
+assert.equal(m1.rows.length, 4, "fresh chat M1 must emit all four setup warnings once");
+assert.ok(m1.rows.some(row => row.id === `${wakeThread}:setup-warning:mcp-failed`));
+
+// M2 (same epoch): late failures and new turns emit zero setup warnings.
+const m2 = reduce(context(wakeThread, {epoch:1}), m1.state,
+  wakeStartup("gamma_late", "failed", {error:"timeout"}),
+  wakeTurn("m2"), wakeDone("m2"));
+assert.equal(m2.rows.length, 0, "M2 must emit zero setup warnings");
+
+// Sleep -> Wake (epoch 2, state reset to null because sleep retired the session):
+// Startup notifications arrive during Initialize/resume before backfill sets restoredRowOrdinal,
+// then backfill restores M1+M2 (restoredRowOrdinal: 4), then M3 runs with both buffered and late warnings.
+const wakePreBackfill = reduce(context(wakeThread, {epoch:2}), null,
+  broken, wakeWorldWritable, wakeDeprecation,
+  wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}),
+  wakeStartup("beta_fail", "failed", {error:"spawn beta ENOENT"}),
+  wakeStartup("gamma_late", "starting"));
+assert.equal(wakePreBackfill.rows.length, 0, "idle wake before backfill must emit zero setup warnings");
+const m3 = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:4}), wakePreBackfill.state,
+  wakeTurn("m3"),
+  wakeStartup("gamma_late", "failed", {error:"timeout"}),
+  wakeStartup("delta_late", "failed", {error:"ECONNREFUSED"}),
+  ["configWarning", {summary:"Invalid configuration; using defaults.", details:"bad key", path:"/home/me/config.toml"}],
+  ["windows/worldWritableWarning", {samplePaths:["C:\\other"], extraCount:0, failedScan:false}],
+  ["deprecationNotice", {summary:"`other` is deprecated.", details:null}],
+  wakeDone("m3"));
+assert.equal(m3.rows.length, 0, "M3 after sleep/wake with restored history must emit zero setup warnings");
+
+// An empty thread that slept before M1 (0 restored rows) still emits its setup warnings once on M1.
+const emptyWakePre = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:0}), null,
+  broken, wakeStartup("alpha_fail", "failed", {error:"spawn alpha ENOENT"}));
+const emptyWakeM1 = reduce(context(wakeThread, {epoch:2, restoredRowOrdinal:0}), emptyWakePre.state, wakeTurn("m1"), wakeDone("m1"));
+assert.equal(emptyWakeM1.rows.length, 2, "woken thread with zero restored rows still emits setup warnings on M1");
+
 console.log("runtime warnings: passed");

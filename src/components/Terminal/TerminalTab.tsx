@@ -52,6 +52,7 @@ import { PtyPromptStrip } from "./PtyPromptStrip";
 import { usePtyStartupPromptController } from "./usePtyStartupPrompt";
 import { recordPtyPromptManualViewSwitch } from "../../lib/ptyStartupPromptStore";
 import { useProviderSwitchDialog } from "../Sidebar/ProviderSwitchDialog";
+import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import type { ApiConfig, TabStatus, ThemeConfig, FontConfig, TerminalConfigSettings } from "../../lib/types";
 import { getResizeClientId } from "../../lib/resizeOwner";
 import { relayTarget } from "../../lib/webApi";
@@ -113,7 +114,7 @@ export const TerminalTab = memo(function TerminalTab({
   const workspaceSelector = useCallback((s: Parameters<typeof selectTab>[0]) => s.workspaces.find((workspace) => workspace.tabs.includes(tabId)), [tabId]);
   const tabWorkspace = useMuxSelector(workspaceSelector);
   const tabSelector = useCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
-  const tab = useMuxSelector(tabSelector, tabFieldsEqual);
+  const tab = useMuxSelector(tabSelector, tabFieldsEqual, { tabId });
   const lock = useTabLock(tab);
   const readOnly = isInputBlockedTab(tab, lock);
   const viewerLocalGeometry = terminalViewerLocalGeometry(tab, relayTarget()?.id ?? null);
@@ -159,6 +160,7 @@ export const TerminalTab = memo(function TerminalTab({
     onAutoSwitchView: handlePtyAutoSwitchView,
   });
   const { openProviderSwitch, providerSwitchDialog } = useProviderSwitchDialog(tab ?? null);
+  useTabUnloadPin(tabId, "dialog", Boolean(providerSwitchDialog));
   const chatActivated = useRef(false);
   if (uiMode === "chat") chatActivated.current = true;
   const [keptFailureKey, setKeptFailureKey] = useState<string | null>(null);
@@ -188,6 +190,7 @@ export const TerminalTab = memo(function TerminalTab({
     containerRef, theme, fontConfig, terminalConfig,
     priority: isVisible || isFocused,
     renderEnabled: renderTerminal,
+    initEnabled: terminalVisible,
     viewerLocalGeometry,
   });
   const stopManagedGeneration = useManagedTerminal(termRef, connectedPtyRef, termReady, managedView.locked, tabId);
