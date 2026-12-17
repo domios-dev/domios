@@ -459,8 +459,13 @@ async function runStream(): Promise<void> {
         const firstFrame = !sawApplicationFrame;
         sawApplicationFrame = true;
         markConnected("frame");
-        handleFrame(frame);
-        flushReconnectDispatch();
+        if (frame.event_type === "placement-stream-ready") {
+          handleFrame(frame);
+          flushReconnectDispatch();
+        } else {
+          flushReconnectDispatch();
+          handleFrame(frame);
+        }
         if (!firstFrame && frame.event_type === "overflow") signalEventStreamReady();
       }, {
         signal: abort.signal, raw: true,

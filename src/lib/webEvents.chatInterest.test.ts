@@ -414,6 +414,43 @@ describe("webEvents per-stream chat interest", () => {
       expect(claimedAtReconnect).toEqual(["s-2"]);
       sub3.activity();
       expect(claimedAtReconnect).toEqual(["s-2", null]);
+
+      // Reconnect #3: non-placement chat frame flushes TERMINAL_VIEWER_RECONNECTED_EVENT BEFORE delivering the frame.
+      const order: string[] = [];
+      const onReconnectOrder = () => order.push("reconnected");
+      const unlistenOrder = webListen("tab-chat-msg-tab-order", () => order.push("chat-msg"));
+      const stopResyncOrder = onResync(reason => order.push(`resync:${reason}`));
+      window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnectOrder);
+      try {
+        sub3.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub4 = latestSub();
+        sub4.ready();
+        sub4.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-4" } });
+        order.length = 0;
+
+        sub4.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub5 = latestSub();
+        sub5.ready();
+        expect(order).toEqual([]);
+        sub5.emit({ event_type: "tab-chat-msg-tab-order", data: { messages: [] } });
+        expect(order).toEqual(["reconnected", "chat-msg"]);
+
+        // Reconnect #4: overflow frame flushes TERMINAL_VIEWER_RECONNECTED_EVENT BEFORE runFullResync.
+        order.length = 0;
+        sub5.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub6 = latestSub();
+        sub6.ready();
+        expect(order).toEqual([]);
+        sub6.emit({ event_type: "overflow", data: { reason: "lagged", boot: "boot-1", next_seq: 10 } });
+        expect(order).toEqual(["reconnected", "resync:overflow"]);
+      } finally {
+        window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnectOrder);
+        stopResyncOrder();
+        unlistenOrder();
+      }
     } finally {
       window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnected);
       unlistenA();

@@ -285,6 +285,7 @@ export function useChatSession({
 
   const attachment = useChatAttachment(tabId, observeSubscription);
   const interruptedStartRecoveryRef = useRef(false);
+  const liveEventFailedRecoveryRef = useRef(false);
   const abortedListenerRecoveryRef = useRef(false);
   const listenerStartingRef = useRef(false);
   const failedStartRef = useRef<string | null>(null);
@@ -333,6 +334,7 @@ export function useChatSession({
   const requestAttach = useCallback((cause = "attachment") => {
     if (!canRetryChatStart(attachmentStateRef.current, cause)) return;
     if (cause !== "read_interrupted") interruptedStartRecoveryRef.current = false;
+    if (cause !== "live_event_in_failed" && cause !== "read_interrupted") liveEventFailedRecoveryRef.current = false;
     wantedGenerationRef.current += 1;
     const requested = requestedAuthorityRef.current;
     // Overflow during an active same-authority attach raises wantedGeneration so
@@ -342,10 +344,11 @@ export function useChatSession({
       && requested.session_binding_nonce === (sessionBindingNonceRef.current ?? null)) return;
     frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "cold_attach", at: performance.now(),
       state: { cause, state: attachmentStateRef.current, session: agentSessionIdRef.current, nonce: sessionBindingNonceRef.current } } });
-    // Keep same-authority events buffered across ordinary attaches, but discard pre-overflow backlog on a fresh full resync.
+    // Keep same-authority events buffered across ordinary attaches, but discard pre-overflow/pre-reconnect backlog on a fresh full resync.
     const currentSession = agentSessionIdRef.current;
     const currentNonce = sessionBindingNonceRef.current ?? null;
-    if (cause === "resync:overflow" || cause === "resync:epoch_changed" || cause === "pending_recover_gap") {
+    if (cause === "resync:overflow" || cause === "resync:epoch_changed"
+      || cause === "pending_recover_gap" || cause === "stream_reconnected") {
       pendingLiveEventsRef.current = [];
       pendingLiveOverflowRef.current = null;
     } else {
@@ -387,6 +390,7 @@ export function useChatSession({
 
   const markAttached = useCallback(() => {
     interruptedStartRecoveryRef.current = false;
+    liveEventFailedRecoveryRef.current = false;
     markTranscriptSnapshotReady(windowKeyRef.current, sessionBindingNonceRef.current);
     adoptChatStartTiming(tabId);
     if (parseCompositeTabId(tabId)) {
@@ -737,7 +741,7 @@ export function useChatSession({
               sourceSessionId: ev.payload.source_session_id,
               sessionBindingNonce: ev.payload.session_binding_nonce,
             };
-            if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching") {
+            if (attachmentStateRef.current === "idle" || attachmentStateRef.current === "attaching" || attachmentStateRef.current === "failed") {
               if (enqueuePendingLiveEvent(pendingLiveEventsRef.current, ev.payload, attachmentStateRef.current === "attaching")) {
                 pendingLiveOverflowRef.current = {
                   source_session_id: ev.payload.source_session_id,
@@ -745,27 +749,17 @@ export function useChatSession({
                 };
                 wantedGenerationRef.current += 1;
               }
+              // Never mark a failed/disconnected chat attached from a live event before a fresh snapshot lands.
+              if (attachmentStateRef.current === "failed" && !liveEventFailedRecoveryRef.current) {
+                liveEventFailedRecoveryRef.current = true;
+                requestRecoveryAttach(true, "live_event_in_failed");
+              }
               return;
             }
-            let recover = false;
-            if (pendingLiveEventsRef.current.length > 0) {
-              const queued = pendingLiveEventsRef.current.splice(0).filter((event) =>
-                event.tab_id === tabId && canAdoptTranscriptAuthority(event, ev.payload.source_session_id, ev.payload.session_binding_nonce, allowUnboundAuthorityRef.current),
-              );
-              if (replayLiveEvents(queued)) recover = true;
-            }
-            if (pendingLiveOverflowRef.current != null) {
-              const overflowAuthority = pendingLiveOverflowRef.current;
-              pendingLiveOverflowRef.current = null;
-              if (canAdoptTranscriptAuthority(overflowAuthority, ev.payload.source_session_id, ev.payload.session_binding_nonce, allowUnboundAuthorityRef.current)) {
-                recover = true;
-              }
-            }
-            if (needsRecovery(commitLiveEvent(ev.payload))) recover = true;
+            if (needsRecovery(commitLiveEvent(ev.payload))) requestRecoveryAttach(true, "recover_gap");
             if (chunkMayChangeTrackedSend(ev.payload.messages, readChatSends(tabId))) void reconcileSendStatuses();
             emitDiagnostic({ edge: "state_enqueued", ...diagnosticBase });
             if (attachmentStateRef.current !== "attached") markAttached();
-            if (recover) requestRecoveryAttach(true, "recover_gap");
           },
         );
         if (cancelled) {

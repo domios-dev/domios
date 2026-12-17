@@ -253,9 +253,82 @@ describe("useChatSession connection sync & recovery", () => {
       });
     });
     await flush();
+    // Live event in "failed" must NOT attach without a snapshot: it buffers, triggers snapshot #4,
+    // commits snapshot ("a-ok") FIRST, and replays "a-live" AFTER it.
+    expect(starts).toBe(4);
     expect(latest?.attachmentState).toBe("attached");
     expect(latest?.error).toBeNull();
     expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+    expect(latest?.allMessages.map(m => m.id)).toContain("a-ok");
+    expect(latest?.allMessages.map(m => m.id)).toContain("a-live");
+    const okIdx = latest!.allMessages.findIndex(m => m.id === "a-ok");
+    const liveIdx = latest!.allMessages.findIndex(m => m.id === "a-live");
+    expect(okIdx).toBeLessThan(liveIdx);
+  });
+
+  it("never marks a failed chat attached from a live event before snapshot lands, and bounds retries when recovery keeps failing", async () => {
+    const tabId = `conn-failed-live-bounded-${++tabSeq}`;
+    let starts = 0;
+    let resolveRecovery!: (value: unknown) => void;
+    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
+    __setListenForTest(async (event, handler) => {
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
+      return () => {};
+    });
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) throw new Error("server_unavailable");
+      if (starts === 3) return new Promise((_resolve, reject) => { resolveRecovery = reject; });
+      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(2);
+    expect(latest?.attachmentState).toBe("failed");
+
+    // Live event while failed buffers (does not paint or markAttached) and starts ONE recovery chat_start (#3).
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          messages: [assistantRow("a-buffered", "Buffered during failed")],
+        },
+      });
+    });
+    await flush();
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("attaching");
+    expect(latest?.allMessages.some(m => m.id === "a-buffered")).toBe(false);
+
+    // Recovery #3 also fails -> returns to failed; further live events must NOT spin chat_start.
+    await act(async () => {
+      resolveRecovery(new Error("still_unavailable"));
+    });
+    await flush();
+    expect(latest?.attachmentState).toBe("failed");
+
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          messages: [assistantRow("a-buffered-2", "Second live event")],
+        },
+      });
+    });
+    await flush();
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("failed");
+    expect(latest?.allMessages.some(m => m.id === "a-buffered-2")).toBe(false);
   });
 
   it("surfaces lasting failure after two consecutive AbortErrors without parking silently in idle", async () => {
@@ -611,5 +684,23 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
     expect(claimedStreams).toHaveLength(startsBeforeReconnect + 1);
     expect(claimedStreams[claimedStreams.length - 1]).toBe("s-2");
+
+    // Reconnect where first frame is overflow (no placement-stream-ready): coalesces into ONE chat_start (never two).
+    const startsBeforeOverflow = claimedStreams.length;
+    await act(async () => {
+      subs[1].end({ reason: "eof" });
+    });
+    await flush();
+    await act(async () => {
+      wakeWebEvents();
+    });
+    await flush();
+    expect(subs.length).toBe(3);
+    await act(async () => {
+      subs[2].ready();
+      subs[2].emit({ event_type: "overflow", data: { reason: "lagged", boot: "boot-1", next_seq: 10 } });
+    });
+    await flush();
+    expect(claimedStreams).toHaveLength(startsBeforeOverflow + 1);
   });
 });
