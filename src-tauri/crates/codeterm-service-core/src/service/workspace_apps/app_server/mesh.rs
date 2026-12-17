@@ -65,6 +65,10 @@ fn build_proxied_response(
         copy_upstream_header(&upstream, reqwest::header::ACCEPT_RANGES).or_else(|| {
             (status == StatusCode::PARTIAL_CONTENT).then(|| HeaderValue::from_static("bytes"))
         });
+    let location = status
+        .is_redirection()
+        .then(|| copy_upstream_header(&upstream, reqwest::header::LOCATION))
+        .flatten();
 
     let body = if *method == Method::HEAD {
         Body::empty()
@@ -89,6 +93,9 @@ fn build_proxied_response(
     }
     if let Some(value) = accept_ranges {
         out_headers.insert(header::ACCEPT_RANGES, value);
+    }
+    if let Some(value) = location {
+        out_headers.insert(header::LOCATION, value);
     }
     out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     out_headers.insert(

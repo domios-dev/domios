@@ -1022,7 +1022,9 @@ pub(super) fn create_router_with_preview_admission(
             .layer(CompressionLayer::new()),
     );
 
-    let router = router.merge(retired_web_routes());
+    let router = router
+        .merge(retired_web_routes())
+        .merge(super::remote_app_frame_routes::frame_router());
     let router = if let Some(dist) = &state.web_dist {
         let root_serve = tower_http::services::ServeDir::new(dist).fallback(
             tower_http::services::ServeFile::new(dist.join("index.html")),
@@ -1076,7 +1078,10 @@ pub(super) fn apply_middleware(router: Router<AppState>, state: AppState) -> Rou
         super::local_preview_routes::secure_headers,
     ));
     let configured_origins = state.config.lock().api.cors_allow_origins.clone();
-    let router = router.layer(cors_layer(&frontend_origins, &configured_origins));
+    let router = router.layer(cors::app_scoped_cors_layer(
+        &frontend_origins,
+        &configured_origins,
+    ));
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),
         super::auth::remote::middleware,

@@ -578,7 +578,10 @@ pub async fn auth_middleware(
     let caller = if let Some(token) = token {
         let service = state.svc.clone();
         #[cfg(debug_assertions)]
-        let (queued, route) = (std::time::Instant::now(), req.uri().path().to_owned());
+        let (queued, route) = (
+            std::time::Instant::now(),
+            crate::remote_app_frame_routes::redact_path_for_log(req.uri().path()).into_owned(),
+        );
         match tokio::task::spawn_blocking(move || {
             #[cfg(debug_assertions)]
             let started = std::time::Instant::now();
@@ -627,7 +630,7 @@ pub async fn auth_middleware(
         #[cfg(debug_assertions)]
         let (started, route, queue_ms) = (
             std::time::Instant::now(),
-            req.uri().path().to_owned(),
+            crate::remote_app_frame_routes::redact_path_for_log(req.uri().path()).into_owned(),
             queued.elapsed().as_millis(),
         );
         let result = authorize_request(state, req);
@@ -720,7 +723,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
         log::warn!(
             "[auth] Rejecting remote {} {} — mesh disabled",
             method,
-            path
+            crate::remote_app_frame_routes::redact_path_for_log(&path)
         );
         return (
             StatusCode::SERVICE_UNAVAILABLE,
