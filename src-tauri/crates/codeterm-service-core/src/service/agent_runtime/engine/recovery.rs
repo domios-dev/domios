@@ -215,12 +215,17 @@ impl Control {
         clock.quiet_stop = false;
     }
 
-    pub(in crate::service::agent_runtime) fn reset(&self) {
-        self.stop_clock.lock().quiet_stop = false;
-        *self.stopped_turns.lock() = StoppedTurns::default();
+    /// Clears latched recovery failure state without disturbing person-stop state.
+    pub(in crate::service::agent_runtime) fn clear_failure(&self) {
         self.terminal.lock().take();
         self.exhausted.lock().take();
         self.recovering.lock().take();
+    }
+
+    pub(in crate::service::agent_runtime) fn reset(&self) {
+        self.stop_clock.lock().quiet_stop = false;
+        *self.stopped_turns.lock() = StoppedTurns::default();
+        self.clear_failure();
     }
 
     pub(in crate::service::agent_runtime) fn record_person_stopped_turn(

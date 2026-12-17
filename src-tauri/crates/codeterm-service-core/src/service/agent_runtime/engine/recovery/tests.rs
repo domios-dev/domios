@@ -915,4 +915,31 @@ fn serve_session_resume(
     Arc::new(process)
 }
 
+#[test]
+fn clear_failure_clears_latched_failure_without_clearing_person_stop_state() {
+    let control = Control::default();
+    control.starting.store(true, Ordering::Release);
+    assert!(control.cancel_for_stop());
+    control.record_person_stopped_turn(
+        2,
+        vec![("own-thread".into(), "turn-1".into())],
+        vec![("own-thread".into(), "send-1".into())],
+    );
+    *control.terminal.lock() = Some(RuntimeFailure::Deadline);
+    *control.exhausted.lock() = Some((2, 2));
+    *control.recovering.lock() = Some(model::RuntimeRestoreState::Recovering {
+        attempt: 1,
+        limit: 2,
+        trigger: Some("provider_restart".into()),
+    });
+
+    control.clear_failure();
+
+    assert!(control.terminal.lock().is_none());
+    assert!(control.exhausted.lock().is_none());
+    assert!(control.recovering.lock().is_none());
+    assert!(control.quiet_stop());
+    assert!(control.was_stopped_by_person(2, "own-thread", "turn-1", ""));
+}
+
 mod wake_stop;

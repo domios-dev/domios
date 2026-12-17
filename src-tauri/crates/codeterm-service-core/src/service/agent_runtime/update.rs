@@ -1,10 +1,10 @@
 use super::{
     engine::{self, Session},
-    model::{RuntimeFailure, RuntimePhase, RuntimeState},
+    model::{RuntimeFailure, RuntimePhase},
     restart,
 };
 use crate::service::ServiceContext;
-use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeFailureCode};
+use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
 use std::sync::{atomic::Ordering, Arc};
 
 struct UpdateTarget {
@@ -85,24 +85,11 @@ pub(super) fn busy(session: &Session) -> bool {
     context.active_turn_id.is_some() || !context.active_turns.is_empty()
 }
 
-fn degrade_state_for_update_failure(
-    state: &mut RuntimeState,
-    epoch: u64,
-    reason: &RuntimeFailure,
-) {
-    state.degrade(epoch, reason);
-    // Keep update-handoff refusals retryable on the next send or wake
-    // instead of latching a permanent `provider_refused` short-circuit.
-    if state.failure_code == Some(RuntimeFailureCode::ProviderRefused) {
-        state.failure_code = Some(RuntimeFailureCode::ProcessUnavailable);
-    }
-}
-
 fn degrade_update_failure(session: &Session, reason: &RuntimeFailure) {
-    session.recovery.reset();
+    session.recovery.clear_failure();
     let mut state = session.state.lock();
     let epoch = state.epoch;
-    degrade_state_for_update_failure(&mut state, epoch, reason);
+    state.degrade(epoch, reason);
 }
 
 pub(crate) fn schedule(svc: &ServiceContext, tab: &str, version: &str) {
@@ -140,6 +127,7 @@ async fn monitor(
     loop {
         changes.borrow_and_update();
         let current = session.update_generation.load(Ordering::Acquire) == generation
+            && !engine::person_stopped(&tab)
             && engine::for_tab(&tab).is_some_and(|current| Arc::ptr_eq(&current, &session))
             && engine::validate_binding(&svc, &session).is_ok()
             && session.context.lock().thread_id == thread;
@@ -182,6 +170,15 @@ async fn monitor(
                 let nonce = session.context.lock().binding_nonce.clone();
                 match restart::restart_idle(&svc, &tab, &session.provider, &nonce).await {
                     Ok(None) => {}
+                    Err(ref reason) if engine::is_person_stop(reason) => {
+                        if session.update_generation.load(Ordering::Acquire) == generation {
+                            session
+                                .update_recovery_available
+                                .store(false, Ordering::Release);
+                            engine::publish(&svc, &tab, &session);
+                        }
+                        return;
+                    }
                     result => {
                         recovered |= restarted;
                         restarted = true;

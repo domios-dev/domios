@@ -105,14 +105,30 @@ fn recoverable_failure_is_loading_until_the_single_recovery_is_exhausted() {
 }
 
 #[test]
-fn failed_update_handoff_preserves_reason_and_clears_permanent_refusal() {
+fn failed_update_handoff_preserves_failure_codes_for_refusals_and_transient_errors() {
+    use super::super::model::RuntimeState;
+    use codeterm_plugin::agent_runtime::RuntimeFailureCode;
+
+    let mut grant_refused = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = grant_refused.begin();
+    grant_refused.degrade(
+        epoch,
+        &RuntimeFailure::Refused("neighbor_restore_grant_required: opaque".into()),
+    );
+    let snapshot = grant_refused.snapshot();
+    assert_eq!(snapshot.state, "degraded");
+    assert_eq!(
+        grant_refused.failure_code,
+        Some(RuntimeFailureCode::ProviderRefused)
+    );
+    assert_eq!(
+        grant_refused.access_failure.as_deref(),
+        Some("neighbor_restore_grant_required")
+    );
+
     let mut refused = RuntimeState::unloaded(Some("own-thread".into()));
     let epoch = refused.begin();
-    degrade_state_for_update_failure(
-        &mut refused,
-        epoch,
-        &RuntimeFailure::Refused("restart refused".into()),
-    );
+    refused.degrade(epoch, &RuntimeFailure::Refused("restart refused".into()));
     let snapshot = refused.snapshot();
     assert_eq!(snapshot.state, "degraded");
     assert!(snapshot
@@ -121,13 +137,12 @@ fn failed_update_handoff_preserves_reason_and_clears_permanent_refusal() {
         .is_some_and(|reason| reason.contains("restart refused")));
     assert_eq!(
         refused.failure_code,
-        Some(RuntimeFailureCode::ProcessUnavailable)
+        Some(RuntimeFailureCode::ProviderRefused)
     );
 
     let mut dead = RuntimeState::unloaded(Some("own-thread".into()));
     let epoch = dead.begin();
-    degrade_state_for_update_failure(
-        &mut dead,
+    dead.degrade(
         epoch,
         &RuntimeFailure::ProcessExited {
             code: Some(1),
@@ -147,11 +162,8 @@ fn failed_update_handoff_preserves_reason_and_clears_permanent_refusal() {
         Some(RuntimeFailureCode::ProcessUnavailable)
     );
 
-    let mut missing = RuntimeState::unloaded(Some("own-thread".into()));
-    let epoch = missing.begin();
-    degrade_state_for_update_failure(&mut missing, epoch, &RuntimeFailure::ConversationMissing);
-    assert_eq!(
-        missing.failure_code,
-        Some(RuntimeFailureCode::ThreadNotFound)
-    );
+    let mut timed_out = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = timed_out.begin();
+    timed_out.degrade(epoch, &RuntimeFailure::Deadline);
+    assert_eq!(timed_out.failure_code, Some(RuntimeFailureCode::Deadline));
 }

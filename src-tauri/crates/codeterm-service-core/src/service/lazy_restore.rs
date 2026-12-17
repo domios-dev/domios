@@ -99,11 +99,15 @@ impl Drop for WakeRequest {
     }
 }
 
-/// Reloading a session the provider refused cannot succeed; only the owner's
-/// Start new session or an explicit restart moves such a tab on.
-fn provider_lost_session(tab: &Tab) -> bool {
+/// Reloading a session the provider or access authority refused cannot succeed on wake;
+/// only the owner's Start new session, grant change, or an explicit restart moves it on.
+fn wake_blocked_runtime_refusal(tab: &Tab) -> bool {
     tab.agent_runtime_state.as_ref().is_some_and(|state| {
-        state["state"] == "degraded" && state["failureCode"] == "session_load_refused"
+        state["state"] == "degraded"
+            && (matches!(
+                state["failureCode"].as_str(),
+                Some("session_load_refused" | "provider_refused")
+            ) || !state["accessFailure"].is_null())
     })
 }
 
@@ -114,9 +118,10 @@ fn degraded_retryable_runtime(tab: &Tab) -> bool {
             .close_restore
             .as_ref()
             .is_some_and(|closed| closed.stopped)
-        && !provider_lost_session(tab)
+        && !wake_blocked_runtime_refusal(tab)
         && tab.agent_runtime_state.as_ref().is_some_and(|state| {
             state["state"] == "degraded"
+                && state["accessFailure"].is_null()
                 && matches!(
                     state["failureCode"].as_str(),
                     Some("process_unavailable" | "deadline" | "hook_failed" | "protocol_error")
@@ -137,7 +142,7 @@ pub(crate) fn wake_eligible(tab: &Tab, explicit: bool) -> bool {
     tab.frozen
         || explicit
             && !tab.protected
-            && !provider_lost_session(tab)
+            && !wake_blocked_runtime_refusal(tab)
             && (tab.boot_stage == Some(BootStage::SpawnFailed)
                 || tab.restored_from_snapshot
                     && matches!(tab.backing, TabBacking::ChatBackend { .. })
