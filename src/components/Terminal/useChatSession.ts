@@ -213,6 +213,7 @@ export function useChatSession({
   if (!resumeFlightRef.current) resumeFlightRef.current = createChatAttachFlight<void>();
   const resumeSequenceRef = useRef(0);
   const resumeLifetimeRef = useRef(0);
+  const resumeAbortRef = useRef<AbortController | null>(null);
   const coldRecoveryRef = useRef(false);
   const pendingLiveEventsRef = useRef<ChatMsgEvent[]>([]);
   const pendingLiveOverflowRef = useRef<TranscriptAuthority | null>(null);
@@ -332,6 +333,8 @@ export function useChatSession({
       session_binding_nonce: sessionBindingNonceRef.current ?? null,
     };
     resumeLifetimeRef.current += 1;
+    resumeAbortRef.current?.abort();
+    resumeAbortRef.current = null;
     resumeCursorRef.current = null;
     resumeFlightRef.current?.cancelPending();
     beginAttach();
@@ -449,9 +452,12 @@ export function useChatSession({
       void resumeFlightRef.current!.run(`${lifetime}:${sequence}`, async () => {
         const currentCursor = resumeCursorRef.current;
         if (!isCurrent() || currentCursor?.authority !== authority) return;
+        const controller = new AbortController();
+        resumeAbortRef.current = controller;
+        try {
         const outcome = await resumeChatCursor(currentCursor.token,
           async token => {
-            const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token });
+            const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token, signal: controller.signal });
             frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "resume_result", at: performance.now(),
               state: { kind: result.kind, ...("reason" in result ? { reason: result.reason } : {}),
                 ...("source_kind" in result ? { sourceKind: result.source_kind } : {}) } } });
@@ -470,6 +476,9 @@ export function useChatSession({
           resumeCursorRef.current = null;
           if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
+        }
+        } finally {
+          if (resumeAbortRef.current === controller) resumeAbortRef.current = null;
         }
       }).catch((error: unknown) => {
         // A lost carrier interrupts this read; the stream reconnect requests recovery again.
@@ -764,6 +773,8 @@ export function useChatSession({
       setListenerReady(false);
       attachmentRef.current.release();
       resumeLifetimeRef.current += 1;
+      resumeAbortRef.current?.abort();
+      resumeAbortRef.current = null;
       resumeCursorRef.current = null;
       resumeFlightRef.current?.cancelPending();
       pendingLiveEventsRef.current = [];
@@ -822,6 +833,7 @@ export function useChatSession({
             knownWindow: knownWindowForAuthority(retainedTranscriptMemo(windowKeyRef.current),
               requestedSessionId, requestedSessionBindingNonce),
             ...(followTailRef.current ? {} : { followTail: false }),
+            signal,
           }).then(result => {
             if (signal.aborted) owner.discardForeign(result.subscription_id);
             return result;

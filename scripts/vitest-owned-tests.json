@@ -25,6 +25,7 @@
   "src/lib/hiddenCharacters.test.ts",
   "src/components/Terminal/useChatSession.air.test.tsx",
   "src/components/Terminal/useChatSession.appends.test.tsx",
+  "src/components/Terminal/useChatSession.connectionSync.test.tsx",
   "src/components/Terminal/useChatSession.oversized.test.tsx",
   "src/lib/daemonRequestCallers.test.tsx",
   "src/lib/clientJournal.test.ts",
