@@ -74,6 +74,9 @@ import { APP_FRAME_ALLOW, APP_FRAME_OPAQUE_SANDBOX, APP_FRAME_SANDBOX, hiddenFra
 import {
   buildRemoteAppFrameUrl,
   extractRemotePeerEntry,
+  REMOTE_FRAME_BRIDGE_TIMEOUT_MS,
+  REMOTE_FRAME_LOAD_STALL_MS,
+  remoteFrameExpectsBridge,
   shouldUseRemoteAppFrame,
 } from "./remoteAppFrameModel";
 import { useRemoteAppFrame } from "./useRemoteAppFrame";
@@ -189,6 +192,9 @@ export function WorkspaceAppView({
   );
   const [originError, setOriginError] = useState<string | null>(null);
   const [failedActiveFrameKey, setFailedActiveFrameKey] = useState<string | null>(null);
+  const [activeFrameLoadedKey, setActiveFrameLoadedKey] = useState<string | null>(null);
+  const [remoteBridgeConnectedKey, setRemoteBridgeConnectedKey] = useState<string | null>(null);
+  const activeFrameKeyRef = useRef<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bodyWrapRef = useRef<HTMLDivElement | null>(null);
@@ -305,6 +311,12 @@ export function WorkspaceAppView({
       windowFocused,
       pendingIframeRef,
       remoteFrameNonce: useRemoteFrame ? (remoteFrame.session?.nonce ?? null) : null,
+      onRemoteBridgeConnected: () => {
+        const currentKey = activeFrameKeyRef.current;
+        if (!currentKey) return;
+        setRemoteBridgeConnectedKey(currentKey);
+        setFailedActiveFrameKey((prev) => (prev === currentKey ? null : prev));
+      },
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),
       onAskShortcut: () => onAskShortcutRef.current(),
@@ -350,6 +362,10 @@ export function WorkspaceAppView({
   };
   const iframeUrl = frameAdmitted ? (resolvedUrls?.iframeUrl ?? null) : null;
   const remoteSessionKey = useRemoteFrame ? (remoteFrame.session?.sessionKey ?? 0) : 0;
+  const expectsRemoteBridge = useMemo(
+    () => useRemoteFrame && remoteFrameExpectsBridge(app),
+    [useRemoteFrame, app],
+  );
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
     const identityKey = `${app.app_id}:${remotePeerId ?? "self"}`;
@@ -360,6 +376,33 @@ export function WorkspaceAppView({
       src: iframeUrl,
     };
   }, [app.app_id, app.revision, remotePeerId, reloadNonce, iframeUrl, useRemoteFrame, remoteSessionKey]);
+  const activeFrameKey = frameTarget?.frameKey ?? null;
+  activeFrameKeyRef.current = activeFrameKey;
+
+  // Bounded failure detection for remote frames: catches HTTP 404/502/503 (which fire onLoad without
+  // bridge.js) and stalled mobile connections without unmounting the iframe; clears automatically if
+  // the slow frame finishes loading.
+  useEffect(() => {
+    if (!useRemoteFrame || !activeFrameKey) return;
+    if (remoteBridgeConnectedKey === activeFrameKey) return;
+    if (!expectsRemoteBridge && activeFrameLoadedKey === activeFrameKey) return;
+    if (failedActiveFrameKey === activeFrameKey) return;
+    const delayMs =
+      activeFrameLoadedKey === activeFrameKey
+        ? REMOTE_FRAME_BRIDGE_TIMEOUT_MS
+        : REMOTE_FRAME_LOAD_STALL_MS;
+    const timer = setTimeout(() => {
+      setFailedActiveFrameKey(activeFrameKey);
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [
+    useRemoteFrame,
+    activeFrameKey,
+    expectsRemoteBridge,
+    remoteBridgeConnectedKey,
+    activeFrameLoadedKey,
+    failedActiveFrameKey,
+  ]);
   const {
     frames,
     hairline,
@@ -1033,7 +1076,12 @@ export function WorkspaceAppView({
                 allow={APP_FRAME_ALLOW}
                 onLoad={() => {
                   if (frame.role === "active") {
-                    setFailedActiveFrameKey((prev) => (prev === frame.key ? null : prev));
+                    setActiveFrameLoadedKey(frame.key);
+                    if (!expectsRemoteBridge) {
+                      setFailedActiveFrameKey((prev) => (prev === frame.key ? null : prev));
+                    }
+                  } else if (frame.role === "pending") {
+                    setActiveFrameLoadedKey(frame.key);
                   }
                   handleFrameLoad(frame.role, frame.key);
                 }}

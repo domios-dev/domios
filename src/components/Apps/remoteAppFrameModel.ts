@@ -4,6 +4,8 @@ import { buildAppIframeUrl, extractAppEntryAndQuery } from "./workspaceAppBridge
 
 const RENEW_MAX_MARGIN_MS = 60_000;
 const RENEW_MIN_DELAY_MS = 5_000;
+export const REMOTE_FRAME_LOAD_STALL_MS = 15_000;
+export const REMOTE_FRAME_BRIDGE_TIMEOUT_MS = 3_000;
 
 let remoteModeOverride: boolean | null = null;
 
@@ -59,6 +61,24 @@ export function extractRemotePeerEntry(
 ): string | null {
   const { entry } = extractAppEntryAndQuery(app);
   return entry ? entry : null;
+}
+
+/**
+ * Whether `/app-frames/<ticket>/...` is expected to serve HTML with injected `bridge.js`.
+ * External `url` apps and explicit non-HTML entries (e.g. `.svg`, `.pdf`) do not require a bridge
+ * handshake after `onLoad`, so working non-HTML or non-injected pages are never covered as failed.
+ */
+export function remoteFrameExpectsBridge(
+  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
+): boolean {
+  if (app.source.kind === "url" || app.source.kind === "surface") return false;
+  const entry = extractRemotePeerEntry(app);
+  if (!entry) return true;
+  const lastSegment = entry.split("/").pop() ?? "";
+  const dot = lastSegment.lastIndexOf(".");
+  if (dot <= 0) return true;
+  const ext = lastSegment.slice(dot + 1).toLowerCase();
+  return ext === "html" || ext === "htm";
 }
 
 /**

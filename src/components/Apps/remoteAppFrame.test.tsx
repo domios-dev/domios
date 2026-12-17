@@ -18,6 +18,9 @@ import {
   buildRemoteAppFrameUrl,
   describeRemoteFrameError,
   isLoopbackHostname,
+  REMOTE_FRAME_BRIDGE_TIMEOUT_MS,
+  REMOTE_FRAME_LOAD_STALL_MS,
+  remoteFrameExpectsBridge,
   remoteFrameRenewDelayMs,
   shouldUseRemoteAppFrame,
 } from "./remoteAppFrameModel";
@@ -358,5 +361,201 @@ describe("remote frame renewal, wake, 404 re-mint, revocation, and load failure 
     });
     expect(host.querySelector('[data-testid="workspace-app-load-error"]')).toBeNull();
     expect(host.querySelector("iframe")?.getAttribute("src")).toContain(ticket.ticket);
+  });
+
+  it("shows Reload when an HTML remote frame loads without bridge.js (e.g. HTTP 404/502) and clears if bridge connects later", async () => {
+    vi.useFakeTimers();
+    try {
+      const ticket = makeTicket({ ticket: "7".repeat(64), nonce: "7".repeat(32) });
+      __setWorkspaceAppsClientForTest({
+        list: vi.fn(async () => ({ active: [], saved: [] })),
+        requestRemoteFrame: vi.fn(async () => ticket),
+        revokeRemoteFrame: vi.fn(async () => undefined),
+      });
+      __setRemoteAppFrameModeForTest(true);
+
+      const host = await renderView(makeApp());
+      const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+      const frameWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { configurable: true, value: frameWindow });
+
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(REMOTE_FRAME_BRIDGE_TIMEOUT_MS + 50);
+      });
+      // Error overlay appears with Reload while the iframe stays mounted underneath.
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).not.toBeNull();
+      expect(host.querySelector("iframe")).toBe(iframe);
+
+      // Slow phone finishes loading and connects bridge.js -> error overlay disappears automatically.
+      const ch = new MessageChannel();
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "null",
+            source: frameWindow,
+            data: { protocol: "domios.app/1", type: "domios:bridge-port", frameNonce: ticket.nonce },
+            ports: [ch.port2],
+          }),
+        );
+      });
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).toBeNull();
+      ch.port1.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a recoverable stall alert after 15s and clears automatically when a slow phone finishes loading", async () => {
+    vi.useFakeTimers();
+    try {
+      const ticket = makeTicket({ ticket: "6".repeat(64), nonce: "6".repeat(32) });
+      __setWorkspaceAppsClientForTest({
+        list: vi.fn(async () => ({ active: [], saved: [] })),
+        requestRemoteFrame: vi.fn(async () => ticket),
+        revokeRemoteFrame: vi.fn(async () => undefined),
+      });
+      __setRemoteAppFrameModeForTest(true);
+
+      const host = await renderView(makeApp());
+      const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+      const frameWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { configurable: true, value: frameWindow });
+
+      await act(async () => {
+        vi.advanceTimersByTime(REMOTE_FRAME_LOAD_STALL_MS + 50);
+      });
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).not.toBeNull();
+      expect(host.querySelector("iframe")).toBe(iframe);
+
+      const ch = new MessageChannel();
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "null",
+            source: frameWindow,
+            data: { protocol: "domios.app/1", type: "domios:bridge-port", frameNonce: ticket.nonce },
+            ports: [ch.port2],
+          }),
+        );
+      });
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).toBeNull();
+      ch.port1.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never covers non-bridge remote pages (external url apps or non-HTML entries) after onLoad", async () => {
+    expect(remoteFrameExpectsBridge(makeApp({ source: { kind: "url", url: "http://localhost:5173/" } }))).toBe(false);
+    expect(
+      remoteFrameExpectsBridge(
+        makeApp({ source: { kind: "dir", path: "/tmp/svg", entry: "diagram.svg" }, serve_url: `${TOOLING}/apps/app_video/diagram.svg` }),
+      ),
+    ).toBe(false);
+    expect(remoteFrameExpectsBridge(makeApp())).toBe(true);
+
+    vi.useFakeTimers();
+    try {
+      const ticket = makeTicket({ ticket: "5".repeat(64), nonce: "5".repeat(32) });
+      __setWorkspaceAppsClientForTest({
+        list: vi.fn(async () => ({ active: [], saved: [] })),
+        requestRemoteFrame: vi.fn(async () => ticket),
+        revokeRemoteFrame: vi.fn(async () => undefined),
+      });
+      __setRemoteAppFrameModeForTest(true);
+
+      const host = await renderView(
+        makeApp({
+          source: { kind: "url", url: "http://localhost:5173/" },
+          serve_url: "http://localhost:5173/",
+          frame_url: "http://localhost:5173/",
+        }),
+      );
+      const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(REMOTE_FRAME_LOAD_STALL_MS + REMOTE_FRAME_BRIDGE_TIMEOUT_MS + 100);
+      });
+      expect(host.querySelector('[data-testid="workspace-app-load-error"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("promotes pending opaque MessagePort on seamless revision reload even without domios:ready", async () => {
+    const ticket = makeTicket({ ticket: "4".repeat(64), nonce: "4".repeat(32) });
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      requestRemoteFrame: vi.fn(async () => ticket),
+      revokeRemoteFrame: vi.fn(async () => undefined),
+    });
+    __setRemoteAppFrameModeForTest(true);
+
+    const host = await renderView(makeApp({ revision: 1 }), { surfaceVisible: false });
+    const firstIframe = host.querySelector('iframe[data-frame-role="active"]') as HTMLIFrameElement;
+    const firstWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(firstIframe, "contentWindow", { configurable: true, value: firstWindow });
+
+    const firstCh = new MessageChannel();
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: firstWindow,
+          data: { protocol: "domios.app/1", type: "domios:bridge-port", frameNonce: ticket.nonce },
+          ports: [firstCh.port2],
+        }),
+      );
+      firstIframe.dispatchEvent(new Event("load"));
+    });
+
+    // Bump revision -> useSeamlessAppFrame mounts a pending iframe.
+    await act(async () => {
+      mounted!.root.render(<WorkspaceAppView app={makeApp({ revision: 2 })} agentTabs={[]} surfaceVisible={false} />);
+    });
+    const pendingIframe = host.querySelector('iframe[data-frame-role="pending"]') as HTMLIFrameElement;
+    expect(pendingIframe).not.toBeNull();
+    const pendingWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(pendingIframe, "contentWindow", { configurable: true, value: pendingWindow });
+
+    const secondCh = new MessageChannel();
+    const secondReceived: Array<Record<string, unknown>> = [];
+    secondCh.port1.onmessage = (ev) => secondReceived.push(ev.data as Record<string, unknown>);
+    secondCh.port1.start();
+
+    // Pending iframe hands over its MessagePort and finishes loading WITHOUT calling domios:ready().
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: pendingWindow,
+          data: { protocol: "domios.app/1", type: "domios:bridge-port", frameNonce: ticket.nonce },
+          ports: [secondCh.port2],
+        }),
+      );
+      pendingIframe.dispatchEvent(new Event("load"));
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    expect(secondReceived.some((msg) => msg.type === "domios:init" && msg.appId === "app_video")).toBe(true);
+
+    // Inbound messages over the promoted port continue to work (e.g. keepalive updates hidden frame style).
+    await act(async () => {
+      secondCh.port1.postMessage({ protocol: "domios.app/1", type: "domios:keepalive", active: true });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const promoted = host.querySelector('iframe[data-frame-role="active"]') as HTMLIFrameElement;
+    expect(promoted.style.visibility).toBe("hidden");
+    expect(promoted.style.display).toBe("");
+
+    firstCh.port1.close();
+    secondCh.port1.close();
   });
 });

@@ -89,6 +89,8 @@ export interface WorkspaceAppBridgeOptions {
   pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
   /** Per-frame secret nonce for opaque `/app-frames/<ticket>/...` frames; null/omitted on desktop & local. */
   remoteFrameNonce?: string | null;
+  /** Fires when a verified `domios:bridge-port` handshake connects (or promotes) for the active frame. */
+  onRemoteBridgeConnected?: () => void;
   onPendingReady?: () => void;
   onActiveReady?: () => void;
   onAskShortcut?: () => void;
@@ -122,9 +124,11 @@ export function useWorkspaceAppBridge(
   const remoteFrameNonce = options?.remoteFrameNonce ?? null;
   const remoteFrameNonceRef = useRef<string | null>(remoteFrameNonce);
   remoteFrameNonceRef.current = remoteFrameNonce;
-  const activePortRef = useRef<MessagePort | null>(null);
-  const pendingPortRef = useRef<MessagePort | null>(null);
+  const activePortRef = useRef<{ port: MessagePort; window: Window } | null>(null);
+  const pendingPortRef = useRef<{ port: MessagePort; window: Window } | null>(null);
   const queuedOpaqueOutboundRef = useRef<unknown[]>([]);
+  const onRemoteBridgeConnectedRef = useRef(options?.onRemoteBridgeConnected);
+  onRemoteBridgeConnectedRef.current = options?.onRemoteBridgeConnected;
   const onPendingReadyRef = useRef(options?.onPendingReady);
   onPendingReadyRef.current = options?.onPendingReady;
   const onActiveReadyRef = useRef(options?.onActiveReady);
@@ -190,21 +194,35 @@ export function useWorkspaceAppBridge(
 
   const closeOpaquePorts = useCallback(() => {
     if (activePortRef.current) {
-      try { activePortRef.current.onmessage = null; activePortRef.current.close(); } catch { /* noop */ }
+      try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
       activePortRef.current = null;
     }
     if (pendingPortRef.current) {
-      try { pendingPortRef.current.onmessage = null; pendingPortRef.current.close(); } catch { /* noop */ }
+      try { pendingPortRef.current.port.onmessage = null; pendingPortRef.current.port.close(); } catch { /* noop */ }
       pendingPortRef.current = null;
     }
     queuedOpaqueOutboundRef.current = [];
   }, []);
 
+  const promotePendingPortIfMatches = useCallback((targetWindow: Window | null): boolean => {
+    const pending = pendingPortRef.current;
+    if (!pending || !targetWindow || pending.window !== targetWindow) return false;
+    if (activePortRef.current && activePortRef.current.port !== pending.port) {
+      try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
+    }
+    activePortRef.current = pending;
+    pendingPortRef.current = null;
+    const queued = queuedOpaqueOutboundRef.current.splice(0);
+    for (const message of queued) pending.port.postMessage(message);
+    onRemoteBridgeConnectedRef.current?.();
+    return true;
+  }, []);
+
   const postToIframe = useCallback((message: unknown): boolean => {
     if (remoteFrameNonceRef.current) {
-      const port = activePortRef.current;
-      if (port) {
-        port.postMessage(message);
+      const active = activePortRef.current;
+      if (active) {
+        active.port.postMessage(message);
         return true;
       }
       if (iframeRef.current?.contentWindow) {
@@ -225,7 +243,7 @@ export function useWorkspaceAppBridge(
   const postToVerifiedFrameWindow = useCallback((frameWindow: Window, message: unknown): boolean => {
     if (remoteFrameNonceRef.current) {
       if (iframeRef.current?.contentWindow !== frameWindow || !activePortRef.current) return false;
-      activePortRef.current.postMessage(message);
+      activePortRef.current.port.postMessage(message);
       return true;
     }
     const targetOrigin = appTargetOrigin(appRef.current.frame_url);
@@ -279,10 +297,11 @@ export function useWorkspaceAppBridge(
     setKeepAliveWhenHidden(false);
     frameReadyForMessagesRef.current = true;
     settleAllPendingInspects();
+    promotePendingPortIfMatches(iframeRef.current?.contentWindow ?? null);
     postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
     flushPendingLinkMessages();
-  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe, settleAllPendingInspects]);
+  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe, promotePendingPortIfMatches, settleAllPendingInspects]);
 
   const requestInspectSnapshot = useCallback(
     (timeoutMs = APP_ASK_INSPECT_TIMEOUT_MS): Promise<AppInspectSnapshot | null> => {
@@ -313,7 +332,7 @@ export function useWorkspaceAppBridge(
           appTarget: appRef.current.app_id,
         };
         if (isOpaque) {
-          activePortRef.current?.postMessage(inspectPayload);
+          activePortRef.current?.port.postMessage(inspectPayload);
         } else if (inspectOrigin) {
           frameWindow.postMessage(inspectPayload, inspectOrigin);
         }
@@ -467,11 +486,12 @@ export function useWorkspaceAppBridge(
       if (type === "domios:ready") {
         readySeenRef.current = true;
         if (pendingPort) {
-          if (activePortRef.current && activePortRef.current !== pendingPort) {
-            try { activePortRef.current.onmessage = null; activePortRef.current.close(); } catch { /* noop */ }
+          if (activePortRef.current && activePortRef.current.port !== pendingPort) {
+            try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
           }
-          activePortRef.current = pendingPort;
-          if (pendingPortRef.current === pendingPort) pendingPortRef.current = null;
+          activePortRef.current = { port: pendingPort, window: pendingWindow };
+          if (pendingPortRef.current?.port === pendingPort) pendingPortRef.current = null;
+          onRemoteBridgeConnectedRef.current?.();
         }
         onPendingReadyRef.current?.();
         const initMessage = buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() });
@@ -661,27 +681,34 @@ export function useWorkspaceAppBridge(
       }
     };
 
-    const bindOpaquePort = (role: "active" | "pending", port: MessagePort) => {
+    const bindOpaquePort = (role: "active" | "pending", port: MessagePort, sourceWindow: Window) => {
       if (role === "pending") {
-        if (pendingPortRef.current && pendingPortRef.current !== port) {
-          try { pendingPortRef.current.onmessage = null; pendingPortRef.current.close(); } catch { /* noop */ }
+        if (pendingPortRef.current && pendingPortRef.current.port !== port) {
+          try { pendingPortRef.current.port.onmessage = null; pendingPortRef.current.port.close(); } catch { /* noop */ }
         }
-        pendingPortRef.current = port;
+        pendingPortRef.current = { port, window: sourceWindow };
       } else {
-        if (activePortRef.current && activePortRef.current !== port) {
-          try { activePortRef.current.onmessage = null; activePortRef.current.close(); } catch { /* noop */ }
+        if (activePortRef.current && activePortRef.current.port !== port) {
+          try { activePortRef.current.port.onmessage = null; activePortRef.current.port.close(); } catch { /* noop */ }
         }
-        activePortRef.current = port;
+        activePortRef.current = { port, window: sourceWindow };
       }
       port.onmessage = (portEvent: MessageEvent) => {
         if (!portEvent.data || typeof portEvent.data !== "object") return;
         const payload = portEvent.data as Record<string, unknown>;
-        if (pendingPortRef.current === port) {
+        if (pendingPortRef.current?.port === port) {
+          const activeWin = iframeRef.current?.contentWindow ?? null;
+          if (activeWin && pendingPortRef.current.window === activeWin) {
+            promotePendingPortIfMatches(activeWin);
+            const frameEl = iframeRef.current;
+            if (frameEl) dispatchActiveMessage(payload, frameEl, activeWin);
+            return;
+          }
           const pendingWin = pendingIframeRef?.current?.contentWindow;
           if (pendingWin) dispatchPendingMessage(payload, pendingWin, port);
           return;
         }
-        if (activePortRef.current === port) {
+        if (activePortRef.current?.port === port) {
           const frameEl = iframeRef.current;
           const frameWin = frameEl?.contentWindow;
           if (frameEl && frameWin) dispatchActiveMessage(payload, frameEl, frameWin);
@@ -689,6 +716,7 @@ export function useWorkspaceAppBridge(
       };
       if (typeof port.start === "function") port.start();
       if (role === "active") {
+        onRemoteBridgeConnectedRef.current?.();
         const queued = queuedOpaqueOutboundRef.current.splice(0);
         for (const message of queued) port.postMessage(message);
         if (queued.length === 0) {
@@ -723,7 +751,8 @@ export function useWorkspaceAppBridge(
           }
           return;
         }
-        bindOpaquePort(matchesPending ? "pending" : "active", event.ports[0]);
+        const matchedWindow = matchesPending ? pendingWindow! : frameWindow!;
+        bindOpaquePort(matchesPending ? "pending" : "active", event.ports[0], matchedWindow);
         return;
       }
 
@@ -751,6 +780,7 @@ export function useWorkspaceAppBridge(
     isRemoteMeshNow,
     pendingIframeRef,
     postToVerifiedFrameWindow,
+    promotePendingPortIfMatches,
     sendInit,
     showNotice,
   ]);
