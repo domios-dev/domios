@@ -129,7 +129,7 @@ export function buildAppIframeUrl(
   }
 }
 
-function extractAppEntryAndQuery(
+export function extractAppEntryAndQuery(
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
 ): { entry: string; search: string; hash: string } {
   let parsedPath = "";
@@ -243,6 +243,40 @@ export function appTargetOrigin(frameUrl: string): string | null {
 export function isAppMessageOrigin(eventOrigin: string, frameUrl: string): boolean {
   const expected = appTargetOrigin(frameUrl);
   return expected !== null && eventOrigin === expected;
+}
+
+export type AppFrameBridgeAuth =
+  | { mode: "origin"; frameUrl: string }
+  | { mode: "opaque-nonce"; nonce: string };
+
+/**
+ * Remote ticketed frames run with an opaque origin (`"null"`) and prove document identity via a
+ * per-frame secret nonce injected into their ticketed `bridge.js`. Desktop/local frames never use
+ * this path and keep the strict concrete-origin check in {@link isAppMessageOrigin}.
+ */
+export function isAuthorizedOpaqueBridgeHandshake(
+  eventOrigin: string,
+  messageNonce: unknown,
+  expectedNonce: string | null | undefined,
+): boolean {
+  return (
+    eventOrigin === "null" &&
+    typeof expectedNonce === "string" &&
+    expectedNonce.length > 0 &&
+    typeof messageNonce === "string" &&
+    messageNonce === expectedNonce
+  );
+}
+
+export function isAuthorizedAppMessage(
+  eventOrigin: string,
+  auth: AppFrameBridgeAuth,
+  messageNonce?: unknown,
+): boolean {
+  if (auth.mode === "origin") {
+    return isAppMessageOrigin(eventOrigin, auth.frameUrl);
+  }
+  return isAuthorizedOpaqueBridgeHandshake(eventOrigin, messageNonce, auth.nonce);
 }
 
 export function collectDomiosTheme(): DomiosAppTheme {
