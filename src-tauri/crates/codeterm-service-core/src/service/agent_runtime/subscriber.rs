@@ -463,17 +463,23 @@ fn publish_runtime_ended(
     let rows = {
         let mut cache = session.cache.lock();
         rows.into_iter()
-            .map(|row| cache.reconcile_live(row, at))
+            .map(|row| {
+                let item = cache.reconcile_live(row, at);
+                let cursor = cache.items_cursor_for(&item);
+                (item, cursor)
+            })
             .collect::<Vec<_>>()
     };
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
-        svc.ui.as_ref(),
-        &expired.tab_id,
-        &rows,
-        None,
-        expired.thread_id.as_deref(),
-        Some(&expired.binding_nonce),
-    );
+    for (row, cursor) in rows {
+        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+            svc.ui.as_ref(),
+            &expired.tab_id,
+            &[row],
+            Some(&cursor),
+            expired.thread_id.as_deref(),
+            Some(&expired.binding_nonce),
+        );
+    }
 }
 
 const MAX_OUTSTANDING_REQUESTS: usize = 64;

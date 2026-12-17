@@ -198,14 +198,16 @@ pub(super) fn settle_tools(
                 row.tool_status = Some(status.into());
                 row.tool_interrupted = Some(true);
                 row.tool_completed_at_ms = Some(at);
-                cache.reconcile_live(row, at)
+                let item = cache.reconcile_live(row, at);
+                let cursor = cache.items_cursor_for(&item);
+                (item, cursor)
             })
             .collect::<Vec<_>>()
     };
     if rows.is_empty() {
         return;
     }
-    for item in &rows {
+    for (item, _) in &rows {
         events::fold(
             &mut session.maps.lock(),
             context.epoch,
@@ -215,12 +217,14 @@ pub(super) fn settle_tools(
             },
         );
     }
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
-        svc.ui.as_ref(),
-        &context.tab_id,
-        &rows,
-        None,
-        Some(thread),
-        Some(&context.binding_nonce),
-    );
+    for (row, cursor) in rows {
+        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+            svc.ui.as_ref(),
+            &context.tab_id,
+            &[row],
+            Some(&cursor),
+            Some(thread),
+            Some(&context.binding_nonce),
+        );
+    }
 }

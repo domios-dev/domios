@@ -1,6 +1,11 @@
 use codeterm_types::agent::chat_types::ChatMsg;
 use serde::{Deserialize, Serialize};
 mod item_cache;
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use item_cache::LOADED_ROWS_START;
+pub(in crate::service::agent_runtime) use item_cache::{
+    encode_items_cursor, kept_counting_epoch, offset_to_seq, seq_to_offset, SOURCE_END,
+};
 pub use item_cache::{ItemCache, REREADABLE_CACHE_BYTES, REREADABLE_CACHE_ROWS};
 
 pub(super) fn omit_user_image_data(item: &mut ChatMsg) {

@@ -186,13 +186,18 @@ fn show(svc: &ServiceContext, session: &Session, epoch: u64, id: String, message
         epoch,
         &RuntimeEvent::Warning { id, message },
     );
-    let row = session.cache.lock().reconcile_live(row, at);
+    let (row, cursor) = {
+        let mut cache = session.cache.lock();
+        let row = cache.reconcile_live(row, at);
+        let cursor = cache.items_cursor_for(&row);
+        (row, cursor)
+    };
     let context = session.context.lock().clone();
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
         &[row],
-        None,
+        Some(&cursor),
         context.thread_id.as_deref(),
         Some(&context.binding_nonce),
     );
@@ -377,10 +382,16 @@ async fn land(
     // Only its own evidence may prove a send, so an unproven one keeps its single bubble.
     let unproven_send = !session.context.lock().claimed_sends.is_empty();
     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    let shown = session
-        .cache
-        .lock()
-        .land_missed(missed, floor, unproven_send, at);
+    let (shown, cursor) = {
+        let mut cache = session.cache.lock();
+        let shown = cache.land_missed(missed, floor, unproven_send, at);
+        let cursor = shown
+            .iter()
+            .map(|entry| entry.row.seq)
+            .max()
+            .map(|seq| cache.items_cursor_for_seq(seq));
+        (shown, cursor)
+    };
     {
         let mut maps = session.maps.lock();
         for landed in shown.iter().filter(|shown| shown.landed) {
@@ -393,7 +404,7 @@ async fn land(
             svc.ui.as_ref(),
             &context.tab_id,
             &rows,
-            None,
+            cursor.as_deref(),
             Some(thread_id),
             Some(&context.binding_nonce),
         );

@@ -84,14 +84,16 @@ pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>
     let Some(thread) = context.thread_id.as_deref() else {
         return false;
     };
-    let row = {
+    let (row, cursor) = {
         let mut cache = session.cache.lock();
         let Some(row) = marker_row(cache.rows(), &marker, at) else {
             return false;
         };
-        cache.reconcile_live(row, at)
+        let row = cache.reconcile_live(row, at);
+        let cursor = cache.items_cursor_for(&row);
+        (row, cursor)
     };
-    publish(svc, session, &context, thread, row);
+    publish(svc, session, &context, thread, row, &cursor);
     true
 }
 
@@ -106,15 +108,17 @@ pub(super) fn update(
     let Some(thread) = context.thread_id.as_deref() else {
         return false;
     };
-    let row = {
+    let (row, cursor) = {
         let mut cache = session.cache.lock();
         let Some(mut row) = cache.rows().find(|row| row.id == id).cloned() else {
             return false;
         };
         change(&mut row);
-        cache.reconcile_live(row, chrono::Utc::now().timestamp_millis().max(0) as u64)
+        let row = cache.reconcile_live(row, chrono::Utc::now().timestamp_millis().max(0) as u64);
+        let cursor = cache.items_cursor_for(&row);
+        (row, cursor)
     };
-    publish(svc, session, &context, thread, row);
+    publish(svc, session, &context, thread, row, &cursor);
     true
 }
 
@@ -124,6 +128,7 @@ fn publish(
     context: &codeterm_plugin::agent_runtime::RuntimeContext,
     thread: &str,
     row: ChatMsg,
+    cursor: &str,
 ) {
     events::fold(
         &mut session.maps.lock(),
@@ -137,7 +142,7 @@ fn publish(
         svc.ui.as_ref(),
         &context.tab_id,
         &[row],
-        None,
+        Some(cursor),
         Some(thread),
         Some(&context.binding_nonce),
     );
