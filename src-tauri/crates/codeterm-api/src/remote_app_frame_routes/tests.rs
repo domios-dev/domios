@@ -199,7 +199,7 @@ async fn remote_frame_mint_serves_rewritten_html_bridge_module_cors_and_private_
         Some(OWNER_TOKEN),
         &[
             ("x-codeterm-client-id", "iphone-1"),
-            ("origin", "https://blackstar.tailnet.ts.net"),
+            ("origin", "https://host.example.test"),
         ],
         Some(json!({})),
     )
@@ -274,7 +274,7 @@ async fn remote_frame_mint_serves_rewritten_html_bridge_module_cors_and_private_
         Some("no-store")
     );
     let bridge_js = String::from_utf8(bridge_bytes.to_vec()).unwrap();
-    assert!(bridge_js.contains("https://blackstar.tailnet.ts.net"));
+    assert!(bridge_js.contains("https://host.example.test"));
 
     // Module script with Origin: null gets Access-Control-Allow-Origin: null.
     let (status, mod_headers, mod_bytes) = send_raw(
