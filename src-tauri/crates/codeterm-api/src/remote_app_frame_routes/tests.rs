@@ -716,7 +716,8 @@ async fn remote_frame_enforces_owner_authority_cross_app_isolation_path_escape_a
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Log redaction never leaks the raw ticket.
-    let redacted = redact_path_for_log(&format!("{base_b}/only-b.txt"));
+    let raw_path = format!("{base_b}/only-b.txt");
+    let redacted = redact_path_for_log(&raw_path);
     assert_eq!(redacted, "/app-frames/<redacted>");
     assert!(!redacted.contains(&ticket_b));
 }
