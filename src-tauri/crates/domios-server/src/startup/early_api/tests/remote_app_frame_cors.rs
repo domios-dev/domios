@@ -77,53 +77,33 @@ async fn send(
 }
 
 async fn start_mock_app_backend() -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let app = Router::new()
-        .route(
-            "/api/projects",
-            any(|req: Request| async move {
-                let method = req.method().to_string();
-                let custom = req
-                    .headers()
-                    .get("x-custom-app-header")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_owned();
-                let body = to_bytes(req.into_body(), 64 * 1024).await.unwrap();
-                let mut resp = (
-                    StatusCode::OK,
-                    Json(json!({
-                        "method": method,
-                        "custom": custom,
-                        "body": String::from_utf8_lossy(&body),
-                    })),
-                )
-                    .into_response();
-                resp.headers_mut().insert(
-                    header::CONTENT_DISPOSITION,
-                    HeaderValue::from_static("attachment; filename=\"project.json\""),
-                );
-                resp
-            }),
-        )
-        .route(
-            "/clip.mp4",
-            axum::routing::get(|| async {
-                let mut resp = (StatusCode::PARTIAL_CONTENT, vec![b'V'; 100]).into_response();
-                let headers = resp.headers_mut();
-                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
-                headers.insert(
-                    header::CONTENT_RANGE,
-                    HeaderValue::from_static("bytes 0-99/300"),
-                );
-                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-                headers.insert(
-                    header::CONTENT_DISPOSITION,
-                    HeaderValue::from_static("inline; filename=\"clip.mp4\""),
-                );
-                headers.insert(header::ETAG, HeaderValue::from_static("\"clip-v1\""));
-                resp
-            }),
-        );
+    let app = Router::new().route(
+        "/api/projects",
+        any(|req: Request| async move {
+            let method = req.method().to_string();
+            let custom = req
+                .headers()
+                .get("x-custom-app-header")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            let body = to_bytes(req.into_body(), 64 * 1024).await.unwrap();
+            let mut resp = (
+                StatusCode::OK,
+                Json(json!({
+                    "method": method,
+                    "custom": custom,
+                    "body": String::from_utf8_lossy(&body),
+                })),
+            )
+                .into_response();
+            resp.headers_mut().insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"project.json\""),
+            );
+            resp
+        }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {
@@ -166,7 +146,8 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
     // with_startup_events(create_router_with_frontend).
     let api = EarlyApi::new(Some(OWNER_TOKEN.into()));
     let published = api.with_startup_events(codeterm_api::routes::create_router_with_frontend(
-        state, None,
+        state.clone(),
+        None,
     ));
     complete_service(&api);
     api.complete("integrity");
@@ -176,6 +157,14 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
         "tauri://localhost".to_owned(),
     ];
     let listener_router = api.listener_router(&origins, &[]);
+
+    let app_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app_dir.path().join("index.html"),
+        "<html><body>Video Studio</body></html>",
+    )
+    .unwrap();
+    std::fs::write(app_dir.path().join("clip.mp4"), vec![b'V'; 300]).unwrap();
 
     let (mock_addr, mock_server) = start_mock_app_backend().await;
     let auth = format!("Bearer {OWNER_TOKEN}");
@@ -190,7 +179,7 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
             "title": "Video Studio",
             "icon": "film",
             "description": "Production router CORS test",
-            "url": format!("http://127.0.0.1:{}", mock_addr.port()),
+            "dir": app_dir.path().to_string_lossy(),
         })),
     )
     .await;
@@ -202,6 +191,10 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
     );
     let opened: Value = serde_json::from_slice(&opened_bytes).unwrap();
     let app_id = opened["app_id"].as_str().unwrap();
+    state
+        .svc
+        .workspace_apps()
+        .attach_test_backend(app_id, mock_addr.port(), "/api");
 
     let (status, _, minted_bytes) = send(
         &listener_router,
@@ -284,13 +277,20 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
         assert!(resp_headers
             .get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
             .is_none());
+        assert_eq!(
+            resp_headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"project.json\"")
+        );
         assert_exposed_headers(&resp_headers);
         let body: Value = serde_json::from_slice(&resp_bytes).unwrap();
         assert_eq!(body["method"], method.as_str());
         assert_eq!(body["custom"], "studio-v1");
     }
 
-    // 3. Range/media response preserves Access-Control-Expose-Headers through the outer listener.
+    // 3. Real static media range response preserves Content-Range + Access-Control-Expose-Headers
+    // through the outer listener.
     let (status, media_headers, media_bytes) = send(
         &listener_router,
         Method::GET,
@@ -301,6 +301,18 @@ async fn production_listener_router_serves_remote_app_frame_preflight_and_expose
     .await;
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(media_bytes.len(), 100);
+    assert_eq!(
+        media_headers
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes 0-99/300")
+    );
+    assert_eq!(
+        media_headers
+            .get(header::ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes")
+    );
     assert_eq!(
         media_headers
             .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
