@@ -448,7 +448,9 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
     );
   }, [isRemoteOpaque, isReady, remoteFrameState.session, resolved, params, embedHost?.tabScope.peerId]);
   const liveIframeUrl = isRemoteOpaque ? (remoteBuilt?.iframeUrl ?? null) : (isReady ? resolved.iframeUrl : null);
+  const liveTargetOrigin = isReady ? resolved.targetOrigin : "";
   const liveRemoteNonce = isRemoteOpaque ? (remoteBuilt?.remoteFrameNonce ?? null) : null;
+  const mountedIframeUrl = isLive && isReady && !(isRemoteOpaque && remoteFrameState.error) ? liveIframeUrl : null;
   const remoteEmbedEntry = useMemo(() => {
     if (!isReady) return null;
     const clean = resolved.view.route.trim().replace(/^\/+/, "").split(/[?#]/, 1)[0] ?? "";
@@ -503,54 +505,74 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
     );
   }, [embedId, params, postToEmbedFrame, reservedHeight, tabId]);
 
+  // Keep volatile callbacks/state in refs so catalog refreshes, resizes, or visibility toggles
+  // never re-run `registerFrame` and close an opaque iframe's one-shot MessagePort.
+  const actionControllerRef = useRef(actionController);
+  actionControllerRef.current = actionController;
+  const blockHostRef = useRef(blockHost);
+  blockHostRef.current = blockHost;
+  const managerRef = useRef(manager);
+  managerRef.current = manager;
+  const slotKeyRef = useRef(slotKey);
+  slotKeyRef.current = slotKey;
+  const visibleRef = useRef(slotState?.visible);
+  visibleRef.current = slotState?.visible;
+  const postInitAndThemeRef = useRef(postInitAndTheme);
+  postInitAndThemeRef.current = postInitAndTheme;
+  const postToEmbedFrameRef = useRef(postToEmbedFrame);
+  postToEmbedFrameRef.current = postToEmbedFrame;
+
   // Bind mounted iframe to the SINGLE global bridge message router + theme observer.
+  // Keyed strictly on the mounted iframe's lifetime (URL + target origin + remote nonce).
   useEffect(() => {
-    if (!isLive || !isReady || !liveIframeUrl) return;
+    if (!mountedIframeUrl) return;
     const iframe = iframeRef.current;
     if (!iframe) return;
-    const targetOrigin = resolved.targetOrigin;
+    const targetOrigin = liveTargetOrigin;
     const unregister = embedBridgeRouter.registerFrame({
       iframe,
       targetOrigin,
       remoteFrameNonce: liveRemoteNonce,
       onPortReady: (port) => {
         opaquePortRef.current = port;
-        if (readyRef.current) postInitAndTheme(iframe, readyRef.current);
+        if (readyRef.current) postInitAndThemeRef.current(iframe, readyRef.current);
       },
       onTheme: (theme) => {
-        postToEmbedFrame(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars });
-        postToEmbedFrame(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "domios:theme", theme });
+        postToEmbedFrameRef.current(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars });
+        postToEmbedFrameRef.current(iframe, targetOrigin, { protocol: EMBED_APP_PROTOCOL, type: "domios:theme", theme });
       },
       onMessage: (data) => {
         const current = readyRef.current;
         if (!current) return;
+        const activeSlotKey = slotKeyRef.current;
+        const activeManager = managerRef.current;
         const type = data.type;
         if (type === "domios:ready") {
           setBridgeReady(true);
           setFrameLoaded(true);
-          manager.markReady(slotKey);
-          postInitAndTheme(iframe, current);
+          activeManager.markReady(activeSlotKey);
+          postInitAndThemeRef.current(iframe, current);
           return;
         }
         if (type === "domios:resize") {
           if (typeof data.height === "number" && Number.isFinite(data.height)) {
-            manager.acceptResize(slotKey, data.height);
+            activeManager.acceptResize(activeSlotKey, data.height);
           }
           return;
         }
         if (type === "domios:embed-state" || type === "domios:state") {
           const payload = type === "domios:embed-state" ? data.snapshot : data.state;
-          manager.publishSnapshot(slotKey, payload, current.targetOrigin);
+          activeManager.publishSnapshot(activeSlotKey, payload, current.targetOrigin);
           return;
         }
         if (type === "domios:action" || type === "domios:send") {
-          manager.touch(slotKey);
+          activeManager.touch(activeSlotKey);
           const intent = {
-            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            shown: Boolean(iframe.isConnected && visibleRef.current !== false),
             frameFocused: document.activeElement === iframe,
             activated: globalThis.navigator?.userActivation?.isActive === true,
           };
-          void actionController
+          void actionControllerRef.current
             .handleBridgeAction(
               {
                 appSlug: current.appSlug,
@@ -563,12 +585,12 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             )
             .then((outcome) => {
               if (outcome.ok) {
-                observeBlockInteraction(blockHost, "app", "submit");
+                observeBlockInteraction(blockHostRef.current, "app", "submit");
                 setNotice({ kind: "info", text: "Sent to agent" });
               } else {
                 setNotice({ kind: "warn", text: outcome.message });
               }
-              postToEmbedFrame(iframe, current.targetOrigin, {
+              postToEmbedFrameRef.current(iframe, current.targetOrigin, {
                 protocol: EMBED_APP_PROTOCOL,
                 type: "domios:action-result",
                 ok: outcome.ok,
@@ -580,21 +602,21 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         if (type === "domios:open-app") {
           const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
           if (requestId === null) return;
-          manager.touch(slotKey);
+          activeManager.touch(activeSlotKey);
           const intent = {
-            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            shown: Boolean(iframe.isConnected && visibleRef.current !== false),
             frameFocused: document.activeElement === iframe,
             activated: globalThis.navigator?.userActivation?.isActive === true,
           };
-          void actionController
+          void actionControllerRef.current
             .handleBridgeOpenApp({ readOnly: current.readOnly }, data, intent)
             .then((outcome) => {
               if (outcome.ok) {
-                observeBlockInteraction(blockHost, "app", "open");
+                observeBlockInteraction(blockHostRef.current, "app", "open");
               } else {
                 setNotice({ kind: "warn", text: outcome.message });
               }
-              postToEmbedFrame(
+              postToEmbedFrameRef.current(
                 iframe,
                 current.targetOrigin,
                 outcome.ok
@@ -624,7 +646,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         if (type === "domios:reveal") {
           const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
           if (requestId !== null) {
-            postToEmbedFrame(iframe, current.targetOrigin, {
+            postToEmbedFrameRef.current(iframe, current.targetOrigin, {
               protocol: EMBED_APP_PROTOCOL,
               type: "domios:reveal-result",
               id: requestId,
@@ -640,7 +662,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
       opaquePortRef.current = null;
       unregister();
     };
-  }, [actionController, blockHost, isLive, isReady, liveIframeUrl, liveRemoteNonce, manager, postInitAndTheme, postToEmbedFrame, resolved, slotKey, slotState?.visible]);
+  }, [mountedIframeUrl, liveTargetOrigin, liveRemoteNonce]);
 
   const handleOpenInApp = useCallback(async () => {
     if (!embedHost || busy) return;

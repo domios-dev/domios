@@ -570,11 +570,18 @@ test("AppEmbedBlock: remote web client frames /app-frames/<ticket>/ without allo
   const nonce = "c".repeat(32);
   const enabledCalls: boolean[] = [];
 
-  const catalog = makeCatalog({ remoteFrameMode: true });
+  let catalog = makeCatalog({ remoteFrameMode: true });
+  const catalogListeners = new Set<() => void>();
   const host: ChatBlockHost = {
     appEmbed: {
       tabScope: { tabId: "tab-remote", readOnly: false },
-      catalog: { subscribe: () => () => {}, read: () => catalog },
+      catalog: {
+        subscribe: (fn) => {
+          catalogListeners.add(fn);
+          return () => catalogListeners.delete(fn);
+        },
+        read: () => catalog,
+      },
       manager,
       sendTrackedAction: async () => {},
       useRemoteAppFrame(input) {
@@ -665,13 +672,32 @@ test("AppEmbedBlock: remote web client frames /app-frames/<ticket>/ without allo
     assert.equal(rawPostMessageCalls, 0);
     assert.equal(receivedByEmbed.some((m) => m.type === "domios:init" && m.appId === "app_canvas_1"), true);
 
+    // bridgeReady flip (false -> true), visibility toggle, and catalog refresh (new `resolved`
+    // identity) while live must NOT tear down `registerFrame` or close the one-shot MessagePort.
     await act(async () => {
       good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:ready" });
-      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:resize", height: 420 });
       await new Promise((r) => setTimeout(r, 15));
     });
     assert.equal(iframe.getAttribute("data-embed-ready"), "true");
+
+    await act(async () => {
+      FakeIntersectionObserver.trigger(viewport, false);
+      FakeIntersectionObserver.trigger(viewport, true);
+      catalog = makeCatalog({ remoteFrameMode: true });
+      for (const fn of catalogListeners) fn();
+    });
+
+    const beforeAfterRefresh = receivedByEmbed.length;
+    await act(async () => {
+      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:resize", height: 420 });
+      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:reveal", id: 7, path: "a.png" });
+      await new Promise((r) => setTimeout(r, 15));
+    });
     assert.equal(viewport.getAttribute("data-reserved-height"), "420");
+    assert.equal(
+      receivedByEmbed.slice(beforeAfterRefresh).some((m) => m.type === "domios:reveal-result" && m.id === 7),
+      true,
+    );
     good.port1.close();
   } finally {
     await view.close();
