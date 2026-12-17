@@ -21,7 +21,7 @@ fn ticket_stops_serving_after_active_ttl_wakes_during_dormant_and_dies_after_24h
         .issue_at(
             target.clone(),
             caller.clone(),
-            Some("https://pc.tailnet.ts.net".into()),
+            Some("https://pc.example.test".into()),
             t0,
             1_000,
         )
