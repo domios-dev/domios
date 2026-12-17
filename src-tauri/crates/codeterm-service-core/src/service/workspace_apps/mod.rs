@@ -21,6 +21,7 @@ mod plugin_apps;
 pub mod registry;
 mod registry_control;
 mod registry_ops;
+pub mod remote_frames;
 pub mod reveal;
 pub mod root_move;
 pub mod run_cli;

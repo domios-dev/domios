@@ -31,16 +31,21 @@ mod range;
 mod sites;
 
 use backend_proxy::note_proxy_agent_activity;
-pub use backend_proxy::proxy_managed_backend;
-pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_SCRIPT_PATH};
+pub use backend_proxy::{
+    encode_path_segment, encode_rel_path, proxy_managed_backend, validate_proxy_rel_path,
+};
+pub use bridge::{
+    inject_bridge_and_base, inject_bridge_script, render_remote_frame_bridge_js,
+    rewrite_bridge_script_src, BRIDGE_SCRIPT_PATH,
+};
 pub use frame_policy::AppHostOrigins;
-pub use mesh::proxy_local_url_content;
+pub use mesh::{proxy_local_url_content, proxy_mesh_app_content};
 use range::{extract_range, range_not_satisfiable, ByteRange};
 pub use sites::{AppSitePool, OriginPortFallback, OriginPortStatus};
 
 const STREAM_CHUNK_BYTES: usize = 65536;
-pub(super) const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendProxyTarget {

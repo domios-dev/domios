@@ -41,7 +41,7 @@ pub(super) fn note_proxy_agent_activity(
     svc.note_workspace_app_caller_activity(app_id, Some(caller), verb);
 }
 
-pub(super) fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
+pub fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
     if rel_path.contains(['\\', '\0', '@']) || rel_path.chars().any(char::is_control) {
         return Err("Invalid workspace app path");
     }
@@ -57,7 +57,7 @@ pub(super) fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str
     Ok(())
 }
 
-pub(super) fn encode_path_segment(segment: &str) -> String {
+pub fn encode_path_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
@@ -70,7 +70,7 @@ pub(super) fn encode_path_segment(segment: &str) -> String {
     out
 }
 
-pub(super) fn encode_rel_path(rel_path: &str) -> String {
+pub fn encode_rel_path(rel_path: &str) -> String {
     rel_path
         .trim_start_matches('/')
         .split('/')
@@ -98,8 +98,10 @@ fn is_hop_by_hop_header(name: &str) -> bool {
 /// legitimate browser caller, and it is same-origin, so CORS grants could only serve other sites.
 fn is_stripped_backend_response_header(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    matches!(lower.as_str(), "set-cookie" | "service-worker-allowed")
-        || lower.starts_with("access-control-")
+    matches!(
+        lower.as_str(),
+        "set-cookie" | "clear-site-data" | "service-worker-allowed"
+    ) || lower.starts_with("access-control-")
 }
 
 pub(super) fn map_proxy_method(method: &Method) -> Option<reqwest::Method> {
@@ -145,7 +147,12 @@ pub async fn proxy_managed_backend(
         if is_hop_by_hop_header(lower)
             || matches!(
                 lower,
-                "host" | "content-length" | "accept-encoding" | "x-codeterm-tab-id"
+                "host"
+                    | "content-length"
+                    | "accept-encoding"
+                    | "cookie"
+                    | "authorization"
+                    | "x-codeterm-tab-id"
             )
         {
             continue;
