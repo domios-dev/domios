@@ -962,3 +962,115 @@ fn redirect_and_header_sanitizers_block_escape_vectors() {
     strip_dangerous_upstream_headers(&mut stripped);
     assert!(stripped.is_empty());
 }
+
+#[tokio::test]
+async fn loopback_ws_closes_immediately_on_remote_access_epoch_change_without_remote_fence() {
+    use codeterm_service_core::{
+        mesh::account_mesh::AccountPresence,
+        service::workspace_apps::remote_frames::{RemoteFrameOwner, RemoteFrameTarget},
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    let h = setup();
+    {
+        let mut mesh = h.state.mesh.lock();
+        let mut account = mesh.account_state().clone();
+        account.presence = AccountPresence::SignedIn {
+            account_id: "acct-ws-test".into(),
+        };
+        mesh.apply_account_state(account);
+    }
+    let initial_epoch = h.state.mesh.lock().remote_access_epoch();
+    assert!(initial_epoch.is_some());
+
+    let issued = h
+        .state
+        .svc
+        .workspace_apps()
+        .remote_frames()
+        .issue(
+            RemoteFrameTarget::Local {
+                app_id: "app_ws".into(),
+            },
+            RemoteFrameOwner {
+                token_fp: "fp".into(),
+                client_id: Some("phone-ws".into()),
+                remote_access_epoch: initial_epoch,
+            },
+            None,
+        )
+        .unwrap();
+    let active = h
+        .state
+        .svc
+        .workspace_apps()
+        .remote_frames()
+        .validate_active(&issued.ticket, initial_epoch)
+        .unwrap();
+
+    let (client_io, bridge_client_io) = tokio::io::duplex(4096);
+    let (bridge_upstream_io, upstream_io) = tokio::io::duplex(4096);
+    let mut client_ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+    let bridge_client_ws =
+        WebSocketStream::from_raw_socket(bridge_client_io, Role::Server, None).await;
+    let bridge_upstream_ws =
+        WebSocketStream::from_raw_socket(bridge_upstream_io, Role::Client, None).await;
+    let mut upstream_ws = WebSocketStream::from_raw_socket(upstream_io, Role::Server, None).await;
+
+    let pump = tokio::spawn(super::ws::pump_bridge(
+        h.state.clone(),
+        issued.ticket.clone(),
+        active.expires_at,
+        active.revoked,
+        initial_epoch,
+        None,
+        None,
+        bridge_client_ws,
+        bridge_upstream_ws,
+    ));
+
+    // Prove frames flow bidirectionally before sign-out.
+    client_ws.send(Message::Text("hello".into())).await.unwrap();
+    let received = tokio::time::timeout(Duration::from_secs(1), upstream_ws.next())
+        .await
+        .expect("upstream frame deadline")
+        .unwrap()
+        .unwrap();
+    assert_eq!(received, Message::Text("hello".into()));
+    upstream_ws
+        .send(Message::Text("world".into()))
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(1), client_ws.next())
+        .await
+        .expect("client frame deadline")
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply, Message::Text("world".into()));
+
+    // Sign out while RemoteFence is None (matching loopback tailscale serve): WS must close immediately.
+    {
+        let mut mesh = h.state.mesh.lock();
+        let mut account = mesh.account_state().clone();
+        account.presence = AccountPresence::SignedOut;
+        mesh.apply_account_state(account);
+    }
+    assert_ne!(h.state.mesh.lock().remote_access_epoch(), initial_epoch);
+
+    tokio::time::timeout(Duration::from_secs(1), pump)
+        .await
+        .expect("ws bridge must close immediately on epoch change")
+        .unwrap();
+    let client_close = tokio::time::timeout(Duration::from_secs(1), client_ws.next())
+        .await
+        .expect("client close frame deadline");
+    assert!(matches!(
+        client_close,
+        None | Some(Ok(Message::Close(_))) | Some(Err(_))
+    ));
+}

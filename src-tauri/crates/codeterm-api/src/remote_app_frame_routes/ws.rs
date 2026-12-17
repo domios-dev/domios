@@ -234,6 +234,7 @@ pub(super) async fn handle_ws_upgrade(
         .and_then(|value| HeaderValue::from_str(value).ok());
 
     let on_upgrade = hyper::upgrade::on(&mut request);
+    let initial_epoch = state.mesh.lock().remote_access_epoch();
     let initial_expiry = active.expires_at;
     let revoked = active.revoked;
 
@@ -252,6 +253,7 @@ pub(super) async fn handle_ws_upgrade(
             ticket,
             initial_expiry,
             revoked,
+            initial_epoch,
             fence,
             generation_closed,
             client_ws,
@@ -277,12 +279,31 @@ pub(super) async fn handle_ws_upgrade(
     })
 }
 
+async fn wait_for_epoch_change(
+    mesh: codeterm_service_core::MeshStateHandle,
+    initial_epoch: Option<u64>,
+) {
+    loop {
+        let mut changed = {
+            let guard = mesh.lock();
+            if guard.remote_access_epoch() != initial_epoch {
+                return;
+            }
+            guard.gate_watch()
+        };
+        if changed.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn pump_bridge<C, U>(
+pub(super) async fn pump_bridge<C, U>(
     state: AppState,
     ticket: String,
     mut expires_at: Instant,
     mut revoked: tokio::sync::watch::Receiver<bool>,
+    initial_epoch: Option<u64>,
     fence: Option<RemoteFence>,
     generation_closed: Option<GenerationClosed>,
     client_ws: WebSocketStream<C>,
@@ -300,6 +321,7 @@ async fn pump_bridge<C, U>(
             None => std::future::pending::<()>().await,
         }
     };
+    let epoch_changed = wait_for_epoch_change(state.mesh.clone(), initial_epoch);
     let generation = async {
         match generation_closed {
             Some(closed) => closed.closed().await,
@@ -307,7 +329,7 @@ async fn pump_bridge<C, U>(
         }
     };
     let expiry_sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(expires_at));
-    tokio::pin!(fenced, generation, expiry_sleep);
+    tokio::pin!(fenced, epoch_changed, generation, expiry_sleep);
 
     loop {
         if *revoked.borrow() {
@@ -317,6 +339,7 @@ async fn pump_bridge<C, U>(
             biased;
             _ = &mut generation => break,
             _ = &mut fenced => break,
+            _ = &mut epoch_changed => break,
             changed = revoked.changed() => {
                 if changed.is_err() || *revoked.borrow() {
                     break;
