@@ -19,9 +19,7 @@ use axum::{
     Json, Router,
 };
 use codeterm_service_core::service::workspace_apps::{
-    app_server::{
-        self, AppHostOrigins, BackendProxyTarget, MAX_HTML_INJECT_BYTES, MAX_PROXY_BODY_BYTES,
-    },
+    app_server::{self, AppHostOrigins, BackendProxyTarget, MAX_HTML_INJECT_BYTES},
     remote_frames::{
         is_valid_ticket, ActiveRemoteFrame, RemoteFrameError, RemoteFrameOwner, RemoteFrameTarget,
     },
@@ -59,7 +57,7 @@ pub(crate) fn frame_router() -> Router<AppState> {
         .route("/app-frames/{ticket}", any(serve_entry))
         .route("/app-frames/{ticket}/", any(serve_entry))
         .route("/app-frames/{ticket}/{*rel_path}", any(serve_asset))
-        .layer(DefaultBodyLimit::max(MAX_PROXY_BODY_BYTES))
+        .layer(DefaultBodyLimit::disable())
 }
 
 #[derive(Default, Deserialize)]

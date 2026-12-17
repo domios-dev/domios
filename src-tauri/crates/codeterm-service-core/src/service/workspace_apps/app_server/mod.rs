@@ -136,6 +136,7 @@ fn build_router(state: AppServerState) -> Router {
             "/mesh-apps/{peer_id}/{app_id}/{*rel_path}",
             any(mesh::serve_mesh_asset),
         )
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             frame_policy::add_frame_ancestors,

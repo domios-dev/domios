@@ -247,3 +247,77 @@ async fn core_backend_mount_reports_unavailable_without_hiding_static_routes() {
         .unwrap();
     assert_eq!(asset.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn proxy_managed_backend_streams_uploads_above_16_mib_with_content_length() {
+    use futures_util::StreamExt;
+
+    const CHUNK_SIZE: usize = 64 * 1024;
+    const CHUNK_COUNT: usize = 320; // 20 MiB (> 16 MiB)
+    const TOTAL_BYTES: u64 = (CHUNK_SIZE * CHUNK_COUNT) as u64;
+
+    let mock = Router::new()
+        .route(
+            "/api/upload",
+            axum::routing::post(|headers: HeaderMap, body: Body| async move {
+                let forwarded_len = headers
+                    .get(header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let mut stream = body.into_data_stream();
+                let mut total: u64 = 0;
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk.expect("streamed upload chunk");
+                    total += bytes.len() as u64;
+                }
+                axum::Json(serde_json::json!({
+                    "total": total,
+                    "content_length": forwarded_len,
+                }))
+            }),
+        )
+        .layer(axum::extract::DefaultBodyLimit::disable());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    let stream = async_stream::stream! {
+        let chunk = Bytes::from(vec![b'U'; CHUNK_SIZE]);
+        for _ in 0..CHUNK_COUNT {
+            yield Ok::<Bytes, std::io::Error>(chunk.clone());
+        }
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&TOTAL_BYTES.to_string()).unwrap(),
+    );
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+
+    let resp = proxy_managed_backend(
+        port,
+        Some("api/upload"),
+        None,
+        Method::POST,
+        headers,
+        Body::from_stream(stream),
+        false,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["total"].as_u64(), Some(TOTAL_BYTES));
+    assert_eq!(
+        json["content_length"].as_str(),
+        Some(TOTAL_BYTES.to_string().as_str())
+    );
+
+    server.abort();
+}
