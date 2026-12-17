@@ -19,6 +19,7 @@ lives in `git log` with no aggregated narrative.
 - Mark up images in a full-window drawing editor with three pressure-sensitive brushes, seamless highlighter strokes, color and size controls, and smoother ink rendering. A **Draw** bubble appears briefly above newly pasted images, and Overpaint lets you annotate images already in a chat or in full-screen view without overwriting the original file.
 - When a message is too long for a provider's message size limit, the message field warns you before sending and offers **Attach as file** to send it as an attachment instead; direct sends over the limit return a clear size error, and oversized routed messages between agents spill automatically into a linked file.
 - In Claude chats, the context gauge shows a tick mark at the session's real automatic compaction point and notes roughly when the conversation will summarize.
+- Workspace Apps and in-chat app cards now open in the web client from a phone or another computer.
 
 ### Fixed
 
