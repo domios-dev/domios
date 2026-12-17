@@ -14,9 +14,74 @@ fn update_handoff_waits_for_turn_and_recovers_only_once() {
 
 #[test]
 fn runtime_version_mismatch_uses_only_reported_version() {
-    assert!(!version_mismatch(None, "2.0"));
-    assert!(!version_mismatch(Some("2.0"), "2.0"));
-    assert!(version_mismatch(Some("1.0"), "2.0"));
+    assert!(!version_mismatch(None, Some("2.0")));
+    assert!(!version_mismatch(Some("2.0"), Some("2.0")));
+    assert!(version_mismatch(Some("1.0"), Some("2.0")));
+    assert!(!version_mismatch(Some("0.3.346"), None));
+}
+
+#[test]
+fn non_cli_runtime_hosts_stay_ready_when_reporting_unrelated_version() {
+    let direct: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
+        "runtime": "stdio-jsonrpc",
+        "command": { "binary": "provider-cli", "args": [] },
+        "requestMethods": {},
+        "notificationMethods": []
+    }))
+    .unwrap();
+    assert!(runtime_reports_cli_version(&direct, &["provider-cli"]));
+    assert!(runtime_reports_cli_version(
+        &direct,
+        &["primary-cli", "provider-cli"]
+    ));
+
+    let sdk_hosted: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
+        "runtime": "stdio-jsonrpc",
+        "command": { "binary": "node", "args": [] },
+        "sdkRuntime": {
+            "bundleScript": "sdk-host/index.mjs",
+            "sdkPackage": "@example/sdk",
+            "sdkVersion": "0.3.346",
+            "minHostRuntimeVersion": "18.14.0",
+            "executableEnv": "DOMIOS_EXAMPLE_EXECUTABLE",
+            "requiredCliBinary": "provider-cli"
+        },
+        "requestMethods": {},
+        "notificationMethods": []
+    }))
+    .unwrap();
+    assert!(!runtime_reports_cli_version(&sdk_hosted, &["provider-cli"]));
+
+    let profile_hosted: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
+        "runtime": "stdio-jsonrpc",
+        "command": { "binary": "acp-agent", "args": [] },
+        "launchProfiles": {
+            "example": { "binary": "example-acp", "args": [] }
+        },
+        "requestMethods": {},
+        "notificationMethods": []
+    }))
+    .unwrap();
+    assert!(!runtime_reports_cli_version(&profile_hosted, &["acp"]));
+
+    let wrapper_hosted: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
+        "runtime": "stdio-jsonrpc",
+        "command": { "binary": "node", "args": [] },
+        "requestMethods": {},
+        "notificationMethods": []
+    }))
+    .unwrap();
+    assert!(!runtime_reports_cli_version(
+        &wrapper_hosted,
+        &["provider-cli"]
+    ));
+
+    for capability in [&sdk_hosted, &profile_hosted, &wrapper_hosted] {
+        let expected = runtime_reports_cli_version(capability, &["provider-cli"]).then_some("2.1.352");
+        let mismatch = version_mismatch(Some("0.3.346"), expected);
+        assert!(!mismatch);
+        assert_eq!(decide(true, false, mismatch, true, false), Decision::Observe);
+    }
 }
 
 #[test]

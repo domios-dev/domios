@@ -221,3 +221,88 @@ fn idle_runtime_recovers_without_a_continuation_for_every_role() {
             .all(|r| r["method"] != "submitTurn"));
     }
 }
+
+#[test]
+fn provider_update_non_cli_runtime_host_stays_ready_with_unrelated_version() {
+    let fixture = RuntimeFixture::prepared_with_launch_profiles(
+        SOURCE,
+        true,
+        Some(json!({"hosted": {"binary": "node", "args": []}})),
+    );
+    agent_runtime::transport::launch(
+        &fixture.service,
+        PROVIDER,
+        &fixture.tab,
+        json!({"launchProfile": "hosted", "systemPrompt": PROMPT, "model": "supplied-model"}),
+    )
+    .unwrap();
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    let original = session.context.lock().clone();
+    let count = fixture.requests().len();
+    crate::service::provider_runtime_update::completed(
+        &fixture.service,
+        PROVIDER,
+        "2.1.351",
+        "2.1.352",
+    );
+    crate::async_runtime::block_on(async {
+        let mut changes = session.control_changes.subscribe();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                changes.borrow_and_update();
+                let context = session.context.lock().clone();
+                if context.binding_nonce != original.binding_nonce
+                    && session
+                        .thread_loaded
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    && matches!(
+                        session.state.lock().phase,
+                        agent_runtime::model::RuntimePhase::Ready
+                    )
+                {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    });
+    let requests = fixture.requests();
+    assert_eq!(
+        requests[count..]
+            .iter()
+            .filter(|request| request["method"] == "initialize")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests[count..]
+            .iter()
+            .filter(|request| request["method"] == "resumeThread")
+            .count(),
+        1
+    );
+    assert_eq!(session.context.lock().thread_id, original.thread_id);
+    let tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&fixture.tab)
+        .unwrap()
+        .clone();
+    assert_eq!(tab.agent_runtime_state.as_ref().unwrap()["state"], "loaded");
+    assert_eq!(
+        tab.agent_runtime_state.as_ref().unwrap()["binaryVersion"],
+        "fixture-runtime"
+    );
+    agent_runtime::transport::send(
+        &fixture.service,
+        &fixture.tab,
+        &crate::service::messenger::AgentInput::Human(
+            crate::service::messenger::HumanInput::composer("opaque post-update input"),
+        ),
+        None,
+    )
+    .unwrap();
+}
