@@ -31,6 +31,7 @@ lives in `git log` with no aggregated narrative.
 - Concierge tabs opened right after startup now wait automatically for neighbor permissions to finish loading and start on their own without getting stuck on **Restoring…**, never-used Claude concierge tabs no longer ask for recovery on every startup, account and subscription prompts stay visible above the chat background with direct actions, and any tab whose start is refused settles immediately with a plain-language recovery notice.
 - The `@` menu in the message field scrolls in one clean list with a single active row highlight.
 - Links open everywhere: clicking links in chats, HTML cards, pages, apps and plugin views opens them directly on desktop and web without leaving the current view.
+- Returning to a long chat after sleep or a dropped connection (including on phones) now shows the latest messages right away instead of getting stuck on stale history or leaving a finished tool row marked **Running**.
 
 ## [1.24.7]
 
