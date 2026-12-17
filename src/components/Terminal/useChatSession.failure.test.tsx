@@ -173,8 +173,8 @@ it("bounds aborted attach recovery and resumes on a later activation", async () 
   }
   await act(async () => root.render(<Probe />));
   expect(starts).toBe(2);
-  expect(latest?.error).toBeNull();
-  expect(latest?.attachmentState).not.toBe("failed");
+  expect(latest?.error).toBeTruthy();
+  expect(latest?.attachmentState).toBe("failed");
   resumed = true;
   await act(async () => root.render(<Probe active={false} />));
   await act(async () => root.render(<Probe />));

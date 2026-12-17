@@ -281,7 +281,7 @@ export const ChatSetupState = memo(function ChatSetupState({
       primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
-    return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title="Chat transcript unavailable" detail={UNAVAILABLE_COPY[view.reason]} />;
+    return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title="Chat transcript unavailable" detail={UNAVAILABLE_COPY[view.reason]} primary={onRetry ? { label: "Try again", testId: "chat-retry", run: onRetry } : undefined} />;
   }
 
   return (

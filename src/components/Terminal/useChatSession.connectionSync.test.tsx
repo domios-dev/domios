@@ -3,6 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { fireResync } from "../../lib/resync";
+import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
+import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { useChatSession } from "./useChatSession";
 
@@ -161,5 +165,288 @@ describe("useChatSession connection sync & recovery", () => {
     expect(starts).toBe(3);
     expect(latest?.attachmentState).toBe("attached");
     expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("aborts a hung attach when a wake/reconnect raises the wanted generation", async () => {
+    const tabId = `conn-hung-supersede-${++tabSeq}`;
+    const startCalls: Array<{ subscriptionId: unknown; signal: unknown }> = [];
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      startCalls.push({ subscriptionId: args.subscriptionId, signal: args.signal });
+      if (startCalls.length === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (startCalls.length === 2) return new Promise(() => {});
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-1", "Done long ago")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages[0]?.toolStatus).toBe("running");
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(startCalls).toHaveLength(2);
+    expect(latest?.attachmentState).toBe("attaching");
+    expect((startCalls[1].signal as AbortSignal).aborted).toBe(false);
+
+    await act(async () => {
+      window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
+    });
+    await flush();
+    expect((startCalls[1].signal as AbortSignal).aborted).toBe(true);
+    expect(startCalls).toHaveLength(3);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+    expect(latest?.allMessages.some(m => m.id === "a-1")).toBe(true);
+  });
+
+  it("surfaces lasting failure after two consecutive interrupted reads and still adopts live updates", async () => {
+    const tabId = `conn-double-interrupted-${++tabSeq}`;
+    let starts = 0;
+    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
+    __setListenForTest(async (event, handler) => {
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler;
+      return () => {};
+    });
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) throw new RetryableMuxError(`/api/tabs/${tabId}/chat-raw/start`, "Carrier lost");
+      if (starts === 3) throw new OutcomeUnknown("POST", `/api/tabs/${tabId}/chat-raw/start`, "Reconnect drop");
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-ok", "Recovered")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.attachmentState).toBe("attached");
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("failed");
+    expect(latest?.error).toBeTruthy();
+
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          messages: [completedBashRow(), assistantRow("a-live", "Live update after interruption")],
+        },
+      });
+    });
+    await flush();
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.error).toBeNull();
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("surfaces lasting failure after two consecutive AbortErrors without parking silently in idle", async () => {
+    const tabId = `conn-double-abort-${++tabSeq}`;
+    let starts = 0;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts <= 3) throw new DOMException("Aborted", "AbortError");
+      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("failed");
+    expect(latest?.error).toBeTruthy();
+
+    await act(async () => latest?.retry());
+    await flush();
+    expect(starts).toBe(4);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("exits attaching on unadoptable snapshot with unchanged authority, shows notice beside kept rows, and allows retry", async () => {
+    const tabId = `conn-mismatch-${++tabSeq}`;
+    let starts = 0;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) {
+        return {
+          ...itemSnapshot(args.subscriptionId, []),
+          source_session_id: "stale-other-session",
+          session_binding_nonce: "other-nonce",
+        };
+      }
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-m", "Recovered")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.snapshotReady).toBe(true);
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+
+    const renderedView = chatBodyView({
+      snapshotReady: latest?.snapshotReady,
+      hasTranscript: (latest?.allMessages.length ?? 0) > 0,
+      chatLoading: latest?.loading ?? false,
+      unavailable: latest?.transcriptUnavailable ?? null,
+      bootView: { kind: "none" },
+      attachmentError: latest?.attachmentState === "failed" ? latest?.error : null,
+    });
+    expect(latest?.attachmentState).toBe("failed");
+    expect(renderedView).toEqual({ kind: "failed", reason: "authority_mismatch" });
+    expect(chatRowVisible(latest!.allMessages[0]!, {
+      setupView: renderedView,
+      showRemoteState: false,
+      snapshotReady: latest!.snapshotReady,
+      hasHeldWindow: false,
+      firstTurnReady: false,
+      attachmentState: latest!.attachmentState,
+      localFirstTurnSends: [],
+      undelivered: [],
+    })).toBe(true);
+
+    await act(async () => latest?.retry());
+    await flush();
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.transcriptUnavailable).toBeNull();
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("supersedes an in-flight attach when overflow resync arrives", async () => {
+    const tabId = `conn-overflow-attaching-${++tabSeq}`;
+    let resolveSecondStart!: (value: unknown) => void;
+    let starts = 0;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-post-overflow", "Post-overflow answer")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(2);
+    expect(latest?.attachmentState).toBe("attaching");
+
+    await act(async () => {
+      fireResync("overflow");
+    });
+    await flush();
+
+    await act(async () => {
+      resolveSecondStart(itemSnapshot("sub-pre-overflow", [runningBashRow()]));
+    });
+    await flush();
+
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("caps live events queued during attaching and runs one follow-up attach after overflow", async () => {
+    const tabId = `conn-pending-overflow-${++tabSeq}`;
+    let resolveSecondStart!: (value: unknown) => void;
+    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
+    let starts = 0;
+    __setListenForTest(async (event, handler) => {
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler;
+      return () => {};
+    });
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
+      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-final", "Fresh after overflow")]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(latest?.attachmentState).toBe("attaching");
+
+    await act(async () => {
+      for (let i = 0; i < 600; i++) {
+        liveHandler?.({
+          payload: {
+            tab_id: tabId,
+            ...AUTHORITY,
+            messages: [assistantRow(`live-${i}`, `chunk ${i}`, `2026-12-17T01:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`)],
+          },
+        });
+      }
+    });
+    await flush();
+    expect(starts).toBe(2);
+
+    await act(async () => {
+      resolveSecondStart(itemSnapshot("sub-2", [runningBashRow()]));
+    });
+    await flush();
+
+    expect(starts).toBe(3);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
+  });
+
+  it("does not double-read on a normal wake", async () => {
+    const tabId = `conn-single-wake-${++tabSeq}`;
+    let starts = 0;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(starts).toBe(1);
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      setDocumentVisibility("visible");
+    });
+    await flush();
+    expect(starts).toBe(2);
+    expect(latest?.attachmentState).toBe("attached");
   });
 });
