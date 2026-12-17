@@ -306,3 +306,141 @@ fn provider_update_non_cli_runtime_host_stays_ready_with_unrelated_version() {
     )
     .unwrap();
 }
+
+fn wait_degraded(fixture: &RuntimeFixture, session: &Arc<agent_runtime::engine::Session>) {
+    crate::async_runtime::block_on(async {
+        let mut changes = session.control_changes.subscribe();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                changes.borrow_and_update();
+                if fixture
+                    .service
+                    .mux
+                    .read()
+                    .get_tab(&fixture.tab)
+                    .unwrap()
+                    .agent_runtime_state
+                    .as_ref()
+                    .is_some_and(|state| state["state"] == "degraded")
+                {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn provider_update_real_failure_shows_reason_and_recovers_on_next_send_or_wake() {
+    for mode in ["send", "wake", "wake_agent_ready"] {
+        let fixture = RuntimeFixture::new();
+        let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+        let thread = session.context.lock().thread_id.clone();
+        let count = fixture.requests().len();
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&fixture.tab)
+            .unwrap()
+            .agent_runtime_config =
+            Some(json!({"systemPrompt": "opaque refused identity", "model": "supplied-model"}));
+        crate::service::provider_runtime_update::completed(
+            &fixture.service,
+            PROVIDER,
+            "1.0",
+            "fixture-runtime",
+        );
+        wait_degraded(&fixture, &session);
+
+        let requests = fixture.requests();
+        assert_eq!(
+            requests[count..]
+                .iter()
+                .filter(|request| request["method"] == "initialize")
+                .count(),
+            2
+        );
+        assert_eq!(
+            requests[count..]
+                .iter()
+                .filter(|request| request["method"] == "resumeThread")
+                .count(),
+            2
+        );
+        let state = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .agent_runtime_state
+            .clone()
+            .unwrap();
+        assert_eq!(state["state"], "degraded");
+        assert_eq!(state["failureCode"], "process_unavailable");
+        assert!(
+            state["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("fixture load refused")),
+            "unexpected degraded reason: {state}"
+        );
+
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&fixture.tab)
+            .unwrap()
+            .agent_runtime_config =
+            Some(json!({"systemPrompt": PROMPT, "model": "supplied-model"}));
+
+        match mode {
+            "send" => {
+                agent_runtime::transport::send(
+                    &fixture.service,
+                    &fixture.tab,
+                    &crate::service::messenger::AgentInput::Human(
+                        crate::service::messenger::HumanInput::composer(
+                            "opaque post-failure input",
+                        ),
+                    ),
+                    None,
+                )
+                .unwrap();
+            }
+            "wake" => {
+                fixture.service.wake_tab_on_request(&fixture.tab).unwrap();
+            }
+            "wake_agent_ready" => {
+                fixture
+                    .service
+                    .mux
+                    .write()
+                    .get_tab_mut(&fixture.tab)
+                    .unwrap()
+                    .boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+                fixture.service.wake_tab_on_request(&fixture.tab).unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        let current = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+        assert!(matches!(
+            current.state.lock().phase,
+            agent_runtime::model::RuntimePhase::Ready
+        ));
+        assert_eq!(current.context.lock().thread_id, thread);
+        let tab = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .clone();
+        assert_eq!(tab.agent_runtime_state.as_ref().unwrap()["state"], "loaded");
+    }
+}

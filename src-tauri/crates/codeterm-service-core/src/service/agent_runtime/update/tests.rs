@@ -77,7 +77,8 @@ fn non_cli_runtime_hosts_stay_ready_when_reporting_unrelated_version() {
     ));
 
     for capability in [&sdk_hosted, &profile_hosted, &wrapper_hosted] {
-        let expected = runtime_reports_cli_version(capability, &["provider-cli"]).then_some("2.1.352");
+        let expected =
+            runtime_reports_cli_version(capability, &["provider-cli"]).then_some("2.1.352");
         let mismatch = version_mismatch(Some("0.3.346"), expected);
         assert!(!mismatch);
         assert_eq!(decide(true, false, mismatch, true, false), Decision::Observe);
@@ -101,4 +102,56 @@ fn recoverable_failure_is_loading_until_the_single_recovery_is_exhausted() {
     mask_recoverable_failure(&mut visible, false);
     assert_eq!(visible.state, "degraded");
     assert!(visible.reason.is_some());
+}
+
+#[test]
+fn failed_update_handoff_preserves_reason_and_clears_permanent_refusal() {
+    let mut refused = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = refused.begin();
+    degrade_state_for_update_failure(
+        &mut refused,
+        epoch,
+        &RuntimeFailure::Refused("restart refused".into()),
+    );
+    let snapshot = refused.snapshot();
+    assert_eq!(snapshot.state, "degraded");
+    assert!(snapshot
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("restart refused")));
+    assert_eq!(
+        refused.failure_code,
+        Some(RuntimeFailureCode::ProcessUnavailable)
+    );
+
+    let mut dead = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = dead.begin();
+    degrade_state_for_update_failure(
+        &mut dead,
+        epoch,
+        &RuntimeFailure::ProcessExited {
+            code: Some(1),
+            signal: None,
+            stderr: "runtime dead".into(),
+            requested: false,
+        },
+    );
+    let snapshot = dead.snapshot();
+    assert_eq!(snapshot.state, "degraded");
+    assert!(snapshot
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("runtime dead")));
+    assert_eq!(
+        dead.failure_code,
+        Some(RuntimeFailureCode::ProcessUnavailable)
+    );
+
+    let mut missing = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = missing.begin();
+    degrade_state_for_update_failure(&mut missing, epoch, &RuntimeFailure::ConversationMissing);
+    assert_eq!(
+        missing.failure_code,
+        Some(RuntimeFailureCode::ThreadNotFound)
+    );
 }

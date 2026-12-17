@@ -1,10 +1,10 @@
 use super::{
     engine::{self, Session},
-    model::{RuntimeFailure, RuntimePhase},
+    model::{RuntimeFailure, RuntimePhase, RuntimeState},
     restart,
 };
 use crate::service::ServiceContext;
-use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
+use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeFailureCode};
 use std::sync::{atomic::Ordering, Arc};
 
 struct UpdateTarget {
@@ -85,6 +85,26 @@ pub(super) fn busy(session: &Session) -> bool {
     context.active_turn_id.is_some() || !context.active_turns.is_empty()
 }
 
+fn degrade_state_for_update_failure(
+    state: &mut RuntimeState,
+    epoch: u64,
+    reason: &RuntimeFailure,
+) {
+    state.degrade(epoch, reason);
+    // Keep update-handoff refusals retryable on the next send or wake
+    // instead of latching a permanent `provider_refused` short-circuit.
+    if state.failure_code == Some(RuntimeFailureCode::ProviderRefused) {
+        state.failure_code = Some(RuntimeFailureCode::ProcessUnavailable);
+    }
+}
+
+fn degrade_update_failure(session: &Session, reason: &RuntimeFailure) {
+    session.recovery.reset();
+    let mut state = session.state.lock();
+    let epoch = state.epoch;
+    degrade_state_for_update_failure(&mut state, epoch, reason);
+}
+
 pub(crate) fn schedule(svc: &ServiceContext, tab: &str, version: &str) {
     let Some(session) = engine::for_tab(tab) else {
         return;
@@ -141,10 +161,19 @@ async fn monitor(
                         .store(false, Ordering::Release);
                 }
                 if current && failed {
-                    let reason = failure.unwrap_or_else(|| RuntimeFailure::Refused(
-                        format!("Runtime failed after provider update to {}; automatic recovery exhausted (reported version: {})", target.version, session.state.lock().binary_version.as_deref().unwrap_or("unknown"))));
-                    let epoch = session.state.lock().epoch;
-                    session.state.lock().degrade(epoch, &reason);
+                    let reason = failure.unwrap_or_else(|| RuntimeFailure::SpawnFailed {
+                        reason: format!(
+                            "Runtime failed after provider update to {}; automatic recovery exhausted (reported version: {})",
+                            target.version,
+                            session
+                                .state
+                                .lock()
+                                .binary_version
+                                .as_deref()
+                                .unwrap_or("unknown")
+                        ),
+                    });
+                    degrade_update_failure(&session, &reason);
                     engine::publish_degraded(&svc, &tab, &session);
                 }
                 return;
@@ -171,10 +200,10 @@ async fn monitor(
                         }
                         if failure.is_none() {
                             let owner = svc.clone();
-                            let target = tab.clone();
+                            let target_tab = tab.clone();
                             let thread = thread.clone();
                             match tokio::task::spawn_blocking(move || {
-                                owner.restore_caller_binding(&target, thread.as_deref())
+                                owner.restore_caller_binding(&target_tab, thread.as_deref())
                             }).await {
                                 Ok(Ok(_)) => {}
                                 result => log::warn!("[provider-runtime-update] tab={tab} caller restoration failed: {result:?}"),
