@@ -33,6 +33,7 @@ lives in `git log` with no aggregated narrative.
 - The `@` menu in the message field scrolls in one clean list with a single active row highlight.
 - Links open everywhere: clicking links in chats, HTML cards, pages, apps and plugin views opens them directly on desktop and web without leaving the current view.
 - Returning to a long chat after sleep or a dropped connection (including on phones) now shows the latest messages right away instead of getting stuck on stale history or leaving a finished tool row marked **Running**.
+- Links inside HTML cards, pages and plugin views open on the desktop.
 
 ## [1.24.7]
 
