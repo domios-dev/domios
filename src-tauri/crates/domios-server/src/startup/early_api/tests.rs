@@ -462,6 +462,7 @@ async fn ready_health_delegates_authentication_to_the_active_router() {
     );
 }
 
+mod remote_app_frame_cors;
 mod stalled_memory;
 
 #[tokio::test]

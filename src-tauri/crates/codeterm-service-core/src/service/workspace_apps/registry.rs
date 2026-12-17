@@ -52,17 +52,23 @@ pub struct WorkspaceAppsRegistry {
     launch_ready: Condvar,
     ended_tab_scopes: Mutex<Vec<String>>,
     sites: AppSitePool,
+    remote_frames: super::remote_frames::RemoteFrameTickets,
     mesh: MeshStateSlot,
     watchers: Mutex<Option<watch::AppWatchManager>>,
     pub(super) inspect: Arc<super::inspect::InspectRelayHub>,
     pub(super) placement: Arc<super::placement::PlacementRelayHub>,
     pub(super) restored: std::sync::atomic::AtomicBool,
     pub(super) move_in_progress: std::sync::atomic::AtomicBool,
+    #[cfg(any(test, feature = "test-support"))]
+    test_backend_targets: Mutex<HashMap<String, BackendProxyTarget>>,
 }
 
 impl WorkspaceAppsRegistry {
     fn stop_watchers_and_backends(&self) {
         self.watchers.lock().take();
+        self.remote_frames.clear();
+        #[cfg(any(test, feature = "test-support"))]
+        self.test_backend_targets.lock().clear();
         let backends: Vec<Arc<ManagedBackend>> = {
             let mut guard = self.inner.lock();
             guard
@@ -236,6 +242,37 @@ impl WorkspaceAppsRegistry {
             .map(|entry| entry.instance.source.clone())
     }
 
+    pub fn remote_frames(&self) -> &super::remote_frames::RemoteFrameTickets {
+        &self.remote_frames
+    }
+
+    pub fn active_entry_path(&self, app_id: &str) -> Option<String> {
+        let guard = self.inner.lock();
+        let entry = guard.active.get(app_id)?;
+        super::remote_frames::entry_path_for_instance(&entry.instance)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn attach_test_backend(&self, app_id: &str, port: u16, mount: &str) {
+        self.test_backend_targets.lock().insert(
+            app_id.to_owned(),
+            BackendProxyTarget::Running {
+                port,
+                mount: mount.to_owned(),
+            },
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn test_backend_target(&self, app_id: &str) -> Option<BackendProxyTarget> {
+        self.test_backend_targets.lock().get(app_id).cloned()
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn test_backend_target(&self, _app_id: &str) -> Option<BackendProxyTarget> {
+        None
+    }
+
     pub fn resolve_content_target(
         &self,
         app_id: &str,
@@ -261,9 +298,11 @@ impl WorkspaceAppsRegistry {
         };
         let target = match backend {
             Some(b) => Some(b.proxy_target()),
-            None => spec_mount.map(|mount| BackendProxyTarget::Unavailable {
-                mount,
-                error: runtime_err,
+            None => self.test_backend_target(app_id).or_else(|| {
+                spec_mount.map(|mount| BackendProxyTarget::Unavailable {
+                    mount,
+                    error: runtime_err,
+                })
             }),
         };
         Some((source, target, upstream))

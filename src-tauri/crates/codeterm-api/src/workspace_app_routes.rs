@@ -46,6 +46,14 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/local-origin",
             get(local_origin).delete(release_local_origin_frame),
         )
+        .route(
+            "/api/apps/{app_id}/remote-frame",
+            post(crate::remote_app_frame_routes::issue_or_renew_remote_frame),
+        )
+        .route(
+            "/api/apps/{app_id}/remote-frame/revoke",
+            post(crate::remote_app_frame_routes::revoke_remote_frame),
+        )
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
         .route(
@@ -921,7 +929,7 @@ async fn app_content_asset(
     serve_app_content(&state, &app_id, Some(rel_path), method, uri, headers, body).await
 }
 
-async fn serve_app_content(
+pub(crate) async fn serve_app_content(
     state: &AppState,
     app_id: &str,
     rel_path: Option<String>,
@@ -1046,6 +1054,30 @@ async fn serve_app_content(
             app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Core { slug, entry } => {
+            if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
+                match backend_target {
+                    Some(app_server::BackendProxyTarget::Running { port, mount })
+                        if app_server::matches_backend_mount(rel, &mount) =>
+                    {
+                        return app_server::proxy_managed_backend(
+                            port,
+                            Some(rel),
+                            uri.query(),
+                            method,
+                            headers,
+                            body,
+                            false,
+                        )
+                        .await;
+                    }
+                    Some(app_server::BackendProxyTarget::Unavailable { mount, error })
+                        if app_server::matches_backend_mount(rel, &mount) =>
+                    {
+                        return app_server::backend_unavailable_response(error.as_deref());
+                    }
+                    _ => {}
+                }
+            }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Surface { .. } => (

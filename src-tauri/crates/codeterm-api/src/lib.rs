@@ -80,6 +80,7 @@ mod preview_refusal;
 pub mod prompt_suggestion_routes;
 pub(crate) mod provider_cli_routes;
 pub mod pty_routes;
+pub mod remote_app_frame_routes;
 pub mod remote_team_routes;
 pub mod services_routes;
 pub(crate) mod session_binding_routes;

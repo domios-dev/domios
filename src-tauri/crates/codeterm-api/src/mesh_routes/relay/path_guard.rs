@@ -104,6 +104,12 @@ pub(super) fn is_workspace_app_path(path: &str) -> bool {
         || is_plugin_package_path(bare)
 }
 
+pub(super) fn is_local_only_workspace_app_path(bare: &str) -> bool {
+    bare == "/api/apps/local-origin"
+        || (bare.starts_with("/api/apps/")
+            && (bare.ends_with("/remote-frame") || bare.ends_with("/remote-frame/revoke")))
+}
+
 pub(super) fn preflight_outbound(
     identity: &crate::auth::CallerIdentity,
     headers: &axum::http::HeaderMap,
@@ -112,10 +118,10 @@ pub(super) fn preflight_outbound(
     let is_local = matches!(identity, crate::auth::CallerIdentity::Local);
     if is_workspace_app_path(&req.path) {
         let bare = codeterm_service_core::api_support::access_policy::request_path(&req.path);
-        if bare == "/api/apps/local-origin" {
+        if is_local_only_workspace_app_path(bare) {
             return Err((
                 axum::http::StatusCode::FORBIDDEN,
-                "Workspace app local origin is local-only".into(),
+                "Workspace app frame endpoint is local-only".into(),
             ));
         }
         if !is_local || headers.contains_key("x-codeterm-tab-id") {

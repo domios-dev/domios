@@ -65,6 +65,10 @@ fn build_proxied_response(
         copy_upstream_header(&upstream, reqwest::header::ACCEPT_RANGES).or_else(|| {
             (status == StatusCode::PARTIAL_CONTENT).then(|| HeaderValue::from_static("bytes"))
         });
+    let location = status
+        .is_redirection()
+        .then(|| copy_upstream_header(&upstream, reqwest::header::LOCATION))
+        .flatten();
 
     let body = if *method == Method::HEAD {
         Body::empty()
@@ -89,6 +93,9 @@ fn build_proxied_response(
     }
     if let Some(value) = accept_ranges {
         out_headers.insert(header::ACCEPT_RANGES, value);
+    }
+    if let Some(value) = location {
+        out_headers.insert(header::LOCATION, value);
     }
     out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     out_headers.insert(
@@ -204,6 +211,36 @@ async fn serve_mesh_content(
     if let Some(refused) = refuse_foreign_site(&state.gate, &method, &uri, &headers, &site) {
         return refused;
     }
+    let Some(mesh_handle) = state.mesh.lock().clone() else {
+        return text_status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Mesh transport unavailable",
+        );
+    };
+    proxy_mesh_app_content(
+        mesh_handle,
+        peer_id,
+        app_id,
+        rel_path,
+        uri.query(),
+        method,
+        headers,
+        body,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn proxy_mesh_app_content(
+    mesh_handle: MeshStateHandle,
+    peer_id: String,
+    app_id: String,
+    rel_path: Option<String>,
+    query: Option<&str>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     let Some(upstream_method) = map_proxy_method(&method) else {
         return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
     };
@@ -237,13 +274,6 @@ async fn serve_mesh_content(
             Ok(_) => None,
             Err(_) => return text_status(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large"),
         }
-    };
-
-    let Some(mesh_handle) = state.mesh.lock().clone() else {
-        return text_status(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Mesh transport unavailable",
-        );
     };
 
     let peer_lookup = peer_id.clone();
@@ -312,7 +342,7 @@ async fn serve_mesh_content(
         Some(rel) => format!("/api/apps/{encoded_app}/content/{}", encode_rel_path(rel)),
         None => format!("/api/apps/{encoded_app}/content"),
     };
-    if let Some(query) = uri.query().filter(|q| !q.is_empty()) {
+    if let Some(query) = query.filter(|q| !q.is_empty()) {
         target_path.push('?');
         target_path.push_str(query);
     }
