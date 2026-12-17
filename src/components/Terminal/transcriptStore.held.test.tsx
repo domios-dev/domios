@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, test } from "vitest";
+import { afterEach, beforeEach, test, vi } from "vitest";
 import { transcriptRows } from "@codeterm/chat-core";
 import { awaitsTranscriptEcho, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -33,12 +33,17 @@ async function streamDelta(id: string, seq: number): Promise<void> {
       range: null,
       rows: [{ id, type: "assistant", content: `fragment ${seq}`, seq }],
     });
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await vi.runAllTimersAsync();
   });
 }
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
 afterEach(() => {
   clearTranscriptWindows();
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
