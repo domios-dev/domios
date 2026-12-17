@@ -1074,6 +1074,7 @@ export function useChatSession({
     else requestRecoveryAttach();
   }, [listenerReady, requestRecoveryAttach]);
 
+  const isRemoteTab = parseCompositeTabId(tabId) !== null;
   const reconcileActivation = useCallback((cause: string) => {
     if (!listenerReady) {
       if (["failed", "idle"].includes(attachmentStateRef.current) && !listenerStartingRef.current) {
@@ -1081,8 +1082,11 @@ export function useChatSession({
       }
       return;
     }
+    // A remote tab's own relay-stream signals supersede in-flight attaches directly via onRemoteTabEventSignal;
+    // a local SSE reconnect must not abort an unrelated remote attach that is already in flight.
+    if (isRemoteTab && cause === "stream_reconnected" && attachmentStateRef.current === "attaching") return;
     if (attachmentStateRef.current !== "awaiting_session") requestRecoveryAttach(false, cause);
-  }, [listenerReady, requestRecoveryAttach]);
+  }, [isRemoteTab, listenerReady, requestRecoveryAttach]);
   useChatActivationReconcile(active, reconcileActivation);
 
   useEffect(() => {
