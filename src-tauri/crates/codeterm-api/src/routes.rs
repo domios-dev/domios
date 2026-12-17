@@ -20,9 +20,9 @@ use super::{
 
 mod cors;
 mod frontend_missing;
-pub use cors::cors_layer;
 #[cfg(test)]
 use cors::{configured_origin, FRONTEND_REQUEST_HEADERS};
+pub use cors::{cors_layer, ScopedCorsLayer, ScopedCorsService};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -1078,10 +1078,7 @@ pub(super) fn apply_middleware(router: Router<AppState>, state: AppState) -> Rou
         super::local_preview_routes::secure_headers,
     ));
     let configured_origins = state.config.lock().api.cors_allow_origins.clone();
-    let router = router.layer(cors::app_scoped_cors_layer(
-        &frontend_origins,
-        &configured_origins,
-    ));
+    let router = router.layer(cors::cors_layer(&frontend_origins, &configured_origins));
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),
         super::auth::remote::middleware,

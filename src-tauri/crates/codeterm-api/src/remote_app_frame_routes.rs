@@ -34,7 +34,8 @@ use crate::routes::AppState;
 mod ws;
 
 const REMOTE_FRAME_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; frame-ancestors 'self'";
-const EXPOSE_HEADERS: &str = "Content-Range, Accept-Ranges, Content-Length, Content-Type, ETag";
+const EXPOSE_HEADERS: &str =
+    "Content-Range, Accept-Ranges, Content-Length, Content-Type, Content-Disposition, ETag";
 const ALLOW_METHODS: &str = "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS";
 const DEFAULT_ALLOW_HEADERS: &str = "Content-Type, Accept, Range";
 const BRIDGE_REL_PATH: &str = "__domios/bridge.js";
@@ -409,14 +410,17 @@ fn filter_requested_headers(headers: &HeaderMap) -> String {
     for item in raw.split(',') {
         let trimmed = item.trim();
         if trimmed.is_empty()
-            || trimmed.len() > 64
+            || trimmed.len() > 128
             || trimmed.eq_ignore_ascii_case("authorization")
             || trimmed.eq_ignore_ascii_case("cookie")
             || !trimmed
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         {
             continue;
+        }
+        if allowed.len() >= 64 {
+            break;
         }
         allowed.push(trimmed);
     }
@@ -449,7 +453,12 @@ fn preflight_response(headers: &HeaderMap) -> Response {
         header::ACCESS_CONTROL_MAX_AGE,
         HeaderValue::from_static("600"),
     );
-    out.insert(header::VARY, HeaderValue::from_static("Origin"));
+    out.insert(
+        header::VARY,
+        HeaderValue::from_static(
+            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        ),
+    );
     apply_mandatory_security_headers(out, false);
     response
 }

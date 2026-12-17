@@ -25,7 +25,7 @@ pub(super) fn configured_origin(origin: &str) -> Option<axum::http::HeaderValue>
     origin.parse().ok()
 }
 
-pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> CorsLayer {
+fn frontend_cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> CorsLayer {
     let mut origins = frontend_origins
         .iter()
         .filter_map(|origin| origin.parse::<axum::http::HeaderValue>().ok())
@@ -65,17 +65,14 @@ pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) ->
 
 /// Applies the strict frontend CORS policy to every route except `/app-frames/...`, which owns
 /// its own ticket-gated `Origin: null` CORS policy for sandboxed workspace app iframes.
-pub(super) fn app_scoped_cors_layer(
-    frontend_origins: &[String],
-    configured_origins: &[String],
-) -> ScopedCorsLayer {
+pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> ScopedCorsLayer {
     ScopedCorsLayer {
-        cors: cors_layer(frontend_origins, configured_origins),
+        cors: frontend_cors_layer(frontend_origins, configured_origins),
     }
 }
 
 #[derive(Clone)]
-pub(super) struct ScopedCorsLayer {
+pub struct ScopedCorsLayer {
     cors: CorsLayer,
 }
 
@@ -91,7 +88,7 @@ impl<S: Clone> tower::Layer<S> for ScopedCorsLayer {
 }
 
 #[derive(Clone)]
-pub(super) struct ScopedCorsService<S, C> {
+pub struct ScopedCorsService<S, C> {
     raw: S,
     cors: C,
 }

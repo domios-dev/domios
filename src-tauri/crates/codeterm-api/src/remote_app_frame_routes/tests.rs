@@ -329,6 +329,24 @@ async fn remote_frame_mint_serves_rewritten_html_bridge_module_cors_and_private_
             .and_then(|v| v.to_str().ok()),
         Some("private")
     );
+    let exposed = range_headers
+        .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    for expected in [
+        "Content-Range",
+        "Accept-Ranges",
+        "Content-Length",
+        "Content-Disposition",
+        "ETag",
+    ] {
+        assert!(
+            exposed
+                .split(',')
+                .any(|item| item.trim().eq_ignore_ascii_case(expected)),
+            "expected {expected} in Access-Control-Expose-Headers: {exposed}"
+        );
+    }
     assert_eq!(range_bytes.len(), 100);
 }
 
@@ -381,7 +399,7 @@ async fn remote_frame_cors_preflight_is_scoped_and_api_still_refuses_null_origin
             ("access-control-request-method", "POST"),
             (
                 "access-control-request-headers",
-                "Content-Type, X-Custom, Authorization, Cookie",
+                "content-type, x-custom-app-header, x.app.trace, Authorization, Cookie",
             ),
         ],
         None,
@@ -395,12 +413,30 @@ async fn remote_frame_cors_preflight_is_scoped_and_api_still_refuses_null_origin
             .and_then(|v| v.to_str().ok()),
         Some("null")
     );
+    let vary = pre_headers
+        .get(header::VARY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(vary.contains("Origin"), "expected Origin in Vary: {vary}");
+    let allow_methods = pre_headers
+        .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    for method_name in ["POST", "PUT", "PATCH", "DELETE"] {
+        assert!(
+            allow_methods
+                .split(',')
+                .any(|value| value.trim() == method_name),
+            "expected {method_name} in Access-Control-Allow-Methods: {allow_methods}"
+        );
+    }
     let allow_headers = pre_headers
         .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert!(allow_headers.contains("Content-Type"));
-    assert!(allow_headers.contains("X-Custom"));
+    assert!(allow_headers.contains("content-type"));
+    assert!(allow_headers.contains("x-custom-app-header"));
+    assert!(allow_headers.contains("x.app.trace"));
     assert!(!allow_headers.to_ascii_lowercase().contains("authorization"));
     assert!(!allow_headers.to_ascii_lowercase().contains("cookie"));
 
