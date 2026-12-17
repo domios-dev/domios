@@ -924,6 +924,11 @@ fn redirect_and_header_sanitizers_block_escape_vectors() {
         "/../api/apps",
         "../api/apps",
         "/foo\\bar",
+        "/..%2f..%2fapi/apps",
+        "/..%2F..%2Fapi/apps",
+        "/..%5capi/apps",
+        "/..#x",
+        "..#x",
     ] {
         let mut headers = HeaderMap::new();
         headers.insert(header::LOCATION, HeaderValue::from_str(bad).unwrap());
@@ -943,6 +948,28 @@ fn redirect_and_header_sanitizers_block_escape_vectors() {
     assert_eq!(
         ok.get(header::LOCATION).unwrap(),
         format!("/app-frames/{ticket}/dashboard?tab=1").as_str()
+    );
+
+    let mut with_fragment = HeaderMap::new();
+    with_fragment.insert(header::LOCATION, HeaderValue::from_static("/view#a:b"));
+    assert!(confine_redirect_location(&mut with_fragment, &ticket));
+    assert_eq!(
+        with_fragment.get(header::LOCATION).unwrap(),
+        format!("/app-frames/{ticket}/view#a:b").as_str()
+    );
+
+    let mut with_query_and_fragment = HeaderMap::new();
+    with_query_and_fragment.insert(
+        header::LOCATION,
+        HeaderValue::from_static("/view?mode=1#a:b"),
+    );
+    assert!(confine_redirect_location(
+        &mut with_query_and_fragment,
+        &ticket
+    ));
+    assert_eq!(
+        with_query_and_fragment.get(header::LOCATION).unwrap(),
+        format!("/app-frames/{ticket}/view?mode=1#a:b").as_str()
     );
 
     let mut stripped = HeaderMap::new();

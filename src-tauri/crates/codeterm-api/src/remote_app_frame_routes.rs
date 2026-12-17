@@ -524,6 +524,11 @@ fn strip_dangerous_upstream_headers(headers: &mut HeaderMap) {
     }
 }
 
+fn has_encoded_path_separator(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2f") || lower.contains("%5c")
+}
+
 fn confine_redirect_location(headers: &mut HeaderMap, ticket: &str) -> bool {
     let Some(raw_value) = headers.get(header::LOCATION) else {
         return true;
@@ -533,17 +538,24 @@ fn confine_redirect_location(headers: &mut HeaderMap, ticket: &str) -> bool {
         return false;
     };
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.contains(['\\', '\r', '\n', '\0'])
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.contains('\\')
+        || trimmed.chars().any(char::is_control)
     {
         headers.remove(header::LOCATION);
         return false;
     }
-    let (path_part, query_part) = match trimmed.split_once('?') {
-        Some((path, query)) => (path, Some(query)),
+    let (before_fragment, fragment_part) = match trimmed.split_once('#') {
+        Some((before, fragment)) => (before, Some(fragment)),
         None => (trimmed, None),
     };
-    // External schemes (http://, https://, javascript:, data:, etc.) are blocked.
-    if path_part.contains(':') {
+    let (path_part, query_part) = match before_fragment.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (before_fragment, None),
+    };
+    // External schemes (http://, https://, javascript:, data:, etc.) and encoded path separators are blocked.
+    if path_part.contains(':') || has_encoded_path_separator(path_part) {
         headers.remove(header::LOCATION);
         return false;
     }
@@ -571,6 +583,10 @@ fn confine_redirect_location(headers: &mut HeaderMap, ticket: &str) -> bool {
             rewritten.push('?');
             rewritten.push_str(query);
         }
+        if let Some(fragment) = fragment_part {
+            rewritten.push('#');
+            rewritten.push_str(fragment);
+        }
         match HeaderValue::from_str(&rewritten) {
             Ok(value) => {
                 headers.insert(header::LOCATION, value);
@@ -583,7 +599,7 @@ fn confine_redirect_location(headers: &mut HeaderMap, ticket: &str) -> bool {
         }
     }
     // Relative path without leading slash: disallow traversal segments.
-    if app_server::validate_proxy_rel_path(path_part).is_err() {
+    if !path_part.is_empty() && app_server::validate_proxy_rel_path(path_part).is_err() {
         headers.remove(header::LOCATION);
         return false;
     }
