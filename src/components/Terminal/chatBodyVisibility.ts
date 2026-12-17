@@ -38,6 +38,7 @@ export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.restoreLoadRefused) return CHAT_BODY_NONE;
   if (input.bootView.kind === "launch_failed" || input.bootView.kind === "terminal_prompt" || input.bootView.kind === "exited") return input.bootView;
   if (input.attachmentError) return { kind: "attach_failed", reason: input.attachmentError };
+  if (input.unavailable === "authority_mismatch") return { kind: "failed", reason: input.unavailable };
   if ((input.firstTurnReady || input.hasUndeliveredSends) && !input.unavailable) return CHAT_BODY_NONE;
   if (input.hasHeldWindow) return CHAT_BODY_NONE;
   if (input.snapshotReady === false) {
@@ -89,7 +90,13 @@ export function chatRowVisible(
   },
 ): boolean {
   if (isOpenInteractiveRow(msg)) return true;
-  if (facts.setupView.kind !== "none") return isLocalSendRow(msg, facts.undelivered);
+  if (facts.setupView.kind !== "none") {
+    if ((facts.setupView.kind === "attach_failed" || facts.setupView.kind === "failed")
+      && (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow)) {
+      return true;
+    }
+    return isLocalSendRow(msg, facts.undelivered);
+  }
   if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
   if (isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered)) return true;
   const initialAttachPending = facts.attachmentState === undefined

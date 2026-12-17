@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHAT_REATTACHED_EVENT } from "../components/Terminal/chatReattach";
+import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "./terminalViewerEvents";
 import { configureDaemonTransport } from "./daemonBootstrap";
 import { onResync } from "./resync";
 import type { ResyncReason } from "./resyncModel";
@@ -26,6 +27,7 @@ interface Sub {
   path: string;
   emit(frame: unknown): void;
   ready(): void;
+  activity(): void;
   end(outcome?: StreamEnd): void;
 }
 
@@ -77,12 +79,13 @@ describe("webEvents per-stream chat interest", () => {
       subscribe(
         path: string,
         onEvent: (name: string, data: unknown) => void,
-        opts?: { signal?: AbortSignal; onReady?: () => void; onEnd?: (end: StreamEnd) => void },
+        opts?: { signal?: AbortSignal; onReady?: () => void; onActivity?: () => void; onEnd?: (end: StreamEnd) => void },
       ) {
         const sub: Sub = {
           path,
           emit: frame => onEvent("message", frame),
           ready: () => opts?.onReady?.(),
+          activity: () => opts?.onActivity?.(),
           end: (outcome = { reason: "eof" }) => opts?.onEnd?.(outcome),
         };
         subs.push(sub);
@@ -379,5 +382,78 @@ describe("webEvents per-stream chat interest", () => {
       body: { tabIds: ["tab-c"] },
     });
     unlistenC();
+  });
+
+  it("defers TERMINAL_VIEWER_RECONNECTED_EVENT on reconnect until placement-stream-ready publishes the new stream id, with activity fallback", async () => {
+    const claimedAtReconnect: Array<string | null> = [];
+    const onReconnected = () => {
+      claimedAtReconnect.push(claimChatStartInterest("tab-a")?.eventStreamId ?? null);
+    };
+    window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnected);
+    const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
+    try {
+      const sub1 = latestSub();
+      sub1.ready();
+      sub1.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-1" } });
+      expect(claimedAtReconnect).toEqual([]);
+
+      // Reconnect #1: onReady arrives before placement-stream-ready(s-2).
+      sub1.end({ reason: "eof" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const sub2 = latestSub();
+      sub2.ready();
+      expect(claimedAtReconnect).toEqual([]);
+      sub2.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-2" } });
+      expect(claimedAtReconnect).toEqual(["s-2"]);
+
+      // Reconnect #2: keepalive activity without placement-stream-ready still flushes reconnect cleanly.
+      sub2.end({ reason: "eof" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const sub3 = latestSub();
+      sub3.ready();
+      expect(claimedAtReconnect).toEqual(["s-2"]);
+      sub3.activity();
+      expect(claimedAtReconnect).toEqual(["s-2", null]);
+
+      // Reconnect #3: non-placement chat frame flushes TERMINAL_VIEWER_RECONNECTED_EVENT BEFORE delivering the frame.
+      const order: string[] = [];
+      const onReconnectOrder = () => order.push("reconnected");
+      const unlistenOrder = webListen("tab-chat-msg-tab-order", () => order.push("chat-msg"));
+      const stopResyncOrder = onResync(reason => order.push(`resync:${reason}`));
+      window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnectOrder);
+      try {
+        sub3.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub4 = latestSub();
+        sub4.ready();
+        sub4.emit({ event_type: "placement-stream-ready", data: { stream_id: "s-4" } });
+        order.length = 0;
+
+        sub4.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub5 = latestSub();
+        sub5.ready();
+        expect(order).toEqual([]);
+        sub5.emit({ event_type: "tab-chat-msg-tab-order", data: { messages: [] } });
+        expect(order).toEqual(["reconnected", "chat-msg"]);
+
+        // Reconnect #4: overflow frame flushes TERMINAL_VIEWER_RECONNECTED_EVENT BEFORE runFullResync.
+        order.length = 0;
+        sub5.end({ reason: "eof" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        const sub6 = latestSub();
+        sub6.ready();
+        expect(order).toEqual([]);
+        sub6.emit({ event_type: "overflow", data: { reason: "lagged", boot: "boot-1", next_seq: 10 } });
+        expect(order).toEqual(["reconnected", "resync:overflow"]);
+      } finally {
+        window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnectOrder);
+        stopResyncOrder();
+        unlistenOrder();
+      }
+    } finally {
+      window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, onReconnected);
+      unlistenA();
+    }
   });
 });

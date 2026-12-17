@@ -174,7 +174,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
                 ...(a.followTail === false ? { followTail: false } : {}),
                 ...(interest ?? {}),
-            }, { signal: a.signal as AbortSignal | undefined });
+            }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS });
         },
         chat_stop: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/stop`, {
             subscriptionId: s(a, "subscriptionId"),
@@ -195,7 +195,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             return clientFor(a).json<ChatResumeResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/resume`, {
                 cursor: s(a, "cursor"),
                 ...(interest ?? {}),
-            });
+            }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS });
         },
         chat_send_text: (a: Args) => clientFor(a).json<ChatSendStatus>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send`, {
             text: a.text,
@@ -322,13 +322,20 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 else
                     throw new Error("Unsupported remote PTY action");
             }
+            const readChatSuffix = suffix === "/chat-raw/start"
+                || suffix === "/chat-raw/resume"
+                || suffix === "/chat-raw/backfill"
+                || suffix === "/chat-raw/history";
+            const signal = a.signal as AbortSignal | undefined;
+            const relayOpts = readChatSuffix
+                ? { timeoutMs: REST_READ_TIMEOUT_MS, ...(signal ? { signal } : {}) }
+                : signal ? { signal } : undefined;
             const response = await clientFor(a).json("POST", "/api/mesh/relay-to", {
                 target_instance_id: peer,
                 method: s(a, "method"),
                 path,
                 body: a.body ?? null,
-            }, suffix === "/chat-raw/backfill" || suffix === "/chat-raw/history"
-                ? { timeoutMs: REST_READ_TIMEOUT_MS } : undefined);
+            }, relayOpts);
             const relay = response as {
                 ok?: boolean;
                 status?: number;

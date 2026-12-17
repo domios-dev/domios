@@ -69,6 +69,7 @@ let activeStreamId: string | null = null;
 let activeStreamClient: TransportClient | null = null;
 let streamInterestSeq = 0;
 let interestRouteUnsupported = false;
+let sawPlacementStreamReady = false;
 const chatStartGen = new Map<string, number>();
 
 export interface ChatStartInterest {
@@ -338,6 +339,7 @@ function runFullResync(info: OverflowData): void {
   fireResync(info.reason === "boot-changed" ? "epoch_changed" : "overflow");
   if (info.reason === "boot-changed") {
     interestRouteUnsupported = false;
+    sawPlacementStreamReady = false;
     // and needs revalidation after a daemon restart (usePtyConnection.ts).
     const detail: BootChangedDetail = { boot: info.boot, relayed: streamRelayed };
     if (typeof info.build === "string") detail.build = info.build;
@@ -351,6 +353,7 @@ function handleFrame(msg: EventFrame): void {
     if (typeof streamId === "string" && streamId) {
       setEventStreamId(streamId);
       if (!streamRelayed) {
+        sawPlacementStreamReady = true;
         activeStreamId = streamId;
         streamInterestSeq = 0;
         chatStartGen.clear();
@@ -413,9 +416,17 @@ async function runStream(): Promise<void> {
     const reconnecting = hasAttemptedConnection;
     hasAttemptedConnection = true;
     let connected = false;
+    let pendingReconnectDispatch = false;
     let sawApplicationFrame = false;
     let end: StreamEnd | undefined;
     const client = eventClient ?? baseDaemonTransport();
+    const target = relayTarget();
+    const flushReconnectDispatch = () => {
+      if (!pendingReconnectDispatch) return;
+      pendingReconnectDispatch = false;
+      window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
+      window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+    };
     const markConnected = (stage: "ready" | "activity" | "frame") => {
       if (abort.signal.aborted || generation !== streamGeneration || connected) return;
       connected = true;
@@ -423,8 +434,12 @@ async function runStream(): Promise<void> {
       reconnectState = transitionWebReconnect(reconnectState, "connected").state;
       diagnose(stage);
       if (reconnecting) {
-        window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
-        window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+        if ((stage === "ready" || stage === "frame") && sawPlacementStreamReady && target === null && !interestRouteUnsupported && !activeStreamId) {
+          pendingReconnectDispatch = true;
+        } else {
+          window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
+          window.dispatchEvent(new Event("codeterm-refresh-mux-state"));
+        }
       }
     };
     diagnose("attempt");
@@ -433,7 +448,6 @@ async function runStream(): Promise<void> {
       const seq = Number(cursor.slice(separator + 1));
       if (separator > 0 && Number.isSafeInteger(seq) && seq >= 0) seqGaps.adopt(cursor.slice(0, separator), seq);
     }
-    const target = relayTarget();
     clearStreamInterestState();
     activeStreamClient = client;
     await new Promise<void>((resolve) => {
@@ -445,7 +459,13 @@ async function runStream(): Promise<void> {
         const firstFrame = !sawApplicationFrame;
         sawApplicationFrame = true;
         markConnected("frame");
-        handleFrame(frame);
+        if (frame.event_type === "placement-stream-ready") {
+          handleFrame(frame);
+          flushReconnectDispatch();
+        } else {
+          flushReconnectDispatch();
+          handleFrame(frame);
+        }
         if (!firstFrame && frame.event_type === "overflow") signalEventStreamReady();
       }, {
         signal: abort.signal, raw: true,
@@ -466,6 +486,7 @@ async function runStream(): Promise<void> {
           lastFrameAt = Date.now();
           activityRevision += 1;
           markConnected("activity");
+          flushReconnectDispatch();
           if (!receiveDeadline) armReceiveDeadline(abort);
         },
         onEnd(outcome) {
@@ -540,6 +561,7 @@ export function resetWebEvents(): void {
   stopReconnect();
   clearStreamInterestState();
   interestRouteUnsupported = false;
+  sawPlacementStreamReady = false;
   hasAttemptedConnection = true;
   seqGaps.reset();
   const nextTarget = cursorKey();
@@ -568,6 +590,7 @@ export function __resetWebEventsForTest(): void {
   stopReconnect();
   clearStreamInterestState();
   interestRouteUnsupported = false;
+  sawPlacementStreamReady = false;
   seqGaps.reset();
   started = false;
   streamAbort?.abort();
