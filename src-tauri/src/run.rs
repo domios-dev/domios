@@ -9,6 +9,29 @@ use quit_plan::{ExitGate, QuitFeedback, QuitOrigin, QuitResolution, QuitStart};
 use std::{io, io::Read, path::PathBuf};
 use tauri::Manager;
 
+fn register_client_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
+        .register_uri_scheme_protocol(startup::frontend_shell::initial_document::SCHEME, |_, _| {
+            startup::frontend_shell::initial_document::protocol_response()
+        })
+        .plugin(startup::native_notification())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin({
+            let mut updater = tauri_plugin_updater::Builder::new();
+            if let Some(token) = option_env!("UPDATER_TOKEN") {
+                if !token.is_empty() {
+                    updater = updater
+                        .header("Authorization", format!("token {}", token))
+                        .unwrap()
+                        .header("Accept", "application/octet-stream")
+                        .unwrap();
+                }
+            }
+            updater.build()
+        })
+        .plugin(tauri_plugin_deep_link::init())
+}
+
 pub fn run(
     mut context: tauri::Context<codeterm_client_shell::app_runtime::Runtime>,
     register_commands: fn(
@@ -81,28 +104,7 @@ pub fn run(
         }));
     }
 
-    let builder = builder
-        .register_uri_scheme_protocol(startup::frontend_shell::initial_document::SCHEME, |_, _| {
-            startup::frontend_shell::initial_document::protocol_response()
-        })
-        .plugin(tauri_plugin_shell::init())
-        .plugin(startup::native_notification())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin({
-            let mut updater = tauri_plugin_updater::Builder::new();
-            if let Some(token) = option_env!("UPDATER_TOKEN") {
-                if !token.is_empty() {
-                    updater = updater
-                        .header("Authorization", format!("token {}", token))
-                        .unwrap()
-                        .header("Accept", "application/octet-stream")
-                        .unwrap();
-                }
-            }
-            updater.build()
-        });
-
-    let builder = builder.plugin(tauri_plugin_deep_link::init());
+    let builder = register_client_plugins(builder);
     register_commands(builder)
         .setup(move |app| {
             startup::client_logging::initialize();
@@ -812,5 +814,26 @@ mod process_split_contract_client_composition {
             select_client_instance(true, Some(OsStr::new("split-oracle-client")), Some(OsStr::new("7880"))).unwrap(),
             InstanceSelector::Development { instance: Some(name), port: 7880 } if name == "split-oracle-client"
         ));
+    }
+
+    #[test]
+    fn client_plugins_exclude_shell_plugin_that_intercepts_frame_links() {
+        let mut context = crate::app_context();
+        context.config_mut().build.dev_url = None;
+        context.config_mut().app.windows = vec![tauri::utils::config::WindowConfig {
+            create: false,
+            ..Default::default()
+        }];
+        let app = register_client_plugins(tauri::test::mock_builder())
+            .build(context)
+            .unwrap();
+        assert!(
+            !app.handle().remove_plugin("shell"),
+            "tauri-plugin-shell must not be registered; its init script intercepts link clicks in sandboxed frames"
+        );
+        assert!(app.handle().remove_plugin("notification"));
+        assert!(app.handle().remove_plugin("dialog"));
+        assert!(app.handle().remove_plugin("updater"));
+        assert!(app.handle().remove_plugin("deep-link"));
     }
 }
