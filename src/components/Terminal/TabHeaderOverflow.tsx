@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
+import { computeHeaderOverflowHidden } from "./tabHeaderOverflowModel";
 
 function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
   // One owned chips node moved into the in-tree panel; a portal container would cost every mounted tab a React listener set.
@@ -56,29 +57,34 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
         return;
       }
       const bounds = chips.getBoundingClientRect();
-      if (bounds.width === 0) return;
-      const items = Array.from(chips.children);
-      const boxes = items.map(item => item.getBoundingClientRect());
-      const occupied = boxes.filter(box => box.width > 0);
-      const firstBox = occupied.find(box => box.height > 0);
-      const gap = parseFloat(getComputedStyle(chips).columnGap) || 0;
-      const required = occupied.reduce((width, box) => width + box.width, 0) + gap * Math.max(0, occupied.length - 1);
-      const triggerSpace = trigger.current
-        ? trigger.current.getBoundingClientRect().width + (parseFloat(getComputedStyle(actions).columnGap) || 0)
+      const overflowing = trigger.current !== null;
+      const triggerWidth = trigger.current?.getBoundingClientRect().width ?? 0;
+      const triggerSpace = triggerWidth > 0
+        ? triggerWidth + (parseFloat(getComputedStyle(actions).columnGap) || 0)
         : 0;
-      const allFit = trigger.current !== null && required <= bounds.width + triggerSpace + 0.5;
-      let clipped = 0;
-      items.forEach((item, index) => {
-        const box = boxes[index];
-        const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
-        const hidden = !allFit && box.width > 0
-          && (wrapped || box.right > bounds.right + 0.5);
-        if (item.hasAttribute("data-tab-chip-clipped") !== hidden) {
-          item.toggleAttribute("data-tab-chip-clipped", hidden);
-        }
-        if (hidden) clipped += 1;
+      const availableWidth = bounds.width + triggerSpace;
+      if (availableWidth === 0) return;
+      const items = Array.from(chips.children);
+      const chipWidths = items.map((item) => {
+        const width = item.getBoundingClientRect().width;
+        if (width <= 0) return 0;
+        return item.scrollWidth > Math.ceil(width) + 1 ? item.scrollWidth : width;
       });
-      setCount(clipped);
+      const gap = parseFloat(getComputedStyle(chips).columnGap) || 0;
+      const hidden = computeHeaderOverflowHidden({
+        chipWidths,
+        availableWidth,
+        triggerWidth: triggerSpace,
+        gap,
+        overflowing,
+      });
+      items.forEach((item, index) => {
+        const clipped = hidden.has(index);
+        if (item.hasAttribute("data-tab-chip-clipped") !== clipped) {
+          item.toggleAttribute("data-tab-chip-clipped", clipped);
+        }
+      });
+      setCount(hidden.size);
     };
     let observed = false;
     const sizes = new ResizeObserver(() => {
