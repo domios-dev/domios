@@ -140,6 +140,24 @@ opt-level = 3
 [profile.dev.package.rquickjs-sys]
 opt-level = 3
 
+# Local BERT inference uses candle-core + gemm; unoptimized matrix kernels turn a few seconds of startup indexing into >10 min of 2-core burn in dev builds.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f16]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.dev.package.gemm-f64]
+opt-level = 3
+[profile.dev.package.gemm-c32]
+opt-level = 3
+[profile.dev.package.gemm-c64]
+opt-level = 3
+
 # Building the CLI's clap command is ~10^4x slower unoptimized; dev/test parsing otherwise hangs for minutes.
 [profile.dev.package.codeterm-cli]
 opt-level = 1
