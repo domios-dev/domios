@@ -304,10 +304,9 @@ impl NativeHostClient {
         );
         if is_new {
             let data = self.ready.identity.data.clone();
-            let cleared = tokio::task::spawn_blocking(move || {
-                codeterm_update::install_result::clear(&data)
-            })
-            .await;
+            let cleared =
+                tokio::task::spawn_blocking(move || codeterm_update::install_result::clear(&data))
+                    .await;
             if !matches!(cleared, Ok(Ok(()))) {
                 log::warn!("[updater] could not retire the last install result: {cleared:?}");
             }
