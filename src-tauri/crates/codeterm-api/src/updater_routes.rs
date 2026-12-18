@@ -130,11 +130,13 @@ pub async fn check_update(
         }
     };
 
-    let mut us = state.update_state.lock();
-    us.last_check = Some(info.clone());
-    us.last_check_time = Some(std::time::Instant::now());
-    us.set_phase(UpdatePhase::Idle);
-    drop(us);
+    // A scoped guard: `drop` alone would leave the future non-Send across the later await.
+    {
+        let mut us = state.update_state.lock();
+        us.last_check = Some(info.clone());
+        us.last_check_time = Some(std::time::Instant::now());
+        us.set_phase(UpdatePhase::Idle);
+    }
 
     state
         .svc
