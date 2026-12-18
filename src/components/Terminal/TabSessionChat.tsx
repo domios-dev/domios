@@ -347,10 +347,12 @@ function TabSessionChatBody({
   }, allMessages, documentAttachmentNames);
   const bootSetupView = chatSetupView(tab, attachmentState === "attached");
   const hasTranscript = enrichedMessages.length > 0;
+  const hasBoundSession = agentSessionId != null || chatBacking?.session_id != null;
   const localFirstTurnSends = useMemo(() => firstTurnLocalSends(deliverySends, tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const firstTurnReady = lazyFirstTurnComposerIsLive(tab) || (!snapshotReady && !tab?.frozen
-    && !tab?.agent_booting && tab?.boot_stage !== "spawn_failed" && localFirstTurnSends.length > 0);
+    && !tab?.agent_booting && tab?.boot_stage !== "spawn_failed"
+    && localFirstTurnSends.some(send => !hasBoundSession || !send.restored));
   const supportsExplicitTurnFork = descriptor?.agent_runtime?.threadHistory?.actions.includes("fork") === true;
   const usesAssistantCursorFork = !supportsExplicitTurnFork && runtime.state?.sessionCapabilities?.fork === true && runtime.state?.sessionCapabilities?.assistantCursorFork === true;
   const supportsMessageFork = supportsExplicitTurnFork || runtime.state?.sessionCapabilities?.fork === true;
@@ -399,8 +401,13 @@ function TabSessionChatBody({
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const preSnapshotSends = preSnapshotDeliverySends({
-    hasBoundSession: agentSessionId != null || chatBacking?.session_id != null,
-    firstTurnReady, localFirstTurnSends, undelivered,
+    hasBoundSession,
+    attachmentState,
+    attachmentBlocked: showRemoteState || remoteChatReconnecting || restoreLoadRefused || runtimeFailed,
+    bootView: bootSetupView,
+    unavailable: transcriptUnavailable,
+    localFirstTurnSends: firstTurnReady ? localFirstTurnSends : [],
+    undelivered,
   });
   const setupView = showRemoteState ? CHAT_BODY_NONE : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? CHAT_BODY_NONE : chatBodyView({
     restoreLoadRefused,

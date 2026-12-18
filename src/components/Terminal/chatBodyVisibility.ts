@@ -1,6 +1,6 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
-import type { DeliverySend } from "./chatDeliveryModel";
+import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { isLocalSendRow } from "./firstTurnLocalRows";
 import { placeOutboundReports, type OutboundReportPlacement } from "./outboundReportPlacement";
 
@@ -73,16 +73,27 @@ export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
 
 type PreSnapshotDelivery = {
   hasBoundSession: boolean;
-  firstTurnReady: boolean;
+  attachmentState: ChatAttachmentState;
+  attachmentBlocked: boolean;
+  bootView: ChatBodyView;
+  unavailable: ChatUnavailableReason | null;
   localFirstTurnSends: readonly DeliverySend[];
   undelivered: readonly DeliverySend[];
 };
 
-const NO_SENDS: readonly DeliverySend[] = [];
+function initialAttachmentPending(state: ChatAttachmentState | undefined): boolean {
+  return state === undefined || state === "idle" || state === "attaching";
+}
 
 export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {
-  if (facts.firstTurnReady) return facts.localFirstTurnSends;
-  return facts.hasBoundSession ? NO_SENDS : facts.undelivered;
+  const firstTurn = facts.localFirstTurnSends.filter(send => !send.restored && deliveryState(send) === "delivered");
+  const sends = firstTurn.length ? [...facts.undelivered, ...firstTurn] : facts.undelivered;
+  const waitingForHistory = facts.hasBoundSession && initialAttachmentPending(facts.attachmentState)
+    && !facts.attachmentBlocked && !facts.unavailable
+    && (facts.bootView.kind === "none" || facts.bootView.kind === "starting");
+
+  // Restored sends can resemble history while the transcript is still arriving.
+  return waitingForHistory ? sends.filter(send => !send.restored) : sends;
 }
 
 export function chatRowVisible(
@@ -104,10 +115,7 @@ export function chatRowVisible(
     return isLocalSendRow(msg, facts.preSnapshotSends);
   }
   if (facts.snapshotReady || facts.hasHeldWindow || isLocalSendRow(msg, facts.preSnapshotSends)) return true;
-  const initialAttachPending = facts.attachmentState === undefined
-    || facts.attachmentState === "idle"
-    || facts.attachmentState === "attaching";
-  return !initialAttachPending && (msg.type === "system" || msg.type === "status");
+  return !initialAttachmentPending(facts.attachmentState) && (msg.type === "system" || msg.type === "status");
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */
