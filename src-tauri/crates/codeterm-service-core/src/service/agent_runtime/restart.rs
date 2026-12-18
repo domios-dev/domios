@@ -484,6 +484,13 @@ async fn restart_inner(
             return Ok(None);
         }
     }
+    let waiting_update = session
+        .as_ref()
+        .filter(|_| idle_only)
+        .map(|session| super::engine::recovery::WaitingStart::enter(&session.recovery));
+    if idle_only && engine::person_stopped(tab) {
+        return Err(RuntimeFailure::StoppedByPerson);
+    }
     let account_process = match transition.as_mut() {
         Some(AccountTransition::Requested { target, source }) => {
             let process =
@@ -571,13 +578,20 @@ async fn restart_inner(
             ));
         }
     }
+    if idle_only && engine::person_stopped(tab) {
+        return Err(RuntimeFailure::StoppedByPerson);
+    }
     let nonce = super::authority::rotate_restart(svc, tab, provider, old_nonce)
         .map_err(RuntimeFailure::Refused)?;
     svc.stage_runtime_restart_binding(tab, binding);
     let mut bridge_retired = Ok(());
     let mut old_thread_empty = false;
     if let Some(session) = &session {
-        session.recovery.reset();
+        if idle_only {
+            session.recovery.clear_failure();
+        } else {
+            session.recovery.reset();
+        }
         // The client bridge is found by the old epoch and nonce, so it retires (its pending
         // requests answered, terminals killed) before the context moves to the new epoch.
         let process = session.process.lock().clone();
@@ -774,8 +788,10 @@ async fn restart_inner(
                 Some(target) => {
                     engine::ensure_with_invocation(svc, tab, target.invocation.clone()).await
                 }
+                None if idle_only => engine::ensure_if_not_stopped(svc, tab).await,
                 None => engine::ensure(svc, tab).await,
             };
+            drop(waiting_update);
             result.or_else(|error| engine::login_pending_session(svc, tab, error))?
         }
         Err(reason) => return Err(reason),

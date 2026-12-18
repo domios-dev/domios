@@ -3,7 +3,7 @@ use super::{
     model::{RuntimeFailure, RuntimePhase},
     restart,
 };
-use crate::service::ServiceContext;
+use crate::service::{MuxEmitCause, ServiceContext};
 use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
 use std::sync::{atomic::Ordering, Arc};
 
@@ -173,6 +173,7 @@ async fn monitor(
                                 .update_recovery_available
                                 .store(false, Ordering::Release);
                             engine::publish(&svc, &tab, &session);
+                            svc.emit_state_changed(MuxEmitCause::TabLifecycle);
                         }
                         return;
                     }
