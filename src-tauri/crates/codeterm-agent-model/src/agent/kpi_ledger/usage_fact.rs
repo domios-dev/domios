@@ -112,17 +112,8 @@ fn validate(candidate: &UsageCandidate) -> Result<Valid<'_>, &'static str> {
     let session_id = present(candidate.session_id.as_deref()).ok_or("session_id")?;
     let response_id = present(candidate.response_id.as_deref()).ok_or("response_id")?;
     let model = present(event.model.as_deref()).ok_or("model")?;
-    if model == identity_missing::MODEL_NOT_REPORTED {
-        return Err("model_not_reported");
-    }
     let effort = present(event.effort.as_deref()).ok_or("effort")?;
-    if effort == identity_missing::EFFORT_NOT_REPORTED {
-        return Err("effort_not_reported");
-    }
     let role = present(event.role.as_deref()).ok_or("role")?;
-    if role == identity_missing::NO_ROLE {
-        return Err("role_not_reported");
-    }
     let workspace_id = present(event.workspace_id.as_deref()).ok_or("workspace_id")?;
     let team_id = present(event.team_id.as_deref()).ok_or("team_id")?;
     let plan_id = present(event.plan_id.as_deref()).ok_or("plan_id")?;

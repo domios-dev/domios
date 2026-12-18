@@ -245,41 +245,33 @@ fn usage_fact_clean_history_sets_a_cutoff_writers_honor_and_is_once_only() {
 }
 
 #[test]
-fn writer_rejects_not_reported_identity_sentinels_and_audit_flags_stored_ones() {
+fn writer_and_audit_allow_missing_dimensions_for_known_providers() {
     use crate::agent::kpi_ledger::identity_missing as missing;
     let (_dir, ledger) = ledger();
-    let mut effort = candidate(Some(missing::EFFORT_NOT_REPORTED), "s1");
+    let mut unclassified = candidate(Some(missing::EFFORT_NOT_REPORTED), "s1");
+    unclassified.event.model = Some(missing::MODEL_NOT_REPORTED.into());
+    unclassified.event.role = Some(missing::NO_ROLE.into());
     assert_eq!(
-        ledger.record_usage_candidate(&effort).unwrap(),
-        UsageWrite::Rejected("effort_not_reported")
+        ledger.record_usage_candidate(&unclassified).unwrap(),
+        UsageWrite::Fact
     );
-    effort = candidate(Some("high"), "s2");
-    effort.event.model = Some(missing::MODEL_NOT_REPORTED.into());
-    assert_eq!(
-        ledger.record_usage_candidate(&effort).unwrap(),
-        UsageWrite::Rejected("model_not_reported")
-    );
-    let mut role = candidate(Some("high"), "s3");
-    role.event.role = Some(missing::NO_ROLE.into());
-    assert_eq!(
-        ledger.record_usage_candidate(&role).unwrap(),
-        UsageWrite::Rejected("role_not_reported")
-    );
+    assert!(ledger.usage_audit().unwrap().passed);
+
     let mut provider = candidate(Some("high"), "s4");
     provider.event.provider = missing::PROVIDER_NOT_REPORTED.into();
     assert_eq!(
         ledger.record_usage_candidate(&provider).unwrap(),
         UsageWrite::Rejected("provider_not_reported")
     );
-    assert_eq!(ledger.usage_fact_count().unwrap(), 0);
+    assert_eq!(ledger.usage_fact_count().unwrap(), 1);
 
-    ledger
-        .record_usage_candidate(&candidate(Some("high"), "ok"))
-        .unwrap();
     ledger
         .conn
         .lock()
-        .execute("UPDATE usage_fact SET effort = 'effort_not_reported'", [])
+        .execute(
+            "UPDATE usage_fact SET provider = ?1",
+            [missing::PROVIDER_NOT_REPORTED],
+        )
         .unwrap();
     let report = ledger.usage_audit().unwrap();
     assert!(!report.passed);
