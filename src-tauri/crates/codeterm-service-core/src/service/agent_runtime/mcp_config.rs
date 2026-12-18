@@ -19,7 +19,10 @@ pub fn operate(svc: &ServiceContext, tab: &str, request: Value) -> Result<Value,
         }
         (
             target.agent_type.clone().ok_or(UNSUPPORTED)?,
-            target.cwd.clone().ok_or("This tab has no working folder.")?,
+            target
+                .cwd
+                .clone()
+                .ok_or("This tab has no working folder.")?,
         )
     };
     let adapter = svc

@@ -64,8 +64,8 @@ assert.deepEqual(
   maskArgs(["-y", "pkg", "--api-key", "abc123", "--token=zzz", "Authorization: Bearer q", "--port", "9"]),
   ["-y", "pkg", "--api-key", MASK, `--token=${MASK}`, `Authorization: ${MASK}`, "--port", "9"],
 );
-assert.equal(maskUrl("https://me:pw@host.dev/mcp?key=1&mode=2"), `https://${MASK}@host.dev/mcp?key=${MASK}&mode=${MASK}`);
-assert.equal(maskUrl("https://host.dev/mcp"), "https://host.dev/mcp");
+assert.equal(maskUrl("https://me:pw@host.test/mcp?key=1&mode=2"), `https://${MASK}@host.test/mcp?key=${MASK}&mode=${MASK}`);
+assert.equal(maskUrl("https://host.test/mcp"), "https://host.test/mcp");
 
 // Key=value, header and address forms, wherever they sit in an argument.
 assert.deepEqual(
@@ -340,10 +340,10 @@ note = """
   assert.equal(box.execs.length, 1);
   assert.equal(box.execs[0].cwd, "/work/app", "a project server starts in the project");
 
-  const remote = machine({ [project]: JSON.stringify({ mcpServers: { r: { type: "http", url: "https://me:pw@x.dev/mcp?key=abc" } } }) });
+  const remote = machine({ [project]: JSON.stringify({ mcpServers: { r: { type: "http", url: "https://me:pw@x.test/mcp?key=abc" } } }) });
   const entry = ok(remote.call(claudeMcpDialect, { op: "list" }), "list").servers[0];
   const address = ok(remote.call(claudeMcpDialect, { op: "check", scope: "project", name: "r", revision: entry.revision }), "confirm");
-  assert.equal(address.command, `https://${MASK}@x.dev/mcp?key=${MASK}`);
+  assert.equal(address.command, `https://${MASK}@x.test/mcp?key=${MASK}`);
 }
 
 console.log("mcpConfig: ok");
