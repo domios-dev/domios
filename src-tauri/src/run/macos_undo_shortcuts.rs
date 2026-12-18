@@ -5,7 +5,6 @@ use objc2_foundation::ns_string;
 use objc2_web_kit::WKWebView;
 use std::ptr::{self, NonNull};
 
-const KEY_Z: u16 = 6;
 static FORWARDED_KEY: u8 = 0;
 
 pub(super) fn install() {
@@ -25,7 +24,8 @@ fn handle_key_down(event: NonNull<NSEvent>) -> *mut NSEvent {
     };
     // SAFETY: AppKit supplies a live event for this callback.
     let key_down = unsafe { event.as_ref() };
-    if !is_undo_shortcut(key_down.keyCode(), key_down.modifierFlags()) {
+    let modifiers = key_down.modifierFlags();
+    if !modifiers.contains(NSEventModifierFlags::Command) {
         return event.as_ptr();
     }
 
@@ -34,6 +34,11 @@ fn handle_key_down(event: NonNull<NSEvent>) -> *mut NSEvent {
     // SAFETY: The event is live and the association key has a unique static address.
     if !unsafe { ffi::objc_getAssociatedObject(event_object, association) }.is_null() {
         return ptr::null_mut();
+    }
+
+    let character = key_down.charactersByApplyingModifiers(NSEventModifierFlags::Command);
+    if !character.is_some_and(|character| is_undo_shortcut(&character.to_string(), modifiers)) {
+        return event.as_ptr();
     }
 
     let webview = NSApplication::sharedApplication(main_thread)
@@ -62,12 +67,13 @@ fn handle_key_down(event: NonNull<NSEvent>) -> *mut NSEvent {
     ptr::null_mut()
 }
 
-fn is_undo_shortcut(key_code: u16, modifiers: NSEventModifierFlags) -> bool {
+fn is_undo_shortcut(character: &str, modifiers: NSEventModifierFlags) -> bool {
     use NSEventModifierFlags as Flags;
 
     let chord = modifiers
         & (Flags::Command | Flags::Shift | Flags::Control | Flags::Option | Flags::Function);
-    key_code == KEY_Z && (chord == Flags::Command || chord == (Flags::Command | Flags::Shift))
+    character.eq_ignore_ascii_case("z")
+        && (chord == Flags::Command || chord == (Flags::Command | Flags::Shift))
 }
 
 fn non_editable_webview<T>(
