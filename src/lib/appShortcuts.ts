@@ -1,9 +1,14 @@
 import { isControlCharacterChord, isMac, matchesBindingOn } from "./keybindings";
 import type { KeybindingsConfig } from "./types";
 
-/** Default global screenshot chord: Alt+4 on Win/Linux, Option+4 on macOS (Alt+5 reserved for video). */
+/** Default global screenshot chord: Alt+4 on Win/Linux, Option+4 on macOS. */
 export function defaultScreenshotShortcut(mac: boolean = isMac): string {
   return mac ? "Option+4" : "Alt+4";
+}
+
+/** Default global screen recording chord: Alt+5 on Win/Linux, Cmd+5 on macOS. */
+export function defaultScreenRecordingShortcut(mac: boolean = isMac): string {
+  return mac ? "Cmd+5" : "Alt+5";
 }
 
 /** Every app-level shortcut, with the default chord the daemon config declares for it. */
@@ -23,6 +28,7 @@ export const APP_SHORTCUT_DEFAULTS = {
   open_settings: "Ctrl+,",
   dictation: "Ctrl+Shift+Space",
   screenshot: defaultScreenshotShortcut(),
+  screen_recording: defaultScreenRecordingShortcut(),
   toggle_sidebar: "Ctrl+B",
 } as const satisfies Record<keyof KeybindingsConfig | "toggle_sidebar", string>;
 
@@ -30,7 +36,7 @@ export type AppShortcutAction = keyof typeof APP_SHORTCUT_DEFAULTS;
 export const APP_SHORTCUT_ACTIONS = Object.keys(APP_SHORTCUT_DEFAULTS) as AppShortcutAction[];
 
 /** Actions whose shortcut can be cleared to `""` without snapping back to the default. */
-export const REMOVABLE_APP_SHORTCUTS: ReadonlySet<AppShortcutAction> = new Set(["dictation", "screenshot"]);
+export const REMOVABLE_APP_SHORTCUTS: ReadonlySet<AppShortcutAction> = new Set(["dictation", "screenshot", "screen_recording"]);
 
 /** `false` means the handler had nothing to act on, so the key keeps its native meaning. */
 export type AppShortcutHandler = () => boolean | void;
@@ -51,6 +57,7 @@ export function appShortcutBinding(
     if (REMOVABLE_APP_SHORTCUTS.has(action)) return "";
   }
   if (action === "screenshot") return defaultScreenshotShortcut(mac);
+  if (action === "screen_recording") return defaultScreenRecordingShortcut(mac);
   return APP_SHORTCUT_DEFAULTS[action];
 }
 

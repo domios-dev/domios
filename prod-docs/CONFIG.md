@@ -57,6 +57,8 @@ zoom_in = "Ctrl+="
 zoom_out = "Ctrl+-"
 zoom_reset = "Ctrl+0"
 open_settings = "Ctrl+,"
+screenshot = "Alt+4"        # global; Option+4 on macOS; "" removes it
+screen_recording = "Alt+5"  # global start/stop; Cmd+5 on macOS; "" removes it
 
 [socket]
 # Optional socket override: path = "\\\\.\\pipe\\codeterm-custom"
@@ -259,4 +261,4 @@ Each Workspace App runs on its own origin. Origins are named by the app's id and
 
 Per platform: on Windows every app is `http://<app-label>.localhost:<origin_port>` on one listener. On Linux every app gets its own loopback address `127.0.x.y` on `origin_port`; when another process holds an address the next one is probed, and an app that finds none falls back to `127.0.0.1` on an ephemeral port. On macOS only `127.0.0.1` exists, so every app runs on its own ephemeral port: app origins, and with them app browser storage, do not survive a restart there. `domios app root show` reports the `strategy` and whether origins are `stable_across_restarts`.
 
-<!-- revision: 143 -->
+<!-- revision: 144 -->

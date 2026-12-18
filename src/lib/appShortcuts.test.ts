@@ -113,6 +113,14 @@ describe("app shortcut dispatcher", () => {
     expect(event.prevented).toBe(false);
   });
 
+  it("records the screen on Alt+5, or Cmd+5 on mac, until the person clears the chord", () => {
+    expect(resolveAppShortcut(press("Alt+5", false), {}, false)).toBe("screen_recording");
+    expect(resolveAppShortcut(press("Cmd+5", true), {}, true)).toBe("screen_recording");
+    expect(resolveAppShortcut(press("Alt+4", false), {}, false)).toBe("screenshot");
+    expect(appShortcutBinding("screen_recording", { screen_recording: "" }, false)).toBe("");
+    expect(resolveAppShortcut(press("Alt+5", false), { screen_recording: "" }, false)).toBeNull();
+  });
+
   it("zooms the font size within the Settings range", () => {
     expect(zoomedFontSize(14, "zoom_in")).toBe(15);
     expect(zoomedFontSize(28, "zoom_in")).toBe(28);

@@ -545,6 +545,7 @@ pub struct KeybindingsConfig {
     pub open_settings: String,
     pub dictation: String,
     pub screenshot: String,
+    pub screen_recording: String,
 }
 
 impl Default for KeybindingsConfig {
@@ -568,6 +569,10 @@ impl Default for KeybindingsConfig {
             screenshot: "Option+4".to_string(),
             #[cfg(not(target_os = "macos"))]
             screenshot: "Alt+4".to_string(),
+            #[cfg(target_os = "macos")]
+            screen_recording: "Cmd+5".to_string(),
+            #[cfg(not(target_os = "macos"))]
+            screen_recording: "Alt+5".to_string(),
         }
     }
 }
