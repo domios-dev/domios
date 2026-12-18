@@ -18,6 +18,8 @@ use crate::service::{
     ServiceContext,
 };
 
+mod grants;
+
 const MAX_ENTRIES: usize = 32;
 const MAX_REFERENCE_BYTES: usize = 512 * 1024;
 const CHUNK_BYTES: u64 = 1024 * 1024;
@@ -120,6 +122,8 @@ impl Prepared {
 #[derive(Default)]
 pub struct ReferenceInventory {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    /// Loaded from disk on first use.
+    grants: Mutex<Option<grants::Grants>>,
 }
 
 impl ReferenceInventory {

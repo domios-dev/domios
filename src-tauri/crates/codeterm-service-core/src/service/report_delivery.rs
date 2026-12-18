@@ -13,6 +13,7 @@ impl HierarchyReportDelivery for ServiceContext {
             &report.from_tab_id,
         )
         .model(report.model.clone());
+        envelope.from_remote_caller = report.remote_submitter;
         envelope.id = Some(report.id.clone());
         envelope.delivery_observer =
             Some(crate::service::messenger::DeliveryWriteObserver::Report {
@@ -69,6 +70,13 @@ impl ServiceContext {
         report: &AgentReport,
         delivery: &impl HierarchyReportDelivery,
     ) -> bool {
+        // Record while the sender is open: a replay after it closes cannot vouch for its pictures.
+        let mut sender = crate::service::messenger::MessageEnvelope::report(
+            &report.from_title,
+            &report.from_tab_id,
+        );
+        sender.from_remote_caller = report.remote_submitter;
+        self.record_image_grants(&gate.recipient_tab_id, &sender, &report.inject_body());
         if !gate.allows_report(&report.id) || !self.report_store.lock().claim(&report.id) {
             return false;
         }

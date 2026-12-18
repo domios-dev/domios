@@ -101,6 +101,7 @@ fn structured_report_round_trips_through_serde() {
         test_result: Some("ok".to_string()),
         skipped: Some("e2e".to_string()),
         attachments: vec![],
+        remote_submitter: false,
     };
     let mut store = ReportStore::new(100);
     let stored = store.add_detailed("orch", "w1", "Worker", "all done", details, None);
@@ -214,6 +215,7 @@ fn structured_inject_block_renders_in_stable_order() {
         test_result: Some("42 passed".to_string()),
         skipped: Some("manual UI step".to_string()),
         attachments: vec![],
+        remote_submitter: false,
     };
     let mut store = ReportStore::new(100);
     let report = store.add_detailed("orch", "w1", "Worker", "the freeform body", details, None);

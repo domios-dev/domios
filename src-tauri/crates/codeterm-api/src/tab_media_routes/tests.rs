@@ -532,9 +532,9 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
     for (path, code) in [
         (
             write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024),
-            "preview_outside",
+            "preview_unshared",
         ),
-        (write(pad.join(".git/shot.png"), 1024), "preview_outside"),
+        (write(pad.join(".git/shot.png"), 1024), "preview_unshared"),
         (pad.join("shots/gone.png"), "preview_missing"),
     ] {
         let response = fixture.request_lease(&fixture.owner, &path, auth).await;

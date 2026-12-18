@@ -4,7 +4,8 @@ use super::{code, limit};
 fn refusals_name_a_reason_without_leaking_details() {
     for (error, expected) in [
         ("Preview references are indexing", "preview_indexing"),
-        ("Preview path is not referenced", "preview_outside"),
+        ("Preview path is not referenced", "preview_unshared"),
+        ("Local preview path must be absolute", "preview_bad_path"),
         ("Preview path is private", "preview_private"),
         (
             "Unable to resolve preview file: gone (os error 2)",
@@ -64,7 +65,7 @@ fn only_the_owner_and_the_tab_itself_open_own_files_without_a_reference() {
     let owner = AuthenticatedOrigin::Owner;
     for (caller, origin, expected) in [
         (CallerIdentity::Local, owner, OwnFiles::Open),
-        (agent("own"), AuthenticatedOrigin::Agent, OwnFiles::Open),
+        (agent("own"), AuthenticatedOrigin::Agent, OwnFiles::Itself),
         (
             agent("other"),
             AuthenticatedOrigin::Agent,
