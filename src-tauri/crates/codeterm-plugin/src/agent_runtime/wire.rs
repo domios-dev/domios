@@ -725,6 +725,8 @@ pub enum RuntimeStep {
     },
 }
 
+/// Wire contract: `input_tokens` is total input (`fresh + cache_read_tokens + cache_write_tokens`);
+/// `cache_read_tokens` and `cache_write_tokens` are subsets of `input_tokens`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct TokenUsage {

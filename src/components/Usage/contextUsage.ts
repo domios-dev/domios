@@ -43,9 +43,8 @@ export function summarizeSessionTokens(tokens: {
   const output = Math.max(0, tokens.output_tokens ?? 0);
   const cacheRead = Math.max(0, tokens.cache_read_tokens ?? 0);
   const cacheWrite = Math.max(0, tokens.cache_write_tokens ?? 0);
-  const freshInput = cacheWrite > 0 && cacheRead + cacheWrite <= wireInput
-    ? wireInput - cacheRead - cacheWrite
-    : Math.max(0, wireInput - cacheRead);
+  // Wire contract: input_tokens is total input (fresh + cache_read + cache_write).
+  const freshInput = Math.max(0, wireInput - cacheRead - cacheWrite);
   return {
     total: freshInput + output + cacheWrite,
     details: { input: freshInput, output, cacheRead, cacheWrite },

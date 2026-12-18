@@ -153,15 +153,31 @@ describe("the shared context projection model", () => {
     expect(subscriptionReading.session.costMicros).toBe(68_500_000);
     expect(subscriptionReading.session.costKind).toBe("api_equivalent");
 
-    // Pure token summary covers Claude (cache write folded into wire input), Codex (cache read only),
-    // OpenCode (cache write reported outside wire input), and uncached sessions.
+    // Pure token summary obeys the total-input wire contract across Claude, Codex, OpenCode, and ACP shapes.
+    expect(summarizeSessionTokens({
+      input_tokens: 210_380_000,
+      output_tokens: 430_000,
+      cache_read_tokens: 208_000_000,
+      cache_write_tokens: 2_300_000,
+    })).toEqual({
+      total: 2_810_000,
+      details: { input: 80_000, output: 430_000, cacheRead: 208_000_000, cacheWrite: 2_300_000 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 50_000, output_tokens: 1_200, cache_read_tokens: 42_000 })).toEqual({
+      total: 9_200,
+      details: { input: 8_000, output: 1_200, cacheRead: 42_000, cacheWrite: 0 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 45_500, output_tokens: 400, cache_read_tokens: 40_000, cache_write_tokens: 500 })).toEqual({
+      total: 5_900,
+      details: { input: 5_000, output: 400, cacheRead: 40_000, cacheWrite: 500 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 36_000, output_tokens: 17_000, cache_read_tokens: 5_000, cache_write_tokens: 1_000 })).toEqual({
+      total: 48_000,
+      details: { input: 30_000, output: 17_000, cacheRead: 5_000, cacheWrite: 1_000 },
+    });
     expect(summarizeSessionTokens({ input_tokens: 1_500, output_tokens: 500 })).toEqual({
       total: 2_000,
       details: { input: 1_500, output: 500, cacheRead: 0, cacheWrite: 0 },
-    });
-    expect(summarizeSessionTokens({ input_tokens: 1_500, output_tokens: 200, cache_read_tokens: 1_000, cache_write_tokens: 800 })).toEqual({
-      total: 1_500,
-      details: { input: 500, output: 200, cacheRead: 1_000, cacheWrite: 800 },
     });
 
     expect(hasQuota(null)).toBe(false);

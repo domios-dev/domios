@@ -907,6 +907,9 @@ check("context occupancy and compaction threshold come from model limits, drop o
   ]);
   const u1=s1.events.find(e=>e.kind === "usage");
   assert.ok(u1?.kind === "usage");
+  assert.equal(u1.usage.input_tokens,45_500);
+  assert.equal(u1.usage.cache_read_tokens,40_000);
+  assert.equal(u1.usage.cache_write_tokens,500);
   assert.equal(u1.usage.used_tokens,45_500);
   assert.equal(u1.usage.window_tokens,131_072);
   assert.equal(u1.usage.compaction_threshold_tokens,114_688);

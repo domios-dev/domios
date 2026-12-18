@@ -655,7 +655,10 @@ async fn opencode_v2_context_limits_and_post_compaction_drop_match_quickjs() {
     assert!(step1.events.iter().any(|event| matches!(
         event,
         AgentRuntimeEvent::Usage { usage, .. }
-            if usage.used_tokens == Some(45_500)
+            if usage.input_tokens == 45_500
+                && usage.cache_read_tokens == Some(40_000)
+                && usage.cache_write_tokens == Some(500)
+                && usage.used_tokens == Some(45_500)
                 && usage.window_tokens == Some(131_072)
                 && usage.compaction_threshold_tokens == Some(114_688)
     )));
