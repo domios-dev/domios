@@ -60,3 +60,72 @@ fn age_formats_minutes_and_hours() {
     assert_eq!(format_unit_age(5 * 60_000), "5m");
     assert_eq!(format_unit_age(125 * 60_000), "2h05m");
 }
+
+#[test]
+fn disabled_plugin_contributes_no_hint_and_reenabling_restores_it() {
+    assert!(declared_templates(&bundle(true, serde_json::json!({"enabled": false}))).is_empty());
+    assert_eq!(
+        declared_templates(&bundle(true, serde_json::json!({"enabled": true}))),
+        vec!["shipped".to_string()]
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let plugin_id = "demo-hint-toggle-test";
+    let dir = root.path().join(plugin_id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("grants.yaml"),
+        "permissions:\n  signal_hints: true\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("config.yaml"), "on: true\ntext: active-hint\n").unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        serde_json::json!({
+            "id": plugin_id,
+            "version": "1.0.0",
+            "displayName": "Demo Hint",
+            "permissions": { "signalHints": true },
+            "signalHints": [{ "id": "unit", "enabledSetting": "on", "textSetting": "text" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        collect_hints_from_bundles(root.path(), None),
+        vec!["active-hint".to_string()]
+    );
+
+    let disabled_cfg = std::collections::HashMap::from([(
+        plugin_id.to_string(),
+        serde_json::json!({ "enabled": false }),
+    )]);
+    assert!(collect_hints_from_bundles(root.path(), Some(&disabled_cfg)).is_empty());
+
+    let reenabled_cfg = std::collections::HashMap::from([(
+        plugin_id.to_string(),
+        serde_json::json!({ "enabled": true }),
+    )]);
+    assert_eq!(
+        collect_hints_from_bundles(root.path(), Some(&reenabled_cfg)),
+        vec!["active-hint".to_string()]
+    );
+
+    std::fs::write(
+        dir.join("config.yaml"),
+        "enabled: false\non: true\ntext: active-hint\n",
+    )
+    .unwrap();
+    assert!(collect_hints_from_bundles(root.path(), None).is_empty());
+
+    std::fs::write(
+        dir.join("config.yaml"),
+        "enabled: true\non: true\ntext: active-hint\n",
+    )
+    .unwrap();
+    assert_eq!(
+        collect_hints_from_bundles(root.path(), None),
+        vec!["active-hint".to_string()]
+    );
+}

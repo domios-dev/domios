@@ -761,7 +761,7 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
 
     fn plugin_schedules_changed(&self) {
         self.reconcile_plugin_schedules();
-        super::unit_hint::refresh_hints();
+        self.refresh_plugin_hints();
     }
 
     fn plugin_schedule_runs_json(&self, plugin_id: &str, schedule: &str) -> String {

@@ -244,3 +244,95 @@ fn prompt_and_schema_reads_reject_traversal_directories_and_symlinks() {
         "traversal settingsSchema must be ignored"
     );
 }
+
+#[test]
+fn disabled_plugin_disables_crons_and_reenabling_restores_them() {
+    let root = tempfile::tempdir().unwrap();
+    let plugin_id = "demo-schedule-toggle-test";
+    let bundle = root.path().join(plugin_id);
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("prompt.md"), "run review\n").unwrap();
+    std::fs::write(
+        bundle.join("grants.yaml"),
+        "permissions:\n  schedules: true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("config.yaml"),
+        "review_on: true\nreview_freq: weekly\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("plugin.json"),
+        json!({
+            "id": plugin_id,
+            "version": "1.0.0",
+            "displayName": "Demo",
+            "permissions": { "schedules": true },
+            "schedules": [{
+                "id": "review",
+                "enabledSetting": "review_on",
+                "frequencySetting": "review_freq",
+                "frequencies": { "weekly": "0 6 * * 1" },
+                "promptFile": "prompt.md"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let enabled_desired = desired_from_bundles_with_config(root.path(), None);
+    assert_eq!(enabled_desired.len(), 1);
+    let want = enabled_desired[0].clone();
+    assert_eq!(want.name, cron_name(plugin_id, "review"));
+
+    // Disabling in AppConfig.plugins drops desired crons -> plan_reconcile disables the job.
+    let disabled_cfg =
+        std::collections::HashMap::from([(plugin_id.to_string(), json!({ "enabled": false }))]);
+    assert!(desired_from_bundles_with_config(root.path(), Some(&disabled_cfg)).is_empty());
+    assert_eq!(
+        plan_reconcile(&[], "general", &[existing(&want)]),
+        vec![ScheduleAction::Disable { id: "job-1".into() }]
+    );
+
+    // Re-enabling in AppConfig.plugins restores the cron -> plan_reconcile re-enables it.
+    let reenabled_cfg =
+        std::collections::HashMap::from([(plugin_id.to_string(), json!({ "enabled": true }))]);
+    let restored = desired_from_bundles_with_config(root.path(), Some(&reenabled_cfg));
+    assert_eq!(restored, vec![want.clone()]);
+    let mut disabled_job = existing(&want);
+    disabled_job.enabled = false;
+    assert_eq!(
+        plan_reconcile(&restored, "general", &[disabled_job.clone()]),
+        vec![ScheduleAction::Update {
+            id: "job-1".into(),
+            desired: want.clone(),
+        }]
+    );
+
+    // Disabling in config.yaml also drops desired crons, and re-enabling restores them.
+    std::fs::write(
+        bundle.join("config.yaml"),
+        "enabled: false\nreview_on: true\nreview_freq: weekly\n",
+    )
+    .unwrap();
+    assert!(desired_from_bundles(root.path()).is_empty());
+    assert_eq!(
+        plan_reconcile(&[], "general", &[existing(&want)]),
+        vec![ScheduleAction::Disable { id: "job-1".into() }]
+    );
+    std::fs::write(
+        bundle.join("config.yaml"),
+        "enabled: true\nreview_on: true\nreview_freq: weekly\n",
+    )
+    .unwrap();
+    let restored_yaml = desired_from_bundles(root.path());
+    assert_eq!(restored_yaml, vec![want.clone()]);
+    assert_eq!(
+        plan_reconcile(&restored_yaml, "general", &[disabled_job]),
+        vec![ScheduleAction::Update {
+            id: "job-1".into(),
+            desired: want,
+        }]
+    );
+}

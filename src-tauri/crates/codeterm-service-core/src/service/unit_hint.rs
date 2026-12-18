@@ -9,7 +9,7 @@ use parking_lot::RwLock;
 use serde_json::Value;
 
 use super::messenger::{MessageEnvelope, MessageKind};
-use super::plugin_schedule::{read_bundle_state, BundleState};
+use super::plugin_schedule::{read_bundle_state_with_config, BundleState};
 use super::ServiceContext;
 use crate::multiplexer::types::AgentRole;
 
@@ -20,35 +20,49 @@ pub const ROUNDS_KEY: &str = "kpi_work_unit_rounds";
 static HINTS: RwLock<Option<Arc<Vec<String>>>> = RwLock::new(None);
 
 /// Cached read; bundles are read once and again only after a plugin settings/grant/load change.
-fn hint_templates() -> Arc<Vec<String>> {
+fn hint_templates(svc: &ServiceContext) -> Arc<Vec<String>> {
     if let Some(cached) = HINTS.read().clone() {
         return cached;
     }
-    refresh_hints()
+    svc.refresh_plugin_hints()
 }
 
 /// Called whenever any plugin's settings, grants or load state change.
 pub fn refresh_hints() -> Arc<Vec<String>> {
+    let config_plugins = crate::config::load_config().plugins;
+    refresh_hints_with_plugins(Some(&config_plugins))
+}
+
+pub fn refresh_hints_with_plugins(
+    config_plugins: Option<&std::collections::HashMap<String, Value>>,
+) -> Arc<Vec<String>> {
     let plugins_dir = codeterm_paths::data_dir().join("plugins");
+    let templates = Arc::new(collect_hints_from_bundles(&plugins_dir, config_plugins));
+    *HINTS.write() = Some(templates.clone());
+    templates
+}
+
+pub fn collect_hints_from_bundles(
+    plugins_dir: &std::path::Path,
+    config_plugins: Option<&std::collections::HashMap<String, Value>>,
+) -> Vec<String> {
     let mut templates = Vec::new();
     for entry in std::fs::read_dir(plugins_dir)
         .into_iter()
         .flatten()
         .flatten()
     {
-        if let Some(bundle) = read_bundle_state(&entry.path()) {
+        if let Some(bundle) = read_bundle_state_with_config(&entry.path(), config_plugins) {
             templates.extend(declared_templates(&bundle));
         }
     }
-    let templates = Arc::new(templates);
-    *HINTS.write() = Some(templates.clone());
     templates
 }
 
-/// One plugin's enabled hint templates. An ungranted plugin contributes none; a missing toggle
-/// falls back to the schema default, then to on; a missing text to the default, then to blank.
+/// One plugin's enabled hint templates. A disabled or ungranted plugin contributes none; a missing
+/// toggle falls back to the schema default, then to on; a missing text to the default, then to blank.
 pub fn declared_templates(bundle: &BundleState) -> Vec<String> {
-    if !bundle.permissions.signal_hints {
+    if !bundle.is_enabled() || !bundle.permissions.signal_hints {
         return Vec::new();
     }
     bundle
@@ -195,10 +209,17 @@ impl ServiceContext {
             )
     }
 
+    pub fn refresh_plugin_hints(&self) -> Arc<Vec<String>> {
+        let config_plugins = self
+            .try_ext::<crate::config::ConfigState>()
+            .map(|cfg| cfg.lock().plugins.clone());
+        refresh_hints_with_plugins(config_plugins.as_ref())
+    }
+
     /// The hint text for this delivery, or `None` when it is not a work signal for a
     /// unit-holding tab, or the owner switched the hint off. One mux read, no I/O.
     pub(crate) fn unit_hint_for(&self, to_tab: &str, envelope: &MessageEnvelope) -> Option<String> {
-        let templates = hint_templates();
+        let templates = hint_templates(self);
         if templates.is_empty() {
             return None;
         }

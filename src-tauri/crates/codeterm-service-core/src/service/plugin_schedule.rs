@@ -158,16 +158,27 @@ pub fn plan_reconcile(
 }
 
 /// Every installed bundle's declared schedules, resolved against its settings and grant.
+#[cfg_attr(not(test), allow(dead_code))]
 fn desired_from_bundles(plugins_dir: &Path) -> Vec<DesiredCron> {
+    desired_from_bundles_with_config(plugins_dir, None)
+}
+
+fn desired_from_bundles_with_config(
+    plugins_dir: &Path,
+    config_plugins: Option<&std::collections::HashMap<String, Value>>,
+) -> Vec<DesiredCron> {
     let Ok(entries) = std::fs::read_dir(plugins_dir) else {
         return Vec::new();
     };
     let mut desired = Vec::new();
     for entry in entries.flatten() {
         let bundle = entry.path();
-        let Some(state) = read_bundle_state(&bundle) else {
+        let Some(state) = read_bundle_state_with_config(&bundle, config_plugins) else {
             continue;
         };
+        if !state.is_enabled() {
+            continue;
+        }
         let BundleState {
             manifest,
             permissions,
@@ -208,9 +219,42 @@ impl BundleState {
                 .and_then(|schema| plugin_config::schema_default(schema, key))
         })
     }
+
+    /// Plugins are enabled unless `enabled: false` is set in their settings.
+    pub fn is_enabled(&self) -> bool {
+        self.settings.get("enabled").and_then(Value::as_bool) != Some(false)
+    }
+}
+
+fn apply_disabled_override(
+    settings: &mut Value,
+    config_plugins: Option<&std::collections::HashMap<String, Value>>,
+    plugin_id: &str,
+) {
+    let disabled = config_plugins.is_some_and(|plugins| {
+        plugins
+            .get(plugin_id)
+            .and_then(|entry| entry.get("enabled"))
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    if disabled {
+        if let Some(map) = settings.as_object_mut() {
+            map.insert("enabled".into(), Value::Bool(false));
+        } else {
+            *settings = serde_json::json!({ "enabled": false });
+        }
+    }
 }
 
 pub fn read_bundle_state(bundle: &Path) -> Option<BundleState> {
+    read_bundle_state_with_config(bundle, None)
+}
+
+pub(crate) fn read_bundle_state_with_config(
+    bundle: &Path,
+    config_plugins: Option<&std::collections::HashMap<String, Value>>,
+) -> Option<BundleState> {
     let text = std::fs::read_to_string(bundle.join("plugin.json")).ok()?;
     let manifest = PluginManifest::from_json_str(&text).ok()?;
     let mut permissions = manifest.permissions.clone();
@@ -219,9 +263,10 @@ pub fn read_bundle_state(bundle: &Path) -> Option<BundleState> {
         bundle,
         codeterm_plugin::system_plugins::is_bundled_id(&manifest.id),
     );
-    let settings: Value =
+    let mut settings: Value =
         serde_json::from_str(&plugin_config::resolve_settings_json(bundle, &manifest.id))
             .unwrap_or(Value::Null);
+    apply_disabled_override(&mut settings, config_plugins, &manifest.id);
     let schema: Option<Value> = manifest
         .settings_schema
         .as_deref()
@@ -289,8 +334,14 @@ impl ServiceContext {
         else {
             return;
         };
+        let config_plugins = self
+            .try_ext::<crate::config::ConfigState>()
+            .map(|cfg| cfg.lock().plugins.clone());
         let _serial = RECONCILE.lock();
-        let desired = desired_from_bundles(&codeterm_paths::data_dir().join("plugins"));
+        let desired = desired_from_bundles_with_config(
+            &codeterm_paths::data_dir().join("plugins"),
+            config_plugins.as_ref(),
+        );
         let existing: Vec<ExistingCron> = {
             let store = cron.lock();
             if store.unavailable_reason().is_some() {
