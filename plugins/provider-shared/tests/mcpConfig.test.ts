@@ -66,6 +66,18 @@ assert.deepEqual(
 assert.equal(maskUrl("https://me:pw@host.dev/mcp?key=1&mode=2"), `https://${MASK}@host.dev/mcp?key=${MASK}&mode=${MASK}`);
 assert.equal(maskUrl("https://host.dev/mcp"), "https://host.dev/mcp");
 
+// Key=value, header and address forms, wherever they sit in an argument.
+assert.deepEqual(
+  maskArgs(["--key=abc", "STRIPE_KEY=abc", "X-Key: abc", "--db=postgres://u:p@h", "DATABASE_URL=postgres://u:pa/ss@h/db", '{"apiKey":"abc"}']),
+  [`--key=${MASK}`, `STRIPE_KEY=${MASK}`, `X-Key: ${MASK}`, `--db=postgres://${MASK}@h`, `DATABASE_URL=postgres://${MASK}@h/db`, `{"apiKey":"${MASK}"}`],
+);
+// A reference names a variable and holds nothing secret, so it stays readable.
+for (const reference of ["--token=${TOKEN}", "API_KEY={env:KEY}", "Authorization: Bearer ${TOKEN}", "postgres://${DB_USER}:${DB_PASS}@h"]) {
+  assert.deepEqual(maskArgs([reference]), [reference]);
+}
+assert.deepEqual(maskArgs(["--token", "${TOKEN}", "--token=${TOKEN:-sk-live-0123456789abcdefXYZ}"]), ["--token", "${TOKEN}", `--token=\${TOKEN:-${MASK}}`]);
+assert.deepEqual(maskArgs(["--token", "${TOKEN} and-a-literal"]), ["--token", MASK]);
+
 // ── TOML: only the named table changes ────────────────────────────────────
 
 const TOML = `# my settings

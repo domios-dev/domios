@@ -3,14 +3,17 @@
 
 import { ioFileTransaction } from "../../packages/plugin-sdk/src/ioPrograms";
 import type { HostIo, HostIoSteps } from "../../packages/plugin-sdk/src/io";
-import { withoutSecrets } from "./redact";
+import {
+  hideArg, isRecord, maskArgs, maskRaw, maskUrl, Refusal, refuse, restoreArgs, restoreUrl, restoreValues, safeOutput,
+  type Raw,
+} from "./mcpSecrets";
 
-export const MASK = "••••";
+export { isRecord, MASK, maskArgs, maskRaw, maskUrl, refuse, safeOutput, type Raw } from "./mcpSecrets";
+
 const CHECK_TIMEOUT_MS = 10_000;
 const MAX_FILE = 4 * 1024 * 1024;
 
 export type McpScope = "user" | "local" | "project";
-export type Raw = Record<string, unknown>;
 
 export interface McpFields {
   command?: string;
@@ -103,16 +106,6 @@ export interface McpConfigRequest {
   name?: string;
 }
 
-class Refusal extends Error {}
-
-export function refuse(message: string): never {
-  throw new Refusal(message);
-}
-
-export function isRecord(value: unknown): value is Raw {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -128,95 +121,6 @@ export function joinPath(root: string, ...parts: string[]): string {
 
 export function expandHome(path: string, home: string): string {
   return path.replace(/^~(?=$|[\\/])/, home);
-}
-
-// ── hidden values ────────────────────────────────────────────────────────────
-
-const SECRET_NAME = /(token|secret|passw|pwd|credential|auth|cookie|api[_-]?key|access[_-]?key|(^|[-_])key$)/i;
-const KNOWN_KEY = /(sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(\.[\w-]+)+)/;
-
-export function maskUrl(url: string): string {
-  const [head, ...query] = url.split("?");
-  const bare = head
-    .replace(/(\/\/)[^/]*@/, `$1${MASK}@`)
-    .replace(/(?<=\/)(?=[^/]*\d)(?=[^/]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, MASK);
-  if (!query.length) return bare;
-  return `${bare}?${query.join("?").replace(/=[^&#]*/g, `=${MASK}`)}`;
-}
-
-function maskArg(arg: string, previous: string): string {
-  if (/^--?[\w-]+$/.test(previous) && SECRET_NAME.test(previous) && !arg.startsWith("-")) return MASK;
-  const pair = /^([^=\s:]+=)(.+)$/s.exec(arg);
-  if (pair && SECRET_NAME.test(pair[1])) return pair[1] + MASK;
-  const header = /^([\w-]+:\s*)(.+)$/s.exec(arg);
-  if (header && SECRET_NAME.test(header[1])) return header[1] + MASK;
-  if (/\b(bearer|basic)\s+\S/i.test(arg) || KNOWN_KEY.test(arg)) return MASK;
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(arg) ? maskUrl(arg) : arg;
-}
-
-export function maskArgs(args: readonly string[]): string[] {
-  return args.map((arg, i) => maskArg(arg, args[i - 1] ?? ""));
-}
-
-/** The submitted arguments with each untouched hidden one put back. */
-function restoreArgs(next: readonly string[], previous: readonly string[]): string[] {
-  const shown = maskArgs(previous);
-  return next.map((arg, i) => {
-    if (!arg.includes(MASK)) return arg;
-    if (shown[i] === arg) return previous[i];
-    const matches = shown.flatMap((item, at) => item === arg ? [previous[at]] : []);
-    if (new Set(matches).size === 1) return matches[0];
-    return refuse(`Type the hidden value in argument ${i + 1} again.`);
-  });
-}
-
-function restoreUrl(next: string, previous: string | undefined): string {
-  if (!next.includes(MASK)) return next;
-  if (previous && maskUrl(previous) === next) return previous;
-  return refuse("Type the hidden part of the address again.");
-}
-
-function restoreValues(
-  draft: McpDraftValue[] | undefined,
-  previous: Record<string, string>,
-  what: string,
-  valid: RegExp,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  const has = (record: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(record, key);
-  for (const { name, value } of draft ?? []) {
-    if (!valid.test(name) || name === "__proto__") refuse(`"${name}" is not a usable ${what} name.`);
-    if (has(out, name)) refuse(`The ${what} "${name}" is listed twice.`);
-    if (value === null && !has(previous, name)) refuse(`Type a value for ${name}.`);
-    if (value !== null && value.includes(MASK)) refuse(`Type the value for ${name} again.`);
-    out[name] = value ?? previous[name];
-  }
-  return out;
-}
-
-/** An entry as it may be shown: every value that could be a secret is replaced. */
-export function maskRaw(raw: unknown, key = ""): unknown {
-  if (Array.isArray(raw)) {
-    const texts = raw.every((item) => typeof item === "string");
-    if (!texts) return raw.map((item) => maskRaw(item));
-    // Names of forwarded variables are not values.
-    return key === "env_vars" ? raw : maskArgs(raw as string[]);
-  }
-  if (isRecord(raw)) {
-    // A table such as env_http_headers holds variable names, not values.
-    if (/^env_/i.test(key)) return raw;
-    const values = /^(env|environment|headers|http_headers)$/i.test(key);
-    return Object.fromEntries(Object.entries(raw).map(([name, item]) => [
-      name,
-      values && typeof item === "string" ? MASK : maskRaw(item, name),
-    ]));
-  }
-  if (typeof raw !== "string") return raw;
-  if (/^url$/i.test(key)) return maskUrl(raw);
-  if (key === "command") return maskArg(raw, "");
-  // A field that only names an environment variable holds no value of its own.
-  if (/env_?(var|headers?)/i.test(key)) return raw;
-  return SECRET_NAME.test(key) || KNOWN_KEY.test(raw) ? MASK : raw;
 }
 
 // ── list, preview, write ─────────────────────────────────────────────────────
@@ -235,7 +139,7 @@ function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw)
     scope: source.scope,
     file: source.path,
     transport: fields.url ? "http" : "stdio",
-    ...(fields.command ? { command: maskArg(fields.command, "") } : {}),
+    ...(fields.command ? { command: hideArg(fields.command) } : {}),
     args: maskArgs(fields.args),
     ...(fields.url ? { url: maskUrl(fields.url) } : {}),
     env: Object.keys(fields.env),
@@ -361,15 +265,6 @@ const INITIALIZE = JSON.stringify({
   params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "domios-check", version: "1" } },
 });
 
-/** A server's own words with everything that could be a key taken out. */
-export function safeOutput(text: string, hidden: readonly string[]): string {
-  let out = text;
-  for (const value of [...hidden].sort((a, b) => b.length - a.length)) {
-    if (value.length >= 4) out = out.split(value).join(MASK);
-  }
-  return out.split("\n").map((line) => withoutSecrets(line.trimEnd())).filter(Boolean).slice(-20).join("\n").slice(-4000);
-}
-
 function answeredInitialize(stdout: string): boolean {
   return stdout.split("\n").some((line) => {
     try {
@@ -395,7 +290,7 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
   const hidden = [
     ...Object.values(env),
     ...Object.values(headers),
-    ...args.filter((arg, i) => maskArg(arg, args[i - 1] ?? "") !== arg),
+    ...args.filter((arg, i) => hideArg(arg, args[i - 1] ?? "") !== arg),
   ];
   if (fields.url) return yield* checkAddress(io, expand(fields.url), headers, [...hidden, expand(fields.url)]);
   const command = expand(fields.command ?? refuse("This server has no command."));
