@@ -338,18 +338,18 @@ test("merged runtime plan entries render alongside Domios todos in the existing 
   await act(async () => root.unmount()); store.restore();
 });
 
-test("a working agent with a checklist shows its dots inside the checklist toggle, one slot with no gap", async () => {
+test("a working agent with a checklist shows the unified working indicator after its name and keeps the checklist toggle separate", async () => {
   const store = checklistStore(checklistRecord("worker", 1, 1, [["Own step", "in_progress"]]));
   const { host, root } = await renderSidebar({ tabs: checklistTeam(), statuses: { worker: "Working" }, activeTabId: "worker" });
   const row = host.querySelector('[data-tab-id="worker"]');
   const marks = row?.querySelectorAll('[data-testid="tab-working-activity"]') ?? [];
   assert(marks.length === 1, "one working mark on the row");
+  const title = row?.querySelector('[data-testid="tab-title"]');
   const mark = marks[0] as HTMLElement | undefined;
-  assert(mark?.classList.contains("sidebar-checklist-toggle") && mark.dataset.working === "true", "the checklist toggle is the working mark");
-  assert(mark?.querySelector(".activity-dots"), "the dots sit inside the toggle");
-  assert(mark?.querySelector(".sidebar-checklist-toggle__icon"), "the checklist icon waits in the same slot for hover");
-  assert(row?.querySelectorAll(".activity-dots").length === 1, "no second set of dots beside it");
-  assert(mark?.getAttribute("aria-label")?.startsWith("Checklist for Mica, "), "its name keeps the checklist and adds the work");
+  assert(Boolean(title && mark && title.parentElement === mark.parentElement && (title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING)), "the working indicator sits right after the name");
+  const toggle = toggleFor(host, "Mica");
+  assert(toggle, "the checklist toggle keeps its own accessible name");
+  assert(!toggle.contains(mark ?? null), "the working indicator is not duplicated inside the checklist toggle");
   await act(async () => root.unmount());
   store.restore();
 });

@@ -12,6 +12,8 @@ import { ShellStatus } from "../shared/ShellStatus";
 import { tabActivity } from "../../lib/tabActivity";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { TabItem } from "./TabItem";
+import { TeamUnit } from "./TeamUnit";
+import { ConciergeRow } from "../Neighbors/SidebarNeighborsSection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -254,6 +256,102 @@ it("keeps the sidebar idle while processes run and clears the badge on completio
     expect(host.querySelector('[data-testid="tab-item"]')?.getAttribute("data-background-work")).toBeNull();
     expect(host.querySelector('[data-testid="tab-description-subtitle"]')?.textContent).toBe("Inspect background work");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Pulse tab status Idle");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it.each([
+  { touchMode: false, hasChecklist: false },
+  { touchMode: false, hasChecklist: true },
+  { touchMode: true, hasChecklist: false },
+  { touchMode: true, hasChecklist: true },
+])("places the working indicator right after the name and removes it when idle (touchMode=$touchMode, hasChecklist=$hasChecklist)", async ({ touchMode, hasChecklist }) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const checklist = hasChecklist ? { expanded: false, controlsId: "cl-1", onToggle: () => undefined } : null;
+  const base: Tab = {
+    id: "torque", title: "Torque", tab_type: "Terminal", pty_id: null, cwd: null,
+    agent_type: "fixture-agent", agent_session_id: "sess-torque", role: "Worker", role_label: "3D Modeler",
+    has_checklist: hasChecklist,
+  };
+  try {
+    await act(async () => root.render(
+      <TabItem
+        tab={{ ...base, agent_state: { state: "working", phase: "work" } }}
+        hasAgent status="Working" index={0} isActive={false} touchMode={touchMode}
+        checklistToggle={checklist} onClick={() => undefined} onClose={() => undefined}
+        canClose workspaceId="fixture"
+      />,
+    ));
+    const title = host.querySelector('[data-testid="tab-title"]');
+    const indicators = host.querySelectorAll('[data-testid="tab-working-activity"]');
+    expect(indicators).toHaveLength(1);
+    const indicator = indicators[0];
+    expect(indicator.getAttribute("role")).toBe("img");
+    expect(indicator.getAttribute("aria-label")).toBe("Working");
+    expect(title?.parentElement).toBe(indicator.parentElement);
+    expect(Boolean(title && (title.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    const checklistButton = host.querySelector('button[aria-label="Checklist for Torque"]');
+    expect(Boolean(checklistButton)).toBe(hasChecklist);
+    if (checklistButton) expect(checklistButton.contains(indicator)).toBe(false);
+
+    await act(async () => root.render(
+      <TabItem
+        tab={{ ...base, agent_state: { state: "idle" } }}
+        hasAgent status="Idle" index={0} isActive={false} touchMode={touchMode}
+        checklistToggle={checklist} onClick={() => undefined} onClose={() => undefined}
+        canClose workspaceId="fixture"
+      />,
+    ));
+    expect(host.querySelector('[data-testid="tab-working-activity"]')).toBeNull();
+    expect(Boolean(host.querySelector('button[aria-label="Checklist for Torque"]'))).toBe(hasChecklist);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("shows and clears the unified working indicator on TeamUnit and ConciergeRow", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const concierge: Tab = {
+    id: "concierge", title: "Alex's concierge", tab_type: "Terminal", pty_id: null, cwd: null,
+    agent_type: "fixture-agent", agent_session_id: "sess-concierge",
+  };
+  try {
+    await act(async () => root.render(<>
+      <TeamUnit
+        team={{ id: "team-1", name: "Domios Media", lifecycle: "active", created_at: 0, workspace_id: "ws" }}
+        plan={null} tabs={{}} managers={null} managerCount={0} workers={null} workerCount={1}
+        workingWorkerCount={1} providers={[]} onOpenEffort={() => undefined}
+      />
+      <ConciergeRow
+        tab={concierge} friendName="Alex" text="text-xs" touchMode working active={false} onOpen={() => undefined}
+      />
+    </>));
+    const teamMark = host.querySelector('[data-testid="team-working-indicator"]');
+    expect(teamMark?.getAttribute("role")).toBe("status");
+    expect(teamMark?.getAttribute("aria-label")).toBe("Domios Media has working members");
+    const conciergeMark = host.querySelector('[data-testid="concierge-working"]');
+    expect(conciergeMark?.getAttribute("role")).toBe("img");
+    expect(conciergeMark?.getAttribute("aria-label")).toBe("Alex's concierge working");
+
+    await act(async () => root.render(<>
+      <TeamUnit
+        team={{ id: "team-1", name: "Domios Media", lifecycle: "active", created_at: 0, workspace_id: "ws" }}
+        plan={null} tabs={{}} managers={null} managerCount={0} workers={null} workerCount={1}
+        workingWorkerCount={0} providers={[]} onOpenEffort={() => undefined}
+      />
+      <ConciergeRow
+        tab={concierge} friendName="Alex" text="text-xs" touchMode working={false} active={false} onOpen={() => undefined}
+      />
+    </>));
+    expect(host.querySelector('[data-testid="team-working-indicator"]')).toBeNull();
+    expect(host.querySelector('[data-testid="concierge-working"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
