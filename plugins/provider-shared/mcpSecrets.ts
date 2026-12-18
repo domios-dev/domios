@@ -21,8 +21,9 @@ const KNOWN_KEY = /(sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs
 const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
 /** A host that cannot be the start of a name and password, so a later "@" belongs to the path. */
 const PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|localhost|\[[^\]]+\])(?::\d+)?(?=\/|$)/;
-/** A name, its separator and the value, wherever they sit inside a longer argument. */
-const NAMED = /([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)((?:\$\{[^}]*\}|\{env:[^}]*\}|[^\s"',;&}])+)/g;
+/** A name with its separator, wherever it sits, and the value that may follow. */
+const NAMED = /([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)/g;
+const VALUE = /^(?:\$\{[^}]*\}|\{env:[^}]*\}|[^\s"',;&}])+/;
 
 export function isSecretName(name: string): boolean {
   return /(token|secret|passw|pwd|credential|auth|cookie)/i.test(name) || /key$/i.test(name);
@@ -61,20 +62,34 @@ export function maskUrl(url: string): string {
   return bare + tail.replace(/=([^&#]+)/g, (_, value: string) => `=${hide(value)}`);
 }
 
+/** Hides what follows a secret name. Names are taken one by one, so a nested one is not swallowed. */
+function hideNamed(text: string): string {
+  const names = new RegExp(NAMED.source, "g");
+  let out = "";
+  let from = 0;
+  for (let match = names.exec(text); match; match = names.exec(text)) {
+    // Inside "${NAME:-default}" the colon belongs to the reference.
+    if (!isSecretName(match[1]) || text.slice(match.index - 2, match.index) === "${") continue;
+    const start = names.lastIndex;
+    const value = VALUE.exec(text.slice(start))?.[0];
+    if (!value || isReference(value) || value.includes(MASK) || /^(bearer|basic)$/i.test(value)) continue;
+    out += text.slice(from, start) + MASK;
+    from = start + value.length;
+    names.lastIndex = from;
+  }
+  return out + text.slice(from);
+}
+
 /** One argument as it may be shown, given the argument before it. */
 export function hideArg(arg: string, previous = ""): string {
   if (/^--?[\w.-]+$/.test(previous) && isSecretName(previous) && !arg.startsWith("-")) return hide(arg);
   const whole = /^([\w.-]+)(=|:(?!\/\/)\s*)(.+)$/s.exec(arg);
   if (whole && isSecretName(whole[1])) return whole[1] + whole[2] + hide(whole[3]);
-  return arg
+  const spoken = arg
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, (url) => maskUrl(url))
     .replace(/\b(bearer|basic)(\s+)([^\s"']+)/gi, (all, word: string, gap: string, value: string) =>
-      isReference(value) ? all : word + gap + MASK)
-    .replace(NAMED, (all, name: string, separator: string, value: string) =>
-      !isSecretName(name) || isReference(value) || value.includes(MASK) || /^(bearer|basic)$/i.test(value)
-        ? all
-        : name + separator + MASK)
-    .replace(new RegExp(KNOWN_KEY.source, "g"), MASK);
+      isReference(value) ? all : word + gap + MASK);
+  return hideNamed(spoken).replace(new RegExp(KNOWN_KEY.source, "g"), MASK);
 }
 
 export function maskArgs(args: readonly string[]): string[] {

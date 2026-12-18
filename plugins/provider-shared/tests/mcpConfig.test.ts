@@ -71,6 +71,7 @@ assert.deepEqual(
   maskArgs(["--key=abc", "STRIPE_KEY=abc", "X-Key: abc", "--db=postgres://u:p@h", "DATABASE_URL=postgres://u:pa/ss@h/db", '{"apiKey":"abc"}']),
   [`--key=${MASK}`, `STRIPE_KEY=${MASK}`, `X-Key: ${MASK}`, `--db=postgres://${MASK}@h`, `DATABASE_URL=postgres://${MASK}@h/db`, `{"apiKey":"${MASK}"}`],
 );
+assert.deepEqual(maskArgs(["--env=API_KEY=abc", "--header=X-Api-Key:abc"]), [`--env=API_KEY=${MASK}`, `--header=X-Api-Key:${MASK}`], "a nested name is not swallowed");
 // A reference names a variable and holds nothing secret, so it stays readable.
 for (const reference of ["--token=${TOKEN}", "API_KEY={env:KEY}", "Authorization: Bearer ${TOKEN}", "postgres://${DB_USER}:${DB_PASS}@h"]) {
   assert.deepEqual(maskArgs([reference]), [reference]);
