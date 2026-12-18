@@ -113,7 +113,7 @@ export function useMediaSize(path: string | undefined, variant: MediaVariant, ho
   const tabId = useLocalArtifactTabId();
   const probing = Boolean(probe && tabId && path && LOCAL_PATH.test(path));
   const key = sizeKey(variant, tabId, path ?? "");
-  const first = useRef<{ key: string; size: MediaSize | null }>();
+  const first = useRef<{ key: string; size: MediaSize | null } | null>(null);
   if (first.current?.key !== key) first.current = { key, size: path ? knownMediaSize(variant, tabId, path) : null };
   const [answer, setAnswer] = useState<{ key: string; size: MediaSize | null } | null>(null);
   useEffect(() => {
