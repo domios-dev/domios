@@ -81,7 +81,10 @@ fn non_cli_runtime_hosts_stay_ready_when_reporting_unrelated_version() {
             runtime_reports_cli_version(capability, &["provider-cli"]).then_some("2.1.352");
         let mismatch = version_mismatch(Some("0.3.346"), expected);
         assert!(!mismatch);
-        assert_eq!(decide(true, false, mismatch, true, false), Decision::Observe);
+        assert_eq!(
+            decide(true, false, mismatch, true, false),
+            Decision::Observe
+        );
     }
 }
 

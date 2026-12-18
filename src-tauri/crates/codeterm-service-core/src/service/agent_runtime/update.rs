@@ -42,10 +42,7 @@ fn version_mismatch(actual: Option<&str>, expected: Option<&str>) -> bool {
 }
 
 /// Only a runtime whose process is the provider's own CLI binary reports that CLI's version.
-fn runtime_reports_cli_version(
-    capability: &AgentRuntimeCapability,
-    cli_binaries: &[&str],
-) -> bool {
+fn runtime_reports_cli_version(capability: &AgentRuntimeCapability, cli_binaries: &[&str]) -> bool {
     capability.sdk_runtime.is_none()
         && capability.launch_profiles.is_none()
         && cli_binaries

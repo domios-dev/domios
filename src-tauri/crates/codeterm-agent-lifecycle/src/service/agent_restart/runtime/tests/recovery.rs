@@ -251,6 +251,13 @@ fn provider_update_non_cli_runtime_host_stays_ready_with_unrelated_version() {
             loop {
                 changes.borrow_and_update();
                 let context = session.context.lock().clone();
+                let published_loaded = fixture
+                    .service
+                    .mux
+                    .read()
+                    .get_tab(&fixture.tab)
+                    .and_then(|tab| tab.agent_runtime_state.as_ref())
+                    .is_some_and(|state| state["state"] == "loaded");
                 if context.binding_nonce != original.binding_nonce
                     && session
                         .thread_loaded
@@ -259,6 +266,7 @@ fn provider_update_non_cli_runtime_host_stays_ready_with_unrelated_version() {
                         session.state.lock().phase,
                         agent_runtime::model::RuntimePhase::Ready
                     )
+                    && published_loaded
                 {
                     break;
                 }
@@ -539,8 +547,9 @@ fn provider_update_stopped_by_person_neither_retries_nor_degrades() {
         &fixture.tab,
         move || {
             spawns.fetch_add(1, Ordering::AcqRel);
-            let (process, peer) =
-                crate::async_runtime::block_on(async { agent_runtime::process::test_ports::connected() });
+            let (process, peer) = crate::async_runtime::block_on(async {
+                agent_runtime::process::test_ports::connected()
+            });
             if let Some(tx) = spawned_tx.lock().take() {
                 let _ = tx.send(peer);
             }
