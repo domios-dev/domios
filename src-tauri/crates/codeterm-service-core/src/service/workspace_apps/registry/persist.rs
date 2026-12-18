@@ -457,13 +457,6 @@ impl WorkspaceAppsRegistry {
             let Ok(decoded) = decode_row(row) else {
                 continue;
             };
-            if decoded
-                .creator
-                .as_ref()
-                .is_some_and(|creator| !creator.is_live(&svc.mux.read()))
-            {
-                continue;
-            }
             let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) else {
                 continue;
             };
@@ -495,19 +488,6 @@ impl WorkspaceAppsRegistry {
                     continue;
                 }
             };
-            if decoded
-                .creator
-                .as_ref()
-                .is_some_and(|creator| !creator.is_live(&svc.mux.read()))
-            {
-                if !row.saved {
-                    if let Ok(dir) = AppsPaths::at(apps_root).ephemeral_app_dir(&row.app_id) {
-                        store::cleanup_ephemeral_dir(apps_root, &dir);
-                    }
-                }
-                enqueue_delete(svc, &storage, &row.app_id);
-                continue;
-            }
             if let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) {
                 let is_winner = singleton_winners
                     .get(builtin_id)
@@ -974,14 +954,6 @@ impl WorkspaceAppsRegistry {
                         ));
                     }
                     let mut guard = self.inner.lock();
-                    if decoded
-                        .creator
-                        .as_ref()
-                        .is_some_and(|creator| !creator.is_live(&mux))
-                    {
-                        enqueue_delete(svc, &storage, &instance.app_id);
-                        return Ok(false);
-                    }
                     if guard.active.contains_key(&instance.app_id)
                         || !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some())
                     {

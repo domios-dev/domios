@@ -41,13 +41,19 @@ impl AppCreator {
             team_id: tab.team_id.clone(),
         }
     }
+}
 
-    pub(super) fn is_live(&self, mux: &crate::multiplexer::state::MultiplexerState) -> bool {
-        mux.get_tab(&self.tab_id).is_some()
-            && self
-                .team_id
-                .as_deref()
-                .is_none_or(|id| mux.get_team(id).is_some())
+impl ActiveEntry {
+    pub(in super::super) fn reassign_creator(
+        &mut self,
+        mux: &crate::multiplexer::state::MultiplexerState,
+    ) {
+        self.creator = self
+            .instance
+            .controller_tab_id
+            .as_deref()
+            .and_then(|id| mux.get_tab(id))
+            .map(AppCreator::from_tab);
     }
 }
 
@@ -226,7 +232,7 @@ impl WorkspaceAppsRegistry {
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
         current: &ActiveAppInstance,
-    ) -> Result<String, WorkspaceAppError> {
+    ) -> Result<ActiveEntry, WorkspaceAppError> {
         let legacy_team =
             caller_tab_id.and_then(|caller| orphaned_controller_team(svc, caller, current));
         let team_ids = scope::stoppable_app_team_ids(&svc.mux.read(), current)?;
@@ -259,7 +265,7 @@ impl WorkspaceAppsRegistry {
             })?;
             drop(guard);
             drop(mux);
-            Ok(self.finish_active_close(svc, removed))
+            Ok(removed)
         })
     }
 
@@ -626,14 +632,7 @@ impl WorkspaceAppsRegistry {
         };
         let mut touched_workspaces: Vec<String> = Vec::new();
 
-        let closed = self.take_active_instances(|entry| {
-            entry.instance.scope == target_scope
-                || entry
-                    .creator
-                    .as_ref()
-                    .and_then(|owner| owner.team_id.as_deref())
-                    == Some(team_id)
-        });
+        let closed = self.take_active_instances(|entry| entry.instance.scope == target_scope);
         for entry in closed {
             self.finish_active_close(svc, entry);
         }
@@ -989,7 +988,7 @@ fn orphaned_controller_team(
         .team_id
 }
 
-fn can_stop_instance(
+pub(super) fn can_stop_instance(
     mux: &crate::multiplexer::state::MultiplexerState,
     caller_tab_id: Option<&str>,
     entry: &ActiveEntry,
@@ -1002,6 +1001,10 @@ fn can_stop_instance(
         return false;
     };
     let instance = &entry.instance;
+    let is_general = scope::is_general_tab(mux, caller_id);
+    if matches!(instance.scope, AppScope::General) && is_general {
+        return true;
+    }
     let Some(owner_id) = stop_owner_tab(entry) else {
         return scope::has_full_control_locked(mux, Some(caller_id), instance);
     };
@@ -1017,7 +1020,7 @@ fn can_stop_instance(
         }),
     };
     scope::can_manage_orphaned_app(
-        scope::is_general_tab(mux, caller_id),
+        is_general,
         owner_team.filter(|id| mux.get_team(id).is_some()),
         caller.team_id.as_deref(),
         caller.has_team_authority(),
@@ -1026,13 +1029,10 @@ fn can_stop_instance(
 
 pub(super) fn scope_should_close(
     scope: &AppScope,
-    creator_tab_id: Option<&str>,
     ended: &[String],
-    tab_exists: impl Fn(&str) -> bool,
+    tab_exists: impl FnOnce(&str) -> bool,
 ) -> bool {
-    let tab_ended = |id: &str| ended.iter().any(|tab| tab == id) || !tab_exists(id);
-    creator_tab_id.is_some_and(|id| !tab_exists(id))
-        || matches!(scope, AppScope::Tab { tab_id } if tab_ended(tab_id))
+    matches!(scope, AppScope::Tab { tab_id } if ended.contains(tab_id) || !tab_exists(tab_id))
 }
 
 pub(in super::super) fn scope_can_register(

@@ -1087,12 +1087,9 @@ impl WorkspaceAppsRegistry {
             let removed = {
                 let mux = svc.mux.read();
                 self.take_active_instances(|entry| {
-                    scope_should_close(
-                        &entry.instance.scope,
-                        entry.creator.as_ref().map(|owner| owner.tab_id.as_str()),
-                        &ended,
-                        |id| mux.get_tab(id).is_some(),
-                    )
+                    scope_should_close(&entry.instance.scope, &ended, |id| {
+                        mux.get_tab(id).is_some()
+                    })
                 })
             };
             for entry in removed {
@@ -1134,7 +1131,8 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        self.remove_active_instance(svc, caller_tab_id, &current)
+        let removed = self.remove_active_instance(svc, caller_tab_id, &current)?;
+        Ok(self.finish_active_close(svc, removed))
     }
 
     fn finish_active_close(&self, svc: &ServiceContext, entry: ActiveEntry) -> String {

@@ -45,28 +45,35 @@ impl WorkspaceAppsRegistry {
     ) -> Result<(), WorkspaceAppError> {
         core_apps::forbid_protected_mutation(svc, slug, "delete")?;
         let apps_paths = AppsPaths::from_service(svc);
-        let saved = match store::load_saved_app_with_dir(apps_paths.root(), slug, workspace_id) {
-            Ok(app) => Some(app),
-            Err(WorkspaceAppError::NotFound(_)) => None,
-            Err(error) => return Err(error),
-        };
-        let saved_opt = saved.as_ref().map(|(_, manifest)| manifest);
-        if let Some(team_ref) = saved_opt.and_then(|app| app.bundled_by_team.as_deref()) {
+        let candidates = store::saved_app_delete_candidates(apps_paths.root(), slug, workspace_id)?;
+        let saved: Vec<_> = candidates
+            .iter()
+            .filter_map(|(_, dir)| store::read_saved_candidate(dir, slug).ok().flatten())
+            .collect();
+        if let Some(team_ref) = saved.iter().find_map(|app| app.bundled_by_team.as_deref()) {
             return Err(WorkspaceAppError::AppBundledWithTeam {
                 bundled_by_team: team_ref.to_string(),
                 message: "Cannot delete an app bundled with an installed team".into(),
             });
         }
-        let unforking = saved_opt.is_some_and(|app| app.forked_from.is_some());
-        let canonical_saved = saved.as_ref().and_then(|(dir, _)| dir.canonicalize().ok());
+        let unforking = saved.iter().any(|app| app.forked_from.is_some());
+        let mut canonical_dirs = Vec::new();
+        for (root, dir) in candidates {
+            if let Some(dir) = store::contained_app_dir(&root, &dir)? {
+                canonical_dirs.push(dir);
+            }
+        }
         let closed = self.take_active_instances(|entry| {
-            super::lifecycle::entry_matches_saved_dir(
-                &entry.instance.app_id,
-                entry,
-                slug,
-                canonical_saved.as_deref(),
-                None,
-            )
+            entry.instance.slug.as_deref() == Some(slug)
+                || canonical_dirs.iter().any(|dir| {
+                    super::lifecycle::entry_matches_saved_dir(
+                        &entry.instance.app_id,
+                        entry,
+                        slug,
+                        Some(dir),
+                        None,
+                    )
+                })
         });
         let closed_ids: Vec<String> = closed
             .into_iter()
@@ -75,11 +82,9 @@ impl WorkspaceAppsRegistry {
         let closed_any = !closed_ids.is_empty();
 
         // Data goes before the manifest, so a failed removal leaves the app listed and retryable.
-        if saved_opt.is_some() || closed_any {
+        if !canonical_dirs.is_empty() || closed_any {
             let mut owned_ids: Vec<&str> = closed_ids.iter().map(String::as_str).collect();
-            if let Some(saved) = saved_opt {
-                owned_ids.push(&saved.id);
-            }
+            owned_ids.extend(saved.iter().map(|app| app.id.as_str()));
             let data_slug = (!unforking).then_some(slug);
             store::delete_app_runtime_dirs(apps_paths.root(), data_slug, &owned_ids)?;
         }
@@ -91,7 +96,8 @@ impl WorkspaceAppsRegistry {
             )));
         }
 
-        let notify_ws = saved_opt
+        let notify_ws = saved
+            .first()
             .map(|s| s.workspace_id.as_str())
             .or(workspace_id)
             .unwrap_or("");
