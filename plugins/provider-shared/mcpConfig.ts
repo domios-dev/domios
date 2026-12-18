@@ -228,7 +228,9 @@ function* writablePath(io: HostIo, source: McpSource): HostIoSteps<string> {
 function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoSteps<McpConfigResult> {
   const files: McpFile[] = [];
   const servers: McpEntry[] = [];
-  for (const source of yield* dialect.sources(place)) {
+  // QuickJS miscompiles `yield*` in a for-of head ("stack underflow"), so read the list first.
+  const sources = yield* dialect.sources(place);
+  for (const source of sources) {
     const file: McpFile = { ...source, exists: false };
     files.push(file);
     try {
