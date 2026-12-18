@@ -877,6 +877,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
 
 mod own_files;
 mod provisioned_workspace;
+mod routed_images;
 
 #[test]
 fn pasted_attachment_markers_never_grant_references_with_or_without_provider_segments() {

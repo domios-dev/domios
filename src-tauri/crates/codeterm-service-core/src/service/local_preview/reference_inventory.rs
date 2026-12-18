@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::{references, tab_authority, TabAuthority};
+use super::{tab_authority, TabAuthority};
 use crate::service::{
     tab_chat::{
         jsonl_kernel,
@@ -464,7 +464,8 @@ fn build(svc: &ServiceContext, tab: &str, entry: &Entry) -> Result<(), String> {
             .into_iter()
             .map(crate::agent::chat_types::ChatMsg::with_segments)
             .collect();
-            paths.extend(references::referenced_paths(
+            paths.extend(super::transcript_references(
+                svc,
                 &rows,
                 entry.source.authority.cwd.as_deref(),
             ));

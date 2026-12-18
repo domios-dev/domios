@@ -44,7 +44,24 @@ fn tab_authority(svc: &super::ServiceContext, tab_id: &str) -> Result<TabAuthori
     })
 }
 
-/// Whether the viewer may open the tab's own pad and workspace files without a chat reference.
+/// Everything a tab's transcript rows name, including what only the owner may read.
+fn transcript_references(
+    svc: &super::ServiceContext,
+    messages: &[crate::agent::chat_types::ChatMsg],
+    cwd: Option<&str>,
+) -> std::collections::HashSet<String> {
+    let mut paths = references::referenced_paths(messages, cwd);
+    // A tab working for a Neighbor is an outside sender even though it runs here.
+    paths.extend(references::routed_images(messages, &|sender| {
+        let mux = svc.mux.read();
+        mux.resolve_tab_id(sender)
+            .and_then(|id| mux.get_tab(&id))
+            .is_some_and(|tab| tab.neighbor_authority.is_some())
+    }));
+    paths
+}
+
+/// Whether the viewer is the owner, who also opens the tab's own files and routed images.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnFiles {
     Open,
@@ -97,8 +114,9 @@ fn tab_policy(
         match reference_inventory::lookup(svc, tab_id) {
             Ok(Some(mut references)) => {
                 let missing = paths.iter().any(|path| {
-                    let key = references::path_key(std::path::Path::new(path));
-                    !generated.contains(&key) && !references.contains(&key)
+                    let path = std::path::Path::new(path);
+                    !generated.contains(&references::path_key(path))
+                        && !references::holds(&references, path)
                 });
                 if missing {
                     match reference_inventory::catch_up_if_grown(svc, tab_id) {
@@ -116,7 +134,8 @@ fn tab_policy(
             }
             Ok(None) => {
                 let (messages, _) = super::tab_chat::tab_chat_snapshot(svc, tab_id, 0)?;
-                generated.extend(references::referenced_paths(
+                generated.extend(transcript_references(
+                    svc,
                     &messages,
                     authority.cwd.as_deref(),
                 ));

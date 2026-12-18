@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::references::path_key;
-use crate::html_preview::{checked_path, extension, is_text_media, passive_media_mime};
+use super::references::{is_shown_image, path_key, routed_image_key};
+use crate::html_preview::{checked_path, is_text_media, passive_media_mime};
 
 mod own_files;
 use own_files::{is_grantable, private_places, OwnFolder};
@@ -105,7 +105,8 @@ impl PreviewPolicy {
         })
     }
 
-    /// Admits reads of the tab's own pad and workspace files without a chat reference.
+    /// The owner's view: the tab's own pad and workspace files open without a chat reference, and
+    /// so do images that routed messages from this machine's agents name.
     /// Private roots, secret names and link escapes stay refused, and writes still need a reference.
     pub fn with_own_files(mut self) -> Self {
         self.own_files = true;
@@ -188,6 +189,16 @@ impl PreviewPolicy {
     }
 
     fn referenced(&self, requested: &Path) -> bool {
+        self.named(requested)
+            || (self.own_files
+                && is_shown_image(requested)
+                && self
+                    .references
+                    .contains(&routed_image_key(&path_key(requested))))
+    }
+
+    /// Named by the chat itself, so every viewer of the tab may read it.
+    fn named(&self, requested: &Path) -> bool {
         let key = path_key(requested);
         self.references.contains(&key) || self.canvas_items.contains(&key)
     }
@@ -203,6 +214,9 @@ impl PreviewPolicy {
             return Err("Preview path is not writable".into());
         }
         self.authorize_referenced(requested, canonical)?;
+        if self.referenced(requested) && !self.named(requested) {
+            return Err("Preview path is not writable".into());
+        }
         let buckets = self.uploads.iter().chain(&self.referenced_uploads);
         let resolved = canonical
             .map(Path::to_path_buf)
@@ -391,11 +405,7 @@ impl PreviewPolicy {
         if self.exact_pad_read.is_some() {
             return self.authorize(requested, canonical);
         }
-        if matches!(
-            extension(requested).as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
-        ) && self.allows_cross_tab_pad(requested, canonical)
-        {
+        if is_shown_image(requested) && self.allows_cross_tab_pad(requested, canonical) {
             return Ok(());
         }
         if self.allows_provisioned_workspace_media(requested, canonical, is_passive_image) {

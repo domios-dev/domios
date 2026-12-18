@@ -1,3 +1,4 @@
+use super::super::references;
 use super::*;
 use crate::agent::{
     chat_types::{MessageBlock, RichMessage, SessionDelta},
@@ -71,8 +72,14 @@ impl AgentProvider for Provider {
             }
             let content: String = serde_json::from_str(&line).ok()?;
             assert_ne!(content, "reader panics here");
+            // Routed frames reach a transcript as input.
+            let role = if content.starts_with("<domios") {
+                "user"
+            } else {
+                "assistant"
+            };
             messages.push(RichMessage {
-                role: "assistant".into(),
+                role: role.into(),
                 record_start: Some(offset),
                 blocks: vec![MessageBlock {
                     kind: "text".into(),
@@ -224,6 +231,52 @@ fn replacement_binding_change_and_shutdown_revoke_indexed_references() {
         .entries
         .lock()
         .is_empty());
+}
+
+#[test]
+fn a_routed_report_opens_another_agents_image_for_the_owner_only() {
+    let (fixture, tab, _) = fixture();
+    let foreign = tempfile::tempdir().unwrap();
+    let root = codeterm_local_preview::html_preview::preview_test_root(foreign.path());
+    let reported = root.join("combined_755.png");
+    let messaged = root.join("outsider.png");
+    for path in [&reported, &messaged] {
+        image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 255]))
+            .save(path)
+            .unwrap();
+    }
+    let transcript = fixture.temp.path().join("own.jsonl");
+    for (from, path) in [("report", &reported), ("telegram", &messaged)] {
+        let tag = codeterm_local_preview::artifact_directive::serialize_artifact(
+            "image",
+            &[path.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        append(
+            &transcript,
+            &format!("<domios from=\"{from}\" tab=\"sender\">\nproof\n{tag}\n</domios>"),
+        );
+    }
+    index(&fixture.service, &tab);
+    use super::super::OwnFiles::{Open, ReferencedOnly};
+    let read = |own_files, path: &Path| {
+        super::super::read(
+            &fixture.service,
+            &tab,
+            own_files,
+            &[],
+            path.to_str().unwrap(),
+            "image",
+        )
+        .map(drop)
+    };
+    read(Open, &reported).unwrap();
+    for (own_files, path) in [(ReferencedOnly, &reported), (Open, &messaged)] {
+        assert_eq!(
+            read(own_files, path).unwrap_err(),
+            "Preview path is not referenced"
+        );
+    }
 }
 
 #[test]
