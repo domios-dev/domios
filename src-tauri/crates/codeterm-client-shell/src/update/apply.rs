@@ -268,7 +268,7 @@ fn server_stop_owes_relaunch(result: &Result<(), ServerStopError>) -> bool {
 }
 
 /// Stops the attached server, then releases install holders; `stopped` records that a relaunch is owed.
-async fn stop_pair_server(
+pub(super) async fn stop_pair_server(
     stop: &dyn ServerStop,
     stopped: &std::sync::atomic::AtomicBool,
     holders: super::install_holders::PreparedHolders,

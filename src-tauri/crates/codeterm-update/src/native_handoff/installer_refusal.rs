@@ -21,20 +21,9 @@ pub fn recover(root: &Path, record: &mut NativeUpdateHandoff) -> Result<bool, St
     ) {
         return Ok(false);
     }
-    let mut bytes = Vec::new();
-    match std::fs::File::open(path(root)) {
-        Ok(file) => file
-            .take(8193)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.to_string()),
+    let Some(refusal) = read(root)? else {
+        return Ok(false);
     };
-    if bytes.len() > 8192 {
-        return Err("installer refusal exceeds size limit".into());
-    }
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let refusal: Refusal = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if record.target_version.as_deref() != Some(refusal.target_version.as_str())
         || refusal.message.trim().is_empty()
     {
@@ -44,4 +33,33 @@ pub fn recover(root: &Path, record: &mut NativeUpdateHandoff) -> Result<bool, St
         message: refusal.message,
     })?;
     Ok(true)
+}
+
+/// A local installer has no target version to match; its helper clears the file before each run.
+pub fn message(root: &Path) -> Option<String> {
+    read(root)
+        .unwrap_or_else(|error| {
+            log::warn!("[updater] could not read installer refusal: {error}");
+            None
+        })
+        .map(|refusal| refusal.message)
+}
+
+fn read(root: &Path) -> Result<Option<Refusal>, String> {
+    let mut bytes = Vec::new();
+    match std::fs::File::open(path(root)) {
+        Ok(file) => file
+            .take(8193)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if bytes.len() > 8192 {
+        return Err("installer refusal exceeds size limit".into());
+    }
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    serde_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }

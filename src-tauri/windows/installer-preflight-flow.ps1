@@ -23,6 +23,24 @@ function Format-InstallHolder {
     return "$($Holder.Image) (PID $($Holder.Pid))"
 }
 
+function New-BusyHolderError {
+    param([string]$Message)
+    $failure = [InvalidOperationException]::new($Message)
+    $failure.Data['BusyHolder'] = $true
+    return $failure
+}
+
+# Unattended installs have nobody to press Retry: wait on the named holders once, then a fresh capture decides.
+function Invoke-InstallerPreflightAttempts {
+    param([string]$InstallRoot, [hashtable]$Ports, [switch]$RetryBusy, [int]$GracefulMilliseconds = 10000, [int]$ReleaseMilliseconds = 60000)
+    try {
+        return Invoke-InstallerPreflight -InstallRoot $InstallRoot -Ports $Ports -GracefulMilliseconds $GracefulMilliseconds
+    } catch {
+        if (-not $RetryBusy -or $true -ne $_.Exception.Data['BusyHolder']) { throw }
+        return Invoke-InstallerPreflight -InstallRoot $InstallRoot -Ports $Ports -GracefulMilliseconds $ReleaseMilliseconds
+    }
+}
+
 function Invoke-InstallerPreflight {
     param([string]$InstallRoot, [hashtable]$Ports, [int]$GracefulMilliseconds = 10000, [int]$ExitMilliseconds = 15000)
     $root = (Get-InstalledImagePath ([IO.Path]::GetFullPath($InstallRoot))).TrimEnd('\')
@@ -39,6 +57,7 @@ function Invoke-InstallerPreflight {
                 & $sleep ([Math]::Min(250, $remaining))
                 continue
             }
+            if ($isTransient) { $_.Exception.Data['BusyHolder'] = $true }
             throw
         }
         try {
@@ -54,10 +73,10 @@ function Invoke-InstallerPreflight {
                     }
                     continue
                 }
-                throw "Close the install-file holders and choose Retry: $(($foreign | ForEach-Object { Format-InstallHolder $_ }) -join ', ')."
+                throw (New-BusyHolderError "Close the install-file holders and choose Retry: $(($foreign | ForEach-Object { Format-InstallHolder $_ }) -join ', ').")
             }
             if ($clock.ElapsedMilliseconds -ge $deadline) {
-                throw "Install-file holder exit deadline: $(($holders | ForEach-Object { Format-InstallHolder $_ }) -join ', ')."
+                throw (New-BusyHolderError "Install-file holder exit deadline: $(($holders | ForEach-Object { Format-InstallHolder $_ }) -join ', ').")
             }
             foreach ($record in $holders) {
                 $remaining = [Math]::Max(0, $GracefulMilliseconds - [int]$clock.ElapsedMilliseconds)
@@ -67,7 +86,7 @@ function Invoke-InstallerPreflight {
             foreach ($record in $holders) {
                 $remaining = [Math]::Max(0, $deadline - [int]$clock.ElapsedMilliseconds)
                 if (-not (& $Ports.Wait $record $remaining)) {
-                    throw "Install-file holder exit deadline: $(Format-InstallHolder $record)."
+                    throw (New-BusyHolderError "Install-file holder exit deadline: $(Format-InstallHolder $record).")
                 }
             }
         } finally { & $Ports.Dispose $capture }

@@ -1,4 +1,5 @@
 pub mod apply;
+pub mod install_result;
 
 use crate::{
     native_host::NativeHostConnection,

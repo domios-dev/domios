@@ -6,6 +6,7 @@ use axum::{
 use serde::Deserialize;
 
 use crate::routes::AppState;
+use codeterm_types::native_update::apply::InstallFailureCode;
 use codeterm_update::apply::{ApplyOptions, ApplyResult};
 use codeterm_update::contracts::{InstallResponse, InstallStatus};
 use codeterm_update::single_flight;
@@ -141,7 +142,18 @@ pub async fn check_update(
             offers: u32::from(info.update_available),
         });
 
-    Ok(Json(serde_json::to_value(info).unwrap_or_default()))
+    // A forced check is how a remote caller looks again after a restart.
+    let mut answer = serde_json::to_value(info).unwrap_or_default();
+    let last_install = tokio::task::spawn_blocking(|| {
+        codeterm_update::install_result::read_result(&codeterm_service_core::paths::data_dir())
+    })
+    .await;
+    if let Ok(Ok(Some(result))) = last_install {
+        if let Some(report) = result.report_for(codeterm_build_info::sha()) {
+            answer["last_install"] = serde_json::json!(report);
+        }
+    }
+    Ok(Json(answer))
 }
 
 pub async fn update_status(
@@ -154,11 +166,22 @@ pub async fn update_status(
         }
     }
     let mut status = state.update_state.lock().runtime_status();
-    match tokio::task::spawn_blocking(|| {
-        codeterm_update::native_handoff::read_optional(&codeterm_service_core::paths::data_dir())
+    status["current_build"] = serde_json::json!(codeterm_build_info::sha());
+    let read = tokio::task::spawn_blocking(|| {
+        let data = codeterm_service_core::paths::data_dir();
+        let result = codeterm_update::install_result::read_result(&data);
+        (
+            codeterm_update::native_handoff::read_optional(&data),
+            result,
+        )
     })
-    .await
-    {
+    .await;
+    if let Ok((_, Ok(Some(result)))) = &read {
+        if let Some(report) = result.clone().report_for(codeterm_build_info::sha()) {
+            status["last_install"] = serde_json::json!(report);
+        }
+    }
+    match read.map(|(handoff, _)| handoff) {
         Ok(Some(handoff)) => {
             use codeterm_types::native_update::apply::NativeUpdateApplyPhase;
             match &handoff.result.phase {
@@ -171,7 +194,9 @@ pub async fn update_status(
                         status["last_error"] = serde_json::Value::Null;
                     }
                 }
-                NativeUpdateApplyPhase::Failed { message } => {
+                NativeUpdateApplyPhase::Failed { message }
+                    if !handoff.server_build_changed_since(codeterm_build_info::sha()) =>
+                {
                     if matches!(
                         state.update_state.lock().phase,
                         UpdatePhase::Idle | UpdatePhase::Error
@@ -286,6 +311,7 @@ fn map_auto_install_outcome(
         Ok(ApplyResult::Restarting) => Ok(serde_json::json!({
             "status": InstallStatus::Updating,
             "handoff": "relaunching",
+            "installed_build_before": codeterm_build_info::sha(),
             "message": "Installer handoff started; replacement version is not yet verified.",
         })),
         Ok(ApplyResult::NoUpdate) => Ok(serde_json::json!(InstallResponse {
@@ -347,7 +373,13 @@ pub async fn install_update(
                 failure.code.as_str(),
                 failure.message
             );
-            (status, Json(failure.to_api_json())).into_response()
+            let mut body = failure.to_api_json();
+            // The server answering this is the running build; only an uncertain outcome may still change it.
+            body["installed_build_before"] = serde_json::json!(codeterm_build_info::sha());
+            if failure.code != InstallFailureCode::UpdateOutcomeUncertain {
+                body["installed_build_after"] = serde_json::json!(codeterm_build_info::sha());
+            }
+            (status, Json(body)).into_response()
         }
         Err(InstallRouteError::Static(status, reason)) => {
             log::error!(

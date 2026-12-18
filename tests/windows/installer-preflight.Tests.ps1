@@ -164,6 +164,35 @@ try {
     $refusal = Get-Content -LiteralPath (Join-Path $root '.domios-installer-refusal.json') -Raw | ConvertFrom-Json
     Assert ($refusal.target_version -eq 'fixture-version' -and $refusal.message.Contains("PID $($process.Id)")) 'refusal not retained for the update panel'
     Pass 'real preflight entrypoint retains foreign holder details for relaunch recovery'
+    $busy = @{ Released = $false; Captures = 0; Waits = 0 }
+    $busyPorts = Ports @{
+        Entries = { @($entry) }.GetNewClosure()
+        Registered = { $busy.Captures++; if ($busy.Released) { @() } else { $registered } }.GetNewClosure()
+    }
+    $busyPorts.Wait = { param($record, $remaining) $busy.Waits++; $busy.Released = $true; $true }.GetNewClosure()
+    $busyPorts.Terminate = { throw 'foreign holder must never be terminated' }
+    $refusal = $null
+    try { Invoke-InstallerPreflightAttempts $root $busyPorts -GracefulMilliseconds 0 | Out-Null } catch { $refusal = $_.Exception }
+    Assert ($refusal.Data['BusyHolder'] -eq $true -and $busy.Captures -eq 1 -and $busy.Waits -eq 0) 'attended refusal retried or was not marked busy'
+    $busy.Captures = 0
+    Assert (Invoke-InstallerPreflightAttempts $root $busyPorts -RetryBusy -GracefulMilliseconds 0 -ReleaseMilliseconds 60000) 'retry did not install after the holder released'
+    Assert ($busy.Captures -eq 3 -and $busy.Waits -eq 1) "retry was not proven by a fresh capture: $($busy.Captures) captures, $($busy.Waits) waits"
+    Pass 'unattended install retries once after the holder releases'
+
+    $busy.Released = $false; $busy.Captures = 0
+    $busyPorts.Wait = { param($record, $remaining) $false }
+    $refusal = $null
+    try { Invoke-InstallerPreflightAttempts $root $busyPorts -RetryBusy -GracefulMilliseconds 0 -ReleaseMilliseconds 0 | Out-Null } catch { $refusal = $_.Exception.Message }
+    Assert ($refusal -like "*PID $($process.Id)*" -and $busy.Captures -eq 2) "kept holder was not refused after exactly one retry: $($busy.Captures) captures, $refusal"
+    Pass 'holder that keeps the file is named and refused after one retry'
+
+    $broken = @{ Calls = 0 }
+    $brokenPorts = @{ Capture = { param($directory) $broken.Calls++; throw 'discovery unavailable' }.GetNewClosure(); Dispose = {} }
+    $refusal = $null
+    try { Invoke-InstallerPreflightAttempts $root $brokenPorts -RetryBusy | Out-Null } catch { $refusal = $_.Exception.Message }
+    Assert ($refusal -eq 'discovery unavailable' -and $broken.Calls -eq 1) 'a failure other than a busy file was retried'
+    Pass 'only a busy file is retried'
+
     Stop-Helper $process
     $ports = Ports @{ Entries = { @() }; Registered = { @() } }
     Assert (Invoke-InstallerPreflight $root $ports -GracefulMilliseconds 0) 'retry did not re-discover after foreign holder exit'

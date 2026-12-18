@@ -58,7 +58,8 @@ export function UpdateTray() {
   }, [update.frontendRelease, upsertToast]);
   useEffect(() => {
     if (!update.error) { toastedError.current = null; return; }
-    if (toastedError.current === update.error) return;
+    // An app install that failed has its own message; a second one would only repeat it.
+    if (update.installFailure || toastedError.current === update.error) return;
     toastedError.current = update.error;
     const description = describeError(update.error, { operation: "updating components" });
     createNoticePublisher({ upsertToast })({ kind: "toast", id: "component-update-failure",
@@ -78,7 +79,7 @@ export function UpdateTray() {
             } }] : []),
         { label: "Retry", run: () => update.retry() },
       ] });
-  }, [update.error, update.retry, upsertToast]);
+  }, [update.error, update.installFailure, update.retry, upsertToast]);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);

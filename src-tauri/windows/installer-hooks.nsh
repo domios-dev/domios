@@ -36,14 +36,23 @@
   File /oname=$PLUGINSDIR\installer-preflight-flow.ps1 "${DOMIOS_INSTALLER_HOOK_DIR}\installer-preflight-flow.ps1"
   File /oname=$PLUGINSDIR\installer-process-native.cs "${DOMIOS_INSTALLER_HOOK_DIR}\installer-process-native.cs"
   File /oname=$PLUGINSDIR\installer-process-capture.ps1 "${DOMIOS_INSTALLER_HOOK_DIR}\installer-process-capture.ps1"
+  ; An update or silent install has nobody to press Retry, so the preflight retries a busy file once itself.
+  Var /GLOBAL DomiosRetryBusy
+  StrCpy $DomiosRetryBusy ""
+  ${If} $UpdateMode = 1
+    StrCpy $DomiosRetryBusy "-RetryBusy"
+  ${EndIf}
+  ${If} ${Silent}
+    StrCpy $DomiosRetryBusy "-RetryBusy"
+  ${EndIf}
   domios_preflight_retry:
 !if "${BUNDLEID}" == "com.domios.dev.updater"
   !if "${MAINBINARYNAME}" != "domios-dev-app"
     !error "Isolated updater requires the dedicated DEV executable"
   !endif
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-preflight.ps1" -InstallRoot "$INSTDIR" -Development -TargetVersion "${VERSION}"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-preflight.ps1" -InstallRoot "$INSTDIR" -Development -TargetVersion "${VERSION}" $DomiosRetryBusy'
 !else
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-preflight.ps1" -InstallRoot "$INSTDIR" -TargetVersion "${VERSION}"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-preflight.ps1" -InstallRoot "$INSTDIR" -TargetVersion "${VERSION}" $DomiosRetryBusy'
 !endif
   Pop $0
   Pop $1

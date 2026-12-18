@@ -3,7 +3,7 @@ use codeterm_update::UpdateStateHandle;
 use tauri::Manager;
 
 use crate::app_runtime::AppHandle;
-use crate::application_host::NativeUpdateApplyState;
+use crate::application_host::{NativeUpdateApplyState, ServerStopState};
 
 #[tauri::command]
 pub async fn check_for_update(
@@ -45,9 +45,31 @@ pub async fn install_app_update(
     app: AppHandle,
     update_state: tauri::State<'_, UpdateStateHandle>,
     channel: Option<Channel>,
+    retry: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if let Some(channel) = channel {
         update_state.lock().channel = channel;
+    }
+    if retry == Some(true) {
+        let stop = app
+            .try_state::<ServerStopState>()
+            .map(|state| state.0.clone())
+            .ok_or("the native updater attachment is unavailable")?;
+        if let Some(response) =
+            crate::update::local_retry::rerun(&app, &update_state, stop.as_ref()).await?
+        {
+            return Ok(response);
+        }
+    }
+    if retry != Some(true) {
+        // Retired here because a refusal before the apply starts would otherwise keep it.
+        let cleared = tokio::task::spawn_blocking(|| {
+            codeterm_update::install_result::clear(&codeterm_paths::data_dir())
+        })
+        .await;
+        if !matches!(cleared, Ok(Ok(()))) {
+            log::warn!("[updater] could not retire the last install result: {cleared:?}");
+        }
     }
     let channel = update_state.lock().channel;
     let updater = app
