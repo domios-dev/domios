@@ -227,26 +227,25 @@ pub fn run_install_from_file(
     let exit_code = codeterm_types::native_update::install_result::exit_code_path(&attempt.data);
 
     // The old app is rm -rf'd in the body before this, so ditto never overwrites a busy Mach-O (ETXTBSY on a running binary).
+    // The installer path arrives as $1, so the shell never parses its text.
     let install_block = if installer_path.to_lowercase().ends_with(".dmg") {
         format!(
             "echo '[self-install] mounting dmg'\n\
              MP=$(mktemp -d)\n\
-             hdiutil attach -nobrowse -readonly -mountpoint \"$MP\" \"{dmg}\"\n\
+             hdiutil attach -nobrowse -readonly -mountpoint \"$MP\" \"$1\"\n\
              APP=$(ls -d \"$MP\"/*.app | head -1)\n\
              echo \"[self-install] installing $APP\"\n\
              ditto \"$APP\" /Applications/Domios.app\n\
              echo $? > \"{exit_code}\"\n\
              hdiutil detach \"$MP\" >/dev/null 2>&1 || true\n\
              rmdir \"$MP\" 2>/dev/null || true\n",
-            dmg = installer_path,
             exit_code = exit_code.display(),
         )
     } else {
         format!(
-            "echo '[self-install] installing {app}'\n\
-             ditto \"{app}\" /Applications/Domios.app\n\
+            "echo \"[self-install] installing $1\"\n\
+             ditto \"$1\" /Applications/Domios.app\n\
              echo $? > \"{exit_code}\"\n",
-            app = installer_path,
             exit_code = exit_code.display(),
         )
     };
@@ -292,6 +291,7 @@ pub fn run_install_from_file(
     apply_relaunch_env(&mut helper);
     helper
         .arg(&script)
+        .arg(installer_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

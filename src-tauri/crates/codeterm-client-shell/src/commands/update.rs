@@ -61,6 +61,16 @@ pub async fn install_app_update(
             return Ok(response);
         }
     }
+    if retry != Some(true) {
+        // Retired here because a refusal before the apply starts would otherwise keep it.
+        let cleared = tokio::task::spawn_blocking(|| {
+            codeterm_update::install_result::clear(&codeterm_paths::data_dir())
+        })
+        .await;
+        if !matches!(cleared, Ok(Ok(()))) {
+            log::warn!("[updater] could not retire the last install result: {cleared:?}");
+        }
+    }
     let channel = update_state.lock().channel;
     let updater = app
         .try_state::<NativeUpdateApplyState>()
