@@ -538,10 +538,7 @@ impl Messenger {
         }
         let messenger = Self::from(envelope.clone());
         let routed_frame = messenger.delivery_frame(should_prefix, body).map(|frame| {
-            match svc.unit_hint_for(&resolved_target, &envelope) {
-                Some(hint) => frame.with_host_hint(&hint),
-                None => frame,
-            }
+            frame.with_optional_host_hint(svc.unit_hint_for(&resolved_target, &envelope).as_deref())
         });
         let text = if let Some(frame) = &routed_frame {
             frame.to_message()
@@ -800,11 +797,9 @@ impl Messenger {
                     .and_then(|id| mux.get_tab(&id))
                     .is_some_and(|tab| tab.neighbor_authority.is_some())
             };
-            let frame = Self::from(envelope).framed_delivery(body);
-            let frame = match hint {
-                Some(hint) => frame.with_host_hint(&hint),
-                None => frame,
-            };
+            let frame = Self::from(envelope)
+                .framed_delivery(body)
+                .with_optional_host_hint(hint.as_deref());
             let wrapped = frame.to_message();
             let (body, _) =
                 svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;
