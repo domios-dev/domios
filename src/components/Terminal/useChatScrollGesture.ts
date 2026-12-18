@@ -12,6 +12,7 @@ import {
   idleChatScrollGesture,
   isChatUserScrolling,
   isPointerOnChatScrollbar,
+  shouldObserveChatScrollMotion,
   type ChatScrollGestureEvent,
 } from "./chatScrollGesture";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
@@ -93,13 +94,13 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     let frame: number | null = null;
     let frameTop = el.scrollTop;
     const watchMotion = () => {
-      if (supportsScrollEnd.current || frame != null || gesture.current.touching || gesture.current.pointerDown || !userScrolling.current) return;
+      if (frame != null || !shouldObserveChatScrollMotion(gesture.current, supportsScrollEnd.current)) return;
       frameTop = el.scrollTop;
       frame = window.requestAnimationFrame(observeMotion);
     };
     const observeMotion = () => {
       frame = null;
-      if (gesture.current.touching || gesture.current.pointerDown || !userScrolling.current) return;
+      if (!shouldObserveChatScrollMotion(gesture.current, supportsScrollEnd.current)) return;
       transition("frame", el.scrollTop !== frameTop);
       watchMotion();
     };

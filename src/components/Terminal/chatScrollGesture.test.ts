@@ -7,6 +7,7 @@ import {
   idleChatScrollGesture,
   isChatUserScrolling,
   isPointerOnChatScrollbar,
+  shouldObserveChatScrollMotion,
 } from "./chatScrollGesture";
 
 test("a tap blocks writes only until touchend", () => {
@@ -50,6 +51,27 @@ test("touchend before the queued native scroll event still retains momentum owne
   const ended = chatScrollGestureAfterEvent(touching, "touchend", { supportsScrollEnd: true, atBottom: false, positionChanged: true });
   assert.equal(isChatUserScrolling(ended), true);
   assert.equal(isChatUserScrolling(chatScrollGestureAfterEvent(ended, "scrollend")), false);
+});
+
+test("a released touch settles when the element advertises scrollend but emits none", () => {
+  const moving = { supportsScrollEnd: true, atBottom: false, positionChanged: true };
+  const stationary = { ...moving, positionChanged: false };
+  let gesture = chatScrollGestureAfterEvent(idleChatScrollGesture(), "touchstart");
+  gesture = chatScrollGestureAfterEvent(gesture, "scroll", moving);
+  assert.equal(shouldObserveChatScrollMotion(gesture, true), false);
+  gesture = chatScrollGestureAfterEvent(gesture, "touchend", moving);
+  assert.equal(shouldObserveChatScrollMotion(gesture, true), true);
+
+  gesture = chatScrollGestureAfterEvent(gesture, "frame", stationary);
+  gesture = chatScrollGestureAfterEvent(gesture, "frame", moving);
+  for (let frame = 0; frame < 2; frame++) {
+    gesture = chatScrollGestureAfterEvent(gesture, "frame", stationary);
+    assert.equal(isChatUserScrolling(gesture), true);
+  }
+  gesture = chatScrollGestureAfterEvent(gesture, "frame", stationary);
+  assert.equal(isChatUserScrolling(gesture), false);
+  assert.equal(shouldObserveChatScrollMotion(gesture, true), false);
+  assert.equal(shouldObserveChatScrollMotion(chatScrollGestureAfterEvent(gesture, "wheel"), true), false);
 });
 
 const withoutScrollEnd = { supportsScrollEnd: false, atBottom: false, positionChanged: true };
