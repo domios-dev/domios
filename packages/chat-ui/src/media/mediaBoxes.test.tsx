@@ -9,7 +9,7 @@ import { LocalArtifactBlock } from "../LocalArtifactBlock";
 import { LocalArtifactScope } from "../LocalArtifactScope";
 import { configureLocalArtifactLoader, type LocalPreviewFile } from "../localArtifactLoader";
 import type { ProbedMedia } from "./mediaSizeModel";
-import { clearMediaSizes, configureMediaSizeProbe } from "./mediaSizeStore";
+import { configureMediaSizeProbe } from "./mediaSizeStore";
 
 const window = new Window();
 for (const key of ["window", "document", "HTMLElement", "Element", "Node", "localStorage"] as const) {
@@ -38,13 +38,16 @@ const picture = (path: string, paths?: string[]) => (
 );
 const frame = (host: HTMLElement) => host.querySelector("button[aria-label^=Fullscreen]")!.getAttribute("style")!;
 const loading = (host: HTMLElement, name: string) => host.querySelector(`[role="status"][aria-label="Loading ${name}"]`);
+const decode = (host: HTMLElement) =>
+  act(async () => { host.querySelector("img")!.dispatchEvent(new window.Event("load") as unknown as Event); });
 
 afterEach(() => {
   configureLocalArtifactLoader(null);
   configureMediaLeaseLoader(null);
-  configureMediaSizeProbe(null);
   clearMediaLeaseCache();
-  clearMediaSizes();
+  localStorage.clear();
+  // Also forgets this session's sizes and answers.
+  configureMediaSizeProbe(null);
 });
 
 test("the box takes its size before the picture and does not change when it arrives", async () => {
@@ -57,7 +60,7 @@ test("the box takes its size before the picture and does not change when it arri
   const reserved = frame(view.host);
   assert(reserved.includes(PORTRAIT_RATIO), reserved);
   await act(async () => deliver(file));
-  await act(async () => { view.host.querySelector("img")!.dispatchEvent(new window.Event("load") as unknown as Event); });
+  await decode(view.host);
   assert.equal(frame(view.host), reserved);
   assert.equal(loading(view.host, "shot.png"), null);
   await view.unmount();
@@ -70,10 +73,41 @@ test("a picture seen before has its box at first paint, without waiting for an a
   await settle();
   await first.unmount();
   configureLocalArtifactLoader(() => new Promise(() => {}));
-  configureMediaSizeProbe(() => new Promise(() => {}));
+  // A new session: only the stored size can answer, and nothing needs asking.
+  let asks = 0;
+  configureMediaSizeProbe(async () => { asks += 1; return []; });
   const again = await mount(picture("/work/shot.png"));
   assert(frame(again.host).includes(PORTRAIT_RATIO), frame(again.host));
+  await settle();
+  assert.equal(asks, 0);
   await again.unmount();
+});
+
+test("a picture that beats the size answer is shown at once and keeps its box", async () => {
+  let answer!: (media: ProbedMedia[]) => void;
+  configureLocalArtifactLoader(async () => file);
+  configureMediaSizeProbe(() => new Promise((resolve) => { answer = resolve; }));
+  const view = await mount(picture("/work/shot.png"));
+  await settle();
+  const reserved = frame(view.host);
+  await decode(view.host);
+  assert.equal(loading(view.host, "shot.png"), null);
+  await act(async () => answer([{ path: "/work/shot.png", ...PORTRAIT }]));
+  await settle();
+  assert.equal(frame(view.host), reserved);
+  await view.unmount();
+});
+
+test("a file is asked about once per session, even when the answer is empty", async () => {
+  let asks = 0;
+  configureLocalArtifactLoader(async () => file);
+  configureMediaSizeProbe(async () => { asks += 1; return []; });
+  for (let shown = 0; shown < 3; shown += 1) {
+    const view = await mount(picture("/work/unmeasured.png"));
+    await settle();
+    await view.unmount();
+  }
+  assert.equal(asks, 1);
 });
 
 test("pictures mounted together ask for their sizes once", async () => {

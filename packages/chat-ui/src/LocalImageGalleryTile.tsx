@@ -8,7 +8,7 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "./media/MediaPlaceholder";
 import { rowImageBox, singleImageBox } from "./media/mediaSizeModel";
-import { rememberMediaSize, useMediaSize } from "./media/mediaSizeStore";
+import { rememberMediaSize, useMediaSize, useShownSize } from "./media/mediaSizeStore";
 
 const FRAME_STYLE: CSSProperties = { borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)", color: "var(--ct-muted-fg)" };
 // A caption never widens its tile: it takes the picture's width and truncates.
@@ -30,11 +30,12 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
 }) {
   const tabId = useLocalArtifactTabId();
   const sized = useMediaSize(readPath, "preview");
-  const shown = useMediaReveal(image.pending || image.error ? undefined : image.src, sized.settled);
+  const shown = useMediaReveal(image.pending || image.error ? undefined : image.src);
+  const size = useShownSize(sized.size, shown.revealed);
   const [broken, setBroken] = useState<string | null>(null);
   const undecodable = Boolean(image.src) && broken === image.src;
   const error = image.error ?? (undecodable ? "This image could not be shown. It may be damaged or in an unsupported format." : undefined);
-  const box = single ? singleImageBox(sized.size) : rowImageBox(sized.size);
+  const box = single ? singleImageBox(size) : rowImageBox(size);
 
   const canOverpaint = isImageEditorAvailable() && !error && Boolean(image.path || image.src);
   const triggerOverpaint = canOverpaint

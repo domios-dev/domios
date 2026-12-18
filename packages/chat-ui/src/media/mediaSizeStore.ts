@@ -7,6 +7,7 @@ export type MediaSizeProbe = (tabId: string, paths: string[]) => Promise<ProbedM
 
 const STORAGE_KEY = "ct-media-sizes-v1";
 const REMEMBERED_LIMIT = 500;
+const ASKED_LIMIT = 2000;
 const PATHS_PER_PROBE = 64;
 
 let probe: MediaSizeProbe | null = null;
@@ -14,16 +15,18 @@ let remembered: Map<string, [number, number]> | null = null;
 let saving = false;
 type Waiters = Map<string, ((found: ProbedMedia | null) => void)[]>;
 const queued = new Map<string, Waiters>();
+/** This session's probes per tab and path, in flight or answered (empty answers too). */
+const asked = new Map<string, Promise<ProbedMedia | null>>();
 
+/** Starts a fresh session: queued cards are told there is no answer. */
 export function configureMediaSizeProbe(next: MediaSizeProbe | null): void {
   probe = next;
+  for (const waiters of queued.values()) {
+    for (const list of waiters.values()) list.forEach((resolve) => resolve(null));
+  }
   queued.clear();
-}
-
-export function clearMediaSizes(): void {
+  asked.clear();
   remembered = null;
-  queued.clear();
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage is optional */ }
 }
 
 function sizes(): Map<string, [number, number]> {
@@ -45,8 +48,14 @@ function sizeKey(variant: MediaVariant, tabId: string | undefined, path: string)
 }
 
 export function knownMediaSize(variant: MediaVariant, tabId: string | undefined, path: string): MediaSize | null {
-  const found = sizes().get(sizeKey(variant, tabId, path));
-  return found ? { width: found[0], height: found[1] } : null;
+  const map = sizes();
+  const key = sizeKey(variant, tabId, path);
+  const found = map.get(key);
+  if (!found) return null;
+  // Eviction is by last use, so a read moves the entry to the young end.
+  map.delete(key);
+  map.set(key, found);
+  return { width: found[0], height: found[1] };
 }
 
 export function rememberMediaSize(variant: MediaVariant, tabId: string | undefined, path: string, size: MediaSize): void {
@@ -91,7 +100,7 @@ function flush(tabId: string): void {
 }
 
 /** Every card mounted in one commit shares one request per tab. */
-function probeMediaSize(tabId: string, path: string): Promise<ProbedMedia | null> {
+function queueProbe(tabId: string, path: string): Promise<ProbedMedia | null> {
   let waiters = queued.get(tabId);
   if (!waiters) {
     queued.set(tabId, waiters = new Map());
@@ -102,19 +111,31 @@ function probeMediaSize(tabId: string, path: string): Promise<ProbedMedia | null
   return new Promise((resolve) => list.push(resolve));
 }
 
+/** Asks about a file once per session: remounts and twin cards reuse the request and its answer. */
+function probeMediaSize(tabId: string, path: string): Promise<ProbedMedia | null> {
+  const key = `${tabId}\u0000${path}`;
+  let answer = asked.get(key);
+  if (!answer) {
+    asked.set(key, answer = queueProbe(tabId, path));
+    if (asked.size > ASKED_LIMIT) asked.delete(asked.keys().next().value!);
+  }
+  return answer;
+}
+
 const LOCAL_PATH = /^(?:[a-z]:[\\/]|\/(?!\/))/i;
 
 /**
- * The size to reserve for `path`. It only changes while `settled` is false, so media revealed
- * after that never resizes its box. `hold` keeps the first-paint size for the whole view (video);
- * the answer is then only remembered. `unsized` says nothing was known at first paint.
+ * The size to reserve for `path`: the remembered one, or the host's answer when there is none.
+ * `hold` keeps the first-paint size for the whole view (video), so the answer is only remembered.
+ * `unsized` says nothing was known at first paint.
  */
-export function useMediaSize(path: string | undefined, variant: MediaVariant, hold = false): { size: MediaSize | null; settled: boolean; unsized: boolean } {
+export function useMediaSize(path: string | undefined, variant: MediaVariant, hold = false): { size: MediaSize | null; unsized: boolean } {
   const tabId = useLocalArtifactTabId();
-  const probing = Boolean(probe && tabId && path && LOCAL_PATH.test(path));
   const key = sizeKey(variant, tabId, path ?? "");
   const first = useRef<{ key: string; size: MediaSize | null } | null>(null);
   if (first.current?.key !== key) first.current = { key, size: path ? knownMediaSize(variant, tabId, path) : null };
+  const unsized = first.current.size === null;
+  const probing = Boolean(probe && unsized && tabId && path && LOCAL_PATH.test(path));
   const [answer, setAnswer] = useState<{ key: string; size: MediaSize | null } | null>(null);
   useEffect(() => {
     if (!probing || !tabId || !path) return;
@@ -124,10 +145,13 @@ export function useMediaSize(path: string | undefined, variant: MediaVariant, ho
     });
     return () => { current = false; };
   }, [key, probing, tabId, path, variant]);
-  const answered = answer?.key === key ? answer : null;
-  return {
-    size: hold ? first.current.size : answered?.size ?? first.current.size,
-    settled: hold || !probing || answered !== null,
-    unsized: first.current.size === null,
-  };
+  const answered = !hold && answer?.key === key ? answer.size : null;
+  return { size: first.current.size ?? answered, unsized };
+}
+
+/** The size a box is laid out with: once its media is on screen it never changes. */
+export function useShownSize(size: MediaSize | null, shown: boolean): MediaSize | null {
+  const held = useRef(size);
+  if (!shown) held.current = size;
+  return held.current;
 }

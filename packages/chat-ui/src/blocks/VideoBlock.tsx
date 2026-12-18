@@ -46,7 +46,7 @@ export function VideoBlock({
   const posterLease = useMediaLease(poster, Boolean(poster));
   // A video keeps its first-paint shape for the whole view: 16:9 until its size is remembered.
   const sized = useMediaSize(src, "original", true);
-  const shown = useMediaReveal(videoLease.url, sized.settled);
+  const shown = useMediaReveal(videoLease.url);
   const cardRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);

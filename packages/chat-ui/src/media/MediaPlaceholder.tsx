@@ -30,14 +30,14 @@ const Constellation = (
 );
 
 /**
- * Whether media at `src` is on screen yet. It waits for the decode and for a final box, and
- * cross-fades only when the loading animation was actually visible.
+ * Whether media at `src` is on screen yet. It shows as soon as it is decoded, and cross-fades
+ * only when the loading animation was actually visible.
  */
-export function useMediaReveal(src: string | null | undefined, settled: boolean) {
+export function useMediaReveal(src: string | null | undefined) {
   const [decoded, setDecoded] = useState<string | null>(null);
   const [faded, setFaded] = useState<string | null>(null);
   const waited = useRef(false);
-  const revealed = Boolean(src) && decoded === src && settled;
+  const revealed = Boolean(src) && decoded === src;
   const fading = revealed && waited.current && faded !== src;
   return {
     revealed,

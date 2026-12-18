@@ -5,7 +5,7 @@ import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useMediaLease } from "./mediaLease";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPlaceholder";
 import { stageRatio } from "../media/mediaSizeModel";
-import { rememberMediaSize, useMediaSize } from "../media/mediaSizeStore";
+import { rememberMediaSize, useMediaSize, useShownSize } from "../media/mediaSizeStore";
 import {
   MediaFullscreenLightbox,
   MediaHeaderActions,
@@ -103,10 +103,11 @@ export function CompareBlock({
   // The stage takes the "after" picture's shape and keeps it from loading to failure.
   const sized = useMediaSize(after, "original");
   const pair = ready ? `${beforeLease.url} ${afterLease.url}` : undefined;
-  const shown = useMediaReveal(pair, sized.settled);
+  const shown = useMediaReveal(pair);
+  const size = useShownSize(sized.size, shown.revealed);
   const decoded = useRef(new Set<string>());
   const reason = undecodable ? "This image could not be shown. It may be damaged or in an unsupported format." : failed?.error;
-  const stageStyle = { "--ct-media-ratio": stageRatio(sized.size) } as CSSProperties;
+  const stageStyle = { "--ct-media-ratio": stageRatio(size) } as CSSProperties;
 
   const handleLoaded = (url: string | null) => {
     if (url) decoded.current.add(url);
