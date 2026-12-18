@@ -884,6 +884,7 @@ function ChatComposerImpl({
         onReplacePath={capsules.replacePath}
         uploads={capsules.uploads.uploads}
         onRetry={(id) => { void capsules.uploads.retry(id); }}
+        isComposing={() => compositionGate.active}
       >
         <span role="status" aria-live="polite" className="sr-only">{mentionTokens.announcement}</span>
         <ComposerTextInput

@@ -1,11 +1,22 @@
 import { useLayoutEffect, type RefObject } from "react";
 
 const MIRRORED_TEXT_STYLES = [
-  "font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-feature-settings", "font-variation-settings",
+  "font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-variant-ligatures",
+  "font-optical-sizing", "font-feature-settings", "font-variation-settings",
   "font-kerning", "letter-spacing", "word-spacing", "line-height", "text-indent", "text-transform", "tab-size", "text-rendering",
   "white-space", "overflow-wrap", "word-break", "line-break", "hyphens", "direction", "text-align", "-webkit-text-size-adjust",
   "padding-top", "padding-bottom",
 ] as const;
+
+const PROBE_FONT_STYLES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "letter-spacing", "line-height"] as const;
+
+export function mirrorFontKey(style: Pick<CSSStyleDeclaration, "getPropertyValue">): string {
+  return PROBE_FONT_STYLES.map((name) => style.getPropertyValue(name)).join("|");
+}
+
+export function shouldMeasureMirrorBox(widthPx: number): boolean {
+  return Number.isFinite(widthPx) && widthPx > 0;
+}
 
 /** The mirror's text box taken from the textarea itself, so every glyph and wrap lands where the textarea puts its caret. */
 export function capsuleMirrorBox(style: Pick<CSSStyleDeclaration, "getPropertyValue">, clientWidth: number, innerInsetPx: number): Record<string, string> {
@@ -25,8 +36,12 @@ export function textareaInnerInset(textarea: HTMLTextAreaElement): number {
   probe.wrap = "off";
   probe.tabIndex = -1;
   probe.setAttribute("aria-hidden", "true");
-  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;min-width:0;min-height:0;margin:0;padding:0;border:0;overflow:hidden;resize:none";
-  probe.style.font = style.font;
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;box-sizing:border-box;width:0;height:1px;min-width:0;min-height:0;margin:0;padding:0;border:0;overflow:hidden;resize:none";
+  if (style.font) probe.style.font = style.font;
+  for (const name of PROBE_FONT_STYLES) {
+    const value = style.getPropertyValue(name);
+    if (value) probe.style.setProperty(name, value);
+  }
   textarea.after(probe);
   try {
     return probe.scrollWidth / 2;
@@ -45,11 +60,15 @@ export function mirrorScrollWrite(mirror: ScrollOffset, editor: ScrollOffset): S
 // The inset belongs to the engine and the font, so one probe per font serves every composer.
 const innerInsetByFont = new Map<string, number>();
 
-function innerInsetFor(editor: HTMLTextAreaElement, font: string): number {
-  let inset = innerInsetByFont.get(font);
+export function clearInnerInsetCache() {
+  innerInsetByFont.clear();
+}
+
+function innerInsetFor(editor: HTMLTextAreaElement, fontKey: string): number {
+  let inset = innerInsetByFont.get(fontKey);
   if (inset === undefined) {
     inset = textareaInnerInset(editor);
-    innerInsetByFont.set(font, inset);
+    innerInsetByFont.set(fontKey, inset);
   }
   return inset;
 }
@@ -74,12 +93,15 @@ function readMirrors(editor: HTMLTextAreaElement, mirrors: Iterable<HTMLDivEleme
   const style = withBox ? editor.ownerDocument?.defaultView?.getComputedStyle?.(editor) : undefined;
   let box: Record<string, string> | null = null;
   if (style) {
-    const inset = innerInsetFor(editor, style.font);
-    // ResizeObserver preserves the fractional text width after the scrollbar takes its gutter.
-    const width = content
-      ? content.width + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
-      : editor.clientWidth;
-    box = capsuleMirrorBox(style, width, inset);
+    const contentWidth = content ? content.width : editor.clientWidth;
+    if (shouldMeasureMirrorBox(contentWidth) && (!content || content.height > 0)) {
+      // ResizeObserver preserves the fractional text width after the scrollbar takes its gutter.
+      const width = content
+        ? content.width + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
+        : editor.clientWidth;
+      const inset = innerInsetFor(editor, mirrorFontKey(style));
+      box = capsuleMirrorBox(style, width, inset);
+    }
   }
   const editorScroll = scrollOf(editor);
   return Array.from(mirrors, (mirror) => ({ mirror, box, scroll: mirrorScrollWrite(scrollOf(mirror), editorScroll) }));

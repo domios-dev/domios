@@ -31,14 +31,14 @@ export const EMPTY_CAPSULES: CapsuleRegistry = Object.freeze({});
 export const LONG_PASTE_CHARS = 2000;
 export const LONG_PASTE_LINES = 40;
 
-// The textarea reserves the icon, padding and gap widths and can wrap at the gap's zero-width space.
+// The textarea reserves the icon and padding widths and can wrap at the trailing zero-width space.
 const OPEN = "\u2068";
 const CLOSE = "\u2069";
 const PAD = "\u2007";
-export const CAPSULE_GAP = "\u2005\u200B";
+export const CAPSULE_GAP = "\u200B";
 export const CAPSULE_LEAD = `${OPEN}${PAD}${PAD} `;
 export const CAPSULE_TRAIL = `\u00A0${CLOSE}`;
-const TOKEN = /\u2068\u2007\u2007\u00A0([^\u2068\u2069\n]+?)\u00A0\u2069(?:\u2005\u200B)?/g;
+const TOKEN = /\u2068\u2007\u2007\u00A0([^\u2068\u2069\n]+?)\u00A0\u2069(?:\u2005?\u200B)?/g;
 const LABEL_MAX = 32;
 const FILE_LABEL_MAX = 24;
 
@@ -64,6 +64,11 @@ function labelOfToken(typed: string): string {
 
 export function capsuleToken(label: string): string {
   return `${CAPSULE_LEAD}${labelChars(typedLabel(label))}${CAPSULE_TRAIL}${CAPSULE_GAP}`;
+}
+
+export function capsuleTokenTail(token: string): string {
+  const closeAt = token.indexOf(CLOSE);
+  return closeAt < 0 ? "" : token.slice(closeAt + 1);
 }
 
 export function capsuleSpans(text: string): CapsuleSpan[] {
@@ -273,13 +278,22 @@ export function capsuleDeletionRange(
   start: number,
   end: number,
   key: "Backspace" | "Delete",
+  word = false,
 ): { start: number; end: number } | null {
   const spans = capsuleSpans(text);
   if (start === end) {
-    const hit = spans.find((span) => (key === "Backspace"
-      ? span.start < start && start <= span.end
-      : span.start <= start && start < span.end));
-    return hit ? { start: hit.start, end: hit.end } : null;
+    const hit = spans.find((span) => {
+      if (key === "Backspace") {
+        return (span.start < start && start <= span.end)
+          || (word && span.end < start && /^[ \t]+$/.test(text.slice(span.end, start)));
+      }
+      return (span.start <= start && start < span.end)
+        || (word && span.start > start && /^[ \t]+$/.test(text.slice(start, span.start)));
+    });
+    if (!hit) return null;
+    if (word && key === "Backspace" && hit.end < start) return { start: hit.start, end: start };
+    if (word && key === "Delete" && hit.start > start) return { start, end: hit.end };
+    return { start: hit.start, end: hit.end };
   }
   const widened = expandToCapsules(text, start, end);
   return widened.start === start && widened.end === end ? null : widened;
