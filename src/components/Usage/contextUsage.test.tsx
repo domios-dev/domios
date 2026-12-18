@@ -511,7 +511,7 @@ describe("projection markers on weekly and session gauges", () => {
     expect(sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40)).toHaveLength(1);
   });
 
-  it("renders one labelled End of cycle dot and clamps labels near the right edge", async () => {
+  it("renders one labelled End of cycle marker whose focus opens the projection tooltip", async () => {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -519,9 +519,18 @@ describe("projection markers on weekly and session gauges", () => {
     await act(async () => root!.render(
       <UsageGauge label="Weekly" variant="weekly" pct={81} resetsAt={null} state="warn" markers={markers} now={Date.now()} />,
     ));
-    const marks = host.querySelectorAll<HTMLElement>(".ct-usage-mark");
-    expect(marks).toHaveLength(1);
-    expect(marks[0].className).toContain("align-right");
-    expect(marks[0].querySelector(".num")?.textContent).toBe("97%");
+    const focusableMarks = host.querySelectorAll<HTMLElement>('[tabindex="0"]');
+    expect(focusableMarks).toHaveLength(1);
+    expect(focusableMarks[0].textContent).toBe("97%");
+    await act(async () => {
+      focusableMarks[0].dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    const tooltip = document.body.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toContain("End of cycle");
+    expect(tooltip?.textContent).toContain("97%");
+    await act(async () => {
+      focusableMarks[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
   });
 });
