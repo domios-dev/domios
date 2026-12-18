@@ -35,16 +35,18 @@ export function McpServerSettings({
         >
           {check === "running" ? "Running..." : "Run it once"}
         </Button>
-        <Button variant="ghost" size="compact" aria-label={`Edit ${entry.name}`} onClick={onEdit}>Edit</Button>
-        <Button
-          variant="ghost"
-          size="compact"
-          disabled={config.busy}
-          aria-label={`Remove ${entry.name}`}
-          onClick={() => void config.preview({ kind: "remove", scope: entry.scope, name: entry.name })}
-        >
-          Remove
-        </Button>
+        {!entry.readOnly && <Button variant="ghost" size="compact" aria-label={`Edit ${entry.name}`} onClick={onEdit}>Edit</Button>}
+        {!entry.readOnly && (
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={config.busy}
+            aria-label={`Remove ${entry.name}`}
+            onClick={() => void config.preview({ kind: "remove", scope: entry.scope, name: entry.name })}
+          >
+            Remove
+          </Button>
+        )}
       </div>
       {check && check !== "running" && check.op === "confirm" && (
         <div role="group" aria-label={`Confirm running ${entry.name}`} className="flex flex-col gap-1">

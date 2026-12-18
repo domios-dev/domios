@@ -26,7 +26,7 @@ export function openCodeMcpDialect(io: HostIo): McpDialect {
       ];
     },
 
-    open: (_source, text) => jsonDocument(text, ["mcp"]),
+    open: (_source, text) => jsonDocument(text, ["mcp"], { comments: true }),
 
     read(raw): McpFields {
       const [command, ...args] = stringsOf(raw.command);

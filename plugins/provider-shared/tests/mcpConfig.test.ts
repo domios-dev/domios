@@ -278,6 +278,18 @@ note = """
   assert.ok(!plan.after!.includes(KEY));
 }
 
+{
+  const commented = "/work/app/opencode.jsonc";
+  const stored = '{\n  // mine\n  "mcp": { "fs": { "type": "local", "command": ["npx", "a//b"], }, },\n}\n';
+  const box = machine({ [commented]: stored });
+  const dialect = openCodeMcpDialect(box.io);
+  const listed = ok(box.call(dialect, { op: "list" }), "list");
+  assert.deepEqual(listed.servers.map((s) => [s.name, s.args, s.readOnly]), [["fs", ["a//b"], true]]);
+  assert.match(listed.files.find((f) => f.path === commented)!.error!, /comments/);
+  assert.match(refused(box.call(dialect, { op: "plan", change: { kind: "remove", scope: "project", name: "fs" } })), /comments/);
+  assert.equal(box.files[commented], stored);
+}
+
 // ── run a server once ─────────────────────────────────────────────────────
 
 {

@@ -41,7 +41,7 @@ export function McpServerRow({
   const pending = mcp.pending && "serverName" in mcp.pending && mcp.pending.serverName === name ? mcp.pending.kind : null;
   // A harness that cannot restart one server can still read its settings again and restart them all.
   const retry = live?.status === "failed" && !live.canReconnect && Boolean(mcp.snapshot?.canReload);
-  const fileToggle = !live?.canToggle && canToggleFile && entry;
+  const fileToggle = !live?.canToggle && canToggleFile && entry && !entry.readOnly ? entry : null;
 
   return (
     <li

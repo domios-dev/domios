@@ -40,6 +40,8 @@ export interface McpDocument {
   show(name: string, raw: Raw): string;
   /** Whether comments of this file are missing from the rewritten one. */
   lostComments?(after: string): boolean;
+  /** Why this file is listed but not written. */
+  readOnly?: string;
 }
 
 export interface McpPlace {
@@ -84,6 +86,7 @@ export interface McpEntry {
   enabled: boolean;
   /** Names what was listed, so a run refuses an entry that changed since. */
   revision: string;
+  readOnly?: boolean;
 }
 
 export interface McpFile { scope: McpScope; path: string; exists: boolean; error?: string }
@@ -168,6 +171,7 @@ function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw)
 /** The whole edit, computed from the file's text alone. */
 export function planChange(dialect: McpDialect, source: McpSource, text: string | null, change: McpChange, place: McpPlace) {
   const document = dialect.open(source, text, place);
+  if (document.readOnly) refuse(document.readOnly);
   const { name } = change;
   const previous = Object.prototype.hasOwnProperty.call(document.servers, name) ? document.servers[name] : undefined;
   let next: Raw | null = null;
@@ -230,8 +234,10 @@ function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoS
     try {
       const text = yield* readText(io, source.path);
       file.exists = text !== null;
-      for (const [name, raw] of Object.entries(dialect.open(source, text, place).servers)) {
-        if (isRecord(raw)) servers.push(entryOf(dialect, source, name, raw));
+      const document = dialect.open(source, text, place);
+      file.error = document.readOnly;
+      for (const [name, raw] of Object.entries(document.servers)) {
+        if (isRecord(raw)) servers.push({ ...entryOf(dialect, source, name, raw), ...(document.readOnly ? { readOnly: true } : {}) });
       }
     } catch (error) {
       file.error = messageOf(error);
@@ -403,15 +409,21 @@ export function* runMcpConfig(host: McpHost, dialect: McpDialect, request: McpCo
 
 // ── JSON settings ────────────────────────────────────────────────────────────
 
-/** A JSON settings file whose servers sit at `key`; everything else is written back as it was. */
-export function jsonDocument(text: string | null, key: string[]): McpDocument {
+/**
+ * A JSON settings file whose servers sit at `key`; everything else is written back as it was.
+ * With `comments`, a commented file is still listed, but never written.
+ */
+export function jsonDocument(text: string | null, key: string[], options: { comments?: boolean } = {}): McpDocument {
   const base = text?.trim() ? text : "{}\n";
-  const root = parseObject(base)
+  const strict = parseObject(base);
+  const root = strict
+    ?? (options.comments ? parseObject(plainJson(base)) : undefined)
     ?? refuse("The settings file is not plain JSON (comments or a syntax error). Edit it by hand.");
   const table = tableAt(root as TomlTable, key);
   const servers = isRecord(table) ? (table as unknown as Record<string, Raw>) : {};
   return {
     servers,
+    ...(strict ? {} : { readOnly: "This file has comments, so its servers are listed but not edited here. Edit it by hand." }),
     show: (name, raw) => JSON.stringify({ [name]: raw }, null, 2),
     replace(name, raw) {
       const out = editJsonMember(base, key, name, raw);
@@ -423,6 +435,14 @@ export function jsonDocument(text: string | null, key: string[]): McpDocument {
       return out;
     },
   };
+}
+
+/** Comments and trailing commas taken out, with strings left alone. */
+function plainJson(text: string): string {
+  const string = /"(?:\\.|[^"\\])*"/.source;
+  return text
+    .replace(new RegExp(`(${string})|//[^\\n]*|/\\*[\\s\\S]*?\\*/`, "g"), (_, kept?: string) => kept ?? " ")
+    .replace(new RegExp(`(${string})|,(?=\\s*[}\\]])`, "g"), (_, kept?: string) => kept ?? "");
 }
 
 function parseObject(text: string): Raw | undefined {
