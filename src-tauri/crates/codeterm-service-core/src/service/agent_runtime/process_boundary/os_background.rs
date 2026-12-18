@@ -42,6 +42,16 @@ pub(in crate::service::agent_runtime) struct SelectedBackgroundProcess {
     pub children: Vec<SelectedBackgroundChild>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::service::agent_runtime) enum SnapshotFreshness {
+    /// Always take an uncached OS snapshot (list, stop, watched-process exit).
+    Exact,
+    /// Reuse a shared parent snapshot within TTL if it started at or after `min_taken_at`.
+    Shared {
+        min_taken_at: Option<std::time::Instant>,
+    },
+}
+
 #[derive(Default)]
 pub(in crate::service::agent_runtime) struct OsBackgroundSnapshot {
     pub entries: Vec<SelectedBackgroundProcess>,
@@ -833,12 +843,12 @@ impl Boundary {
         baseline: &[(u32, u128)],
         host_mcp: Option<&HostMcpFilter>,
         fallback_cwd: &str,
-        fresh: bool,
+        freshness: SnapshotFreshness,
     ) -> Result<OsBackgroundSnapshot, RuntimeFailure> {
         let effective_baseline = self.live_infrastructure_identities(baseline);
         #[cfg(windows)]
         let (observed, mut members) = {
-            let parents = super::parent_cache::parents_for_observe(fresh, native::parents)
+            let parents = super::parent_cache::parents_for_observe(freshness, native::parents)
                 .map_err(failure)?;
             let mut descendants = Vec::new();
             for descendant in native::tree_with_parents(self, &parents).map_err(failure)? {
@@ -888,7 +898,10 @@ impl Boundary {
 
         #[cfg(unix)]
         let (observed, mut members) = {
-            let _ = fresh;
+            let _ = match freshness {
+                SnapshotFreshness::Exact => None,
+                SnapshotFreshness::Shared { min_taken_at } => min_taken_at,
+            };
             let ids = native::ids(self).map_err(failure)?;
             if ids.len() > 256 {
                 return Err(failure("process snapshot exceeds 256 members"));

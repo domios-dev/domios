@@ -213,9 +213,18 @@ fn active_turn_command_patches_with_nothing_tracked_take_zero_snapshots_and_idle
     }
     assert_eq!(snapshots.load(Ordering::SeqCst), 0);
 
-    // Explicit list/stop (RefreshMode::Exact) always probes with a fresh snapshot, even mid-turn.
-    assert!(RefreshMode::Exact.requires_fresh_snapshot());
-    assert!(!RefreshMode::Background.requires_fresh_snapshot());
+    // Explicit list/stop (RefreshMode::Exact) always probes with an uncached snapshot, even mid-turn.
+    let turn_ended_at = std::time::Instant::now();
+    assert_eq!(
+        RefreshMode::Exact.snapshot_freshness(Some(turn_ended_at)),
+        SnapshotFreshness::Exact
+    );
+    assert_eq!(
+        RefreshMode::Background.snapshot_freshness(Some(turn_ended_at)),
+        SnapshotFreshness::Shared {
+            min_taken_at: Some(turn_ended_at),
+        }
+    );
     assert!(should_probe_os_processes(
         true,
         RefreshMode::Exact,

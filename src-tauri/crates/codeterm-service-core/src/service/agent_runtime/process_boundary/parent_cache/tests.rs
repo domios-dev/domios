@@ -17,7 +17,7 @@ fn single_observe_with_job_members_takes_one_parent_snapshot() {
     let parents = cache
         .get_or_refresh_at(
             SHARED_PARENT_SNAPSHOT_TTL,
-            true,
+            SnapshotFreshness::Exact,
             || t0,
             || {
                 snapshots.fetch_add(1, Ordering::SeqCst);
@@ -62,10 +62,14 @@ fn thirty_four_concurrent_observes_within_ttl_share_at_most_two_snapshots() {
             scope.spawn(move || {
                 barrier.wait();
                 let snapshot = cache
-                    .get_or_refresh(SHARED_PARENT_SNAPSHOT_TTL, false, || {
-                        snapshots.fetch_add(1, Ordering::SeqCst);
-                        Ok(sample_parents())
-                    })
+                    .get_or_refresh(
+                        SHARED_PARENT_SNAPSHOT_TTL,
+                        SnapshotFreshness::Shared { min_taken_at: None },
+                        || {
+                            snapshots.fetch_add(1, Ordering::SeqCst);
+                            Ok(sample_parents())
+                        },
+                    )
                     .expect("shared snapshot");
                 assert_eq!(snapshot.parent_of(200), Some(100));
                 assert_eq!(snapshot.children_of(100), &[200]);
@@ -90,7 +94,7 @@ fn cache_bounds_staleness_by_ttl_and_exact_mode_always_bypasses_cache() {
     let first = cache
         .get_or_refresh_at(
             SHARED_PARENT_SNAPSHOT_TTL,
-            false,
+            SnapshotFreshness::Shared { min_taken_at: None },
             || *now.lock(),
             || {
                 snapshots.fetch_add(1, Ordering::SeqCst);
@@ -105,7 +109,7 @@ fn cache_bounds_staleness_by_ttl_and_exact_mode_always_bypasses_cache() {
     let second = cache
         .get_or_refresh_at(
             SHARED_PARENT_SNAPSHOT_TTL,
-            false,
+            SnapshotFreshness::Shared { min_taken_at: None },
             || *now.lock(),
             || {
                 snapshots.fetch_add(1, Ordering::SeqCst);
@@ -120,7 +124,7 @@ fn cache_bounds_staleness_by_ttl_and_exact_mode_always_bypasses_cache() {
     let exact = cache
         .get_or_refresh_at(
             SHARED_PARENT_SNAPSHOT_TTL,
-            true,
+            SnapshotFreshness::Exact,
             || *now.lock(),
             || {
                 snapshots.fetch_add(1, Ordering::SeqCst);
@@ -136,7 +140,7 @@ fn cache_bounds_staleness_by_ttl_and_exact_mode_always_bypasses_cache() {
     let refreshed = cache
         .get_or_refresh_at(
             SHARED_PARENT_SNAPSHOT_TTL,
-            false,
+            SnapshotFreshness::Shared { min_taken_at: None },
             || *now.lock(),
             || {
                 snapshots.fetch_add(1, Ordering::SeqCst);
@@ -146,4 +150,69 @@ fn cache_bounds_staleness_by_ttl_and_exact_mode_always_bypasses_cache() {
         .expect("refreshed snapshot");
     assert_eq!(snapshots.load(Ordering::SeqCst), 3);
     assert_eq!(refreshed.parent_of(203), Some(100));
+}
+
+#[test]
+fn active_to_idle_refresh_never_reuses_pre_turn_snapshot_and_coalesces_post_turn_peers() {
+    let cache = ParentSnapshotCache::new();
+    let snapshots = AtomicUsize::new(0);
+    let base = Instant::now();
+    let now = Mutex::new(base);
+
+    // t=0ms: Tab A populates the shared cache before Tab B finishes its turn.
+    let tab_a = cache
+        .get_or_refresh_at(
+            SHARED_PARENT_SNAPSHOT_TTL,
+            SnapshotFreshness::Shared { min_taken_at: None },
+            || *now.lock(),
+            || {
+                snapshots.fetch_add(1, Ordering::SeqCst);
+                Ok(HashMap::from([(200, 100)]))
+            },
+        )
+        .expect("tab A snapshot");
+    assert_eq!(snapshots.load(Ordering::SeqCst), 1);
+    assert_eq!(tab_a.parent_of(305), None);
+
+    // t=50ms: Tab B spawns detached process 305 during its active turn and settles Idle at t=100ms.
+    let tab_b_turn_ended = base + Duration::from_millis(100);
+    *now.lock() = base + Duration::from_millis(105);
+    let tab_b = cache
+        .get_or_refresh_at(
+            SHARED_PARENT_SNAPSHOT_TTL,
+            SnapshotFreshness::Shared {
+                min_taken_at: Some(tab_b_turn_ended),
+            },
+            || *now.lock(),
+            || {
+                snapshots.fetch_add(1, Ordering::SeqCst);
+                Ok(HashMap::from([(200, 100), (305, 100)]))
+            },
+        )
+        .expect("tab B post-turn snapshot");
+    assert_eq!(
+        snapshots.load(Ordering::SeqCst),
+        2,
+        "pre-turn snapshot (taken at t=0ms) must not be reused for a turn that ended at t=100ms"
+    );
+    assert_eq!(tab_b.parent_of(305), Some(100));
+
+    // t=110ms: Tab C also finished its turn at t=102ms (<= Tab B's t=105ms snapshot) and coalesces.
+    let tab_c_turn_ended = base + Duration::from_millis(102);
+    *now.lock() = base + Duration::from_millis(110);
+    let tab_c = cache
+        .get_or_refresh_at(
+            SHARED_PARENT_SNAPSHOT_TTL,
+            SnapshotFreshness::Shared {
+                min_taken_at: Some(tab_c_turn_ended),
+            },
+            || *now.lock(),
+            || {
+                snapshots.fetch_add(1, Ordering::SeqCst);
+                Ok(HashMap::new())
+            },
+        )
+        .expect("tab C coalesced post-turn snapshot");
+    assert_eq!(snapshots.load(Ordering::SeqCst), 2);
+    assert!(Arc::ptr_eq(&tab_b, &tab_c));
 }

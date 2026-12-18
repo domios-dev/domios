@@ -1,3 +1,4 @@
+use super::SnapshotFreshness;
 use parking_lot::Mutex;
 use std::{
     collections::HashMap,
@@ -28,7 +29,6 @@ impl ParentSnapshot {
         self.parents.get(&pid).copied()
     }
 
-    #[cfg(any(windows, test))]
     pub(super) fn children_of(&self, parent_pid: u32) -> &[u32] {
         self.children
             .get(&parent_pid)
@@ -56,32 +56,39 @@ impl ParentSnapshotCache {
     pub(super) fn get_or_refresh(
         &self,
         ttl: Duration,
-        fresh: bool,
+        freshness: SnapshotFreshness,
         fetch: impl FnOnce() -> Result<HashMap<u32, u32>, String>,
     ) -> Result<Arc<ParentSnapshot>, String> {
-        self.get_or_refresh_at(ttl, fresh, Instant::now, fetch)
+        self.get_or_refresh_at(ttl, freshness, Instant::now, fetch)
     }
 
     pub(super) fn get_or_refresh_at(
         &self,
         ttl: Duration,
-        fresh: bool,
+        freshness: SnapshotFreshness,
         now: impl Fn() -> Instant,
         fetch: impl FnOnce() -> Result<HashMap<u32, u32>, String>,
     ) -> Result<Arc<ParentSnapshot>, String> {
-        if fresh {
-            return Ok(Arc::new(ParentSnapshot::from_parents(fetch()?)));
-        }
+        let min_taken_at = match freshness {
+            SnapshotFreshness::Exact => {
+                return Ok(Arc::new(ParentSnapshot::from_parents(fetch()?)));
+            }
+            SnapshotFreshness::Shared { min_taken_at } => min_taken_at,
+        };
         let mut slot = self.cached.lock();
         let current = now();
         if let Some(entry) = slot.as_ref() {
-            if current.saturating_duration_since(entry.taken_at) < ttl {
+            let within_ttl = current.saturating_duration_since(entry.taken_at) < ttl;
+            let fresh_enough = min_taken_at.is_none_or(|floor| entry.taken_at >= floor);
+            if within_ttl && fresh_enough {
                 return Ok(Arc::clone(&entry.snapshot));
             }
         }
+        // Stamp taken_at before fetch so a concurrent turn ending mid-snapshot never reuses it.
+        let started_at = now();
         let snapshot = Arc::new(ParentSnapshot::from_parents(fetch()?));
         *slot = Some(CachedSnapshot {
-            taken_at: now(),
+            taken_at: started_at,
             snapshot: Arc::clone(&snapshot),
         });
         Ok(snapshot)
@@ -90,13 +97,13 @@ impl ParentSnapshotCache {
 
 #[cfg(windows)]
 pub(super) fn parents_for_observe(
-    fresh: bool,
+    freshness: SnapshotFreshness,
     fetch: impl FnOnce() -> Result<HashMap<u32, u32>, String>,
 ) -> Result<Arc<ParentSnapshot>, String> {
     static CACHE: std::sync::OnceLock<ParentSnapshotCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(ParentSnapshotCache::new).get_or_refresh(
         SHARED_PARENT_SNAPSHOT_TTL,
-        fresh,
+        freshness,
         fetch,
     )
 }

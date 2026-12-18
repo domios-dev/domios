@@ -11,7 +11,7 @@ use crate::service::{
         process::Process,
         process_boundary::{
             format_os_process_id, parse_os_process_id, wait_for_any_exit, ExitWaitCancel,
-            HostMcpFilter, OsBackgroundSnapshot, SelectedBackgroundProcess,
+            HostMcpFilter, OsBackgroundSnapshot, SelectedBackgroundProcess, SnapshotFreshness,
         },
     },
     ServiceContext,
@@ -69,8 +69,16 @@ pub(super) enum RefreshMode {
 }
 
 impl RefreshMode {
-    pub(super) fn requires_fresh_snapshot(self) -> bool {
-        matches!(self, Self::Exact)
+    pub(super) fn snapshot_freshness(
+        self,
+        last_turn_ended_at: Option<std::time::Instant>,
+    ) -> SnapshotFreshness {
+        match self {
+            Self::Exact => SnapshotFreshness::Exact,
+            Self::Background => SnapshotFreshness::Shared {
+                min_taken_at: last_turn_ended_at,
+            },
+        }
     }
 }
 
@@ -342,7 +350,7 @@ async fn refresh_locked(
             .observe_background(
                 host_mcp_filter(context),
                 context.cwd.clone(),
-                mode.requires_fresh_snapshot(),
+                mode.snapshot_freshness(process.last_turn_ended_at()),
             )
             .await?
     } else {
