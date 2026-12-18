@@ -15,6 +15,17 @@ impl WorkspaceAppsRegistry {
         workspace_id: Option<&str>,
         slug: &str,
     ) -> Result<(), WorkspaceAppError> {
+        self.delete_saved_with_data_policy(svc, caller_tab_id, workspace_id, slug, false)
+    }
+
+    pub(in super::super) fn delete_saved_with_data_policy(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        workspace_id: Option<&str>,
+        slug: &str,
+        preserve_data: bool,
+    ) -> Result<(), WorkspaceAppError> {
         let authorize = || {
             if caller_tab_id.is_some_and(|tab| !scope::is_general_tab(&svc.mux.read(), tab)) {
                 return Err(WorkspaceAppError::OwnerOnly(
@@ -32,7 +43,7 @@ impl WorkspaceAppsRegistry {
         let _launch = self.reserve_launch(slug);
         svc.with_app_root_write(|_| {
             authorize()?;
-            self.delete_saved_under_root(svc, workspace_id, slug)
+            self.delete_saved_under_root(svc, workspace_id, slug, preserve_data)
         })
         .map_err(WorkspaceAppError::Internal)?
     }
@@ -42,6 +53,7 @@ impl WorkspaceAppsRegistry {
         svc: &ServiceContext,
         workspace_id: Option<&str>,
         slug: &str,
+        preserve_data: bool,
     ) -> Result<(), WorkspaceAppError> {
         core_apps::forbid_protected_mutation(svc, slug, "delete")?;
         let apps_paths = AppsPaths::from_service(svc);
@@ -56,7 +68,9 @@ impl WorkspaceAppsRegistry {
                 message: "Cannot delete an app bundled with an installed team".into(),
             });
         }
-        let unforking = saved.iter().any(|app| app.forked_from.is_some());
+        let preserve_data = preserve_data
+            || super::super::fork::find_bundled(svc, slug).is_some()
+            || saved.iter().any(|app| app.forked_from.is_some());
         let mut canonical_dirs = Vec::new();
         for (root, dir) in candidates {
             if let Some(dir) = store::contained_app_dir(&root, &dir)? {
@@ -82,11 +96,10 @@ impl WorkspaceAppsRegistry {
         let closed_any = !closed_ids.is_empty();
 
         // Data goes before the manifest, so a failed removal leaves the app listed and retryable.
-        if !canonical_dirs.is_empty() || closed_any {
+        if !preserve_data && (!canonical_dirs.is_empty() || closed_any) {
             let mut owned_ids: Vec<&str> = closed_ids.iter().map(String::as_str).collect();
             owned_ids.extend(saved.iter().map(|app| app.id.as_str()));
-            let data_slug = (!unforking).then_some(slug);
-            store::delete_app_runtime_dirs(apps_paths.root(), data_slug, &owned_ids)?;
+            store::delete_app_runtime_dirs(apps_paths.root(), slug, &owned_ids)?;
         }
 
         let deleted_disk = store::delete_saved_app_by_slug(apps_paths.root(), slug, workspace_id)?;

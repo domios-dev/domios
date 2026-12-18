@@ -1145,6 +1145,7 @@ impl WorkspaceAppsRegistry {
         req: UninstallWorkspaceAppRequest,
     ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        builtin_apps::forbid_builtin_mutation(&req.slug, "uninstall")?;
         let resolved_scope = {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?

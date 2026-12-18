@@ -566,6 +566,14 @@ fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
             },
         )
         .unwrap();
+    assert!(!manifest.exists());
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+
+    store::save_url_app(paths.root(), existing).unwrap();
+    svc.workspace_apps()
+        .delete_saved(svc, None, None, "board")
+        .unwrap();
+    assert!(!manifest.exists());
     assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
 }
 #[test]

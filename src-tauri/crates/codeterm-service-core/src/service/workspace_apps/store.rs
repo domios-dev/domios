@@ -835,15 +835,13 @@ fn remove_contained_app_dir(
 /// Removes the data and ephemeral directories a deleted app owned.
 pub fn delete_app_runtime_dirs(
     data_dir: &Path,
-    slug: Option<&str>,
+    slug: &str,
     app_ids: &[&str],
 ) -> Result<(), WorkspaceAppError> {
     let paths = AppsPaths::at(data_dir);
     let data_root = paths.apps_data_root();
-    if let Some(slug) = slug {
-        validate_slug(slug)?;
-        remove_contained_app_dir(&data_root, &data_root.join(slug))?;
-    }
+    validate_slug(slug)?;
+    remove_contained_app_dir(&data_root, &data_root.join(slug))?;
     for id in app_ids {
         // Legacy ids that are not one plain path segment never named a directory.
         let Ok(ephemeral) = paths.ephemeral_app_dir(id) else {
