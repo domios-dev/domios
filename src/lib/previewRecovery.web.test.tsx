@@ -121,7 +121,7 @@ it.each([
   ["preview_missing", "Preview unavailable", /does not exist/],
   ["preview_too_large", "Preview exceeds 10485760 bytes", /too large.*10 MB/],
   ["preview_too_large", "Preview exceeds 100000000 pixels", /too large.*100 megapixels/],
-  ["preview_unshared", "Preview unavailable", /No message in this chat/],
+  ["preview_unshared", "Preview unavailable", /No message here grants this file/],
   ["preview_bad_path", "Preview unavailable", /not a plain path/],
   ["preview_private", "Preview unavailable", /private/],
   ["preview_unsupported", "Preview unavailable", /format/],

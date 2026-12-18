@@ -32,7 +32,7 @@ const PREVIEW_TIMED_OUT = "This preview took too long to load. Try again.";
 const REFUSAL_MESSAGES: Record<string, string> = {
   preview_missing: "This file does not exist. It may have been moved or deleted.",
   preview_empty: "This file is empty.",
-  preview_unshared: "No message in this chat shows this file, so it stays closed. Messages from outside senders do not count.",
+  preview_unshared: "No message here grants this file. Messages from other agents grant pictures only.",
   preview_bad_path: "This is not a plain path on this machine's disk, so chats do not show it.",
   preview_private: "This file is private, so chats do not show it.",
   preview_linked: "This path goes through a link, so chats do not show it.",
