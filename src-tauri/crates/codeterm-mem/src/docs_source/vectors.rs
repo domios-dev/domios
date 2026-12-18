@@ -57,6 +57,7 @@ pub(super) fn start_background_build(data_dir: &Path) {
         if let Err(error) = std::thread::Builder::new()
             .name("docs-vector-build".into())
             .spawn(move || {
+                let _ = codeterm_util::thread_priority::lower_current("docs-vector-build");
                 let sections = super::corpus_sections();
                 // A failure is already logged as unavailable; search keeps BM25.
                 let _ = build_and_publish(&data_dir, sections);
