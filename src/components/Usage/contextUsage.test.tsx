@@ -6,7 +6,9 @@ import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
-import { contextUsage, hasQuota } from "./contextUsage";
+import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
+import { UsageGauge } from "./UsageGauge";
+import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/bridge", async (original) => ({ ...(await original<typeof import("../../lib/bridge")>()), invoke: bridge.invoke, listen: bridge.listen }));
@@ -77,8 +79,10 @@ describe("the shared context projection model", () => {
     expect(afterCompaction.remaining).toBe(176_800);
     expect(afterCompaction.chipText).toBe("2%");
     expect(afterCompaction.detailValue).toBe("2%");
-    expect(afterCompaction.session.tokens).toBe(171_340);
+    expect(afterCompaction.session.tokens).toBe(2_520);
+    expect(afterCompaction.session.details).toEqual({ input: 72, output: 2_448, cacheRead: 168_820, cacheWrite: 0 });
     expect(afterCompaction.session.costMicros).toBe(0);
+    expect(afterCompaction.session.costKind).toBe("session");
 
     // Over-limit clamps remaining to 0 and usedPercent to 100 without negative values
     const overflow = contextUsage({ used_tokens: 210_000, window_tokens: 200_000 }, null)!;
@@ -112,7 +116,7 @@ describe("the shared context projection model", () => {
       expect(occupancyOnly.chipText).toBe("12.4K");
       expect(occupancyOnly.detailValue).toBe("12.4K used");
       expect(occupancyOnly.detailNote).toBe("Limit unknown");
-      expect(occupancyOnly.session.tokens).toBe(171_340);
+      expect(occupancyOnly.session.tokens).toBe(2_520);
     }
 
     // Cumulative session tokens alone never fabricate a remaining value or display cumulative total as context
@@ -122,7 +126,59 @@ describe("the shared context projection model", () => {
     expect(unknownContext.chipText).toBe("—");
     expect(unknownContext.detailValue).toBe("—");
     expect(unknownContext.detailNote).toBe("Limit unknown");
-    expect(unknownContext.session.tokens).toBe(171_340);
+    expect(unknownContext.session.tokens).toBe(2_520);
+
+    // Subscription billing marks provider-reported cost as API-equivalent rather than out-of-pocket spend.
+    const subscriptionReading = contextUsage(fill, {
+      ...sessionReading,
+      billing_mode: "subscription",
+      token_usage: {
+        captured_at: 2,
+        value: {
+          input_tokens: 210_380_000,
+          output_tokens: 430_000,
+          cache_read_tokens: 208_000_000,
+          cache_write_tokens: 2_300_000,
+          cost_micros: 68_500_000,
+        },
+      },
+    })!;
+    expect(subscriptionReading.session.tokens).toBe(2_810_000);
+    expect(subscriptionReading.session.details).toEqual({
+      input: 80_000,
+      output: 430_000,
+      cacheWrite: 2_300_000,
+      cacheRead: 208_000_000,
+    });
+    expect(subscriptionReading.session.costMicros).toBe(68_500_000);
+    expect(subscriptionReading.session.costKind).toBe("api_equivalent");
+
+    // Pure token summary obeys the total-input wire contract across Claude, Codex, OpenCode, and ACP shapes.
+    expect(summarizeSessionTokens({
+      input_tokens: 210_380_000,
+      output_tokens: 430_000,
+      cache_read_tokens: 208_000_000,
+      cache_write_tokens: 2_300_000,
+    })).toEqual({
+      total: 2_810_000,
+      details: { input: 80_000, output: 430_000, cacheRead: 208_000_000, cacheWrite: 2_300_000 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 50_000, output_tokens: 1_200, cache_read_tokens: 42_000 })).toEqual({
+      total: 9_200,
+      details: { input: 8_000, output: 1_200, cacheRead: 42_000, cacheWrite: 0 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 45_500, output_tokens: 400, cache_read_tokens: 40_000, cache_write_tokens: 500 })).toEqual({
+      total: 5_900,
+      details: { input: 5_000, output: 400, cacheRead: 40_000, cacheWrite: 500 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 36_000, output_tokens: 17_000, cache_read_tokens: 5_000, cache_write_tokens: 1_000 })).toEqual({
+      total: 48_000,
+      details: { input: 30_000, output: 17_000, cacheRead: 5_000, cacheWrite: 1_000 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 1_500, output_tokens: 500 })).toEqual({
+      total: 2_000,
+      details: { input: 1_500, output: 500, cacheRead: 0, cacheWrite: 0 },
+    });
 
     expect(hasQuota(null)).toBe(false);
     expect(hasQuota({ session_pct: 62 } as UsageSnapshot)).toBe(true);
@@ -208,12 +264,48 @@ describe("the usage bubble for a harness without quota", () => {
     expect(Number.parseFloat(fillBar!.style.width)).toBeCloseTo((45_500 * 100) / 131_072, 2);
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
-    expect(sessionSection.textContent).toContain("Session tokens18,400");
+    expect(sessionSection.textContent).toContain("Session tokens6.4K");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]')!;
-    expect(breakdown.textContent).toContain("Input17,900");
-    expect(breakdown.textContent).toContain("Output500");
-    expect(breakdown.textContent).toContain("Cached12,000");
+    expect(Array.from(breakdown.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache read"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["5.9K", "500", "12K"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.getAttribute("title"))).toEqual(["5,900", "500", "12,000"]);
     expect(breakdown.textContent).not.toContain("Cache write");
+    expect(sessionSection.textContent).toContain("Session cost$0.04");
+  });
+
+  it("labels subscription cost as Est. API cost and separates Cache read from Session tokens", async () => {
+    await mount(compactFill, {
+      provider: "claude",
+      captured_at: Date.now(),
+      limits_reported: false,
+      runtime_usage: [{
+        tab_id: "acp",
+        thread_id: "t",
+        billing_mode: "subscription",
+        rate_limits: null,
+        token_usage: {
+          captured_at: Date.now(),
+          value: {
+            input_tokens: 210_380_000,
+            output_tokens: 430_000,
+            cache_read_tokens: 208_000_000,
+            cache_write_tokens: 2_300_000,
+            cost_micros: 68_500_000,
+          },
+        },
+      }],
+    } as UsageSnapshot);
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
+    expect(sessionSection.textContent).toContain("Session tokens2.8M");
+    expect(sessionSection.textContent).toContain("Est. API cost$68.50");
+    expect(sessionSection.textContent).not.toContain("Session cost");
+    const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]')!;
+    expect(Array.from(breakdown.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache write", "Cache read"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["80K", "430K", "2.3M", "208M"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.getAttribute("title"))).toEqual(["80,000", "430,000", "2,300,000", "208,000,000"]);
   });
 
   it("shows the reported decode speed inside the popover only, never in the pill", async () => {
@@ -288,9 +380,9 @@ describe("the usage bubble for a harness without quota", () => {
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(dialog.textContent).toContain("Limit unknown");
     const sessionSection = dialog.querySelector('section[aria-label="Session usage"]')!;
-    expect(sessionSection.textContent).toContain("Session tokens25,401");
+    expect(sessionSection.textContent).toContain("Session tokens313");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]');
-    expect(Array.from(breakdown?.querySelectorAll("dd") ?? []).map(row => row.textContent)).toEqual(["25,368", "33", "25,088"]);
+    expect(Array.from(breakdown?.querySelectorAll("dd") ?? []).map(row => row.textContent)).toEqual(["280", "33", "25.1K"]);
   });
 
   it("shows not reported instead of zero when an ACP runtime snapshot has no token usage", async () => {
@@ -342,8 +434,8 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("Limit unknown");
     const breakdown = popover.querySelector('[aria-label="Token breakdown"]');
     expect(breakdown).not.toBeNull();
-    expect(Array.from(breakdown!.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cached"]);
-    expect(Array.from(breakdown!.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["1,000", "500", "400"]);
+    expect(Array.from(breakdown!.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache read"]);
+    expect(Array.from(breakdown!.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["600", "500", "400"]);
     expect(popover.textContent).toContain("Opaque reason");
   });
 });
@@ -381,4 +473,64 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("Weekly");
   expect(details.textContent).not.toContain("Full view");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history" || command === "usage_projection")).toBe(false);
+});
+
+describe("projection markers on weekly and session gauges", () => {
+  const weeklyProj = (end_of_today_pct: number, end_of_cycle_pct: number) => ({
+    end_of_today_pct,
+    end_of_cycle_pct,
+    rate_per_min_recent: 0.01,
+    today_so_far: 12,
+    avg_weekday_spend: 10,
+    avg_weekend_spend: 5,
+    dow_estimates: [10, 10, 10, 10, 10, 5, 5] as [number, number, number, number, number, number, number],
+    rest_of_today_est: 0,
+    day_actuals: [],
+    confidence: "high" as const,
+  });
+
+  it("shows only the single End of cycle mark when it projects ahead of current weekly usage, never a duplicate End of today dot", () => {
+    const markers = weeklyProjectionMarkers(weeklyProj(81, 85), 81);
+    expect(markers).toHaveLength(1);
+    expect(markers[0].title).toBe("End of cycle");
+    expect(markers[0].valuePct).toBe(85);
+    expect(markers[0].variant).toBe("warn");
+
+    // No redundant marker when projection sits at or below the current bar fill.
+    expect(weeklyProjectionMarkers(weeklyProj(81, 81), 81)).toEqual([]);
+    expect(weeklyProjectionMarkers(weeklyProj(80, 79), 81)).toEqual([]);
+
+    // Overspend projection pins to the right edge in danger tone even at 100% current.
+    const overspend = weeklyProjectionMarkers(weeklyProj(102, 118), 100);
+    expect(overspend).toHaveLength(1);
+    expect(overspend[0].variant).toBe("danger");
+    expect(overspend[0].posPct).toBe(118);
+
+    // Session projection also omits a redundant dot at or below current session fill.
+    expect(sessionProjectionMarkers({ projected_pct: 40, confidence: "high" } as never, 40)).toEqual([]);
+    expect(sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40)).toHaveLength(1);
+  });
+
+  it("renders one labelled End of cycle marker whose focus opens the projection tooltip", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const markers = weeklyProjectionMarkers(weeklyProj(81, 97), 81);
+    await act(async () => root!.render(
+      <UsageGauge label="Weekly" variant="weekly" pct={81} resetsAt={null} state="warn" markers={markers} now={Date.now()} />,
+    ));
+    const focusableMarks = host.querySelectorAll<HTMLElement>('[tabindex="0"]');
+    expect(focusableMarks).toHaveLength(1);
+    expect(focusableMarks[0].textContent).toBe("97%");
+    await act(async () => {
+      focusableMarks[0].dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    const tooltip = document.body.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toContain("End of cycle");
+    expect(tooltip?.textContent).toContain("97%");
+    await act(async () => {
+      focusableMarks[0].dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+  });
 });

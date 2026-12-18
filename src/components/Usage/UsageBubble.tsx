@@ -145,7 +145,7 @@ export function UsageBubble({
   const profileReset = trackingEnabled && !balance && !hasQuota(active) ? activeQuotaReset(profileSnapshot, resetNow) : null;
   useQuotaResetTick(profileQuota ? null : profileReset?.resetsAt ?? null, resetNow);
   // Shared context projection across every harness: remaining until compaction/window, or honest unknown state.
-  const contextReading = contextUsage(context, trackingEnabled ? runtime : null);
+  const contextReading = contextUsage(context, trackingEnabled ? runtime : null, active?.billing_mode);
   const pillContext = hasReportedContext(contextReading) ? contextReading : null;
 
   if (profileQuota) {

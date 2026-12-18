@@ -129,7 +129,7 @@ assert.ok(tokenDialog);
 assert.ok(tokenDialog.textContent?.includes("Limit unknown"));
 const tokenBreakdown=tokenDialog.querySelector('[aria-label="Token breakdown"]');
 assert.ok(tokenBreakdown);
-assert.deepEqual(Array.from(tokenBreakdown.querySelectorAll("dd")).map(row=>row.textContent),["100","20","30"]);
+assert.deepEqual(Array.from(tokenBreakdown.querySelectorAll("dd")).map(row=>row.textContent),["70","20","30"]);
 await act(async()=>Array.from(tokenDialog.querySelectorAll("button")).find(button=>button.textContent==="Close")!.click());
 assert.equal(document.querySelector('[role="dialog"][aria-label="usage details"]'),null);
 groupUsage = [{ group: "deepseek", spend_remaining_cents: 917 }];

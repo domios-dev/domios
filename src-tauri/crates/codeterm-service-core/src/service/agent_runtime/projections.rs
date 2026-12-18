@@ -396,16 +396,10 @@ pub fn context(
 }
 
 pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64) {
-    if let (Some(used), Some(window)) = (usage.used_tokens, usage.window_tokens) {
-        context(
-            svc,
-            session,
-            used,
-            window,
-            usage.compaction_threshold_tokens,
-            usage.cost_micros,
-        );
-    }
+    let ctx_update = usage
+        .used_tokens
+        .zip(usage.window_tokens)
+        .map(|(used, window)| (used, window, usage.compaction_threshold_tokens));
     let context = session.context.lock().clone();
     if let Some(thread_id) = &context.thread_id {
         svc.record_kpi_runtime_usage(&context.tab_id, &session.provider, thread_id, &usage, at);
@@ -425,6 +419,9 @@ pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64
     } else {
         usage
     };
+    if let Some((used, window, threshold)) = ctx_update {
+        self::context(svc, session, used, window, threshold, projected.cost_micros);
+    }
     let mut readings = USAGE.lock();
     let reading = projection(
         &mut readings,
