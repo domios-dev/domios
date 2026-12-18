@@ -192,6 +192,17 @@ fn persist_at(data: &std::path::Path, record: &NativeUpdateHandoff) -> Result<()
     .map_err(|e| e.to_string())
 }
 
+/// Leaves the builds before and after where the server can answer remote callers with them.
+fn publish_install_result(record: &NativeUpdateHandoff) {
+    let Some(result) = record.install_result(codeterm_build_info::sha()) else {
+        return;
+    };
+    let data = &record.request.expected_server.identity.data;
+    if let Err(error) = codeterm_update::install_result::write_result(data, &result) {
+        log::warn!("[updater] could not keep the install result: {error}");
+    }
+}
+
 pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
     recover_handoff(client)?;
     settle_local_install(client);
@@ -252,24 +263,27 @@ fn recover_handoff(client: &NativeHostClient) -> Result<(), String> {
                     false
                 })
         });
-    if installer_refused
+    let changed = installer_refused
         || record.recover(
             codeterm_build_info::version(),
             codeterm_build_info::sha(),
             &client.connection,
             &client.ready,
-        )
-    {
+        );
+    if changed {
         if let Err(error) = persist_at(&client.ready.identity.data, &record) {
             log::warn!("[updater] could not persist recovered native handoff: {error}");
         }
+        publish_install_result(&record);
     }
     if let Phase::Failed { message } = &record.result.phase {
-        client
-            .app
-            .state::<UpdateStateHandle>()
-            .lock()
-            .set_error(message.clone());
+        if changed || !record.build_changed_since(codeterm_build_info::sha()) {
+            client
+                .app
+                .state::<UpdateStateHandle>()
+                .lock()
+                .set_error(message.clone());
+        }
     }
     let operation = client.app.state::<Arc<UpdateOperation>>();
     operation.changed.send_replace(record.result.sequence);
@@ -369,7 +383,11 @@ impl NativeHostClient {
                 }
             };
             match tokio::task::spawn_blocking(move || {
-                operation.mutate(|record| record.advance(phase))
+                operation.mutate(|record| {
+                    record.advance(phase)?;
+                    publish_install_result(record);
+                    Ok(())
+                })
             })
             .await
             {
