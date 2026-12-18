@@ -132,6 +132,8 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::service::model_providers::ModelProviderClientState>();
         self.insert_late::<crate::service::cloud_machines::CloudMachinesHandle>();
         self.insert_late::<crate::service::workspace_apps::app_server::AppHostOrigins>();
+        // A lazy slot is leaked, so the follow worker's Drop would never stop its thread.
+        self.insert_late::<std::sync::Mutex<crate::service::kpi_usage_follow::UsageFollows>>();
         #[cfg(test)]
         self.insert_late::<crate::service::provider_accounts::provisioning::QueueLimit>();
     }
