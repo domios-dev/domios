@@ -3,7 +3,7 @@ use codeterm_update::UpdateStateHandle;
 use tauri::Manager;
 
 use crate::app_runtime::AppHandle;
-use crate::application_host::NativeUpdateApplyState;
+use crate::application_host::{NativeUpdateApplyState, ServerStopState};
 
 #[tauri::command]
 pub async fn check_for_update(
@@ -51,7 +51,13 @@ pub async fn install_app_update(
         update_state.lock().channel = channel;
     }
     if retry == Some(true) {
-        if let Some(response) = crate::update::local_retry::rerun(&update_state).await? {
+        let stop = app
+            .try_state::<ServerStopState>()
+            .map(|state| state.0.clone())
+            .ok_or("the native updater attachment is unavailable")?;
+        if let Some(response) =
+            crate::update::local_retry::rerun(&app, &update_state, stop.as_ref()).await?
+        {
             return Ok(response);
         }
     }

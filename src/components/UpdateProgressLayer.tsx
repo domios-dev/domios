@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useUpdate } from "../hooks/useUpdate";
 import { useMultiplexer } from "../store/multiplexer/hooks";
 import { createNoticePublisher } from "../lib/notices";
-import { installFailureReason } from "../lib/installFailure";
+import { installNotice } from "../lib/installFailure";
 import { updateNotice } from "../lib/updateNotice";
 import { updatePresentation } from "../lib/updatePresentation";
 import { RestoreStatePanel } from "./Terminal/RestoreStatePanel";
@@ -15,12 +15,13 @@ export function UpdateProgressLayer() {
   const { blocking, background, retry, title } = updatePresentation(status, installing, latestVersion);
   useEffect(() => {
     if (!toastOpen || !background) return;
+    const failure = retry && error ? installNotice(error) : null;
     const notice = updateNotice({
-      title,
+      title: failure?.title ?? title,
       body: retry ? "No reason was reported." : "You can keep working. View download and preparation progress in Updates.",
-      failed: retry,
-      error: retry && error ? installFailureReason(error) : error,
-      latestVersion,
+      failed: failure?.retry ?? retry,
+      error: failure?.reason ?? error,
+      latestVersion: failure ? null : latestVersion,
     });
     createNoticePublisher({ upsertToast })({
       kind: "toast", id: "app-update", tabId: null, workspaceId: null,

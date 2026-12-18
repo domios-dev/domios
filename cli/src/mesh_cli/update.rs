@@ -384,12 +384,14 @@ pub(crate) fn add_install_builds(
 ) {
     let before = current_build(before);
     report["installed_build_before"] = serde_json::json!(before);
-    report["installed_build_after"] = serde_json::json!(current_build(after));
-    // A record from an earlier attempt starts at another build.
-    if let Some(last) = after
-        .map(|status| &status["last_install"])
-        .filter(|last| before.is_some() && last["before_build"].as_str() == before)
-    {
+    let running = current_build(after);
+    report["installed_build_after"] = serde_json::json!(running);
+    // A record from an earlier attempt starts or ends at another build.
+    if let Some(last) = after.map(|status| &status["last_install"]).filter(|last| {
+        before.is_some()
+            && last["before_build"].as_str() == before
+            && last["after_build"].as_str() == running
+    }) {
         report["last_install"] = last.clone();
     }
 }

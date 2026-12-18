@@ -9,7 +9,7 @@ import { blockingUpdateTabs, classifyUpdateFailure, classifyUpdateStatus, update
 import { useProviderUpdateRows } from "./useProviderUpdateRows";
 import { launchProviderUpdate } from "../lib/providerUpdate";
 import { DEV_BUILD } from "../lib/devBuild";
-import { installFailureReason } from "../lib/installFailure";
+import { installNotice } from "../lib/installFailure";
 
 function savedIntent(): UpdateIntent | null {
   return readUpdateIntent(localStorage.getItem(UPDATE_INTENT_KEY));
@@ -277,7 +277,7 @@ function useUpdatePanelController() {
     finally { setChecking(false); }
   };
 
-  const installFailure = app.phase === "error" && app.error ? installFailureReason(app.error) : null;
+  const installFailure = app.phase === "error" && app.error ? installNotice(app.error) : null;
   const tryInstallAgain = async () => {
     save(null);
     setError(null);

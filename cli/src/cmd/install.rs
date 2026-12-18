@@ -33,23 +33,53 @@ fn windows_helper_broker_script() -> &'static str {
      if ($result.ReturnValue -ne 0) { Write-Error ('Win32_Process.Create failed: ' + $result.ReturnValue); exit 1 }"
 }
 
-/// Recorded before the helper detaches: the relaunched app compares builds and reports what happened.
+/// Recorded before the helper detaches, and forgotten again unless the helper actually starts.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-fn record_attempt(installer_path: &str, before_build: &str) -> Result<std::path::PathBuf, String> {
+struct PendingAttempt {
+    data: std::path::PathBuf,
+    launched: bool,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+impl Drop for PendingAttempt {
+    fn drop(&mut self) {
+        use codeterm_types::native_update::install_result;
+        if !self.launched {
+            if let Err(error) = install_result::abandon(&self.data) {
+                eprintln!("[install --from-file] WARN: could not forget the attempt: {error}");
+            }
+        }
+    }
+}
+
+/// The app that starts after the helper compares builds and reports what happened.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn record_attempt(installer_path: &str, before_build: &str) -> Result<PendingAttempt, String> {
     use codeterm_types::native_update::install_result;
     let data = codeterm_paths::data_dir();
     std::fs::create_dir_all(&data)
         .map_err(|error| format!("Failed to create data directory: {error}"))?;
     let installer = std::path::absolute(installer_path)
         .map_err(|error| format!("Installer path unresolved: {error}"))?;
-    install_result::begin(
-        &data,
-        &install_result::InstallAttempt {
-            before_build: before_build.to_owned(),
-            installer,
-        },
-    )?;
-    Ok(install_result::exit_code_path(&data))
+    install_result::abandon(&data)?;
+    // Against an unnamed build every result would read as installed.
+    if before_build == "unknown" {
+        eprintln!("[install --from-file] WARN: this build has no id; the result is not reported");
+    } else {
+        install_result::begin(
+            &data,
+            &install_result::InstallAttempt {
+                before_build: before_build.to_owned(),
+                installer,
+                started_at_ms: install_result::now_ms(),
+                failure: None,
+            },
+        )?;
+    }
+    Ok(PendingAttempt {
+        data,
+        launched: false,
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -121,7 +151,9 @@ pub fn run_install_from_file(
     let bat_path =
         std::env::temp_dir().join(format!("codeterm-self-install-{}.bat", std::process::id()));
 
-    let exit_code_path = record_attempt(installer_path, before_build)?;
+    let mut attempt = record_attempt(installer_path, before_build)?;
+    let exit_code_path =
+        codeterm_types::native_update::install_result::exit_code_path(&attempt.data);
     let bat = windows_install_script(&log_path, installer_path, &target_exe, &exit_code_path);
 
     if let Err(e) = std::fs::write(&bat_path, bat) {
@@ -159,6 +191,7 @@ pub fn run_install_from_file(
         }
         Err(e) => return Err(format!("Failed to start self-install broker: {e}")),
     };
+    attempt.launched = true;
     if !broker.stderr.is_empty() {
         eprintln!("{}", String::from_utf8_lossy(&broker.stderr).trim());
     }
@@ -190,7 +223,8 @@ pub fn run_install_from_file(
     let tmp = std::env::temp_dir();
     let log = tmp.join("codeterm-self-install.log");
     let script = tmp.join(format!("codeterm-self-install-{}.sh", std::process::id()));
-    let exit_code = record_attempt(installer_path, before_build)?;
+    let mut attempt = record_attempt(installer_path, before_build)?;
+    let exit_code = codeterm_types::native_update::install_result::exit_code_path(&attempt.data);
 
     // The old app is rm -rf'd in the body before this, so ditto never overwrites a busy Mach-O (ETXTBSY on a running binary).
     let install_block = if installer_path.to_lowercase().ends_with(".dmg") {
@@ -264,6 +298,7 @@ pub fn run_install_from_file(
         .process_group(0)
         .spawn()
         .map_err(|e| format!("Failed to spawn self-install helper: {e}"))?;
+    attempt.launched = true;
     if json_output {
         crate::cmd::print::print_json(&serde_json::json!({
             "status": "helper_detached", "log": log.display().to_string()

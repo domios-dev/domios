@@ -149,7 +149,9 @@ pub async fn check_update(
     })
     .await;
     if let Ok(Ok(Some(result))) = last_install {
-        answer["last_install"] = serde_json::json!(result);
+        if let Some(report) = result.report_for(codeterm_build_info::sha()) {
+            answer["last_install"] = serde_json::json!(report);
+        }
     }
     Ok(Json(answer))
 }
@@ -175,7 +177,9 @@ pub async fn update_status(
     })
     .await;
     if let Ok((_, Ok(Some(result)))) = &read {
-        status["last_install"] = serde_json::json!(result);
+        if let Some(report) = result.clone().report_for(codeterm_build_info::sha()) {
+            status["last_install"] = serde_json::json!(report);
+        }
     }
     match read.map(|(handoff, _)| handoff) {
         Ok(Some(handoff)) => {
@@ -191,7 +195,7 @@ pub async fn update_status(
                     }
                 }
                 NativeUpdateApplyPhase::Failed { message }
-                    if !handoff.build_changed_since(codeterm_build_info::sha()) =>
+                    if !handoff.server_build_changed_since(codeterm_build_info::sha()) =>
                 {
                     if matches!(
                         state.update_state.lock().phase,

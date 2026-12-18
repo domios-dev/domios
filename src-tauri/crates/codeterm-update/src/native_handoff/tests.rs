@@ -277,8 +277,26 @@ fn the_target_version_on_an_unchanged_build_is_not_an_update() {
         .reason
         .unwrap()
         .contains("installed build changed=false"));
-    assert!(!record.build_changed_since("replacement-build"));
-    assert!(record.build_changed_since("later-build"));
+    assert!(!record.client_build_changed_since("replacement-build"));
+    assert!(record.client_build_changed_since("later-build"));
+}
+
+#[test]
+fn a_mismatched_pair_stays_current_for_both_of_its_builds() {
+    let mut record = handoff();
+    record.target_version = Some("1.15.2".into());
+    record.started_build = Some("old-build".into());
+    record.advance(NativeUpdateApplyPhase::Relaunching).unwrap();
+    let (connection, ready) = replacement(&record);
+
+    assert_eq!(
+        record.reconcile("1.15.2", "old-build", &connection, &ready),
+        Ok(true)
+    );
+
+    assert!(!record.client_build_changed_since("old-build"));
+    assert!(!record.server_build_changed_since("replacement-build"));
+    assert!(record.server_build_changed_since("later-build"));
 }
 
 #[test]

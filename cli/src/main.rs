@@ -353,6 +353,10 @@ fn main_impl() {
         return;
     }
 
+    if cmd::update::run_app_retry(cli.json, &cli.command) {
+        return;
+    }
+
     let Some(mut cli) = transport::pre_socket::dispatch(cli) else {
         return;
     };

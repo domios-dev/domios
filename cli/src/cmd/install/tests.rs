@@ -10,6 +10,20 @@ fn install_script() -> String {
 }
 
 #[test]
+fn an_attempt_whose_helper_never_started_is_forgotten() {
+    use codeterm_types::native_update::install_result;
+    let dir = tempfile::tempdir().unwrap();
+    for launched in [false, true] {
+        std::fs::write(install_result::attempt_path(dir.path()), "{}").unwrap();
+        drop(super::PendingAttempt {
+            data: dir.path().to_owned(),
+            launched,
+        });
+        assert_eq!(install_result::attempt_path(dir.path()).exists(), launched);
+    }
+}
+
+#[test]
 fn helper_keeps_the_installer_result_for_the_relaunched_app() {
     let script = install_script();
     let position = |needle: &str| script.find(needle).unwrap();

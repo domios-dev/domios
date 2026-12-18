@@ -209,12 +209,8 @@ pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
     Ok(())
 }
 
-/// Only the first attachment of a process settles: later ones may race a helper that is still installing.
+/// The attempt stays pending until its helper reports, so reopening mid-install records nothing.
 fn settle_local_install(client: &NativeHostClient) {
-    static SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if SETTLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
     let refusal = std::env::current_exe().ok().and_then(|executable| {
         codeterm_update::native_handoff::installer_refusal::message(executable.parent()?)
     });
@@ -222,15 +218,16 @@ fn settle_local_install(client: &NativeHostClient) {
         &client.ready.identity.data,
         codeterm_build_info::sha(),
         refusal.as_deref(),
+        codeterm_update::install_result::now_ms(),
     ) {
         Ok(Some(result)) => {
-            if let Some(reason) = result.reason {
-                log::warn!(target: "native_updater", "local_install outcome=unchanged cause={reason}");
+            if let Some(notice) = result.notice() {
+                log::warn!(target: "native_updater", "local_install outcome=unchanged cause={notice}");
                 client
                     .app
                     .state::<UpdateStateHandle>()
                     .lock()
-                    .set_error(reason);
+                    .set_error(notice);
             }
         }
         Ok(None) => {}
@@ -277,7 +274,7 @@ fn recover_handoff(client: &NativeHostClient) -> Result<(), String> {
         publish_install_result(&record);
     }
     if let Phase::Failed { message } = &record.result.phase {
-        if changed || !record.build_changed_since(codeterm_build_info::sha()) {
+        if changed || !record.client_build_changed_since(codeterm_build_info::sha()) {
             client
                 .app
                 .state::<UpdateStateHandle>()
@@ -349,7 +346,15 @@ impl NativeHostClient {
             let start = operation.clone();
             let outcome = tauri::async_runtime::spawn(async move {
                 tokio::task::spawn_blocking(move || {
-                    start.mutate(|record| record.advance(Phase::Downloading))
+                    start.mutate(|record| {
+                        let data = &record.request.expected_server.identity.data;
+                        if let Err(error) = codeterm_update::install_result::clear(data) {
+                            log::warn!(
+                                "[updater] could not retire the last install result: {error}"
+                            );
+                        }
+                        record.advance(Phase::Downloading)
+                    })
                 })
                 .await
                 .map_err(|e| e.to_string())??;

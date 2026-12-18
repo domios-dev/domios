@@ -184,14 +184,40 @@ fn withdraw_session_continuation(
     }
 }
 
-/// The running daemon is the installed pair; this CLI stands in only when it cannot answer.
+/// The running daemon is the installed pair; this CLI's own commit stands in when it cannot answer.
 fn installed_build(http: &crate::local_api::LocalApiClient, base_url: &str) -> String {
     http.get(&format!("{base_url}/api/health"))
         .send()
         .ok()
         .and_then(|response| response.json::<serde_json::Value>().ok())
         .and_then(|body| body["build_sha"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| codeterm_build_info::sha().to_owned())
+        .filter(|build| build != "unknown")
+        .unwrap_or_else(|| env!("CODETERM_CLI_BUILD_SHA").to_owned())
+}
+
+/// Set only by the app when it reruns a failed installer, after it stopped the server.
+const APP_RETRY_BUILD_ENV: &str = "CODETERM_INSTALL_BEFORE_BUILD";
+
+/// `true` when this was the app's rerun: it names its own build, so no daemon is contacted.
+pub fn run_app_retry(json: bool, command: &crate::Commands) -> bool {
+    let crate::Commands::Update {
+        action:
+            Some(UpdateAction::Install {
+                from_file: Some(path),
+                ..
+            }),
+        ..
+    } = command
+    else {
+        return false;
+    };
+    let Some(before_build) = crate::nonempty_env(APP_RETRY_BUILD_ENV) else {
+        return false;
+    };
+    if let Err(error) = crate::cmd::install::run_install_from_file(path, &before_build, json) {
+        crate::cmd::print::fail(1, error);
+    }
+    true
 }
 
 fn install_with_withdrawal(
@@ -268,6 +294,7 @@ fn check_local_install_response(body: &serde_json::Value) -> LocalInstallRespons
 fn install_line(status: &serde_json::Value) -> Option<String> {
     serde_json::from_value::<InstallResult>(status["last_install"].clone())
         .ok()
+        .filter(|result| status["current_build"].as_str() == Some(result.after_build.as_str()))
         .map(|result| result.summary())
 }
 

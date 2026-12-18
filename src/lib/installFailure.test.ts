@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { installFailureReason } from "./installFailure";
+import { installFailureReason, installNotice } from "./installFailure";
 
 describe("why an update did not install", () => {
   it("names the program from an installer refusal by file and PID", () => {
@@ -20,6 +20,13 @@ describe("why an update did not install", () => {
     expect(installFailureReason(failed("Last installer stage: installer_call_returned. "))).toBe("The installer stopped before Domios was replaced.");
     expect(installFailureReason(failed("Last installer stage: installer_call_failed. access denied")))
       .toBe("The installer stopped before Domios was replaced: access denied");
+  });
+
+  it("offers no retry for a reinstall of the running build", () => {
+    const same = JSON.stringify({ kind: "install_same_build", message: "opaque same build" });
+    expect(installNotice(same)).toMatchObject({ reason: "opaque same build", retry: false });
+    expect(installNotice("opaque failure").retry).toBe(true);
+    expect(installNotice(same).title).not.toBe(installNotice("opaque failure").title);
   });
 
   it("keeps an unknown cause and never answers with nothing", () => {
