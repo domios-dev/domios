@@ -22,12 +22,6 @@ export type FileDropEvent =
   | { type: "over"; position: { x: number; y: number } }
   | { type: "leave" };
 
-declare global {
-  interface Window {
-    __DOMIOS_NATIVE_DROP_POSITION_IS_PHYSICAL__?: boolean;
-  }
-}
-
 export function nativeDropPositionToClient(
   position: { x: number; y: number },
   isPhysical: boolean,
@@ -175,7 +169,8 @@ function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void)
 }
 
 export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform): NativeBridge {
-  const outputFlowEnabled = native && !platform.startsWith("Win");
+  const isWindows = platform.startsWith("Win");
+  const outputFlowEnabled = native && !isWindows;
   const unavailable = (name: string): never => { throw new NativeCapabilityUnavailable(name); };
   const terminalFocus = nativeEventFanout<boolean>("terminal focus", emit => getCurrentWindow().onFocusChanged(event => emit(event.payload)));
   const fileDrop = nativeEventFanout<FileDropEvent>("file drop", (emit) =>
@@ -185,11 +180,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
         return;
       }
       // Wry reports physical pixels on WebView2 and logical coordinates on AppKit and GTK.
-      const position = nativeDropPositionToClient(
-        payload.position,
-        window.__DOMIOS_NATIVE_DROP_POSITION_IS_PHYSICAL__ === true,
-        window.devicePixelRatio,
-      );
+      const position = nativeDropPositionToClient(payload.position, isWindows, window.devicePixelRatio);
       emit({ ...payload, position });
     }),
   );
