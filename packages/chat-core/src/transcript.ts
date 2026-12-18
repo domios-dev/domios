@@ -1,5 +1,5 @@
 import { withoutRepeatedCommands } from "./commandEcho";
-import { foldCompactionRows } from "./compactionFold";
+import { foldCompactionRows, followsCompactCommand } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
@@ -255,6 +255,35 @@ function isHistoricalDivider(row: NormalizedChatMessage): boolean {
   );
 }
 
+function placeHistoricalDividers(rows: NormalizedChatMessage[], hasEarlierHistory: boolean): NormalizedChatMessage[] {
+  let ordered = rows;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const row = ordered[index];
+    if (!isHistoricalDivider(row)) continue;
+    const at = timestampMs(row.timestamp);
+    if (at === null) continue;
+
+    const start = followsCompactCommand(row, ordered[index - 1]) ? index - 1 : index;
+    let slot = start;
+    let previous = start - 1;
+    for (; previous >= 0; previous -= 1) {
+      const candidate = ordered[previous];
+      if (candidate.sourceSessionId !== row.sourceSessionId || candidate.inheritedFromSessionId !== row.inheritedFromSessionId
+        || candidate.timelineMarker?.kind === "history_gap") break;
+      const candidateAt = timestampMs(candidate.timestamp);
+      if (candidateAt === null) continue;
+      if (candidateAt <= at) break;
+      slot = previous;
+    }
+    if (slot === start) continue;
+    if (ordered === rows) ordered = rows.slice();
+    const block = ordered.splice(start, index - start + 1);
+    if (previous < 0 && hasEarlierHistory) index -= block.length;
+    else ordered.splice(slot, 0, ...block);
+  }
+  return ordered;
+}
+
 /** Finished runtime_warning notices only (a later stored user turn followed their turn); never current-turn or interactive rows. */
 function isFinishedRuntimeNotice(
   row: NormalizedChatMessage,
@@ -348,8 +377,8 @@ function placeLiveRows(
       const hostBefore = slotBefore(place);
       const lowerBound = Math.max(minSlot[index], hostBefore);
       const placeFinished = Number.isFinite(byPlace) && byPlace < lastStoredUserSlot;
-      // Never disable time placement for dividers; for finished notices, host bracketing beats time.
-      const canPlaceByTime = isHistoricalDivider(row)
+      // The folded command and divider need to reach chronological placement together.
+      const canPlaceByTime = (isHistoricalDivider(row) && !followsCompactCommand(row, segment.rows[index - 1]))
         || (isFinishedRuntimeNotice(row, segment, index, placeFinished) && !(Number.isFinite(byPlace) && hostBefore > 0));
       const timeSlot = canPlaceByTime ? slotByTime(row, lowerBound) : Number.POSITIVE_INFINITY;
       const placedAt = Math.min(following, timeSlot);
@@ -422,7 +451,7 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
 const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 const orderedRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 
-/** Provider IDs survive every source window; the newest occurrence wins. */
+/** Provider IDs reconcile across source windows, with the newest occurrence supplying content. */
 export function transcriptSourceRows(state: TranscriptState): NormalizedChatMessage[] {
   const cached = sourceRowsCache.get(state);
   if (cached) return cached;
@@ -431,10 +460,13 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = foldCompactionRows(withoutRepeatedCommands(placeLiveRows(mergeBatchesById(
+  const merged = mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  ), segments)));
+  );
+  const folded = foldCompactionRows(withoutRepeatedCommands(placeLiveRows(merged, segments)));
+  const cursor = transcriptBackfillCursor(state);
+  const rows = placeHistoricalDividers(folded, cursor == null ? state.evictedOlder > 0 : cursor > 0);
   sourceRowsCache.set(state, rows);
   return rows;
 }
