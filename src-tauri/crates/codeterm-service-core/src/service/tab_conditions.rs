@@ -332,6 +332,27 @@ impl ServiceContext {
         prompt: &PendingPrompt,
         kind: codeterm_types::pty::PromptKind,
     ) -> Option<String> {
+        let (target, asked, _report_thread) =
+            self.route_pending_prompt_with(tab_id, prompt, kind, Self::report_prompt)?;
+        let service = self.clone();
+        let reporter = tab_id.to_string();
+        crate::async_runtime::spawn(async move {
+            tokio::time::sleep(AGENT_ANSWER_LIMIT).await;
+            let _ = crate::async_runtime::spawn_blocking(move || {
+                service.screen_prompt_unanswered(&reporter, asked);
+            })
+            .await;
+        });
+        Some(target)
+    }
+
+    fn route_pending_prompt_with(
+        &self,
+        tab_id: &str,
+        prompt: &PendingPrompt,
+        kind: codeterm_types::pty::PromptKind,
+        deliver: impl FnOnce(&Self, &str, &str, String) -> Result<(), String> + Send + 'static,
+    ) -> Option<(String, u64, std::thread::JoinHandle<()>)> {
         if !self.shows_prompt(tab_id, prompt, kind) {
             return None;
         }
@@ -399,8 +420,8 @@ impl ServiceContext {
         let reporter = tab_id.to_string();
         let condition = TabCondition::PendingPrompt;
         let reported_to = target.clone();
-        std::thread::spawn(move || {
-            match service.report_prompt(&reporter, &reported_to, body) {
+        let report_thread = std::thread::spawn(move || {
+            match deliver(&service, &reporter, &reported_to, body) {
                 Ok(()) => log::info!(
                     "[tab-condition] tab={reporter} condition={} reported to {reported_to}",
                     condition.as_str()
@@ -419,16 +440,7 @@ impl ServiceContext {
                 service.screen_prompt_unanswered(&reporter, asked);
             }
         });
-        let service = self.clone();
-        let reporter = tab_id.to_string();
-        crate::async_runtime::spawn(async move {
-            tokio::time::sleep(AGENT_ANSWER_LIMIT).await;
-            let _ = crate::async_runtime::spawn_blocking(move || {
-                service.screen_prompt_unanswered(&reporter, asked);
-            })
-            .await;
-        });
-        Some(target)
+        Some((target, asked, report_thread))
     }
 
     /// Blocks until the owning agent's tab accepted the report; call it off the output path.
