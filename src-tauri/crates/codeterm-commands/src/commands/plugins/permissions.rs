@@ -44,14 +44,30 @@ pub(super) fn permission_states(
     manifest: &Value,
     grants: &codeterm_util::plugin_grants::PluginGrants,
 ) -> Vec<codeterm_plugins::snapshot_contracts::SensitivePermission> {
+    let is_bundled = manifest["id"]
+        .as_str()
+        .is_some_and(codeterm_plugin::system_plugins::is_bundled_id);
+    permission_states_for_origin(manifest, grants, is_bundled)
+}
+
+pub(super) fn permission_states_for_origin(
+    manifest: &Value,
+    grants: &codeterm_util::plugin_grants::PluginGrants,
+    is_bundled: bool,
+) -> Vec<codeterm_plugins::snapshot_contracts::SensitivePermission> {
     declared_permissions(manifest)
         .into_iter()
         .map(|(key, label)| {
+            let default_allowed = match key {
+                "local_recording" | "project_write" => false,
+                "schedules" | "signal_hints" => is_bundled,
+                _ => true,
+            };
             let allowed = grants
                 .permissions
                 .get(key)
                 .copied()
-                .unwrap_or(key != "local_recording" && key != "project_write");
+                .unwrap_or(default_allowed);
             codeterm_plugins::snapshot_contracts::SensitivePermission {
                 key: key.into(),
                 label: label.into(),

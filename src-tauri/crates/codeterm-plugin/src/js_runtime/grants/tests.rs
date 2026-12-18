@@ -102,15 +102,43 @@ fn user_network_grants_merge_into_the_effective_allowlist() {
 }
 
 #[test]
-fn schedules_grant_revocation_overrides_the_manifest_request() {
+fn schedules_and_signal_hints_require_explicit_grant_for_non_bundled_plugins() {
     let dir = tempfile::tempdir().unwrap();
     let mut perms = PermissionsConfig {
         schedules: true,
+        signal_hints: true,
         ..Default::default()
     };
-    apply_persisted(&mut perms, dir.path());
-    assert!(perms.schedules);
-    save_grant(dir.path(), "schedules", false).unwrap();
-    apply_persisted(&mut perms, dir.path());
+    apply_persisted_for_plugin(&mut perms, dir.path(), false);
     assert!(!perms.schedules);
+    assert!(!perms.signal_hints);
+
+    save_grant(dir.path(), "schedules", true).unwrap();
+    save_grant(dir.path(), "signal_hints", true).unwrap();
+    apply_persisted_for_plugin(&mut perms, dir.path(), false);
+    assert!(perms.schedules);
+    assert!(perms.signal_hints);
+
+    save_grant(dir.path(), "schedules", false).unwrap();
+    apply_persisted_for_plugin(&mut perms, dir.path(), false);
+    assert!(!perms.schedules);
+}
+
+#[test]
+fn bundled_plugin_keeps_manifest_schedules_and_signal_hints_unless_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut perms = PermissionsConfig {
+        schedules: true,
+        signal_hints: true,
+        ..Default::default()
+    };
+    apply_persisted_for_plugin(&mut perms, dir.path(), true);
+    assert!(perms.schedules);
+    assert!(perms.signal_hints);
+
+    save_grant(dir.path(), "schedules", false).unwrap();
+    save_grant(dir.path(), "signal_hints", false).unwrap();
+    apply_persisted_for_plugin(&mut perms, dir.path(), true);
+    assert!(!perms.schedules);
+    assert!(!perms.signal_hints);
 }

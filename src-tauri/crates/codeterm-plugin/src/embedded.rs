@@ -137,27 +137,47 @@ pub fn sync_to(id: &str, dst_root: &std::path::Path) -> std::io::Result<bool> {
     }
     std::fs::create_dir_all(&dst)?;
     write_dir(plugin, &dst)?;
-    for (path, bytes) in owner_state {
-        std::fs::write(path, bytes)?;
-    }
+    restore_owner_state(&dst, owner_state)?;
     Ok(true)
 }
 
-/// Owner settings and permission grants live beside the bundle, not in it; an upgrade keeps them.
-fn read_owner_state(dst: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
-    let paths = [
-        dst.join(codeterm_util::plugin_config::CONFIG_FILE),
-        crate::js_runtime::grants::grants_path(dst),
-    ];
-    let mut kept = Vec::new();
-    for path in paths {
-        match std::fs::read(&path) {
-            Ok(bytes) => kept.push((path, bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
+struct OwnerState {
+    config: Option<String>,
+    grants: Option<String>,
+}
+
+fn read_optional_text(path: &std::path::Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
-    Ok(kept)
+}
+
+/// Owner settings and permission grants live beside the bundle, not in it; an upgrade keeps them.
+fn read_owner_state(dst: &std::path::Path) -> std::io::Result<OwnerState> {
+    Ok(OwnerState {
+        config: read_optional_text(&dst.join(codeterm_util::plugin_config::CONFIG_FILE))?,
+        grants: read_optional_text(&crate::js_runtime::grants::grants_path(dst))?,
+    })
+}
+
+fn restore_owner_state(dst: &std::path::Path, state: OwnerState) -> std::io::Result<()> {
+    if let Some(config) = state.config {
+        codeterm_util::persisted_state::StateFile::new(
+            dst.join(codeterm_util::plugin_config::CONFIG_FILE),
+        )
+        .with_private_permissions()
+        .without_backups()
+        .save(&config)
+        .map_err(std::io::Error::other)?;
+    }
+    if let Some(grants) = state.grants {
+        crate::js_runtime::grants::grants_file(dst)
+            .save(&grants)
+            .map_err(std::io::Error::other)?;
+    }
+    Ok(())
 }
 
 fn should_replace_installed(id: &str, dst: &std::path::Path) -> bool {
@@ -339,7 +359,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dst.join("config.yaml"), "owner_setting: true\n").unwrap();
-        std::fs::write(dst.join("grants.yaml"), "granted: [schedules]\n").unwrap();
+        std::fs::write(dst.join("grants.yaml"), "schedules: false\n").unwrap();
         assert!(
             sync_to(id, tmp.path()).unwrap(),
             "older install must upgrade"
@@ -351,8 +371,20 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(dst.join("grants.yaml")).unwrap(),
-            "granted: [schedules]\n"
+            "schedules: false\n"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in ["config.yaml", "grants.yaml"] {
+                let mode = std::fs::metadata(dst.join(name))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "{name} must keep private permissions");
+            }
+        }
     }
 
     /// A channel-updated bundle newer than the embedded one is never downgraded.

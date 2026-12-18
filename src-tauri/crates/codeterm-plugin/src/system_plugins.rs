@@ -14,6 +14,13 @@ pub fn is_system_id(id: &str) -> bool {
     hashes().iter().any(|(pid, _)| *pid == id)
 }
 
+/// Fail-closed check for whether `id` is a shipped bundled plugin; returns `false`
+/// if no bundle table is installed in the current process.
+pub fn is_bundled_id(id: &str) -> bool {
+    crate::bundled::installed()
+        .is_ok_and(|bundled| bundled.hashes.iter().any(|(pid, _)| *pid == id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

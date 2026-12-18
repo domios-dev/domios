@@ -45,7 +45,11 @@ impl Authority {
             .as_ref()
             .ok_or(TransferRefusal::NotAllowed)?;
         let mut permissions = config.permissions.clone();
-        super::grants::apply_persisted(&mut permissions, &config.bundle);
+        super::grants::apply_persisted_for_plugin(
+            &mut permissions,
+            &config.bundle,
+            crate::system_plugins::is_bundled_id(sandbox.plugin_id()),
+        );
         Ok(permissions)
     }
 }

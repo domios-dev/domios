@@ -16,6 +16,7 @@ use super::ServiceContext;
 /// Crons whose name starts here belong to this reconciler and nobody else.
 const NAME_PREFIX: &str = "plugin:";
 const MAX_PROMPT_BYTES: u64 = 64 * 1024;
+const MAX_SCHEMA_BYTES: u64 = 256 * 1024;
 
 static RECONCILE: Mutex<()> = Mutex::new(());
 
@@ -213,14 +214,18 @@ pub fn read_bundle_state(bundle: &Path) -> Option<BundleState> {
     let text = std::fs::read_to_string(bundle.join("plugin.json")).ok()?;
     let manifest = PluginManifest::from_json_str(&text).ok()?;
     let mut permissions = manifest.permissions.clone();
-    grants::apply_persisted(&mut permissions, bundle);
+    grants::apply_persisted_for_plugin(
+        &mut permissions,
+        bundle,
+        codeterm_plugin::system_plugins::is_bundled_id(&manifest.id),
+    );
     let settings: Value =
         serde_json::from_str(&plugin_config::resolve_settings_json(bundle, &manifest.id))
             .unwrap_or(Value::Null);
     let schema: Option<Value> = manifest
         .settings_schema
         .as_deref()
-        .and_then(|rel| std::fs::read_to_string(bundle.join(rel)).ok())
+        .and_then(|rel| read_confined_bundle_file(bundle, rel, MAX_SCHEMA_BYTES))
         .and_then(|text| serde_json::from_str(&text).ok());
     Some(BundleState {
         manifest,
@@ -230,12 +235,44 @@ pub fn read_bundle_state(bundle: &Path) -> Option<BundleState> {
     })
 }
 
-fn read_prompt(bundle: &Path, relative: &str) -> Option<String> {
-    let path = bundle.join(relative);
-    if std::fs::metadata(&path).ok()?.len() > MAX_PROMPT_BYTES {
+fn read_confined_bundle_file(bundle: &Path, relative: &str, max_bytes: u64) -> Option<String> {
+    let rel = Path::new(relative);
+    if relative.is_empty()
+        || !rel.is_relative()
+        || rel
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
         return None;
     }
-    std::fs::read_to_string(path).ok()
+    let mut cur = bundle.to_path_buf();
+    for component in rel.components() {
+        cur.push(component);
+        if std::fs::symlink_metadata(&cur)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    if !std::fs::symlink_metadata(&cur).ok()?.file_type().is_file() {
+        return None;
+    }
+    let canon_bundle = std::fs::canonicalize(bundle).ok()?;
+    let canon_target = std::fs::canonicalize(&cur).ok()?;
+    if !canon_target.starts_with(&canon_bundle) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canon_target).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    std::fs::read_to_string(&canon_target).ok()
+}
+
+fn read_prompt(bundle: &Path, relative: &str) -> Option<String> {
+    read_confined_bundle_file(bundle, relative, MAX_PROMPT_BYTES)
 }
 
 impl ServiceContext {

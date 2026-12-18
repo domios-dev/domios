@@ -191,3 +191,56 @@ fn separators_and_empty_ids_are_refused() {
         );
     }
 }
+
+#[test]
+fn prompt_and_schema_reads_reject_traversal_directories_and_symlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let bundle = root.path().join("demo");
+    let outside = root.path().join("secret.md");
+    std::fs::create_dir_all(bundle.join("subdir")).unwrap();
+    std::fs::write(&outside, "secret").unwrap();
+    std::fs::write(bundle.join("prompt.md"), "ok prompt").unwrap();
+
+    assert_eq!(
+        read_prompt(&bundle, "prompt.md").as_deref(),
+        Some("ok prompt")
+    );
+    assert_eq!(read_prompt(&bundle, "../secret.md"), None);
+    assert_eq!(read_prompt(&bundle, &outside.to_string_lossy()), None);
+    assert_eq!(read_prompt(&bundle, "subdir"), None);
+
+    #[cfg(unix)]
+    {
+        let link = bundle.join("escape.md");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(read_prompt(&bundle, "escape.md"), None);
+        let internal_link = bundle.join("alias.md");
+        std::os::unix::fs::symlink(bundle.join("prompt.md"), &internal_link).unwrap();
+        assert_eq!(read_prompt(&bundle, "alias.md"), None);
+    }
+
+    #[cfg(windows)]
+    {
+        let link = bundle.join("escape.md");
+        if std::os::windows::fs::symlink_file(&outside, &link).is_ok() {
+            assert_eq!(read_prompt(&bundle, "escape.md"), None);
+        }
+    }
+
+    std::fs::write(
+        bundle.join("plugin.json"),
+        serde_json::json!({
+            "id": "demo",
+            "version": "1.0.0",
+            "displayName": "Demo",
+            "settingsSchema": "../secret.md"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = read_bundle_state(&bundle).unwrap();
+    assert!(
+        state.schema.is_none(),
+        "traversal settingsSchema must be ignored"
+    );
+}
