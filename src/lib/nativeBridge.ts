@@ -168,7 +168,7 @@ function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void)
   };
 }
 
-export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform): NativeBridge {
+export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform ?? ""): NativeBridge {
   const isWindows = platform.startsWith("Win");
   const outputFlowEnabled = native && !isWindows;
   const unavailable = (name: string): never => { throw new NativeCapabilityUnavailable(name); };
