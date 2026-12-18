@@ -101,6 +101,15 @@ test("a completed observation ignores a tail anchor newer than the compaction", 
   assert.deepEqual(projectCompactionRows([newer], history), [newer]);
 });
 
+test("a completed observation preserves its anchor across small host and viewer clock differences", () => {
+  const before = { ...rows[0], timestamp: String(start.at - 1) };
+  const anchor = { ...rows[1], timestamp: String(start.at + 2_000) };
+  const history = observeCompaction(observeCompaction(emptyCompactionHistory, start),
+    { ...start, afterId: anchor.id, phase: "other", at: start.at + 1000 });
+  assert.deepEqual(projectCompactionRows([before, anchor], history).map(row => row.id), ["a", "b", "compact-1"]);
+  assert.deepEqual(projectCompactionRows([before], history), [before]);
+});
+
 test("reconciled provider compaction keeps /compact before the marker and preserves its expandable summary", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   const messages: NormalizedChatMessage[] = [

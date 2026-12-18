@@ -22,6 +22,8 @@ export interface CompactionHistory {
 
 export const emptyCompactionHistory: CompactionHistory = { compacting: false, rows: [] };
 
+const OBSERVATION_CLOCK_TOLERANCE_MS = 5_000;
+
 export function observeCompaction(
   history: CompactionHistory,
   input: { phase: "compacting" | "other" | "failed" | "unknown"; at: number; id: string; afterId: string | null },
@@ -87,11 +89,15 @@ export function projectCompactionRows(messages: readonly NormalizedChatMessage[]
     let index = result.length;
     if (row.state !== "running") {
       const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
-      const firstLater = result.findIndex((message) => (timestampMs(message.timestamp) ?? -Infinity) > at);
-      const bracketed = firstLater >= 0 && result.slice(0, firstLater).some((message) => timestampMs(message.timestamp) != null);
-      if (bracketed) index = firstLater;
-      else if (anchor >= 0 && (firstLater < 0 || anchor < firstLater)) index = anchor + 1;
-      else continue;
+      if (anchor < 0) continue;
+      const anchorAt = timestampMs(result[anchor].timestamp);
+      if (anchorAt == null || anchorAt <= at + OBSERVATION_CLOCK_TOLERANCE_MS) {
+        index = anchor + 1;
+      } else {
+        const firstLater = result.findIndex((message) => (timestampMs(message.timestamp) ?? -Infinity) > at);
+        if (firstLater <= 0 || !result.slice(0, firstLater).some((message) => timestampMs(message.timestamp) != null)) continue;
+        index = firstLater;
+      }
     }
     while (index < result.length && result[index].contextCompaction
       && (timestampMs(result[index].timestamp) ?? Infinity) <= at) index += 1;

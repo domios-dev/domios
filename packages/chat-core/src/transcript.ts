@@ -1,5 +1,5 @@
 import { withoutRepeatedCommands } from "./commandEcho";
-import { foldCompactionRows } from "./compactionFold";
+import { foldCompactionRows, followsCompactCommand } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
@@ -247,7 +247,7 @@ function isLiveSegment(segment: TranscriptSegment): boolean {
 
 /** Finished historical dividers (compaction, interrupted); never messages, replies, thinking, tools, questions or approvals. */
 function isHistoricalDivider(row: NormalizedChatMessage): boolean {
-  return row.type === "system" && row.contextCompaction?.state !== "running" && (
+  return row.type === "system" && (
     row.timelineMarker?.kind === "context_compaction"
     || row.systemSubtype === "compact_boundary"
     || row.systemSubtype === "turn_interrupted"
@@ -263,8 +263,9 @@ function placeHistoricalDividers(rows: NormalizedChatMessage[], hasEarlierHistor
     const at = timestampMs(row.timestamp);
     if (at === null) continue;
 
-    let slot = index;
-    let previous = index - 1;
+    const start = followsCompactCommand(row, ordered[index - 1]) ? index - 1 : index;
+    let slot = start;
+    let previous = start - 1;
     for (; previous >= 0; previous -= 1) {
       const candidate = ordered[previous];
       if (candidate.sourceSessionId !== row.sourceSessionId || candidate.inheritedFromSessionId !== row.inheritedFromSessionId
@@ -274,11 +275,11 @@ function placeHistoricalDividers(rows: NormalizedChatMessage[], hasEarlierHistor
       if (candidateAt <= at) break;
       slot = previous;
     }
-    if (slot === index) continue;
+    if (slot === start) continue;
     if (ordered === rows) ordered = rows.slice();
-    ordered.splice(index, 1);
-    if (previous < 0 && hasEarlierHistory) index -= 1;
-    else ordered.splice(slot, 0, row);
+    const block = ordered.splice(start, index - start + 1);
+    if (previous < 0 && hasEarlierHistory) index -= block.length;
+    else ordered.splice(slot, 0, ...block);
   }
   return ordered;
 }
@@ -376,8 +377,8 @@ function placeLiveRows(
       const hostBefore = slotBefore(place);
       const lowerBound = Math.max(minSlot[index], hostBefore);
       const placeFinished = Number.isFinite(byPlace) && byPlace < lastStoredUserSlot;
-      // Never disable time placement for dividers; for finished notices, host bracketing beats time.
-      const canPlaceByTime = isHistoricalDivider(row)
+      // The folded command and divider need to reach chronological placement together.
+      const canPlaceByTime = (isHistoricalDivider(row) && !followsCompactCommand(row, segment.rows[index - 1]))
         || (isFinishedRuntimeNotice(row, segment, index, placeFinished) && !(Number.isFinite(byPlace) && hostBefore > 0));
       const timeSlot = canPlaceByTime ? slotByTime(row, lowerBound) : Number.POSITIVE_INFINITY;
       const placedAt = Math.min(following, timeSlot);

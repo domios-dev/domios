@@ -65,6 +65,33 @@ test("a late completed divider keeps its time in live rows, cached snapshots, an
   assert.deepEqual(shown(run([older(0, 50, [...storedTurn(1), divider])], tailFirst)), expected);
 });
 
+test("a late manual compaction moves its command and divider together", () => {
+  const command: NormalizedChatMessage = { id: "compact-command", type: "user", content: "/compact", timestamp: at(1, 6) };
+  const divider: NormalizedChatMessage = {
+    id: "compact-boundary", type: "system", systemSubtype: "compact_boundary", content: "summary",
+    isCompactSummary: true, timestamp: at(1, 8),
+  };
+  const expected = [...storedTurn(1), command, divider, ...stored.slice(2)].map(row => row.id);
+  assert.deepEqual(shown(run([snapshot(0, stored), tail(command, divider)])), expected);
+  assert.deepEqual(shown(run([snapshot(0, [...stored, command, divider])])), expected);
+
+  const recent = stored.slice(2);
+  const tailFirst = run([snapshot(50, [...recent, command, divider])]);
+  assert.deepEqual(shown(tailFirst), recent.map(row => row.id));
+  assert.deepEqual(shown(run([older(0, 50, storedTurn(1))], tailFirst)), expected);
+});
+
+test("stored interruption dividers move with earlier time evidence and preserve file order on ties or missing times", () => {
+  const divider: NormalizedChatMessage = { ...interrupted(1), systemSubtype: "turn_interrupted" };
+  const last = stored.at(-1)!;
+  assert.deepEqual(shown(run([snapshot(0, [...stored, { ...divider, timestamp: at(1, 8) }])])),
+    [...storedTurn(1), divider, ...stored.slice(2)].map(row => row.id));
+  for (const timestamp of [last.timestamp, undefined]) {
+    const file = [...stored, { ...divider, timestamp }];
+    assert.deepEqual(shown(run([snapshot(0, file)])), file.map(row => row.id));
+  }
+});
+
 test("a row only the host knows keeps its place between stored rows", () => {
   const withNotice = [...liveTurn(1), interrupted(1), ...liveTurn(2), ...liveTurn(3)];
   const expected = ["send-1", "reply-1", "interrupted-1", ...turns(2, 3)];
