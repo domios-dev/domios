@@ -185,6 +185,7 @@ impl AgentProvider for StoredRuntimeProvider {
             sdk_runtime: None,
             http_sse: None,
             local_image_paths: false,
+            mcp_config: false,
             host_mcp: None,
             envelope: None,
             interrupt: None,

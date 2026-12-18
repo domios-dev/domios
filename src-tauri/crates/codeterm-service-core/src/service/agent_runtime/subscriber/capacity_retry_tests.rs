@@ -615,6 +615,7 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
                 sdk_runtime: None,
                 http_sse: None,
                 local_image_paths: false,
+                mcp_config: false,
                 host_mcp: None,
                 envelope: None,
                 interrupt: None,
