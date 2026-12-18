@@ -868,6 +868,781 @@ function codexCommandFromSpec(spec) {
   return unset + [spec.program, ...spec.args].map((value) => /^[A-Za-z0-9_\-.,:=@/+%]+$/.test(value) ? value : quote(value)).join(" ");
 }
 
+// plugins/provider-shared/redact.ts
+var HIDDEN = "[hidden]";
+var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
+var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
+var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
+var RULES = [
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
+  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
+  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
+];
+var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
+function cutAddresses(value) {
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
+    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
+    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
+    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
+  });
+}
+function hideSpokenKeys(value) {
+  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
+}
+function withoutSecrets(value) {
+  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
+}
+
+// plugins/provider-shared/mcpSecrets.ts
+var MASK = "\u2022\u2022\u2022\u2022";
+var Refusal = class extends Error {
+};
+function refuse(message) {
+  throw new Refusal(message);
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var KNOWN_KEY = /(sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(\.[\w-]+)+)/;
+var REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
+var PLAIN_HOST2 = /^(?:[\w-]+(?:\.[\w-]+)+|localhost|\[[^\]]+\])(?::\d+)?(?=\/|$)/;
+var NAMED = /([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)/g;
+var VALUE2 = /^(?:\$\{[^}]*\}|\{env:[^}]*\}|[^\s"',;&}])+/;
+function isSecretName(name) {
+  return /(token|secret|passw|pwd|credential|auth|cookie)/i.test(name) || /key$/i.test(name);
+}
+function referencedNames(values) {
+  const names = values.flatMap((value) => [...value.matchAll(REFERENCE)].map((match) => match[1] ?? match[3]));
+  return [...new Set(names)];
+}
+function isReference(value) {
+  if (!referencedNames([value]).length) return false;
+  return !value.replace(REFERENCE, "").replace(/\b(bearer|basic)\b/gi, "").replace(/[\s:@/]/g, "");
+}
+var DEFAULT = /(\$\{([A-Za-z_][A-Za-z0-9_]*):-)((?:(?!\$\{)[^}])+)\}/g;
+function hide(value) {
+  if (!isReference(value)) return MASK;
+  return value.replace(DEFAULT, (_, head) => `${head}${MASK}}`);
+}
+function hideDefaults(text8) {
+  return text8.replace(DEFAULT, (all, head, name, fallback) => isSecretName(name) || KNOWN_KEY.test(fallback) ? `${head}${MASK}}` : all);
+}
+function maskUrl(url) {
+  const cut = url.search(/[?#]/);
+  const head = cut < 0 ? url : url.slice(0, cut);
+  const tail2 = cut < 0 ? "" : url.slice(cut);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)(.*)$/is.exec(head);
+  let bare = head;
+  if (parts) {
+    const [, scheme, rest] = parts;
+    const at = PLAIN_HOST2.test(rest) ? -1 : rest.lastIndexOf("@");
+    bare = scheme + (at < 0 ? rest : hide(rest.slice(0, at)) + rest.slice(at));
+  }
+  bare = bare.replace(/(?<=\/)(?=[^/]*\d)(?=[^/]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, MASK);
+  return hideDefaults(bare + tail2.replace(/=([^&#]+)/g, (_, value) => `=${hide(value)}`));
+}
+function hideNamed(text8) {
+  const names = new RegExp(NAMED.source, "g");
+  let out = "";
+  let from = 0;
+  for (let match = names.exec(text8); match; match = names.exec(text8)) {
+    if (!isSecretName(match[1]) || text8.slice(match.index - 2, match.index) === "${") continue;
+    const start = names.lastIndex;
+    const value = VALUE2.exec(text8.slice(start))?.[0];
+    if (!value || value.includes(MASK) || /^(bearer|basic)$/i.test(value)) continue;
+    const shown3 = hide(value);
+    if (shown3 === value) continue;
+    out += text8.slice(from, start) + shown3;
+    from = start + value.length;
+    names.lastIndex = from;
+  }
+  return out + text8.slice(from);
+}
+function hideArg(arg, previous = "") {
+  if (/^--?[\w.-]+$/.test(previous) && isSecretName(previous) && !arg.startsWith("-")) return hide(arg);
+  const whole = /^([\w.-]+)(=|:(?!\/\/)\s*)(.+)$/s.exec(arg);
+  if (whole && isSecretName(whole[1])) return whole[1] + whole[2] + hide(whole[3]);
+  const spoken = arg.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, (url) => maskUrl(url)).replace(/\b(bearer|basic)(\s+)([^\s"']+)/gi, (_, word, gap, value) => word + gap + hide(value));
+  return hideDefaults(hideNamed(spoken).replace(new RegExp(KNOWN_KEY.source, "g"), MASK));
+}
+function maskArgs(args) {
+  return args.map((arg, i) => hideArg(arg, args[i - 1] ?? ""));
+}
+function restoreArgs(next, previous) {
+  const shown3 = maskArgs(previous);
+  if (next.length === shown3.length && next.every((arg, i) => arg === shown3[i])) return [...previous];
+  return next.map((arg, i) => {
+    if (!arg.includes(MASK)) return arg;
+    const keyed = /^[\w.-]+[=:]|:\/\//.test(arg);
+    const matches = shown3.flatMap((item, at) => item === arg && (keyed || (shown3[at - 1] ?? "") === (next[i - 1] ?? "")) ? [previous[at]] : []);
+    if (new Set(matches).size === 1) return matches[0];
+    return refuse(`Type the hidden value in argument ${i + 1} again.`);
+  });
+}
+function restoreUrl(next, previous) {
+  if (!next.includes(MASK)) return next;
+  if (previous && maskUrl(previous) === next) return previous;
+  return refuse("Type the hidden part of the address again.");
+}
+function restoreValues(draft2, previous, what, valid) {
+  const out = {};
+  const has = (record7, key) => Object.prototype.hasOwnProperty.call(record7, key);
+  for (const { name, value } of draft2 ?? []) {
+    if (!valid.test(name) || name === "__proto__") refuse(`"${name}" is not a usable ${what} name.`);
+    if (has(out, name)) refuse(`The ${what} "${name}" is listed twice.`);
+    if (value === null && !has(previous, name)) refuse(`Type a value for ${name}.`);
+    if (value !== null && value.includes(MASK)) refuse(`Type the value for ${name} again.`);
+    out[name] = value ?? previous[name];
+  }
+  return out;
+}
+function maskRaw(raw, key = "") {
+  if (Array.isArray(raw)) {
+    const texts = raw.every((item) => typeof item === "string");
+    if (!texts) return raw.map((item) => maskRaw(item));
+    return key === "env_vars" ? raw : maskArgs(raw);
+  }
+  if (isRecord(raw)) {
+    if (/^env_/i.test(key)) return raw;
+    const values = /^(env|environment|headers|http_headers)$/i.test(key);
+    return Object.fromEntries(Object.entries(raw).map(([name, item]) => [
+      name,
+      values && typeof item === "string" ? hide(item) : maskRaw(item, name)
+    ]));
+  }
+  if (typeof raw !== "string") return raw;
+  if (/^url$/i.test(key)) return maskUrl(raw);
+  if (key === "command") return hideArg(raw);
+  if (/env_?(var|headers?)/i.test(key)) return raw;
+  return isSecretName(key) || KNOWN_KEY.test(raw) ? hide(raw) : hideDefaults(raw);
+}
+function safeOutput(text8, hidden) {
+  let out = text8;
+  for (const value of [...hidden].sort((a, b) => b.length - a.length)) {
+    if (value.length >= 4) out = out.split(value).join(MASK);
+  }
+  return out.split("\n").map((line) => withoutSecrets(line.trimEnd())).filter(Boolean).slice(-20).join("\n").slice(-4e3);
+}
+
+// plugins/provider-shared/tomlDocument.ts
+var BARE = /^[A-Za-z0-9_-]+/;
+var ESCAPES = { b: "\b", t: "	", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\", e: "\x1B" };
+var Reader = class {
+  constructor(text8) {
+    this.text = text8;
+    this.at = 0;
+    this.comments = 0;
+  }
+  fail() {
+    const line = this.text.slice(0, this.at).split("\n").length;
+    throw new Error(`The settings file has a TOML error near line ${line}.`);
+  }
+  space(newlines) {
+    for (; ; ) {
+      const c = this.text[this.at];
+      if (c === " " || c === "	" || c === "\r" || newlines && c === "\n") this.at += 1;
+      else if (c === "#") {
+        this.comments += 1;
+        while (this.at < this.text.length && this.text[this.at] !== "\n") this.at += 1;
+      } else return;
+    }
+  }
+  expect(c) {
+    if (this.text[this.at] !== c) this.fail();
+    this.at += 1;
+  }
+  key() {
+    const parts = [];
+    for (; ; ) {
+      this.space(false);
+      const c = this.text[this.at];
+      if (c === '"' || c === "'") parts.push(this.string());
+      else {
+        const bare = BARE.exec(this.text.slice(this.at, this.at + 256));
+        if (!bare) this.fail();
+        parts.push(bare[0]);
+        this.at += bare[0].length;
+      }
+      this.space(false);
+      if (this.text[this.at] !== ".") return parts;
+      this.at += 1;
+    }
+  }
+  string() {
+    const quote = this.text[this.at];
+    const triple = this.text.startsWith(quote.repeat(3), this.at);
+    this.at += triple ? 3 : 1;
+    if (triple && this.text[this.at] === "\r") this.at += 1;
+    if (triple && this.text[this.at] === "\n") this.at += 1;
+    let out = "";
+    while (this.at < this.text.length) {
+      if (this.text.startsWith(triple ? quote.repeat(3) : quote, this.at)) {
+        this.at += triple ? 3 : 1;
+        while (triple && this.text[this.at] === quote) {
+          out += quote;
+          this.at += 1;
+        }
+        return out;
+      }
+      const c = this.text[this.at];
+      if (!triple && c === "\n") this.fail();
+      if (c !== "\\" || quote === "'") {
+        out += c;
+        this.at += 1;
+        continue;
+      }
+      const next = this.text[this.at + 1];
+      if (next === "u" || next === "U") {
+        const size2 = next === "u" ? 4 : 8;
+        const code = parseInt(this.text.slice(this.at + 2, this.at + 2 + size2), 16);
+        if (Number.isNaN(code)) this.fail();
+        out += String.fromCodePoint(code);
+        this.at += 2 + size2;
+      } else if (triple && /\s/.test(next)) {
+        this.at += 1;
+        while (/\s/.test(this.text[this.at] ?? "")) this.at += 1;
+      } else {
+        if (!(next in ESCAPES)) this.fail();
+        out += ESCAPES[next];
+        this.at += 2;
+      }
+    }
+    return this.fail();
+  }
+  value() {
+    this.space(false);
+    const c = this.text[this.at];
+    if (c === '"' || c === "'") return this.string();
+    if (c === "[") {
+      this.at += 1;
+      const items = [];
+      for (; ; ) {
+        this.space(true);
+        if (this.text[this.at] === "]") {
+          this.at += 1;
+          return items;
+        }
+        items.push(this.value());
+        this.space(true);
+        if (this.text[this.at] === ",") this.at += 1;
+        else if (this.text[this.at] !== "]") this.fail();
+      }
+    }
+    if (c === "{") {
+      this.at += 1;
+      const table = {};
+      for (; ; ) {
+        this.space(true);
+        if (this.text[this.at] === "}") {
+          this.at += 1;
+          return table;
+        }
+        const key = this.key();
+        this.expect("=");
+        assign(table, key, this.value());
+        this.space(true);
+        if (this.text[this.at] === ",") this.at += 1;
+        else if (this.text[this.at] !== "}") this.fail();
+      }
+    }
+    const word = /^[^,\]}#\r\n]+/.exec(this.text.slice(this.at, this.at + 128))?.[0].trimEnd() ?? "";
+    if (!word) this.fail();
+    this.at += word.length;
+    if (word === "true" || word === "false") return word === "true";
+    const number = Number(word.replace(/_/g, ""));
+    return Number.isFinite(number) ? number : word;
+  }
+};
+function assign(root, path, value) {
+  let table = root;
+  for (const part2 of path.slice(0, -1)) table = child(table, part2);
+  Object.defineProperty(table, path[path.length - 1], { value, enumerable: true, writable: true, configurable: true });
+}
+function child(table, key) {
+  const current = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
+  const last = Array.isArray(current) ? current[current.length - 1] : current;
+  if (last !== void 0 && typeof last === "object" && !Array.isArray(last)) return last;
+  const next = {};
+  Object.defineProperty(table, key, { value: next, enumerable: true, writable: true, configurable: true });
+  return next;
+}
+function readToml(text8) {
+  const reader = new Reader(text8);
+  const data = {};
+  const sections = [];
+  let table = data;
+  let section;
+  for (; ; ) {
+    reader.space(true);
+    if (reader.at >= text8.length) return { data, sections, comments: reader.comments };
+    const start = text8.lastIndexOf("\n", reader.at) + 1;
+    if (text8[reader.at] === "[") {
+      const array = text8[reader.at + 1] === "[";
+      reader.at += array ? 2 : 1;
+      const path = reader.key();
+      reader.expect("]");
+      if (array) reader.expect("]");
+      let parent = data;
+      for (const part2 of path.slice(0, -1)) parent = child(parent, part2);
+      const name = path[path.length - 1];
+      if (array) {
+        const list2 = Array.isArray(parent[name]) ? parent[name] : [];
+        table = {};
+        list2.push(table);
+        parent[name] = list2;
+      } else table = child(parent, name);
+      section = { path, start, body: -1, end: start, keys: [] };
+      sections.push(section);
+    } else {
+      const key = reader.key();
+      reader.expect("=");
+      reader.space(false);
+      const valueStart = reader.at;
+      assign(table, key, reader.value());
+      section?.keys.push({ name: key.join("."), valueStart, valueEnd: reader.at });
+    }
+    reader.space(false);
+    if (reader.at < text8.length && text8[reader.at] !== "\n") reader.fail();
+    if (section) {
+      section.end = Math.min(text8.length, reader.at + 1);
+      if (section.body < 0) section.body = section.end;
+    }
+  }
+}
+function tomlKey(key) {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+function inline(value) {
+  if (typeof value === "string") return JSON.stringify(value).replace(/\x7f/g, "\\u007f");
+  if (Array.isArray(value)) return `[${value.map(inline).join(", ")}]`;
+  if (typeof value === "object") {
+    const rows2 = Object.entries(value).map(([key, item]) => `${tomlKey(key)} = ${inline(item)}`);
+    return rows2.length ? `{ ${rows2.join(", ")} }` : "{}";
+  }
+  return String(value);
+}
+function writeTomlTable(path, table) {
+  const own = [];
+  const nested = [];
+  for (const [key, value] of Object.entries(table)) {
+    if (typeof value === "object" && !Array.isArray(value)) nested.push(writeTomlTable([...path, key], value));
+    else own.push(`${tomlKey(key)} = ${inline(value)}`);
+  }
+  const header = `[${path.map(tomlKey).join(".")}]`;
+  return [`${header}
+${own.map((row3) => `${row3}
+`).join("")}`, ...nested].join("\n");
+}
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameValue(a[key], b[key]));
+}
+function tableAt(data, path) {
+  let value = data;
+  for (const part2 of path) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
+    value = Object.prototype.hasOwnProperty.call(value, part2) ? value[part2] : void 0;
+  }
+  return value;
+}
+function without(data, path) {
+  const [head, ...rest] = path;
+  const out = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key !== head) out[key] = value;
+    else if (rest.length && value && typeof value === "object" && !Array.isArray(value)) {
+      const left = without(value, rest);
+      if (Object.keys(left).length) out[key] = left;
+    }
+  }
+  return out;
+}
+function setTomlValue(text8, path, key, value) {
+  const { data, sections } = readToml(text8);
+  const section = sections.find((item) => item.path.length === path.length && path.every((part2, i) => item.path[i] === part2));
+  const current = tableAt(data, path);
+  if (!section || !current || typeof current !== "object" || Array.isArray(current)) {
+    throw new Error("This entry is written in a form Domios does not rewrite. Edit the file by hand.");
+  }
+  const eol = text8.includes("\r\n") ? "\r\n" : "\n";
+  const found = section.keys.find((item) => item.name === key);
+  const glue = text8[section.body - 1] === "\n" ? "" : eol;
+  const out = found ? text8.slice(0, found.valueStart) + inline(value) + text8.slice(found.valueEnd) : `${text8.slice(0, section.body)}${glue}${tomlKey(key)} = ${inline(value)}${eol}${text8.slice(section.body)}`;
+  const next = readToml(out).data;
+  if (!sameValue(without(next, path), without(data, path)) || !sameValue(tableAt(next, path), { ...current, [key]: value })) {
+    throw new Error("This file cannot be rewritten safely. Edit it by hand.");
+  }
+  return out;
+}
+function replaceTomlTable(text8, path, table) {
+  const { data, sections } = readToml(text8);
+  const own = sections.filter((section) => path.every((part2, i) => section.path[i] === part2));
+  const eol = text8.includes("\r\n") ? "\r\n" : "\n";
+  const block = table ? writeTomlTable(path, table).replace(/\n/g, eol) : "";
+  let out = "";
+  let rest = "";
+  let from = 0;
+  own.forEach((section, i) => {
+    out += text8.slice(from, section.start) + (i === 0 ? block : "");
+    rest += text8.slice(from, section.start);
+    from = section.end;
+    if (!table && (!out || out.endsWith(eol + eol)) && text8.startsWith(eol, from)) from += eol.length;
+  });
+  out += text8.slice(from);
+  rest += text8.slice(from);
+  if (!table && own.length && from >= text8.length && out.endsWith(eol + eol)) out = out.slice(0, -eol.length);
+  if (tableAt(readToml(rest).data, path) !== void 0) {
+    throw new Error("This entry is written in a form Domios does not rewrite. Edit the file by hand.");
+  }
+  if (!own.length && block) {
+    const gap = !out ? "" : out.endsWith(eol + eol) ? "" : out.endsWith("\n") ? eol : eol + eol;
+    out += gap + block;
+  }
+  const next = readToml(out).data;
+  if (!sameValue(without(next, path), without(data, path)) || !sameValue(tableAt(next, path), table ?? void 0)) {
+    throw new Error("This file cannot be rewritten safely. Edit it by hand.");
+  }
+  return out;
+}
+
+// plugins/provider-shared/mcpConfig.ts
+var CHECK_TIMEOUT_MS = 1e4;
+var MAX_FILE = 4 * 1024 * 1024;
+function stringsOf(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function stringMap(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]));
+}
+function joinPath(root, ...parts) {
+  return [root.replace(/[\\/]+$/, ""), ...parts].join("/");
+}
+function revisionOf(text8) {
+  let hash = 2166136261;
+  for (let i = 0; i < text8.length; i += 1) hash = Math.imul(hash ^ text8.charCodeAt(i), 16777619);
+  return `${text8.length}:${(hash >>> 0).toString(16)}`;
+}
+var entryRevision = (raw) => revisionOf(JSON.stringify(raw));
+function serversRevision(dialect, source, text8, place2) {
+  return revisionOf(JSON.stringify(dialect.open(source, text8, place2).servers));
+}
+function entryOf(dialect, source, name, raw) {
+  const fields = dialect.read(raw);
+  return {
+    name,
+    revision: entryRevision(raw),
+    scope: source.scope,
+    file: source.path,
+    transport: fields.url ? "http" : "stdio",
+    ...fields.command ? { command: hideArg(fields.command) } : {},
+    args: maskArgs(fields.args),
+    ...fields.url ? { url: maskUrl(fields.url) } : {},
+    env: Object.keys(fields.env),
+    headers: Object.keys(fields.headers),
+    envFrom: fields.envFrom,
+    enabled: fields.enabled
+  };
+}
+function planChange(dialect, source, text8, change, place2) {
+  const document = dialect.open(source, text8, place2);
+  if (document.readOnly) refuse(document.readOnly);
+  const { name } = change;
+  const previous = Object.prototype.hasOwnProperty.call(document.servers, name) ? document.servers[name] : void 0;
+  let next = null;
+  if (change.kind === "put") {
+    if (change.create && previous) refuse(`A server named ${name} is already in this file.`);
+    if (change.create && !/^[A-Za-z0-9_-]{1,64}$/.test(name)) refuse("Use letters, digits, - or _ in the name.");
+    if (name === "__proto__") refuse("Choose another name.");
+    if (!change.create && !previous) refuse(`${name} is no longer in this file.`);
+    const before = previous ? dialect.read(previous) : void 0;
+    const command = change.command?.trim();
+    const url = change.url?.trim();
+    if (!command === !url) refuse("Give either a command or an address.");
+    if (url && !/^https?:\/\/[^\s/]+/i.test(url)) refuse("The address must start with http:// or https://.");
+    next = dialect.write({
+      command: command ? restoreArgs([command], before?.command ? [before.command] : [])[0] : void 0,
+      args: command ? restoreArgs(change.args ?? [], before?.args ?? []) : [],
+      url: url ? restoreUrl(url, before?.url) : void 0,
+      env: command ? restoreValues(change.env, before?.env ?? {}, "variable", /^[A-Za-z_][A-Za-z0-9_]*$/) : {},
+      headers: url ? restoreValues(change.headers, before?.headers ?? {}, "header", /^[A-Za-z0-9-]+$/) : {},
+      envFrom: [],
+      cwd: before?.cwd,
+      enabled: before?.enabled ?? true
+    }, previous);
+  } else {
+    if (!previous) refuse(`${name} is no longer in this file.`);
+    if (change.kind === "enable") {
+      if (!dialect.toggle) refuse("This harness cannot turn a server off in its settings file.");
+      next = dialect.write({ ...dialect.read(previous), enabled: change.enabled }, previous);
+    }
+  }
+  const show = (raw) => raw ? document.show(name, maskRaw(raw)) : null;
+  const written = document.replace(name, next);
+  const note = next && document.lostComments?.(written) ? "Comments written inside this entry are not kept." : void 0;
+  return { text: written, before: show(previous), after: show(next), note };
+}
+function* readText(io, path) {
+  if (!(yield* io.fs.fileExists(path))) return null;
+  const size2 = io.fs.fileSize ? yield* io.fs.fileSize(path) : null;
+  if (size2 !== null && size2 > MAX_FILE) refuse(`${path} is too large to edit here.`);
+  const text8 = yield* io.fs.readFile(path);
+  if (text8 === null) refuse(`${path} cannot be read.`);
+  return text8;
+}
+function* writablePath(io, source) {
+  if (!(yield* io.fs.isSymlink(source.path))) return source.path;
+  if (source.scope !== "user") refuse("This project file is a link. Edit it by hand.");
+  const real = yield* io.fs.canonicalPath(source.path);
+  return real ?? refuse("This settings file is a link to a file that cannot be found.");
+}
+function* listServers(io, dialect, place2) {
+  const files = [];
+  const servers = [];
+  for (const source of yield* dialect.sources(place2)) {
+    const file = { ...source, exists: false };
+    files.push(file);
+    try {
+      const text8 = yield* readText(io, source.path);
+      file.exists = text8 !== null;
+      const document = dialect.open(source, text8, place2);
+      file.error = document.readOnly;
+      for (const [name, raw] of Object.entries(document.servers)) {
+        if (isRecord(raw)) servers.push({ ...entryOf(dialect, source, name, raw), ...document.readOnly ? { readOnly: true } : {} });
+      }
+    } catch (error) {
+      file.error = messageOf(error);
+    }
+  }
+  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, envHint: dialect.envHint };
+}
+function messageOf(error) {
+  if (error instanceof Refusal) return error.message;
+  const said = error instanceof Error ? error.message : String(error);
+  return /^(The settings file|This file|This entry)/.test(said) ? said : "The settings file could not be read.";
+}
+function* sourceFor(dialect, place2, scope) {
+  const source = (yield* dialect.sources(place2)).find((item) => item.scope === scope);
+  return source ?? refuse("This harness has no settings file for that scope.");
+}
+function* edit(io, dialect, place2, request2) {
+  const change = request2.change ?? refuse("There is no change to make.");
+  const source = yield* sourceFor(dialect, place2, change.scope);
+  if (request2.op === "plan") {
+    const text8 = yield* readText(io, source.path);
+    const plan = planChange(dialect, source, text8, change, place2);
+    const revision = serversRevision(dialect, source, text8, place2);
+    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...plan.note ? { note: plan.note } : {} };
+  }
+  const path = yield* writablePath(io, source);
+  const lock = joinPath(place2.home, ".domios", "mcp-config.lock");
+  return yield* ioFileTransaction(io.fs, [lock], function* () {
+    const text8 = yield* readText(io, path);
+    if (serversRevision(dialect, source, text8, place2) !== request2.revision) {
+      refuse("The file's MCP servers changed since you saw this. Review the change again.");
+    }
+    const plan = planChange(dialect, source, text8, change, place2);
+    const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+    if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
+    if (!(yield* io.fs.writeFileAtomic(path, plan.text))) refuse(`${path} could not be written. Nothing changed.`);
+    return { ok: true, op: "apply", path: source.path };
+  });
+}
+var INITIALIZE = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "domios-check", version: "1" } }
+});
+function answeredInitialize(stdout) {
+  return stdout.split("\n").some((line) => {
+    try {
+      const message = JSON.parse(line);
+      return message.id === 1 && message.result !== void 0;
+    } catch {
+      return false;
+    }
+  });
+}
+function asWritten(fields) {
+  const quoted2 = (part2) => /[\s"]/.test(part2) ? JSON.stringify(part2) : part2;
+  if (fields.url) {
+    return [maskUrl(fields.url), ...Object.entries(fields.headers).map(([name, value]) => hideArg(`${name}: ${value}`))].join("\n");
+  }
+  const assigned = Object.entries(fields.env).map(([name, value]) => `${name}=${value}`);
+  return [...assigned, fields.command ?? "", ...fields.args].map(quoted2).join(" ");
+}
+var SHELL_VARIABLE = /\$(?:env:)?([A-Za-z_]\w*)|%([A-Za-z_]\w*)%/g;
+function variablesOf(fields) {
+  const run = [fields.command ?? "", ...fields.args, ...Object.values(fields.env)];
+  const harness = [.../* @__PURE__ */ new Set([...referencedNames([...run, fields.url ?? "", ...Object.values(fields.headers)]), ...fields.envFrom])];
+  const shell = run.flatMap((value) => [...value.matchAll(SHELL_VARIABLE)].map((match) => match[1] ?? match[2]));
+  return { harness, all: [.../* @__PURE__ */ new Set([...harness, ...shell])] };
+}
+function* runOnce(io, dialect, place2, request2) {
+  const source = yield* sourceFor(dialect, place2, request2.scope);
+  const text8 = yield* readText(io, source.path);
+  const servers = dialect.open(source, text8, place2).servers;
+  const name = request2.name ?? "";
+  const raw = Object.prototype.hasOwnProperty.call(servers, name) ? servers[name] : refuse(`${name} is no longer in this file.`);
+  if (entryRevision(raw) !== request2.revision) refuse("This server's settings changed since you saw them. Refresh the list.");
+  const fields = dialect.read(raw);
+  const base = !fields.cwd ? place2.cwd : /^([a-z]:)?[\\/]/i.test(fields.cwd) ? fields.cwd : joinPath(place2.cwd, fields.cwd);
+  if (source.scope === "project" && !request2.confirmed) {
+    return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields).all };
+  }
+  const expand = (value) => dialect.expand?.(value, place2) ?? value;
+  const env = Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)]));
+  const headers = Object.fromEntries(Object.entries(fields.headers).map(([key, value]) => [key, expand(value)]));
+  const args = fields.args.map(expand);
+  const { harness, all } = variablesOf(fields);
+  const hidden = [
+    ...Object.values(env),
+    ...Object.values(headers),
+    // A shell's own $HOME stays readable in the output; its $API_TOKEN does not.
+    ...all.filter((name2) => harness.includes(name2) || isSecretName(name2)).map((name2) => place2.env(name2) ?? ""),
+    ...args.filter((arg, i) => hideArg(arg, args[i - 1] ?? "") !== arg)
+  ];
+  if (fields.url) return yield* checkAddress(io, expand(fields.url), headers, [...hidden, expand(fields.url)]);
+  const command = expand(fields.command ?? refuse("This server has no command."));
+  const local = (value) => /^\.\.?[\\/]/.test(value) ? joinPath(base, value) : value;
+  const ran = yield* io.exec({
+    bin: local(command),
+    args: args.map(local),
+    env,
+    // As the harness does: in the session's folder, unless the entry says where.
+    cwd: base,
+    conversation: [{ stdin: `${INITIALIZE}
+`, awaitResponseIds: [1] }],
+    timeoutMs: CHECK_TIMEOUT_MS
+  });
+  const stdout = ran.stdout ?? "";
+  const answered = answeredInitialize(stdout);
+  const notProtocol = stdout.split("\n").filter((line) => line.trim() && !line.trim().startsWith("{")).join("\n");
+  const failure2 = ran.error ?? "";
+  const summary = answered ? "It started and answered." : ran.code === void 0 ? "The program could not be started. Check that it is installed and the command is right." : /timed out/.test(failure2) ? `No answer in ${CHECK_TIMEOUT_MS / 1e3} seconds.` : `It stopped with exit code ${ran.code} before answering.`;
+  const said = [notProtocol, ran.stderr ?? "", ran.code === void 0 ? failure2 : ""].filter(Boolean).join("\n");
+  return { ok: true, op: "check", answered, summary, output: answered ? "" : safeOutput(said, hidden) };
+}
+function* checkAddress(io, url, headers, hidden) {
+  const reply = yield* io.fetch({
+    url,
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: INITIALIZE,
+    timeoutMs: CHECK_TIMEOUT_MS
+  });
+  const status = reply.status ?? 0;
+  const answered = status >= 200 && status < 300;
+  const summary = answered ? "The address answered." : status === 401 || status === 403 ? `The address answered HTTP ${status}. It needs a sign-in or a key.` : status ? `The address answered HTTP ${status}.` : "The address could not be reached.";
+  const said = answered ? "" : reply.body || reply.error || "";
+  return { ok: true, op: "check", answered, summary, output: safeOutput(said, hidden) };
+}
+function* runMcpConfig(host2, dialect, request2) {
+  try {
+    const home = host2.homeDir() ?? refuse("The home folder is unavailable.");
+    const place2 = {
+      cwd: request2.cwd,
+      home,
+      configHome: request2.configHome,
+      windows: host2.platform() === "windows",
+      env: (name) => host2.envGet(name)
+    };
+    if (!place2.cwd) refuse("This tab has no working folder.");
+    if (request2.op === "list") return yield* listServers(host2.io, dialect, place2);
+    if (request2.op === "check") return yield* runOnce(host2.io, dialect, place2, request2);
+    if (request2.op === "plan" || request2.op === "apply") return yield* edit(host2.io, dialect, place2, request2);
+    return refuse("Unknown request.");
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  }
+}
+
+// plugins/provider-codex/src/mcpConfig.ts
+function userConfig(place2) {
+  return joinPath(place2.configHome || place2.env("CODEX_HOME") || joinPath(place2.home, ".codex"), "config.toml");
+}
+function set(raw, key, value) {
+  const empty = value === void 0 || Array.isArray(value) && !value.length || isRecord(value) && !Object.keys(value).length;
+  if (empty) delete raw[key];
+  else raw[key] = value;
+}
+var codexMcpDialect = {
+  toggle: true,
+  envHint: "Leave a value empty to pass that variable through from your environment.",
+  // eslint-disable-next-line require-yield
+  *sources(place2) {
+    const user = userConfig(place2);
+    const project = joinPath(place2.cwd, ".codex", "config.toml");
+    const slashes = (path) => path.replace(/\\/g, "/");
+    return [
+      { scope: "user", path: user },
+      ...slashes(project) === slashes(user) ? [] : [{ scope: "project", path: project }]
+    ];
+  },
+  open(_source, text8) {
+    const file = readToml(text8 ?? "");
+    const table = file.data.mcp_servers;
+    const servers = isRecord(table) ? table : {};
+    return {
+      servers,
+      replace(name, raw) {
+        const path = ["mcp_servers", name];
+        const current = servers[name];
+        if (current && raw && typeof raw.enabled === "boolean" && sameValue({ ...current, enabled: raw.enabled }, raw)) {
+          return setTomlValue(text8 ?? "", path, "enabled", raw.enabled);
+        }
+        return replaceTomlTable(text8 ?? "", path, raw);
+      },
+      lostComments: (after) => readToml(after).comments < file.comments,
+      show: (name, raw) => writeTomlTable(["mcp_servers", name], raw).trimEnd()
+    };
+  },
+  read(raw) {
+    return {
+      command: typeof raw.command === "string" ? raw.command : void 0,
+      args: stringsOf(raw.args),
+      url: typeof raw.url === "string" ? raw.url : void 0,
+      env: stringMap(raw.env),
+      headers: stringMap(raw.http_headers),
+      envFrom: stringsOf(raw.env_vars),
+      cwd: typeof raw.cwd === "string" ? raw.cwd : void 0,
+      enabled: raw.enabled !== false
+    };
+  },
+  write(fields, previous) {
+    const raw = { ...previous };
+    if (fields.url) {
+      for (const key of ["command", "args", "env", "env_vars"]) delete raw[key];
+      raw.url = fields.url;
+      set(raw, "http_headers", fields.headers);
+    } else {
+      delete raw.url;
+      delete raw.http_headers;
+      const kept = stringMap(previous?.env);
+      const forwarded = Object.keys(fields.env).filter((name) => fields.env[name] === "" && !(name in kept));
+      const names = [.../* @__PURE__ */ new Set([...fields.envFrom, ...forwarded])].filter((name) => !fields.env[name]);
+      const structured = Array.isArray(previous?.env_vars) ? previous.env_vars.filter(isRecord) : [];
+      raw.command = fields.command;
+      set(raw, "args", fields.args);
+      set(raw, "env", Object.fromEntries(Object.entries(fields.env).filter(([name]) => !forwarded.includes(name))));
+      set(raw, "env_vars", [...structured, ...names]);
+    }
+    if (!fields.enabled) raw.enabled = false;
+    else if (previous && "enabled" in previous) raw.enabled = true;
+    return raw;
+  }
+};
+
 // plugins/provider-codex/src/cloud/backend.ts
 var row = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 var rows = (value) => Array.isArray(value) ? value.map(row) : [];
@@ -2001,7 +2776,7 @@ function actionTitle(fields) {
   if (fields.tool_kind === "read" && summary) return clip2(`Read ${baseName(summary)}`);
   if (fields.tool_kind === "edit") {
     const edits = Array.isArray(fields.tool_edits) ? fields.tool_edits : [];
-    const paths = edits.map((edit) => text3(edit && edit.path)).filter((path, index, all) => path && all.indexOf(path) === index);
+    const paths = edits.map((edit2) => text3(edit2 && edit2.path)).filter((path, index, all) => path && all.indexOf(path) === index);
     if (paths.length > 0) return clip2(`Patched ${baseName(paths[0])}` + (paths.length > 1 ? ` +${paths.length - 1}` : ""));
   }
   return clip2(summary || "Tool activity");
@@ -2710,38 +3485,6 @@ function completedActivity(value, ts, timestamp2, turnId) {
   return null;
 }
 
-// plugins/provider-codex/src/redact.ts
-var HIDDEN = "[hidden]";
-var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
-var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
-var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
-var RULES = [
-  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
-  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
-  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
-  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
-  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
-  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
-  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
-];
-var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
-function cutAddresses(value) {
-  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
-    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
-    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
-    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
-  });
-}
-function hideSpokenKeys(value) {
-  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
-}
-function withoutSecrets(value) {
-  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
-  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
-}
-
 // plugins/provider-codex/src/runtimeMcp.ts
 var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
 var MAX_SERVERS = 64;
@@ -3161,17 +3904,17 @@ function goalPlan(threadId, value) {
   return { action: { kind: "request", call: { method, params: { threadId, ...action !== "read" ? { origin: "user" } : {}, ...status ? { status } : {} } } }, state: { goalAction: String(action) } };
 }
 function goalResponse(threadId, state, reply) {
-  const refuse = (message) => ({ kind: "refused", reason: { code: "provider_refused", message }, beforeAcceptance: false });
-  if (reply.kind === "error") return refuse(reply.error.message);
+  const refuse2 = (message) => ({ kind: "refused", reason: { code: "provider_refused", message }, beforeAcceptance: false });
+  if (reply.kind === "error") return refuse2(reply.error.message);
   const value = reply.value;
-  if (!value || typeof value !== "object") return refuse("Goal response is invalid");
-  if (state.goalAction === "cancel") return value.cleared === true ? { kind: "continue", plan: { ...goalPlan(threadId, { action: "read" }), state: { goalAction: "verifyCancel" } } } : refuse("Goal removal was not confirmed");
-  if (!("goal" in value)) return refuse("Goal response is missing");
-  if (state.goalAction === "verifyCancel" && value.goal !== null) return refuse("Goal still exists after removal");
+  if (!value || typeof value !== "object") return refuse2("Goal response is invalid");
+  if (state.goalAction === "cancel") return value.cleared === true ? { kind: "continue", plan: { ...goalPlan(threadId, { action: "read" }), state: { goalAction: "verifyCancel" } } } : refuse2("Goal removal was not confirmed");
+  if (!("goal" in value)) return refuse2("Goal response is missing");
+  if (state.goalAction === "verifyCancel" && value.goal !== null) return refuse2("Goal still exists after removal");
   const intent = goalIntent(value.goal, threadId);
-  if (value.goal !== null && (!intent || !intent.goalStatus)) return refuse("Goal identity or status is invalid");
+  if (value.goal !== null && (!intent || !intent.goalStatus)) return refuse2("Goal identity or status is invalid");
   const expected = state.goalAction === "pause" ? "paused" : state.goalAction === "resume" ? "active" : state.goalAction === "complete" ? "complete" : void 0;
-  if (expected && intent?.goalStatus !== expected) return refuse("Goal status was not confirmed");
+  if (expected && intent?.goalStatus !== expected) return refuse2("Goal status was not confirmed");
   return { kind: "complete", result: { kind: "goal", threadId, intent } };
 }
 
@@ -4647,7 +5390,7 @@ function approveDeniedParams(root, children, value) {
   const approve = object2(object2(value).approval);
   const threadId = text2(approve.threadId);
   const event = object2(approve.event);
-  if (!threadId || threadId !== root && !children.some((child) => child.threadId === threadId)) return void 0;
+  if (!threadId || threadId !== root && !children.some((child2) => child2.threadId === threadId)) return void 0;
   if (event.status !== "denied" || !text2(event.id) || !text2(object2(event.action).type)) return void 0;
   return { threadId, event };
 }
@@ -5327,8 +6070,8 @@ function compactState(state) {
   state.questions = tail(state.questions);
   state.abandoned = tail(state.abandoned);
   state.childCompleted = tail(state.childCompleted);
-  const idle = Object.keys(state.parents ?? {}).filter((child) => !state.childActive?.[child]);
-  for (const child of idle.slice(0, Math.max(0, idle.length - ID_LIST_CAP))) delete state.parents[child];
+  const idle = Object.keys(state.parents ?? {}).filter((child2) => !state.childActive?.[child2]);
+  for (const child2 of idle.slice(0, Math.max(0, idle.length - ID_LIST_CAP))) delete state.parents[child2];
   fitTotal(state, agents);
 }
 var MIN_RUNNING_CAP = 1024;
@@ -5607,9 +6350,9 @@ function runtimeReduce(ctx, raw, frames) {
     }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
-        const edit = object2(params.item), editId = text2(edit.id);
-        if (edit.type === "fileChange" && editId) {
-          const edited = frame.method === "item/started" ? runtimeItem(edit, 0) : void 0;
+        const edit2 = object2(params.item), editId = text2(edit2.id);
+        if (edit2.type === "fileChange" && editId) {
+          const edited = frame.method === "item/started" ? runtimeItem(edit2, 0) : void 0;
           if (edited) state.childEdits = rememberChildEdit(state.childEdits, editId, edited);
           else if (state.childEdits) delete state.childEdits[editId];
         }
@@ -7939,12 +8682,12 @@ function patchEdits(patch) {
 function editFingerprint(edits) {
   if (!edits.length) return "";
   const files = /* @__PURE__ */ new Map();
-  for (const edit of edits) {
-    if (!edit.path || typeof edit.old !== "string" || typeof edit.new !== "string") return "";
-    const lines2 = files.get(edit.path) ?? { old: [], new: [] };
-    if (edit.old) lines2.old.push(edit.old);
-    if (edit.new) lines2.new.push(edit.new);
-    files.set(edit.path, lines2);
+  for (const edit2 of edits) {
+    if (!edit2.path || typeof edit2.old !== "string" || typeof edit2.new !== "string") return "";
+    const lines2 = files.get(edit2.path) ?? { old: [], new: [] };
+    if (edit2.old) lines2.old.push(edit2.old);
+    if (edit2.new) lines2.new.push(edit2.new);
+    files.set(edit2.path, lines2);
   }
   return JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, lines2]) => [path, lines2.old.join("\n"), lines2.new.join("\n")]));
 }
@@ -7955,7 +8698,7 @@ function pairFileChange(activity, turnId, pending) {
   const edits = call.tool_edits;
   const fingerprint = editFingerprint(edits);
   const paths = call.input?.paths;
-  if (!fingerprint || !paths || paths.length !== new Set(edits.map((edit) => edit.path)).size) return activity;
+  if (!fingerprint || !paths || paths.length !== new Set(edits.map((edit2) => edit2.path)).size) return activity;
   const matches = [...pending].filter(([, entry]) => entry.turnId === turnId && entry.fingerprint === fingerprint);
   if (matches.length !== 1) return activity;
   const [id] = matches[0];
@@ -9304,6 +10047,7 @@ var plugin = {
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun, { sandbox: "read-only" }),
   ...cloudExports(() => host),
+  mcpConfig: (request2) => runMcpConfig(host, codexMcpDialect, request2),
   runAgentTask,
   abortAgentTask,
   sessionResume: () => ({ exact: true }),

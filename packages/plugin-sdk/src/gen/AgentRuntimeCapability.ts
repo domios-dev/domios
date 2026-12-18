@@ -18,7 +18,11 @@ import type { RuntimeServiceTier } from "./RuntimeServiceTier";
 import type { RuntimeStoreEnvironmentEntry } from "./RuntimeStoreEnvironmentEntry";
 import type { RuntimeThreadHistoryCapability } from "./RuntimeThreadHistoryCapability";
 
-export type AgentRuntimeCapability = { sdkRuntime?: RuntimeSdkHost, httpSse?: RuntimeHttpSse, localImagePaths?: boolean, hostMcp?: RuntimeHostMcpDeclaration, envelope?: AgentRuntimeEnvelope, interrupt?: RuntimeInterruptCapability, clientBridges?: RuntimeClientBridges, launchProfiles?: { [key in string]: RuntimeLaunchProfile },
+export type AgentRuntimeCapability = { sdkRuntime?: RuntimeSdkHost, httpSse?: RuntimeHttpSse, localImagePaths?: boolean,
+/**
+ * The plugin's `mcpConfig` export reads and edits the harness's own MCP server settings.
+ */
+mcpConfig?: boolean, hostMcp?: RuntimeHostMcpDeclaration, envelope?: AgentRuntimeEnvelope, interrupt?: RuntimeInterruptCapability, clientBridges?: RuntimeClientBridges, launchProfiles?: { [key in string]: RuntimeLaunchProfile },
 /**
  * Declarations a profile installed from this registry id inherits unless it declares its own.
  */

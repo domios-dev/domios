@@ -391,6 +391,664 @@ ${fence}`;
   };
 }
 
+// plugins/provider-shared/redact.ts
+var HIDDEN = "[hidden]";
+var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
+var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
+var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
+var RULES = [
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(String.raw`\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|${["AI", "za"].join("")}[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)`, "g"), HIDDEN],
+  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
+  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
+];
+var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
+function cutAddresses(value) {
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
+    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
+    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
+    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
+  });
+}
+function hideSpokenKeys(value) {
+  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
+}
+function withoutSecrets(value) {
+  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
+}
+
+// plugins/provider-shared/mcpSecrets.ts
+var MASK = "\u2022\u2022\u2022\u2022";
+var Refusal = class extends Error {
+};
+function refuse(message) {
+  throw new Refusal(message);
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var KNOWN_KEY = /(sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(\.[\w-]+)+)/;
+var REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
+var PLAIN_HOST2 = /^(?:[\w-]+(?:\.[\w-]+)+|localhost|\[[^\]]+\])(?::\d+)?(?=\/|$)/;
+var NAMED = /([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)/g;
+var VALUE2 = /^(?:\$\{[^}]*\}|\{env:[^}]*\}|[^\s"',;&}])+/;
+function isSecretName(name) {
+  return /(token|secret|passw|pwd|credential|auth|cookie)/i.test(name) || /key$/i.test(name);
+}
+function referencedNames(values) {
+  const names = values.flatMap((value) => [...value.matchAll(REFERENCE)].map((match) => match[1] ?? match[3]));
+  return [...new Set(names)];
+}
+function isReference(value) {
+  if (!referencedNames([value]).length) return false;
+  return !value.replace(REFERENCE, "").replace(/\b(bearer|basic)\b/gi, "").replace(/[\s:@/]/g, "");
+}
+var DEFAULT = /(\$\{([A-Za-z_][A-Za-z0-9_]*):-)((?:(?!\$\{)[^}])+)\}/g;
+function hide(value) {
+  if (!isReference(value)) return MASK;
+  return value.replace(DEFAULT, (_, head) => `${head}${MASK}}`);
+}
+function hideDefaults(text2) {
+  return text2.replace(DEFAULT, (all, head, name, fallback) => isSecretName(name) || KNOWN_KEY.test(fallback) ? `${head}${MASK}}` : all);
+}
+function maskUrl(url) {
+  const cut = url.search(/[?#]/);
+  const head = cut < 0 ? url : url.slice(0, cut);
+  const tail = cut < 0 ? "" : url.slice(cut);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)(.*)$/is.exec(head);
+  let bare = head;
+  if (parts) {
+    const [, scheme, rest] = parts;
+    const at = PLAIN_HOST2.test(rest) ? -1 : rest.lastIndexOf("@");
+    bare = scheme + (at < 0 ? rest : hide(rest.slice(0, at)) + rest.slice(at));
+  }
+  bare = bare.replace(/(?<=\/)(?=[^/]*\d)(?=[^/]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, MASK);
+  return hideDefaults(bare + tail.replace(/=([^&#]+)/g, (_, value) => `=${hide(value)}`));
+}
+function hideNamed(text2) {
+  const names = new RegExp(NAMED.source, "g");
+  let out = "";
+  let from = 0;
+  for (let match = names.exec(text2); match; match = names.exec(text2)) {
+    if (!isSecretName(match[1]) || text2.slice(match.index - 2, match.index) === "${") continue;
+    const start = names.lastIndex;
+    const value = VALUE2.exec(text2.slice(start))?.[0];
+    if (!value || value.includes(MASK) || /^(bearer|basic)$/i.test(value)) continue;
+    const shown3 = hide(value);
+    if (shown3 === value) continue;
+    out += text2.slice(from, start) + shown3;
+    from = start + value.length;
+    names.lastIndex = from;
+  }
+  return out + text2.slice(from);
+}
+function hideArg(arg, previous = "") {
+  if (/^--?[\w.-]+$/.test(previous) && isSecretName(previous) && !arg.startsWith("-")) return hide(arg);
+  const whole = /^([\w.-]+)(=|:(?!\/\/)\s*)(.+)$/s.exec(arg);
+  if (whole && isSecretName(whole[1])) return whole[1] + whole[2] + hide(whole[3]);
+  const spoken = arg.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, (url) => maskUrl(url)).replace(/\b(bearer|basic)(\s+)([^\s"']+)/gi, (_, word, gap, value) => word + gap + hide(value));
+  return hideDefaults(hideNamed(spoken).replace(new RegExp(KNOWN_KEY.source, "g"), MASK));
+}
+function maskArgs(args) {
+  return args.map((arg, i) => hideArg(arg, args[i - 1] ?? ""));
+}
+function restoreArgs(next, previous) {
+  const shown3 = maskArgs(previous);
+  if (next.length === shown3.length && next.every((arg, i) => arg === shown3[i])) return [...previous];
+  return next.map((arg, i) => {
+    if (!arg.includes(MASK)) return arg;
+    const keyed = /^[\w.-]+[=:]|:\/\//.test(arg);
+    const matches = shown3.flatMap((item, at) => item === arg && (keyed || (shown3[at - 1] ?? "") === (next[i - 1] ?? "")) ? [previous[at]] : []);
+    if (new Set(matches).size === 1) return matches[0];
+    return refuse(`Type the hidden value in argument ${i + 1} again.`);
+  });
+}
+function restoreUrl(next, previous) {
+  if (!next.includes(MASK)) return next;
+  if (previous && maskUrl(previous) === next) return previous;
+  return refuse("Type the hidden part of the address again.");
+}
+function restoreValues(draft, previous, what, valid) {
+  const out = {};
+  const has = (record5, key) => Object.prototype.hasOwnProperty.call(record5, key);
+  for (const { name, value } of draft ?? []) {
+    if (!valid.test(name) || name === "__proto__") refuse(`"${name}" is not a usable ${what} name.`);
+    if (has(out, name)) refuse(`The ${what} "${name}" is listed twice.`);
+    if (value === null && !has(previous, name)) refuse(`Type a value for ${name}.`);
+    if (value !== null && value.includes(MASK)) refuse(`Type the value for ${name} again.`);
+    out[name] = value ?? previous[name];
+  }
+  return out;
+}
+function maskRaw(raw, key = "") {
+  if (Array.isArray(raw)) {
+    const texts = raw.every((item) => typeof item === "string");
+    if (!texts) return raw.map((item) => maskRaw(item));
+    return key === "env_vars" ? raw : maskArgs(raw);
+  }
+  if (isRecord(raw)) {
+    if (/^env_/i.test(key)) return raw;
+    const values = /^(env|environment|headers|http_headers)$/i.test(key);
+    return Object.fromEntries(Object.entries(raw).map(([name, item]) => [
+      name,
+      values && typeof item === "string" ? hide(item) : maskRaw(item, name)
+    ]));
+  }
+  if (typeof raw !== "string") return raw;
+  if (/^url$/i.test(key)) return maskUrl(raw);
+  if (key === "command") return hideArg(raw);
+  if (/env_?(var|headers?)/i.test(key)) return raw;
+  return isSecretName(key) || KNOWN_KEY.test(raw) ? hide(raw) : hideDefaults(raw);
+}
+function safeOutput(text2, hidden) {
+  let out = text2;
+  for (const value of [...hidden].sort((a, b) => b.length - a.length)) {
+    if (value.length >= 4) out = out.split(value).join(MASK);
+  }
+  return out.split("\n").map((line) => withoutSecrets(line.trimEnd())).filter(Boolean).slice(-20).join("\n").slice(-4e3);
+}
+
+// plugins/provider-shared/jsonSpans.ts
+function skipSpace(text2, at) {
+  let i = at;
+  while (/\s/.test(text2[i] ?? "")) i += 1;
+  return i;
+}
+function stringEnd(text2, at) {
+  for (let i = at + 1; i < text2.length; i += 1) {
+    if (text2[i] === "\\") i += 1;
+    else if (text2[i] === '"') return i + 1;
+  }
+  return text2.length;
+}
+function valueEnd(text2, at) {
+  if (text2[at] === '"') return stringEnd(text2, at);
+  if (text2[at] === "{" || text2[at] === "[") {
+    let depth = 0;
+    for (let i2 = at; i2 < text2.length; i2 += 1) {
+      const c = text2[i2];
+      if (c === '"') i2 = stringEnd(text2, i2) - 1;
+      else if (c === "{" || c === "[") depth += 1;
+      else if (c === "}" || c === "]") {
+        depth -= 1;
+        if (!depth) return i2 + 1;
+      }
+    }
+    return text2.length;
+  }
+  let i = at;
+  while (i < text2.length && !/[\s,}\]]/.test(text2[i])) i += 1;
+  return i;
+}
+function objectAt(text2, open) {
+  const members = [];
+  let at = skipSpace(text2, open + 1);
+  while (text2[at] === '"') {
+    const keyEnd = stringEnd(text2, at);
+    const valueStart = skipSpace(text2, skipSpace(text2, keyEnd) + 1);
+    const end = valueEnd(text2, valueStart);
+    members.push({ key: JSON.parse(text2.slice(at, keyEnd)), keyStart: at, valueStart, valueEnd: end });
+    at = skipSpace(text2, end);
+    if (text2[at] === ",") at = skipSpace(text2, at + 1);
+  }
+  return { open, close: at, members };
+}
+function memberOf(object6, key) {
+  for (let i = object6.members.length - 1; i >= 0; i -= 1) if (object6.members[i].key === key) return i;
+  return -1;
+}
+function editJsonMember(text2, path, name, value) {
+  const eol = text2.includes("\r\n") ? "\r\n" : "\n";
+  const unit = /\n([ \t]+)\S/.exec(text2)?.[1] ?? "  ";
+  let object6 = objectAt(text2, skipSpace(text2, 0));
+  let depth = 0;
+  for (; depth < path.length; depth += 1) {
+    const at = memberOf(object6, path[depth]);
+    if (at < 0) break;
+    const { valueStart } = object6.members[at];
+    if (text2[valueStart] !== "{") refuse(`The settings file holds something else under "${path[depth]}". Edit it by hand.`);
+    object6 = objectAt(text2, valueStart);
+  }
+  const missing = path.slice(depth);
+  const key = missing.length ? missing[0] : name;
+  const compact = object6.members.length > 0 && !text2.slice(object6.open, object6.close).includes("\n");
+  const indentOf = (at) => /^[ \t]*/.exec(text2.slice(text2.lastIndexOf("\n", at - 1) + 1))[0];
+  const write = (item2, indent2) => compact ? JSON.stringify(item2) : JSON.stringify(item2, null, unit).replace(/\n/g, eol + indent2);
+  const found = memberOf(object6, key);
+  if (value === null) {
+    if (missing.length || found < 0) return text2;
+    const member = object6.members[found];
+    const next = object6.members[found + 1];
+    const previous = object6.members[found - 1];
+    const [from, to] = next ? [member.keyStart, next.keyStart] : previous ? [previous.valueEnd, member.valueEnd] : [object6.open + 1, object6.close];
+    const out = text2.slice(0, from) + text2.slice(to);
+    return object6.members.filter((item2) => item2.key === key).length > 1 ? editJsonMember(out, path, name, null) : out;
+  }
+  const item = missing.length ? missing.slice(1).reduceRight((inner, part) => ({ [part]: inner }), { [name]: value }) : value;
+  if (found >= 0) {
+    const member = object6.members[found];
+    return text2.slice(0, member.valueStart) + write(item, indentOf(member.keyStart)) + text2.slice(member.valueEnd);
+  }
+  const last = object6.members[object6.members.length - 1];
+  const outer = indentOf(object6.open);
+  const indent = last ? indentOf(last.keyStart) : outer + unit;
+  const added = `${JSON.stringify(key)}:${compact ? "" : " "}${write(item, indent)}`;
+  if (last) return `${text2.slice(0, last.valueEnd)},${compact ? "" : eol + indent}${added}${text2.slice(last.valueEnd)}`;
+  return `${text2.slice(0, object6.open + 1)}${eol}${indent}${added}${eol}${outer}${text2.slice(object6.close)}`;
+}
+
+// plugins/provider-shared/tomlDocument.ts
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameValue(a[key], b[key]));
+}
+function tableAt(data, path) {
+  let value = data;
+  for (const part of path) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
+    value = Object.prototype.hasOwnProperty.call(value, part) ? value[part] : void 0;
+  }
+  return value;
+}
+function without(data, path) {
+  const [head, ...rest] = path;
+  const out = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key !== head) out[key] = value;
+    else if (rest.length && value && typeof value === "object" && !Array.isArray(value)) {
+      const left = without(value, rest);
+      if (Object.keys(left).length) out[key] = left;
+    }
+  }
+  return out;
+}
+
+// plugins/provider-shared/mcpConfig.ts
+var CHECK_TIMEOUT_MS = 1e4;
+var MAX_FILE = 4 * 1024 * 1024;
+function stringsOf(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function stringMap(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]));
+}
+function joinPath(root, ...parts) {
+  return [root.replace(/[\\/]+$/, ""), ...parts].join("/");
+}
+function revisionOf(text2) {
+  let hash = 2166136261;
+  for (let i = 0; i < text2.length; i += 1) hash = Math.imul(hash ^ text2.charCodeAt(i), 16777619);
+  return `${text2.length}:${(hash >>> 0).toString(16)}`;
+}
+var entryRevision = (raw) => revisionOf(JSON.stringify(raw));
+function serversRevision(dialect, source, text2, place) {
+  return revisionOf(JSON.stringify(dialect.open(source, text2, place).servers));
+}
+function entryOf(dialect, source, name, raw) {
+  const fields = dialect.read(raw);
+  return {
+    name,
+    revision: entryRevision(raw),
+    scope: source.scope,
+    file: source.path,
+    transport: fields.url ? "http" : "stdio",
+    ...fields.command ? { command: hideArg(fields.command) } : {},
+    args: maskArgs(fields.args),
+    ...fields.url ? { url: maskUrl(fields.url) } : {},
+    env: Object.keys(fields.env),
+    headers: Object.keys(fields.headers),
+    envFrom: fields.envFrom,
+    enabled: fields.enabled
+  };
+}
+function planChange(dialect, source, text2, change, place) {
+  const document = dialect.open(source, text2, place);
+  if (document.readOnly) refuse(document.readOnly);
+  const { name } = change;
+  const previous = Object.prototype.hasOwnProperty.call(document.servers, name) ? document.servers[name] : void 0;
+  let next = null;
+  if (change.kind === "put") {
+    if (change.create && previous) refuse(`A server named ${name} is already in this file.`);
+    if (change.create && !/^[A-Za-z0-9_-]{1,64}$/.test(name)) refuse("Use letters, digits, - or _ in the name.");
+    if (name === "__proto__") refuse("Choose another name.");
+    if (!change.create && !previous) refuse(`${name} is no longer in this file.`);
+    const before = previous ? dialect.read(previous) : void 0;
+    const command = change.command?.trim();
+    const url = change.url?.trim();
+    if (!command === !url) refuse("Give either a command or an address.");
+    if (url && !/^https?:\/\/[^\s/]+/i.test(url)) refuse("The address must start with http:// or https://.");
+    next = dialect.write({
+      command: command ? restoreArgs([command], before?.command ? [before.command] : [])[0] : void 0,
+      args: command ? restoreArgs(change.args ?? [], before?.args ?? []) : [],
+      url: url ? restoreUrl(url, before?.url) : void 0,
+      env: command ? restoreValues(change.env, before?.env ?? {}, "variable", /^[A-Za-z_][A-Za-z0-9_]*$/) : {},
+      headers: url ? restoreValues(change.headers, before?.headers ?? {}, "header", /^[A-Za-z0-9-]+$/) : {},
+      envFrom: [],
+      cwd: before?.cwd,
+      enabled: before?.enabled ?? true
+    }, previous);
+  } else {
+    if (!previous) refuse(`${name} is no longer in this file.`);
+    if (change.kind === "enable") {
+      if (!dialect.toggle) refuse("This harness cannot turn a server off in its settings file.");
+      next = dialect.write({ ...dialect.read(previous), enabled: change.enabled }, previous);
+    }
+  }
+  const show = (raw) => raw ? document.show(name, maskRaw(raw)) : null;
+  const written = document.replace(name, next);
+  const note = next && document.lostComments?.(written) ? "Comments written inside this entry are not kept." : void 0;
+  return { text: written, before: show(previous), after: show(next), note };
+}
+function* readText(io, path) {
+  if (!(yield* io.fs.fileExists(path))) return null;
+  const size = io.fs.fileSize ? yield* io.fs.fileSize(path) : null;
+  if (size !== null && size > MAX_FILE) refuse(`${path} is too large to edit here.`);
+  const text2 = yield* io.fs.readFile(path);
+  if (text2 === null) refuse(`${path} cannot be read.`);
+  return text2;
+}
+function* writablePath(io, source) {
+  if (!(yield* io.fs.isSymlink(source.path))) return source.path;
+  if (source.scope !== "user") refuse("This project file is a link. Edit it by hand.");
+  const real = yield* io.fs.canonicalPath(source.path);
+  return real ?? refuse("This settings file is a link to a file that cannot be found.");
+}
+function* listServers(io, dialect, place) {
+  const files = [];
+  const servers = [];
+  for (const source of yield* dialect.sources(place)) {
+    const file = { ...source, exists: false };
+    files.push(file);
+    try {
+      const text2 = yield* readText(io, source.path);
+      file.exists = text2 !== null;
+      const document = dialect.open(source, text2, place);
+      file.error = document.readOnly;
+      for (const [name, raw] of Object.entries(document.servers)) {
+        if (isRecord(raw)) servers.push({ ...entryOf(dialect, source, name, raw), ...document.readOnly ? { readOnly: true } : {} });
+      }
+    } catch (error) {
+      file.error = messageOf(error);
+    }
+  }
+  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, envHint: dialect.envHint };
+}
+function messageOf(error) {
+  if (error instanceof Refusal) return error.message;
+  const said = error instanceof Error ? error.message : String(error);
+  return /^(The settings file|This file|This entry)/.test(said) ? said : "The settings file could not be read.";
+}
+function* sourceFor(dialect, place, scope) {
+  const source = (yield* dialect.sources(place)).find((item) => item.scope === scope);
+  return source ?? refuse("This harness has no settings file for that scope.");
+}
+function* edit(io, dialect, place, request) {
+  const change = request.change ?? refuse("There is no change to make.");
+  const source = yield* sourceFor(dialect, place, change.scope);
+  if (request.op === "plan") {
+    const text2 = yield* readText(io, source.path);
+    const plan = planChange(dialect, source, text2, change, place);
+    const revision = serversRevision(dialect, source, text2, place);
+    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...plan.note ? { note: plan.note } : {} };
+  }
+  const path = yield* writablePath(io, source);
+  const lock = joinPath(place.home, ".domios", "mcp-config.lock");
+  return yield* ioFileTransaction(io.fs, [lock], function* () {
+    const text2 = yield* readText(io, path);
+    if (serversRevision(dialect, source, text2, place) !== request.revision) {
+      refuse("The file's MCP servers changed since you saw this. Review the change again.");
+    }
+    const plan = planChange(dialect, source, text2, change, place);
+    const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+    if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
+    if (!(yield* io.fs.writeFileAtomic(path, plan.text))) refuse(`${path} could not be written. Nothing changed.`);
+    return { ok: true, op: "apply", path: source.path };
+  });
+}
+var INITIALIZE = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "domios-check", version: "1" } }
+});
+function answeredInitialize(stdout) {
+  return stdout.split("\n").some((line) => {
+    try {
+      const message = JSON.parse(line);
+      return message.id === 1 && message.result !== void 0;
+    } catch {
+      return false;
+    }
+  });
+}
+function asWritten(fields) {
+  const quoted = (part) => /[\s"]/.test(part) ? JSON.stringify(part) : part;
+  if (fields.url) {
+    return [maskUrl(fields.url), ...Object.entries(fields.headers).map(([name, value]) => hideArg(`${name}: ${value}`))].join("\n");
+  }
+  const assigned = Object.entries(fields.env).map(([name, value]) => `${name}=${value}`);
+  return [...assigned, fields.command ?? "", ...fields.args].map(quoted).join(" ");
+}
+var SHELL_VARIABLE = /\$(?:env:)?([A-Za-z_]\w*)|%([A-Za-z_]\w*)%/g;
+function variablesOf(fields) {
+  const run = [fields.command ?? "", ...fields.args, ...Object.values(fields.env)];
+  const harness = [.../* @__PURE__ */ new Set([...referencedNames([...run, fields.url ?? "", ...Object.values(fields.headers)]), ...fields.envFrom])];
+  const shell = run.flatMap((value) => [...value.matchAll(SHELL_VARIABLE)].map((match) => match[1] ?? match[2]));
+  return { harness, all: [.../* @__PURE__ */ new Set([...harness, ...shell])] };
+}
+function* runOnce(io, dialect, place, request) {
+  const source = yield* sourceFor(dialect, place, request.scope);
+  const text2 = yield* readText(io, source.path);
+  const servers = dialect.open(source, text2, place).servers;
+  const name = request.name ?? "";
+  const raw = Object.prototype.hasOwnProperty.call(servers, name) ? servers[name] : refuse(`${name} is no longer in this file.`);
+  if (entryRevision(raw) !== request.revision) refuse("This server's settings changed since you saw them. Refresh the list.");
+  const fields = dialect.read(raw);
+  const base = !fields.cwd ? place.cwd : /^([a-z]:)?[\\/]/i.test(fields.cwd) ? fields.cwd : joinPath(place.cwd, fields.cwd);
+  if (source.scope === "project" && !request.confirmed) {
+    return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields).all };
+  }
+  const expand = (value) => dialect.expand?.(value, place) ?? value;
+  const env = Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)]));
+  const headers = Object.fromEntries(Object.entries(fields.headers).map(([key, value]) => [key, expand(value)]));
+  const args = fields.args.map(expand);
+  const { harness, all } = variablesOf(fields);
+  const hidden = [
+    ...Object.values(env),
+    ...Object.values(headers),
+    // A shell's own $HOME stays readable in the output; its $API_TOKEN does not.
+    ...all.filter((name2) => harness.includes(name2) || isSecretName(name2)).map((name2) => place.env(name2) ?? ""),
+    ...args.filter((arg, i) => hideArg(arg, args[i - 1] ?? "") !== arg)
+  ];
+  if (fields.url) return yield* checkAddress(io, expand(fields.url), headers, [...hidden, expand(fields.url)]);
+  const command = expand(fields.command ?? refuse("This server has no command."));
+  const local = (value) => /^\.\.?[\\/]/.test(value) ? joinPath(base, value) : value;
+  const ran = yield* io.exec({
+    bin: local(command),
+    args: args.map(local),
+    env,
+    // As the harness does: in the session's folder, unless the entry says where.
+    cwd: base,
+    conversation: [{ stdin: `${INITIALIZE}
+`, awaitResponseIds: [1] }],
+    timeoutMs: CHECK_TIMEOUT_MS
+  });
+  const stdout = ran.stdout ?? "";
+  const answered = answeredInitialize(stdout);
+  const notProtocol = stdout.split("\n").filter((line) => line.trim() && !line.trim().startsWith("{")).join("\n");
+  const failure = ran.error ?? "";
+  const summary = answered ? "It started and answered." : ran.code === void 0 ? "The program could not be started. Check that it is installed and the command is right." : /timed out/.test(failure) ? `No answer in ${CHECK_TIMEOUT_MS / 1e3} seconds.` : `It stopped with exit code ${ran.code} before answering.`;
+  const said = [notProtocol, ran.stderr ?? "", ran.code === void 0 ? failure : ""].filter(Boolean).join("\n");
+  return { ok: true, op: "check", answered, summary, output: answered ? "" : safeOutput(said, hidden) };
+}
+function* checkAddress(io, url, headers, hidden) {
+  const reply = yield* io.fetch({
+    url,
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: INITIALIZE,
+    timeoutMs: CHECK_TIMEOUT_MS
+  });
+  const status = reply.status ?? 0;
+  const answered = status >= 200 && status < 300;
+  const summary = answered ? "The address answered." : status === 401 || status === 403 ? `The address answered HTTP ${status}. It needs a sign-in or a key.` : status ? `The address answered HTTP ${status}.` : "The address could not be reached.";
+  const said = answered ? "" : reply.body || reply.error || "";
+  return { ok: true, op: "check", answered, summary, output: safeOutput(said, hidden) };
+}
+function* runMcpConfig(host2, dialect, request) {
+  try {
+    const home = host2.homeDir() ?? refuse("The home folder is unavailable.");
+    const place = {
+      cwd: request.cwd,
+      home,
+      configHome: request.configHome,
+      windows: host2.platform() === "windows",
+      env: (name) => host2.envGet(name)
+    };
+    if (!place.cwd) refuse("This tab has no working folder.");
+    if (request.op === "list") return yield* listServers(host2.io, dialect, place);
+    if (request.op === "check") return yield* runOnce(host2.io, dialect, place, request);
+    if (request.op === "plan" || request.op === "apply") return yield* edit(host2.io, dialect, place, request);
+    return refuse("Unknown request.");
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  }
+}
+function jsonDocument(text2, key, options = {}) {
+  const base = text2?.trim() ? text2 : "{}\n";
+  const strict = parseObject(base);
+  const root = strict ?? (options.comments ? parseObject(plainJson(base)) : void 0) ?? refuse("The settings file is not plain JSON (comments or a syntax error). Edit it by hand.");
+  const table = tableAt(root, key);
+  const servers = isRecord(table) ? table : {};
+  return {
+    servers,
+    ...strict ? {} : { readOnly: "This file has comments, so its servers are listed but not edited here. Edit it by hand." },
+    show: (name, raw) => JSON.stringify({ [name]: raw }, null, 2),
+    replace(name, raw) {
+      const out = editJsonMember(base, key, name, raw);
+      const path = [...key, name];
+      const next = parseObject(out);
+      if (!next || !sameValue(without(next, path), without(root, path)) || !sameValue(tableAt(next, path), raw ?? void 0)) {
+        refuse("This file cannot be rewritten safely. Edit it by hand.");
+      }
+      return out;
+    }
+  };
+}
+function plainJson(text2) {
+  const string = /"(?:\\.|[^"\\])*"/.source;
+  return text2.replace(new RegExp(`(${string})|//[^\\n]*|/\\*[\\s\\S]*?\\*/`, "g"), (_, kept) => kept ?? " ").replace(new RegExp(`(${string})|,(?=\\s*[}\\]])`, "g"), (_, kept) => kept ?? "");
+}
+function parseObject(text2) {
+  try {
+    const parsed = JSON.parse(text2.replace(/^\uFEFF/, ""));
+    return isRecord(parsed) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// plugins/provider-claude/src/preTrust.ts
+function claudeProjectKey(canonical, windows) {
+  if (!windows) return canonical;
+  return canonical.replace(/\\/g, "/").replace(/^\/\/\?\/UNC\//, "//").replace(/^\/\/\?\//, "").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+}
+function* claudeTrustRecord(host2, cwd, grant) {
+  const root = host2.envGet("CLAUDE_CONFIG_DIR") || host2.homeDir();
+  const canonical = yield* ioValue({ op: "canonicalPath", path: cwd });
+  if (!root) return { status: "skipped", reason: "configuration root unavailable" };
+  if (!canonical) return { status: "skipped", reason: "launch cwd cannot be resolved" };
+  const windows = host2.platform() === "windows";
+  const absoluteRoot = windows ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(root) : root.startsWith("/");
+  if (!absoluteRoot) return { status: "skipped", reason: "configuration root unavailable" };
+  const key = claudeProjectKey(canonical, windows);
+  const path = root.replace(/[\\/]$/, "") + "/.claude.json";
+  try {
+    return JSON.parse(yield* ioJson({ op: "jsonBooleanRecord", path, keys: ["projects", key, "hasTrustDialogAccepted"], grant }));
+  } catch {
+    return { status: "failed", reason: "record capability failed" };
+  }
+}
+
+// plugins/provider-claude/src/mcpConfig.ts
+var slashes = (path) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+function claudeConfigFile(place) {
+  const own = place.configHome && slashes(place.configHome) !== slashes(joinPath(place.home, ".claude")) ? place.configHome : null;
+  return joinPath(own ?? (place.env("CLAUDE_CONFIG_DIR") || place.home), ".claude.json");
+}
+function projectKey(text2, place) {
+  const wanted = claudeProjectKey(place.cwd, place.windows);
+  const same = (key) => place.windows ? slashes(key).toLowerCase() === slashes(wanted).toLowerCase() : slashes(key) === slashes(wanted);
+  try {
+    const projects = JSON.parse(text2 ?? "{}").projects;
+    return (isRecord(projects) ? Object.keys(projects).find(same) : void 0) ?? wanted;
+  } catch {
+    return wanted;
+  }
+}
+var claudeMcpDialect = {
+  // Claude Code has no off switch in these files; the live session turns a server off instead.
+  toggle: false,
+  envHint: "Write ${NAME} to use an environment variable.",
+  // eslint-disable-next-line require-yield
+  *sources(place) {
+    const config = claudeConfigFile(place);
+    return [
+      { scope: "user", path: config },
+      { scope: "local", path: config },
+      { scope: "project", path: joinPath(place.cwd, ".mcp.json") }
+    ];
+  },
+  open(source, text2, place) {
+    return jsonDocument(text2, source.scope === "local" ? ["projects", projectKey(text2, place), "mcpServers"] : ["mcpServers"]);
+  },
+  read(raw) {
+    const url = typeof raw.url === "string" ? raw.url : void 0;
+    return {
+      command: typeof raw.command === "string" ? raw.command : void 0,
+      args: stringsOf(raw.args),
+      url,
+      env: stringMap(raw.env),
+      headers: stringMap(raw.headers),
+      envFrom: [],
+      enabled: true
+    };
+  },
+  write(fields, previous) {
+    const raw = { ...previous };
+    if (fields.url) {
+      delete raw.command;
+      delete raw.args;
+      delete raw.env;
+      raw.type = previous?.type === "sse" ? "sse" : "http";
+      raw.url = fields.url;
+      if (Object.keys(fields.headers).length) raw.headers = fields.headers;
+      else delete raw.headers;
+    } else {
+      delete raw.url;
+      delete raw.headers;
+      raw.type = "stdio";
+      raw.command = fields.command;
+      raw.args = fields.args;
+      if (Object.keys(fields.env).length) raw.env = fields.env;
+      else delete raw.env;
+    }
+    return raw;
+  },
+  expand(value, place) {
+    return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, name, fallback) => place.env(name) ?? fallback ?? "");
+  }
+};
+
 // plugins/provider-shared/sessionRecords.ts
 function* sessionRecords(input, accepts) {
   if (typeof input !== "string") {
@@ -871,28 +1529,6 @@ function* checkProviderUpdate(host2, binary, metadataUrl, compatibility, parseIn
 // plugins/provider-claude/src/update.ts
 function* checkClaudeUpdate() {
   return yield* checkProviderUpdate(host, "claude", "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/latest");
-}
-
-// plugins/provider-claude/src/preTrust.ts
-function claudeProjectKey(canonical, windows) {
-  if (!windows) return canonical;
-  return canonical.replace(/\\/g, "/").replace(/^\/\/\?\/UNC\//, "//").replace(/^\/\/\?\//, "").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-}
-function* claudeTrustRecord(host2, cwd, grant) {
-  const root = host2.envGet("CLAUDE_CONFIG_DIR") || host2.homeDir();
-  const canonical = yield* ioValue({ op: "canonicalPath", path: cwd });
-  if (!root) return { status: "skipped", reason: "configuration root unavailable" };
-  if (!canonical) return { status: "skipped", reason: "launch cwd cannot be resolved" };
-  const windows = host2.platform() === "windows";
-  const absoluteRoot = windows ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(root) : root.startsWith("/");
-  if (!absoluteRoot) return { status: "skipped", reason: "configuration root unavailable" };
-  const key = claudeProjectKey(canonical, windows);
-  const path = root.replace(/[\\/]$/, "") + "/.claude.json";
-  try {
-    return JSON.parse(yield* ioJson({ op: "jsonBooleanRecord", path, keys: ["projects", key, "hasTrustDialogAccepted"], grant }));
-  } catch {
-    return { status: "failed", reason: "record capability failed" };
-  }
 }
 
 // plugins/provider-shared/updatePrompt.ts
@@ -4616,8 +5252,8 @@ function parseFetchedClaudeUsage(raw, nowMs) {
   return {
     provider: "claude",
     billing_mode: "subscription",
-    limits_reported: numberAt(fetched, "session_pct") !== null || numberAt(fetched, "weekly_pct") !== null || !!objectAt(fetched, "usage_details"),
-    usage_details: objectAt(fetched, "usage_details"),
+    limits_reported: numberAt(fetched, "session_pct") !== null || numberAt(fetched, "weekly_pct") !== null || !!objectAt2(fetched, "usage_details"),
+    usage_details: objectAt2(fetched, "usage_details"),
     account_id: null,
     captured_at_ms: nowMs,
     session_pct: numberAt(fetched, "session_pct"),
@@ -4636,7 +5272,7 @@ function safeJson(raw) {
     return null;
   }
 }
-function objectAt(value, key) {
+function objectAt2(value, key) {
   if (!value || typeof value !== "object") return null;
   const nested = value[key];
   return nested && typeof nested === "object" ? nested : null;
@@ -5131,7 +5767,7 @@ function extractCanonicalEdits(input) {
     const path = typeof item.file_path === "string" ? item.file_path : typeof item.filePath === "string" ? item.filePath : typeof item.path === "string" ? item.path : fallbackPath;
     return { path, old: typeof oldValue === "string" ? oldValue : "", new: typeof newValue === "string" ? newValue : "" };
   };
-  if (Array.isArray(input.edits)) return input.edits.map((edit) => pair(edit, parentPath)).filter((e) => e !== null);
+  if (Array.isArray(input.edits)) return input.edits.map((edit2) => pair(edit2, parentPath)).filter((e) => e !== null);
   const single = pair(input, parentPath);
   return single ? [single] : [];
 }
@@ -6360,6 +6996,7 @@ var plugin = {
   runtimeUsageAccounting: () => "runtime_turn",
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun),
+  mcpConfig: (request) => runMcpConfig(host, claudeMcpDialect, request),
   sessionResume: () => ({ exact: true }),
   checkForUpdate: checkClaudeUpdate,
   authStatusProbe,
