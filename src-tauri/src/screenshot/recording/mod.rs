@@ -2,10 +2,9 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use codeterm_client_shell::app_runtime::AppHandle;
-use codeterm_util::attachments::{bucket_dir, evict, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES};
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::Emitter;
@@ -25,15 +24,17 @@ mod backend;
 #[cfg(unix)]
 mod child;
 mod control;
+mod files;
+mod lifecycle;
 
 pub(crate) use control::is_control_label;
+use lifecycle::{Recorder, Slot};
 
 const EVENT_STATE: &str = "screen-record-state";
+const ALREADY_RUNNING: &str = "A recording is already running.";
 
-/// Called exactly once by a backend, from its own thread, with the finished file.
+/// Called exactly once by a started backend, from its own thread, with the file it produced.
 type Done = Box<dyn FnOnce(Result<PathBuf, String>) + Send>;
-/// Asks a backend to finish writing; it then reports through `Done`.
-type Stop = Box<dyn FnOnce() + Send>;
 
 /// What a backend records, in the coordinate spaces the platforms use.
 #[derive(Debug, Clone, Copy)]
@@ -64,16 +65,7 @@ struct RecordingUpdate {
     message: Option<String>,
 }
 
-struct Session {
-    id: u64,
-    tab_id: Option<String>,
-    stop: Option<Stop>,
-    stopping: bool,
-    discard: bool,
-    restore_main: bool,
-}
-
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+static SESSION: Mutex<Slot> = Mutex::new(Slot::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn emit(
@@ -99,12 +91,23 @@ pub(crate) fn emit_cancelled(app: &AppHandle, tab_id: Option<String>) {
 }
 
 pub(crate) fn is_active() -> bool {
-    SESSION.lock().is_some()
+    SESSION.lock().is_busy()
 }
 
 /// Why this machine cannot record, when it cannot.
 pub(crate) fn unavailable_reason() -> Option<String> {
     backend::unavailable_reason()
+}
+
+fn wants_control(id: u64) -> bool {
+    SESSION.lock().wants_control(id)
+}
+
+fn show_main_window(app: &AppHandle) {
+    let app_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        super::set_main_window_visible(&app_main, true);
+    });
 }
 
 fn capture_area(selection: &Selection) -> Option<(CaptureArea, plan::Rect)> {
@@ -136,21 +139,6 @@ fn capture_area(selection: &Selection) -> Option<(CaptureArea, plan::Rect)> {
     ))
 }
 
-fn output_path() -> Result<PathBuf, String> {
-    let dir = bucket_dir("chat");
-    std::fs::create_dir_all(&dir).map_err(|err| format!("Could not create chat cache: {err}"))?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let prefix = uuid::Uuid::new_v4().simple().to_string();
-    Ok(dir.join(format!(
-        "{}-recording-{stamp}.{}",
-        &prefix[..8],
-        backend::EXTENSION
-    )))
-}
-
 /// Starts recording a confirmed selection. Every outcome is also reported as a state event.
 pub(crate) async fn start(
     app: AppHandle,
@@ -159,130 +147,110 @@ pub(crate) async fn start(
     restore_main: bool,
 ) -> Result<(), String> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut guard = SESSION.lock();
-        if guard.is_some() {
-            return Err("A recording is already running.".into());
+    let path = files::partial_path(backend::EXTENSION);
+    let claimed = SESSION
+        .lock()
+        .begin(id, tab_id.clone(), path.clone(), restore_main);
+    let Some(exited) = claimed else {
+        let message = Some(ALREADY_RUNNING.to_owned());
+        emit(&app, "failed", tab_id.clone(), None, message);
+        // The window's state machine must end up where the machine really is.
+        emit(&app, "recording", tab_id, None, None);
+        if restore_main {
+            show_main_window(&app);
         }
-        *guard = Some(Session {
-            id,
-            tab_id: tab_id.clone(),
-            stop: None,
-            stopping: false,
-            discard: false,
-            restore_main,
-        });
-    }
+        return Err(ALREADY_RUNNING.into());
+    };
+    // Announced before the backend runs, so a failure can only ever arrive after it.
+    emit(&app, "recording", tab_id, None, None);
 
-    let started = match (capture_area(&selection), output_path()) {
-        (Some((area, region)), Ok(path)) => {
+    let started = match capture_area(&selection) {
+        Some((area, region)) => {
             let done_app = app.clone();
-            let done: Done = Box::new(move |result| finish(&done_app, id, result));
-            tokio::task::spawn_blocking(move || backend::start(&area, &path, done))
-                .await
-                .map_err(|err| format!("Recorder start interrupted: {err}"))
-                .and_then(|started| started)
-                .map(|stop| (stop, region))
+            let done_exited = exited.clone();
+            let done: Done = Box::new(move |result| {
+                finish(&done_app, id, result);
+                done_exited.open();
+            });
+            tokio::task::spawn_blocking(move || {
+                files::prepare()?;
+                backend::start(&area, &path, done)
+            })
+            .await
+            .map_err(|err| format!("Recorder start interrupted: {err}"))
+            .and_then(|started| started)
+            .map(|recorder: Box<dyn Recorder>| (recorder, region))
         }
-        (None, _) => Err("That area is too small to record.".into()),
-        (_, Err(err)) => Err(err),
+        None => Err("That area is too small to record.".into()),
     };
 
-    let (stop, region) = match started {
-        Ok(started) => started,
+    match started {
+        Ok((recorder, region)) => {
+            let recording = SESSION.lock().attach(id, recorder);
+            if recording {
+                control::open(&app, id, &selection, region);
+            }
+            Ok(())
+        }
         Err(message) => {
             finish(&app, id, Err(message.clone()));
-            return Err(message);
-        }
-    };
-
-    let stop_now = {
-        let mut guard = SESSION.lock();
-        match guard.as_mut().filter(|session| session.id == id) {
-            // Stop arrived while the recorder was still starting, or it already finished.
-            Some(session) if !session.stopping => {
-                session.stop = Some(stop);
-                None
-            }
-            _ => Some(stop),
-        }
-    };
-    match stop_now {
-        Some(stop) => stop(),
-        None => {
-            emit(&app, "recording", tab_id, None, None);
-            control::open(&app, &selection, region);
+            exited.open();
+            Err(message)
         }
     }
-    Ok(())
 }
 
 /// Stops the running recording; with `discard` the file is deleted instead of delivered.
 pub(crate) fn request_stop(app: &AppHandle, discard: bool) {
-    let (stop, tab_id) = {
-        let mut guard = SESSION.lock();
-        let Some(session) = guard.as_mut() else {
-            return;
-        };
-        session.discard |= discard;
-        if session.stopping {
-            return;
-        }
-        session.stopping = true;
-        (session.stop.take(), session.tab_id.clone())
+    let stopped = SESSION.lock().stop(discard);
+    let Some(tab_id) = stopped else {
+        return;
     };
     control::close(app);
     emit(app, "stopping", tab_id, None, None);
-    if let Some(stop) = stop {
-        stop();
-    }
 }
 
-/// App teardown: end the recorder without delivering into a window that is going away.
+/// App teardown: blocks, within bounds, until the recorder is gone and its file removed.
 pub(crate) fn shutdown() {
-    let session = SESSION.lock().take();
-    if let Some(stop) = session.and_then(|session| session.stop) {
-        stop();
+    let abandoned = SESSION.lock().abandon();
+    let Some(exited) = abandoned else {
+        return;
+    };
+    if exited.wait(Duration::from_secs(3)) {
+        return;
+    }
+    SESSION.lock().kill();
+    if !exited.wait(Duration::from_secs(2)) {
+        log::warn!("[screen-recording] the recorder did not end before exit");
     }
 }
 
 fn finish(app: &AppHandle, id: u64, result: Result<PathBuf, String>) {
-    let session = {
-        let mut guard = SESSION.lock();
-        match guard.as_ref() {
-            Some(session) if session.id == id => guard.take(),
-            _ => None,
-        }
-    };
-    let Some(session) = session else {
+    let finished = SESSION.lock().finish(id);
+    let Some(session) = finished else {
         return;
     };
+    if session.abandoned {
+        files::remove(&session.path);
+        return;
+    }
     control::close(app);
     if session.restore_main {
-        let app_main = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            super::set_main_window_visible(&app_main, true);
-        });
+        show_main_window(app);
     }
-    let result = result.and_then(|path| match std::fs::metadata(&path) {
-        Ok(meta) if meta.len() > 0 => Ok(path),
-        _ => Err("The recorder produced no video.".into()),
-    });
-    match result {
-        Ok(path) if session.discard => {
-            let _ = std::fs::remove_file(path);
-            emit_cancelled(app, session.tab_id);
-        }
-        Ok(path) => {
-            evict(
-                &bucket_dir("chat"),
-                EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
-            );
+    if session.discard {
+        files::remove(&session.path);
+        emit_cancelled(app, session.tab_id);
+        return;
+    }
+    match result.and_then(|produced| files::keep(&produced)) {
+        Ok(kept) => {
             crate::startup::desktop_lifecycle::activate(app);
-            let path = path.to_string_lossy().into_owned();
-            emit(app, "finished", session.tab_id, Some(path), None);
+            let kept = kept.to_string_lossy().into_owned();
+            emit(app, "finished", session.tab_id, Some(kept), None);
         }
         Err(message) => {
+            files::remove(&session.path);
             log::warn!("[screen-recording] failed: {message}");
             emit(app, "failed", session.tab_id, None, Some(message));
         }

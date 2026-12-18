@@ -28,8 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HICON, ICONINFO,
 };
 
+use super::lifecycle::Recorder;
 use super::plan::{Rect, BITRATE, FRAME_RATE, MAX_SECONDS};
-use super::{CaptureArea, Done, Stop};
+use super::{CaptureArea, Done};
 
 pub(super) const EXTENSION: &str = "mp4";
 const NO_MEDIA_FOUNDATION: &str =
@@ -188,14 +189,16 @@ impl Frame {
             return Err("Screen recording could not reach the desktop.".into());
         }
         let memory = CreateCompatibleDC(Some(screen));
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits = std::ptr::null_mut();
@@ -388,7 +391,25 @@ impl Encoder {
     }
 }
 
-pub(super) fn start(area: &CaptureArea, path: &Path, done: Done) -> Result<Stop, String> {
+/// The recorder thread; dropping the sender also ends it.
+struct RecorderThread(mpsc::Sender<()>);
+
+impl Recorder for RecorderThread {
+    fn stop(&mut self) {
+        let _ = self.0.send(());
+    }
+
+    // A thread cannot be killed; it ends with the process, leaving only a `.partial` file.
+    fn kill(&mut self) {
+        self.stop();
+    }
+}
+
+pub(super) fn start(
+    area: &CaptureArea,
+    path: &Path,
+    done: Done,
+) -> Result<Box<dyn Recorder>, String> {
     let (source, output) = (area.screen, area.output);
     let path: PathBuf = path.to_path_buf();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -415,7 +436,5 @@ pub(super) fn start(area: &CaptureArea, path: &Path, done: Done) -> Result<Stop,
     ready_rx
         .recv()
         .map_err(|_| "The recorder stopped unexpectedly.".to_string())??;
-    Ok(Box::new(move || {
-        let _ = stop_tx.send(());
-    }))
+    Ok(Box::new(RecorderThread(stop_tx)))
 }

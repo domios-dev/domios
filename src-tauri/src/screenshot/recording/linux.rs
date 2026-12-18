@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::lifecycle::Recorder;
 use super::plan::{BITRATE, FRAME_RATE, MAX_SECONDS};
-use super::{CaptureArea, Done, Stop};
+use super::{CaptureArea, Done};
 
 pub(super) const EXTENSION: &str = "mp4";
 
@@ -25,12 +26,17 @@ pub(super) fn unavailable_reason() -> Option<String> {
     None
 }
 
-pub(super) fn start(area: &CaptureArea, path: &Path, done: Done) -> Result<Stop, String> {
+pub(super) fn start(
+    area: &CaptureArea,
+    path: &Path,
+    done: Done,
+) -> Result<Box<dyn Recorder>, String> {
     let ffmpeg = find_ffmpeg().ok_or_else(|| "Install ffmpeg to record the screen.".to_string())?;
     let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0.0".into());
     let rect = area.screen;
     let (width, height) = area.output;
-    let child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-hide_banner", "-loglevel", "error", "-y"])
         .args(["-f", "x11grab", "-draw_mouse", "1"])
         .args(["-framerate", &FRAME_RATE.to_string()])
@@ -38,37 +44,29 @@ pub(super) fn start(area: &CaptureArea, path: &Path, done: Done) -> Result<Stop,
         .args(["-i", &format!("{display}+{},{}", rect.x, rect.y)])
         .args(["-t", &MAX_SECONDS.to_string()])
         .args(["-vf", &format!("scale={width}:{height}")])
-        .args([
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        ])
-        .args([
-            "-b:v",
-            &BITRATE.to_string(),
-            "-maxrate",
-            &BITRATE.to_string(),
-        ])
+        .args(["-c:v", "libx264", "-preset", "veryfast"])
+        .args(["-pix_fmt", "yuv420p"])
+        .args(["-b:v", &BITRATE.to_string()])
+        .args(["-maxrate", &BITRATE.to_string()])
         .args(["-bufsize", &(BITRATE * 2).to_string()])
         .args(["-movflags", "+faststart"])
         .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("Could not start ffmpeg: {err}"))?;
+        .stderr(Stdio::piped());
 
     let path = path.to_path_buf();
-    super::child::supervise(child, b"q", move |output| {
-        let failure = match &output {
-            Ok(out) => String::from_utf8_lossy(&out.stderr)
+    super::child::supervise(command, b"q", move |output| {
+        done(match output {
+            Ok(out) if out.status.success() => Ok(path),
+            Ok(out) => Err(String::from_utf8_lossy(&out.stderr)
                 .lines()
                 .last()
-                .map(str::to_owned),
-            Err(err) => Some(err.to_string()),
-        };
-        let written = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 0);
-        done(match failure {
-            Some(message) if !written => Err(format!("ffmpeg: {message}")),
-            _ => Ok(path),
+                .map_or_else(
+                    || format!("ffmpeg ended with {}", out.status),
+                    |line| format!("ffmpeg: {line}"),
+                )),
+            Err(err) => Err(format!("ffmpeg: {err}")),
         });
     })
 }

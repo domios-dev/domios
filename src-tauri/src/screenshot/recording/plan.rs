@@ -64,29 +64,37 @@ pub(crate) fn output_size(width: u32, height: u32) -> (u32, u32) {
     (side(width), side(height))
 }
 
-/// Monitor-local origin of the stop control: under the region, else above it, else inside its bottom edge.
+/// Monitor-local origin of the stop control: beside the region (below, above, right, left). With no
+/// room there it goes inside the bottom edge only if the capture can exclude it, else nowhere.
 pub(crate) fn control_origin(
     monitor_width: u32,
     monitor_height: u32,
     region: Rect,
     control_width: u32,
     control_height: u32,
-) -> (i32, i32) {
+    excluded_from_capture: bool,
+) -> Option<(i32, i32)> {
     const GAP: i32 = 12;
     let (monitor_width, monitor_height) = (monitor_width as i32, monitor_height as i32);
     let (width, height) = (control_width as i32, control_height as i32);
-    let x = (region.x + (region.width as i32 - width) / 2).clamp(0, (monitor_width - width).max(0));
-    let below = region.y + region.height as i32 + GAP;
-    let above = region.y - GAP - height;
-    let y = if below + height <= monitor_height {
-        below
-    } else if above >= 0 {
-        above
+    let right_edge = region.x + region.width as i32;
+    let bottom_edge = region.y + region.height as i32;
+    let centred =
+        (region.x + (region.width as i32 - width) / 2).clamp(0, (monitor_width - width).max(0));
+    let level = (bottom_edge - height).clamp(0, (monitor_height - height).max(0));
+
+    if bottom_edge + GAP + height <= monitor_height {
+        Some((centred, bottom_edge + GAP))
+    } else if region.y - GAP - height >= 0 {
+        Some((centred, region.y - GAP - height))
+    } else if right_edge + GAP + width <= monitor_width {
+        Some((right_edge + GAP, level))
+    } else if region.x - GAP - width >= 0 {
+        Some((region.x - GAP - width, level))
     } else {
         // Leaves room for a taskbar or dock under a full-screen recording.
-        (region.y + region.height as i32 - height - GAP * 6).max(0)
-    };
-    (x, y)
+        excluded_from_capture.then(|| (centred, (bottom_edge - height - GAP * 6).max(0)))
+    }
 }
 
 #[cfg(test)]

@@ -48,18 +48,33 @@ fn the_stop_control_sits_below_then_above_then_inside_the_region() {
         width: 400,
         height: 300,
     };
-    assert_eq!(control_origin(1920, 1080, region, 200, 40), (200, 412));
+    let place = |region, excluded| control_origin(1920, 1080, region, 200, 40, excluded);
+    assert_eq!(place(region, false), Some((200, 412)));
     let low = Rect {
         y: 700,
         height: 380,
         ..region
     };
-    assert_eq!(control_origin(1920, 1080, low, 200, 40), (200, 648));
+    assert_eq!(place(low, false), Some((200, 648)));
+    let tall = Rect {
+        y: 0,
+        height: 1080,
+        ..region
+    };
+    assert_eq!(place(tall, false), Some((512, 1040)));
+}
+
+#[test]
+fn a_full_monitor_recording_shows_the_control_only_where_capture_can_hide_it() {
     let full = Rect {
         x: 0,
         y: 0,
         width: 1920,
         height: 1080,
     };
-    assert_eq!(control_origin(1920, 1080, full, 200, 40), (860, 968));
+    assert_eq!(
+        control_origin(1920, 1080, full, 200, 40, true),
+        Some((860, 968))
+    );
+    assert_eq!(control_origin(1920, 1080, full, 200, 40, false), None);
 }
