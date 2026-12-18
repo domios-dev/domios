@@ -1,7 +1,7 @@
 import { createNoticePublisher } from "../../lib/notices";
 import { useInflowPass } from "../../lib/useInflowPass";
 import { describeError } from "../../lib/describeError";
-import { idleBackgroundLabel, tabActivity, type TabActivity } from "../../lib/tabActivity";
+import { idleBackgroundLabel, tabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
 import { isUtilityShell, shellPurposeLabel } from "../../lib/shellCommandState";
@@ -23,7 +23,7 @@ import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "../Terminal/tabMenuActions";
 import { useProviderSwitchDialog } from "./ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "../Terminal/useTelegramThreadMenu";
-import { ActivityDots } from "../shared/ActivityDots";
+import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { ChoiceIcon, TelegramIcon, TerminalIcon } from "../Icons";
 import { ProviderGlyph } from "../ProviderGlyph";
@@ -189,20 +189,6 @@ function GroupCollapseChevron({
       title={collapsed ? "Expand orchestration" : "Collapse orchestration"}
       expanded={!collapsed}
     />
-  );
-}
-
-function TabWorkingActivity({ activity, label }: { activity: TabActivity; label?: string }) {
-  if (!activity.active) return null;
-  return (
-    <span
-      data-testid="tab-working-activity"
-      role={label ? "img" : undefined}
-      aria-label={label}
-      className="inline-flex items-center shrink-0"
-    >
-      <ActivityDots size="small" tone="muted" rhythm={activity.phase} active={activity.active} />
-    </span>
   );
 }
 
@@ -509,9 +495,6 @@ function TabItemInner({
   const iconStatusLabel = tabState.label || backgroundLabel;
   const ptyPrompt = usePtyStartupPromptState(tab.id);
   const ptyPromptBadge = ptyPromptStatusBadge(ptyPrompt);
-  // An agent with a checklist shows its work as the checklist mark walking its rows, in place of the dots.
-  const checklistWorking = checklistToggle && showActivityMarkers && !ptyPromptBadge && hasAgent && tabState.active
-    ? { label: tabState.label, rhythm: tabState.phase } : undefined;
   const harnessIcon = provider ? (
             <ProviderGlyph
               iconSvg={provider.iconSvg} fallbackIconSvg={provider.fallbackIconSvg}
@@ -652,12 +635,14 @@ function TabItemInner({
             {rowText.title}
           </span>
           {showActivityMarkers && !ptyPromptBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} placement="title" remote={Boolean(remote)} />}
-          {showActivityMarkers && !ptyPromptBadge && hasAgent && !checklistWorking && (
+          {showActivityMarkers && !ptyPromptBadge && hasAgent && (
             tabState.active
-              ? <TabWorkingActivity activity={tabState} label={tabState.label} />
+              ? <WorkingIndicator active rhythm={tabState.phase} label={tabState.label} testId="tab-working-activity" />
               : backgroundLabel && <TabBackgroundActivity label={backgroundLabel} />
           )}
-          {showActivityMarkers && !ptyPromptBadge && shellRunning && <TabWorkingActivity activity={tabState} label={`${displayTitle} working`} />}
+          {showActivityMarkers && !ptyPromptBadge && shellRunning && (
+            <WorkingIndicator active rhythm={tabState.phase} label={`${displayTitle} working`} testId="tab-working-activity" />
+          )}
         </span>
         <span className={`sidebar-tab-body__trailing ${touchMode ? "gap-2.5" : "gap-2"}`}>
           <LockBadge view={lock} />
@@ -727,9 +712,8 @@ function TabItemInner({
       >
         {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
       </span>}
-      {!touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} working={checklistWorking} />}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
-        {touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} working={checklistWorking} />}
+        {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
         {attachmentToggle && attachmentToggle.count > 0 && <AttachmentToggleButton toggle={attachmentToggle} />}
         {touchMode && tabMenu}
       </div>

@@ -251,42 +251,21 @@
   height: 1lh;
   display: flex;
   align-items: center;
+  gap: 2px;
 }
-.sidebar-tab:not(.sidebar-tab-touch) > .sidebar-checklist-toggle {
-  position: absolute;
-  top: 0.375rem;
-  right: 2rem;
-  z-index: 2;
+.sidebar-tab:not(.sidebar-tab-touch) .sidebar-checklist-toggle {
   height: 18px;
+  margin-right: 0;
   padding: 0 2px;
   color: color-mix(in srgb, var(--ct-muted-fg) 80%, transparent);
 }
-.sidebar-tab:not(.sidebar-tab-touch) > .sidebar-checklist-toggle:is(:hover, [data-expanded="true"]) {
+.sidebar-tab:not(.sidebar-tab-touch) .sidebar-checklist-toggle:is(:hover, [data-expanded="true"]) {
   background: transparent;
   color: var(--ct-fg);
 }
-.sidebar-tab:not(.sidebar-tab-touch) > .sidebar-checklist-toggle svg {
+.sidebar-tab:not(.sidebar-tab-touch) .sidebar-checklist-toggle svg {
   width: 13px;
   height: 13px;
-}
-
-@supports (anchor-scope: --sidebar-tab-name) {
-  .sidebar-tab:not(.sidebar-tab-touch):has(.sidebar-checklist-toggle) {
-    anchor-scope: --sidebar-tab-name;
-  }
-
-  .sidebar-tab:not(.sidebar-tab-touch):has(.sidebar-checklist-toggle) [data-testid="tab-title"] {
-    anchor-name: --sidebar-tab-name;
-    margin-inline-end: 1.375rem;
-  }
-
-  .sidebar-tab:not(.sidebar-tab-touch):has([data-testid="tab-title"]) > .sidebar-checklist-toggle {
-    position-anchor: --sidebar-tab-name;
-    top: anchor(center);
-    right: auto;
-    left: calc(anchor(right) + 4px);
-    translate: 0 -50%;
-  }
 }
 
 /* One subline: the role, then the description after a middle dot, truncating as one line. */
@@ -334,15 +313,3 @@
   color: color-mix(in srgb, var(--ct-fg) 72%, transparent);
   opacity: 1;
 }
-
-/* A working agent with a checklist: the toggle is always shown and holds the activity dots in its slot; hovering
-   or focusing the row (or opening the list) swaps the dots for the checklist icon in that same place. */
-.sidebar-checklist-toggle[data-working="true"] { opacity: 1; }
-.sidebar-checklist-toggle[data-working="true"] { align-items: center; }
-.sidebar-checklist-toggle__dots,
-.sidebar-checklist-toggle__icon { align-self: center; }
-.sidebar-checklist-toggle[data-working="true"] .sidebar-checklist-toggle__icon { display: none; }
-:is(.sidebar-tab:hover, .sidebar-tab:focus-within) .sidebar-checklist-toggle[data-working="true"] .sidebar-checklist-toggle__icon,
-.sidebar-checklist-toggle[data-working="true"][data-expanded="true"] .sidebar-checklist-toggle__icon { display: block; }
-:is(.sidebar-tab:hover, .sidebar-tab:focus-within) .sidebar-checklist-toggle[data-working="true"] .sidebar-checklist-toggle__dots,
-.sidebar-checklist-toggle[data-working="true"][data-expanded="true"] .sidebar-checklist-toggle__dots { display: none; }
