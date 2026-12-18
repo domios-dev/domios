@@ -54,7 +54,7 @@ function recordingHandlers(calls: AppShortcutAction[], refuse: AppShortcutAction
 
 describe("app shortcut dispatcher", () => {
   it("covers every binding the daemon config declares", () => {
-    const schema = readFileSync(resolve(process.cwd(), "src-tauri/crates/codeterm-types/src/config/schema.rs"), "utf8");
+    const schema = readFileSync(resolve(process.cwd(), "src-tauri/crates/codeterm-types/src/config/schema/keybindings.rs"), "utf8");
     const body = /pub struct KeybindingsConfig \{([\s\S]*?)\n\}/.exec(schema)?.[1] ?? "";
     const declared = [...body.matchAll(/pub (\w+): String/g)].map((match) => match[1]);
     expect(declared.length).toBeGreaterThan(0);
