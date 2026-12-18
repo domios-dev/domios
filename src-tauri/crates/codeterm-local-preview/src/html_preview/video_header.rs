@@ -69,7 +69,11 @@ fn mp4_size<R: Read + Seek>(file: &mut R) -> Option<VideoSize> {
     let mut budget = MAX_ELEMENTS;
     while let Some((mut at, limit)) = pending.pop() {
         while let Some(item) = mp4_box(file, at, limit) {
-            budget = budget.checked_sub(1)?;
+            // Out of budget: what was already found still stands.
+            let Some(left) = budget.checked_sub(1) else {
+                break;
+            };
+            budget = left;
             match &item.name {
                 b"moov" | b"trak" => pending.push((item.body, item.end)),
                 b"mvhd" => found.duration = mp4_duration(file, item.body),

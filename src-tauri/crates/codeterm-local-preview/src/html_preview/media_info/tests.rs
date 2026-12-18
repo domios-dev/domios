@@ -78,6 +78,30 @@ fn unreadable_headers_report_nothing() {
 }
 
 #[test]
+fn jpeg_fill_bytes_stop_at_the_scan_limit() {
+    let mut bytes = vec![0xff, 0xd8];
+    bytes.resize(300 * 1024, 0xff);
+    // A valid frame past the limit: finding it would mean the fill was walked to the end.
+    bytes.extend_from_slice(&[0xc0, 0, 11, 8, 0x01, 0x2c, 0x01, 0x90, 1, 1, 0x11, 0]);
+    assert_eq!(picture(bytes, "jpg"), None);
+}
+
+#[test]
+fn a_video_with_too_many_boxes_keeps_the_size_already_found() {
+    // Padding after the track header, inside the last track, runs the walk out of budget.
+    let mut file = mp4(false);
+    let padding: Vec<u8> = (0..5000).flat_map(|_| mp4_box("free", &[])).collect();
+    for name in [b"moov", b"trak"] {
+        let at = file.windows(4).position(|window| window == name).unwrap() - 4;
+        let size = u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
+        let grown = size + u32::try_from(padding.len()).unwrap();
+        file[at..at + 4].copy_from_slice(&grown.to_be_bytes());
+    }
+    file.extend(padding);
+    assert_eq!(video(file, "mp4").map(|(w, h, _)| (w, h)), Some((1920, 1080)));
+}
+
+#[test]
 fn videos_report_shown_size_and_length() {
     assert_eq!(video(mp4(false), "mp4"), Some((1920, 1080, Some(2.5))));
     assert_eq!(video(mp4(true), "mov"), Some((1080, 1920, Some(2.5))));

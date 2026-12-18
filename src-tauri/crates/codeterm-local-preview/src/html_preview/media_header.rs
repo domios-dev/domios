@@ -125,7 +125,10 @@ fn jpeg_segments<R: Read + Seek, T>(
         if byte[0] != 0xff {
             return None;
         }
+        // Fill bytes count against the scan limit too: a hostile file is nothing but them.
+        let mut left = SCAN_LIMIT.saturating_sub(file.stream_position().ok()?);
         let marker = loop {
+            left = left.checked_sub(1)?;
             file.read_exact(&mut byte).ok()?;
             if byte[0] != 0xff {
                 break byte[0];
