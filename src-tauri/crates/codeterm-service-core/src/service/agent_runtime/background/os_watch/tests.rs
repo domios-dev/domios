@@ -173,3 +173,99 @@ fn an_agent_that_reports_its_own_background_work_is_the_only_source_for_it() {
     assert!(!looks_at_processes(&fixture.service, "reporting-fixture"));
     assert!(looks_at_processes(&fixture.service, "silent-fixture"));
 }
+
+#[test]
+fn active_turn_command_patches_with_nothing_tracked_take_zero_snapshots_and_idle_discovers_spawned_bg(
+) {
+    use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnState};
+    use codeterm_types::agent::chat_types::ChatMsg;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut tracked = TrackedOsBackground::default();
+    let snapshots = AtomicUsize::new(0);
+    let spawned_during_turn = selected(5050, 777, "node dev-server.mjs");
+
+    // 100 streaming command patches during an active turn with nothing tracked: 0 OS snapshots.
+    for index in 0..100 {
+        let patch = AgentRuntimeEvent::ChatItemPatch {
+            thread_id: "root".into(),
+            item: ChatMsg {
+                id: format!("cmd-{index}"),
+                kind: "tool_call".into(),
+                tool_kind: Some("command".into()),
+                ..Default::default()
+            },
+        };
+        assert!(roster::changed_by(&patch));
+        let observed = if should_probe_os_processes(
+            true,
+            RefreshMode::Background,
+            true,
+            tracked.has_entries_for("root"),
+        ) {
+            snapshots.fetch_add(1, Ordering::SeqCst);
+            std::slice::from_ref(&spawned_during_turn)
+        } else {
+            &[]
+        };
+        let (entries, _) = reconcile_os_entries("root", true, observed, &[], &mut tracked);
+        assert!(entries.is_empty());
+    }
+    assert_eq!(snapshots.load(Ordering::SeqCst), 0);
+
+    // Explicit list/stop (RefreshMode::Exact) always probes with a fresh snapshot, even mid-turn.
+    assert!(RefreshMode::Exact.requires_fresh_snapshot());
+    assert!(!RefreshMode::Background.requires_fresh_snapshot());
+    assert!(should_probe_os_processes(
+        true,
+        RefreshMode::Exact,
+        true,
+        tracked.has_entries_for("root"),
+    ));
+
+    // Once the turn ends (TurnState::Idle), the next background refresh probes and surfaces the
+    // background process that was started during the active turn.
+    let idle = AgentRuntimeEvent::TurnState {
+        thread_id: "root".into(),
+        turn_id: Some("turn-1".into()),
+        state: RuntimeTurnState::Idle,
+        detail: None,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+        parent_thread_id: None,
+    };
+    assert!(roster::changed_by(&idle));
+    let observed = if should_probe_os_processes(
+        true,
+        RefreshMode::Background,
+        false,
+        tracked.has_entries_for("root"),
+    ) {
+        snapshots.fetch_add(1, Ordering::SeqCst);
+        std::slice::from_ref(&spawned_during_turn)
+    } else {
+        &[]
+    };
+    let (after_idle, kept) = reconcile_os_entries("root", false, observed, &[], &mut tracked);
+    assert_eq!(snapshots.load(Ordering::SeqCst), 1);
+    assert_eq!(after_idle.len(), 1);
+    assert_eq!(after_idle[0].process.process_id, "os:5050:777");
+    assert!(kept.contains(&(5050, 777)));
+    assert!(tracked.has_entries_for("root"));
+
+    // A later active turn still probes when a prior background process is tracked,
+    // and switching to a different thread stops treating the old thread's entries as tracked.
+    assert!(should_probe_os_processes(
+        true,
+        RefreshMode::Background,
+        true,
+        tracked.has_entries_for("root"),
+    ));
+    assert!(!should_probe_os_processes(
+        true,
+        RefreshMode::Background,
+        true,
+        tracked.has_entries_for("other-thread"),
+    ));
+}

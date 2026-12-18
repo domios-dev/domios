@@ -1,3 +1,4 @@
+use super::super::parent_cache::ParentSnapshot;
 use super::{Boundary, Member};
 use std::collections::{HashMap, HashSet};
 use windows_sys::Win32::{
@@ -24,11 +25,19 @@ pub(in crate::service::agent_runtime::process_boundary) fn capture(
 pub(in crate::service::agent_runtime::process_boundary) fn tree(
     boundary: &Boundary,
 ) -> Result<Vec<Descendant>, String> {
+    let snapshot = ParentSnapshot::from_parents(parents()?);
+    tree_with_parents(boundary, &snapshot)
+}
+
+pub(in crate::service::agent_runtime::process_boundary) fn tree_with_parents(
+    boundary: &Boundary,
+    parents: &ParentSnapshot,
+) -> Result<Vec<Descendant>, String> {
     let root = boundary
         .infrastructure
         .get(&boundary.pid)
         .ok_or("Runtime owner witness unavailable")?;
-    below(boundary.pid, root, &parents()?)
+    below(boundary.pid, root, parents)
 }
 
 pub(in crate::service::agent_runtime::process_boundary) fn of<'a>(
@@ -38,7 +47,7 @@ pub(in crate::service::agent_runtime::process_boundary) fn of<'a>(
     if roots.peek().is_none() {
         return Ok(Vec::new());
     }
-    let parents = parents()?;
+    let parents = ParentSnapshot::from_parents(parents()?);
     let mut descendants = HashMap::new();
     for root in roots {
         for child in below(root.pid, &root.member, &parents)? {
@@ -54,7 +63,7 @@ pub(in crate::service::agent_runtime::process_boundary) fn of<'a>(
 fn below(
     root_pid: u32,
     root: &Member,
-    parents: &HashMap<u32, u32>,
+    parents: &ParentSnapshot,
 ) -> Result<Vec<Descendant>, String> {
     let mut pending = vec![root_pid];
     let mut retained: HashMap<u32, Descendant> = HashMap::new();
@@ -67,7 +76,7 @@ fn below(
             } else {
                 &retained[&parent_pid].member
             };
-            for (&pid, _) in parents.iter().filter(|(_, owner)| **owner == parent_pid) {
+            for &pid in parents.children_of(parent_pid) {
                 if !visited.insert(pid) {
                     return Err("Cyclic runtime descendant ancestry".into());
                 }

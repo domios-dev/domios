@@ -118,6 +118,7 @@ impl Process {
         &self,
         host_mcp: Option<super::process_boundary::HostMcpFilter>,
         fallback_cwd: String,
+        fresh: bool,
     ) -> Result<super::process_boundary::OsBackgroundSnapshot, RuntimeFailure> {
         let Some(boundary) = self.boundary.clone() else {
             return Ok(super::process_boundary::OsBackgroundSnapshot {
@@ -127,7 +128,7 @@ impl Process {
         };
         let baseline: Vec<(u32, u128)> = self.session_baseline.lock().iter().copied().collect();
         tokio::task::spawn_blocking(move || {
-            boundary.observe_background(&baseline, host_mcp.as_ref(), &fallback_cwd)
+            boundary.observe_background(&baseline, host_mcp.as_ref(), &fallback_cwd, fresh)
         })
         .await
         .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?

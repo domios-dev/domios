@@ -20,6 +20,8 @@ mod background;
 mod orphans;
 mod os_background;
 #[cfg(any(windows, test))]
+mod parent_cache;
+#[cfg(any(windows, test))]
 mod selective;
 
 pub(in crate::service::agent_runtime) type NativeMember = native::Member;
