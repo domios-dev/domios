@@ -289,6 +289,32 @@ fn recover_handoff(client: &NativeHostClient) -> Result<(), String> {
 }
 
 impl NativeHostClient {
+    /// The host request behind `update install --auto` and mesh; a Try again never takes this path.
+    pub(super) async fn apply_requested_update(
+        self: &Arc<Self>,
+        request: NativeUpdateRequest,
+        options: NativeUpdateApplyOptions,
+    ) -> Result<NativeUpdateApplyResult, NativeHostRejection> {
+        // A replay of an admitted request keeps what that operation published.
+        let is_new = matches!(
+            self.app
+                .state::<Arc<UpdateOperation>>()
+                .recorded_result(&request, &options),
+            Ok(None)
+        );
+        if is_new {
+            let data = self.ready.identity.data.clone();
+            let cleared = tokio::task::spawn_blocking(move || {
+                codeterm_update::install_result::clear(&data)
+            })
+            .await;
+            if !matches!(cleared, Ok(Ok(()))) {
+                log::warn!("[updater] could not retire the last install result: {cleared:?}");
+            }
+        }
+        self.apply_update(request, options).await
+    }
+
     pub(super) async fn apply_update(
         self: &Arc<Self>,
         request: NativeUpdateRequest,
