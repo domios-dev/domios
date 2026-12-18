@@ -69,6 +69,7 @@ impl KpiLedger {
 
     /// Oldest-first owner-message units with no stored judgment, at most `limit`.
     pub fn unjudged_owner_units(&self, limit: usize) -> Result<Vec<OwnerMessageUnit>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let mut units =
             analytics::read_owner_message_units(&conn, 0, u64::MAX / 2, MAX_AGGREGATE_ROWS)?;
@@ -116,6 +117,7 @@ impl KpiLedger {
         start_ts: u64,
         end_ts: u64,
     ) -> Result<UnitJudgmentCounts, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let units =
             analytics::read_owner_message_units(&conn, start_ts, end_ts, MAX_AGGREGATE_ROWS)?;

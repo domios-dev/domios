@@ -889,3 +889,137 @@ fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
 
     cleanup(&db);
 }
+
+#[test]
+fn prune_unread_events_bounds_no_plan_coordination_while_preserving_quality_and_owner_sends() {
+    let db = temp_db();
+    let ledger = KpiLedger::open_at(&db).unwrap();
+    let now = 1_800_000_000u64;
+    let old_ts = now - KpiLedger::UNREAD_COORDINATION_RETENTION_SECS - 3_600;
+    let no_plan = Some(identity_missing::NO_PLAN);
+
+    let row = |kind: KpiEventKind,
+               plan: Option<&str>,
+               tab: &str,
+               role: Option<&str>,
+               task_id: Option<&str>| {
+        let mut ev = event(kind, plan, tab, 32);
+        ev.timestamp = old_ts;
+        ev.role = role.map(str::to_string);
+        ev.task_id = task_id.map(str::to_string);
+        ev
+    };
+
+    let rows = vec![
+        row(
+            KpiEventKind::Report,
+            no_plan,
+            "no-plan-report",
+            Some("worker"),
+            None,
+        ),
+        row(
+            KpiEventKind::Spawn,
+            no_plan,
+            "no-plan-spawn",
+            Some("orchestrator"),
+            None,
+        ),
+        row(
+            KpiEventKind::Send,
+            no_plan,
+            "no-plan-worker-send",
+            Some("worker"),
+            None,
+        ),
+        row(
+            KpiEventKind::Send,
+            no_plan,
+            "no-plan-main-send",
+            Some("general_agent"),
+            None,
+        ),
+        row(
+            KpiEventKind::Send,
+            no_plan,
+            "no-plan-orch-send",
+            Some("Orchestrator"),
+            None,
+        ),
+        row(
+            KpiEventKind::QualityMinus,
+            no_plan,
+            "no-plan-qm",
+            Some("general_agent"),
+            None,
+        ),
+        row(KpiEventKind::QualityMinus, None, "null-plan-qm", None, None),
+        row(
+            KpiEventKind::Bounce,
+            no_plan,
+            "no-plan-task-bounce",
+            Some("worker"),
+            Some("task_1"),
+        ),
+        row(
+            KpiEventKind::Bounce,
+            no_plan,
+            "no-plan-loose-bounce",
+            Some("worker"),
+            None,
+        ),
+        row(
+            KpiEventKind::Report,
+            Some("pl_real"),
+            "real-plan-report",
+            Some("worker"),
+            None,
+        ),
+    ];
+    ledger.insert_many(&rows).unwrap();
+
+    let count_by_kind = |entries: &[KpiEventRecord]| {
+        let mut counts = std::collections::BTreeMap::<&'static str, usize>::new();
+        for entry in entries {
+            *counts.entry(entry.kind.label()).or_default() += 1;
+        }
+        counts
+    };
+
+    let before = count_by_kind(&ledger.list_all().unwrap());
+    assert_eq!(before.get("report"), Some(&2));
+    assert_eq!(before.get("spawn"), Some(&1));
+    assert_eq!(before.get("send"), Some(&3));
+    assert_eq!(before.get("quality_minus"), Some(&2));
+    assert_eq!(before.get("bounce"), Some(&2));
+
+    let deleted = ledger.prune_unread_events(now, 100).unwrap();
+    assert_eq!(deleted, 4);
+
+    let remaining = ledger.list_all().unwrap();
+    let after = count_by_kind(&remaining);
+    assert_eq!(after.get("report"), Some(&1));
+    assert_eq!(after.get("spawn"), None);
+    assert_eq!(after.get("send"), Some(&2));
+    assert_eq!(after.get("quality_minus"), Some(&2));
+    assert_eq!(after.get("bounce"), Some(&1));
+
+    let remaining_tabs: Vec<&str> = remaining.iter().map(|r| r.tab_id.as_str()).collect();
+    assert_eq!(
+        remaining_tabs,
+        vec![
+            "no-plan-main-send",
+            "no-plan-orch-send",
+            "no-plan-qm",
+            "null-plan-qm",
+            "no-plan-task-bounce",
+            "real-plan-report",
+        ]
+    );
+
+    assert_eq!(ledger.last_read_at(), 0);
+    let _ = ledger.quality_minus_rows(0, now).unwrap();
+    assert!(ledger.last_read_at() > 0);
+
+    cleanup(&db);
+}

@@ -150,6 +150,7 @@ impl KpiLedger {
         start_ts: u64,
         end_ts: u64,
     ) -> Result<Vec<CompareTokenRow>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         read_compare_token_rows(&conn, start_ts, end_ts, MAX_AGGREGATE_ROWS)
     }
@@ -159,6 +160,7 @@ impl KpiLedger {
         start_ts: u64,
         end_ts: u64,
     ) -> Result<Vec<BounceTaskRow>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         read_bounce_task_rows(&conn, start_ts, end_ts, MAX_AGGREGATE_ROWS)
     }
@@ -168,6 +170,7 @@ impl KpiLedger {
         start_ts: u64,
         end_ts: u64,
     ) -> Result<Vec<QualityMinusRow>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         read_quality_minus_rows(&conn, start_ts, end_ts, MAX_AGGREGATE_ROWS)
     }
@@ -177,6 +180,7 @@ impl KpiLedger {
         start_ts: u64,
         end_ts: u64,
     ) -> Result<Vec<OwnerMessageUnit>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         read_owner_message_units(&conn, start_ts, end_ts, MAX_AGGREGATE_ROWS)
     }

@@ -739,17 +739,18 @@ impl KpiLedger {
         self.token_usage_generation.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Redundant/superseded indexes kept out of schema migrations so `user_version`
-    /// stays at 7 (1.24.7 compatible) and first start never stalls on DDL.
+    /// Redundant/superseded indexes dropped in background maintenance so first start
+    /// never stalls on DDL.
     pub const DEAD_INDEXES: [&'static str; 3] = [
         "idx_kpi_events_plan",
         "idx_kpi_events_kind",
         "idx_kpi_model_totals",
     ];
 
-    /// Unattributed non-metric coordination events (`plan_id IS NULL` and not
-    /// `token_usage` / `tab_created`) older than 31 days are not read by analytics,
-    /// team spend, Mission Control, curator, or model rollups.
+    /// Unattributed non-metric coordination events (`plan_id IS NULL` or `'no_plan'`,
+    /// excluding `token_usage`, `tab_created`, `quality_minus`, task-bound `bounce`, and
+    /// owner-message `send` rows read by 90-day Overview / Jev judgments) older than 31 days
+    /// are pruned in bounded background batches.
     pub const UNREAD_COORDINATION_RETENTION_SECS: u64 = 31 * 86_400;
 
     pub(crate) fn note_read(&self) {
@@ -791,17 +792,28 @@ impl KpiLedger {
             return Ok(0);
         }
         let conn = self.conn.lock();
-        let deleted =
-            conn.execute(
+        let deleted = conn
+            .execute(
                 r#"DELETE FROM kpi_events
                    WHERE id IN (
                        SELECT id FROM kpi_events
-                       WHERE plan_id IS NULL
-                         AND kind NOT IN ('token_usage', 'tab_created')
+                       WHERE (plan_id IS NULL OR plan_id = ?3)
+                         AND kind NOT IN ('token_usage', 'tab_created', 'quality_minus')
+                         AND NOT (kind = 'bounce' AND task_id IS NOT NULL)
+                         AND NOT (
+                             kind = 'send'
+                             AND (task_id IS NULL OR task_id = '')
+                             AND LOWER(REPLACE(REPLACE(TRIM(COALESCE(role, '')), '-', '_'), ' ', '_'))
+                                 IN ('orchestrator', 'general_agent', 'main')
+                         )
                          AND ts < ?1
                        LIMIT ?2
                    )"#,
-                params![cutoff as i64, batch_limit as i64],
+                params![
+                    cutoff as i64,
+                    batch_limit as i64,
+                    identity_missing::NO_PLAN
+                ],
             )
             .map_err(|e| format!("kpi ledger prune unread events: {e}"))? as u64;
         if deleted > 0 {
