@@ -259,4 +259,4 @@ Each Workspace App runs on its own origin. Origins are named by the app's id and
 
 Per platform: on Windows every app is `http://<app-label>.localhost:<origin_port>` on one listener. On Linux every app gets its own loopback address `127.0.x.y` on `origin_port`; when another process holds an address the next one is probed, and an app that finds none falls back to `127.0.0.1` on an ephemeral port. On macOS only `127.0.0.1` exists, so every app runs on its own ephemeral port: app origins, and with them app browser storage, do not survive a restart there. `domios app root show` reports the `strategy` and whether origins are `stable_across_restarts`.
 
-<!-- revision: 142 -->
+<!-- revision: 143 -->

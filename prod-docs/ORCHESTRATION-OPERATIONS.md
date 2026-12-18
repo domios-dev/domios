@@ -186,4 +186,4 @@ Each non-quiet Curator finish note includes `MOVE: <one highest-leverage next st
 
 Every sixth real Curator round and each newly closed group triggers synthesis. Its digest includes the goal, correctness vector, open acceptance criteria count and the newest prior MOVE, RETRO and LEARN lines, dropping oldest history within the shared 8 KiB cap. A synthesis note may include `READY: yes|no ... [ids]`. READY is advisory: it appears in the round summary and never changes plan or release state.
 
-<!-- revision: 23 -->
+<!-- revision: 24 -->
