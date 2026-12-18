@@ -234,7 +234,9 @@ note = """
   const add = { kind: "put", scope: "project", name: "web", create: true, url: "https://web.dev/mcp", headers: [{ name: "Authorization", value: "Bearer ${T}" }] } as const;
   const addPlan = ok(box.call(claudeMcpDialect, { op: "plan", change: { ...add, headers: [...add.headers] } }), "plan");
   assert.equal(addPlan.before, null);
-  assert.ok(!addPlan.after!.includes("Bearer"));
+  assert.ok(addPlan.after!.includes("Bearer ${T}"), "a reference stays readable");
+  const literal = ok(box.call(claudeMcpDialect, { op: "plan", change: { ...add, headers: [{ name: "Authorization", value: "Bearer abc123" }] } }), "plan");
+  assert.ok(literal.after!.includes(MASK) && !literal.after!.includes("abc123"), "a literal token is hidden");
   ok(box.call(claudeMcpDialect, { op: "apply", change: { ...add, headers: [...add.headers] }, revision: addPlan.revision }), "apply");
   assert.equal(JSON.parse(box.files[project]).mcpServers.web.type, "http", "a file that did not exist is created");
   assert.ok(!box.locks.includes(project) && !box.locks.includes(config), "the settings file itself is never locked");
