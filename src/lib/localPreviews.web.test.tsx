@@ -136,6 +136,12 @@ it("sends the scoped batch check and refuses a missing tab before network access
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
+it("asks for media sizes without waiting for reference preparation", async () => {
+  await invoke("check_local_preview_files", { paths: ["/work/shot.png"], tabId: "sizes-tab", sizesOnly: true });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(requests).toEqual([{ path: "/api/tabs/sizes-tab/preview/check", body: { paths: ["/work/shot.png"] } }]);
+});
+
 it("reads home metadata without starting reference preparation", async () => {
   expect(await invoke("check_local_preview_files", { paths: [], tabId: "home-tab" })).toEqual({ paths: [], home: "/home/fixture" });
   expect(fetchMock).toHaveBeenCalledTimes(1);

@@ -1,0 +1,139 @@
+/* Loading and unavailable media fill the box their picture will take. Opacity and transform only. */
+.ct-media-loading,
+.ct-media-unavailable {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A frame whose size is still unknown holds its space unseen and appears with the net, so the
+   size answer can reshape it first. */
+.ct-media-frame--unsized {
+  animation: ct-media-frame-in var(--ct-duration-fast) ease-out var(--ct-duration-normal) both;
+}
+
+@keyframes ct-media-frame-in {
+  from { border-color: transparent; background-color: transparent; }
+}
+
+/* Off screen the browser skips the box, animations included. */
+.ct-media-loading {
+  content-visibility: auto;
+  pointer-events: none;
+}
+
+.ct-media-loading::before,
+.ct-media-loading::after {
+  content: "";
+  position: absolute;
+  width: 75%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  will-change: transform;
+}
+
+.ct-media-loading::before {
+  left: -18%;
+  top: -40%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ct-accent) 10%, transparent), transparent 66%);
+  animation: ct-media-drift-a 7s ease-in-out infinite;
+}
+
+.ct-media-loading::after {
+  right: -18%;
+  bottom: -45%;
+  background: radial-gradient(circle, color-mix(in srgb, color-mix(in srgb, var(--ct-accent) 55%, var(--ct-green)) 9%, transparent), transparent 66%);
+  animation: ct-media-drift-b 11s ease-in-out infinite;
+}
+
+@keyframes ct-media-drift-a {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(38%, 26%); }
+}
+
+@keyframes ct-media-drift-b {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-34%, -22%); }
+}
+
+/* A narrow tile crops the net, centred, instead of shrinking it to a smudge. */
+.ct-media-net {
+  position: relative;
+  flex: none;
+  width: max(220px, min(calc(100% - 24px), 360px));
+  height: min(calc(100% - 16px), 192px);
+}
+
+.ct-media-net__links {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.ct-media-net__dot { fill: color-mix(in srgb, var(--ct-fg) 26%, transparent); }
+.ct-media-net__halo { fill: color-mix(in srgb, var(--ct-accent) 24%, transparent); }
+.ct-media-net__core { fill: var(--ct-accent); }
+
+.ct-media-net__light {
+  opacity: 0;
+  animation: ct-media-light 2.4s ease-in-out infinite;
+}
+
+@keyframes ct-media-light {
+  0% { opacity: 0; }
+  14% { opacity: 0.9; }
+  40%, 100% { opacity: 0; }
+}
+
+.ct-media-unavailable {
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.25rem 1rem;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ct-muted-fg);
+}
+
+.ct-media-unavailable__reason {
+  display: -webkit-box;
+  max-width: 30rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* A narrow failed tile keeps the icon and the title; the reason stays in the tooltip. */
+.ct-media-unavailable { container-type: inline-size; }
+
+@container (max-width: 160px) {
+  .ct-media-unavailable__reason {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+/* Media is laid out from the start and shown once, without moving. It must be positioned
+   (relative or absolute, set by its box) to paint over the placeholder. */
+.ct-media-reveal--held { opacity: 0; }
+.ct-media-reveal--fading { animation: ct-media-fade 240ms ease-out both; }
+
+@keyframes ct-media-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-media-loading::before,
+  .ct-media-loading::after,
+  .ct-media-net__light {
+    animation: none;
+  }
+}

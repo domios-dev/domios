@@ -149,7 +149,9 @@ async function failFirstImage() {
 it("shows all 120 pictures of 60 comparisons while loading only a few at once", async () => {
   let running = 0;
   let most = 0;
-  serve(async (_path, body) => {
+  serve(async (path, body) => {
+    // The one batched size request is not a picture load.
+    if (path.endsWith("/preview/check")) return Response.json({ paths: [], home: null, media: [] });
     running += 1;
     most = Math.max(most, running);
     await Promise.resolve();

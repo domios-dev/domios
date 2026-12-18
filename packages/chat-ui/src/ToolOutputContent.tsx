@@ -8,6 +8,8 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { PlainOutput } from "./MarkdownBody";
 import { LinkifiedText } from "./MarkdownLink";
+import { dataImageSize } from "./media/dataImageSize";
+import { resultImageBox } from "./media/mediaSizeModel";
 import {
   type ExtractedToolImage,
   parseToolOutputImages,
@@ -195,6 +197,10 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
   const close = React.useCallback(() => setFullscreen(false), []);
   const frameRef = React.useRef<HTMLDivElement>(null);
   const name = `tool-image-${index + 1}.${ext}`;
+  const box = React.useMemo(() => {
+    const size = dataImageSize(image.dataUrl);
+    return size && resultImageBox(size);
+  }, [image.dataUrl]);
   const canOverpaint = isImageEditorAvailable();
   const triggerOverpaint = canOverpaint
     ? () => { openChatImageEditor({ src: image.dataUrl, label: name, tabId }); }
@@ -219,6 +225,8 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
           src={image.dataUrl}
           alt={`Tool output image ${index + 1}`}
           className="block max-w-full max-h-[28rem] w-auto object-contain"
+          // Sized from the header, so the card does not grow when the picture decodes.
+          style={box ? { width: box.width, aspectRatio: box.ratio ?? undefined } : undefined}
           draggable={false}
         />
       </button>
