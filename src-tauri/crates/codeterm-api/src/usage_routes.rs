@@ -1,13 +1,50 @@
 use axum::{
-    extract::{Query, State as AxumState},
+    extract::{Query, Request, State as AxumState},
+    handler::Handler,
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post, MethodRouter},
     Json, Router,
 };
 use codeterm_service_core::agent::kpi_ledger::CleanHistoryError;
 use serde::Deserialize;
 
+use crate::auth::CallerIdentity;
 use crate::routes::AppState;
+
+fn is_local_owner_without_tab(caller: Option<&CallerIdentity>, headers: &HeaderMap) -> bool {
+    let has_tab_id = headers.get("x-codeterm-tab-id").is_some_and(|value| {
+        value
+            .to_str()
+            .map_or(!value.is_empty(), |text| !text.trim().is_empty())
+    });
+    matches!(caller, Some(CallerIdentity::Local)) && !has_tab_id
+}
+
+async fn require_local_owner_without_tab(request: Request, next: Next) -> Response {
+    if is_local_owner_without_tab(
+        request.extensions().get::<CallerIdentity>(),
+        request.headers(),
+    ) {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::FORBIDDEN,
+            "Usage history clean is local-owner only and cannot be run from an agent tab",
+        )
+            .into_response()
+    }
+}
+
+fn clean_history_post<H, T, S>(handler: H) -> MethodRouter<S>
+where
+    H: Handler<T, S>,
+    T: 'static,
+    S: Clone + Send + Sync + 'static,
+{
+    post(handler).route_layer(middleware::from_fn(require_local_owner_without_tab))
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -20,7 +57,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/usage/refresh", post(usage_refresh))
         .route("/api/usage/ledger/rebuild", post(usage_ledger_rebuild))
         .route("/api/usage/audit", get(usage_audit))
-        .route("/api/usage/ledger/clean-history", post(usage_clean_history))
+        .route(
+            "/api/usage/ledger/clean-history",
+            clean_history_post(usage_clean_history),
+        )
         .route("/api/usage/quality/record", post(usage_quality_record))
         .route("/api/usage/unit/new", post(usage_unit_new))
 }
