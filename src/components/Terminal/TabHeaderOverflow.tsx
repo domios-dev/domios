@@ -5,6 +5,20 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
 import { computeHeaderOverflowHidden } from "./tabHeaderOverflowModel";
 
+function measureChipIntrinsicWidth(item: Element, box: DOMRect): number {
+  if (box.width <= 0 && box.height <= 0) return 0;
+  const baseWidth = item.scrollWidth > Math.ceil(box.width) + 1 ? item.scrollWidth : box.width;
+  let extra = 0;
+  for (const child of item.querySelectorAll("*")) {
+    const overflow = child.scrollWidth - child.clientWidth;
+    if (overflow <= 1) continue;
+    const position = getComputedStyle(child).position;
+    if (position === "absolute" || position === "fixed") continue;
+    extra += overflow;
+  }
+  return baseWidth + extra;
+}
+
 function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
   // One owned chips node moved into the in-tree panel; a portal container would cost every mounted tab a React listener set.
   const chipsRef = useRef<HTMLDivElement>(null);
@@ -59,16 +73,25 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
       const bounds = chips.getBoundingClientRect();
       const overflowing = trigger.current !== null;
       const triggerWidth = trigger.current?.getBoundingClientRect().width ?? 0;
+      if (bounds.width === 0 && triggerWidth === 0) return;
       const triggerSpace = triggerWidth > 0
         ? triggerWidth + (parseFloat(getComputedStyle(actions).columnGap) || 0)
         : 0;
-      const availableWidth = bounds.width + triggerSpace;
-      if (availableWidth === 0) return;
+      // When inlineSlot is squeezed to 0 px, bounds.width + triggerSpace overestimates true available width.
+      const availableWidth = bounds.width > 0 ? bounds.width + triggerSpace : 0;
       const items = Array.from(chips.children);
-      const chipWidths = items.map((item) => {
-        const width = item.getBoundingClientRect().width;
-        if (width <= 0) return 0;
-        return item.scrollWidth > Math.ceil(width) + 1 ? item.scrollWidth : width;
+      const boxes = items.map((item) => item.getBoundingClientRect());
+      const chipWidths = items.map((item, index) => measureChipIntrinsicWidth(item, boxes[index]));
+      const inFlow = items.map((item) => getComputedStyle(item).display !== "none");
+      const firstBox = boxes.find((box) => box.width > 0 && box.height > 0);
+      const domClipped = new Set<number>();
+      items.forEach((_, index) => {
+        if (!(chipWidths[index] > 0)) return;
+        const box = boxes[index];
+        const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
+        const clippedRight = box.right > bounds.right + 0.5;
+        const squeezedOut = box.width <= 0 && box.height > 0;
+        if (wrapped || clippedRight || squeezedOut) domClipped.add(index);
       });
       const gap = parseFloat(getComputedStyle(chips).columnGap) || 0;
       const hidden = computeHeaderOverflowHidden({
@@ -77,6 +100,8 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
         triggerWidth: triggerSpace,
         gap,
         overflowing,
+        domClipped,
+        inFlow,
       });
       items.forEach((item, index) => {
         const clipped = hidden.has(index);

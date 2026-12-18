@@ -155,4 +155,50 @@ describe("computeHeaderOverflowHidden", () => {
     expect([...exited.hidden]).toEqual([]);
     expect(exited.transitions).toBe(1);
   });
+
+  it("applies enter margin slack to rowLimit, counts in-flow zero-width gaps, and honors DOM-clipped floor", () => {
+    expect([...computeHeaderOverflowHidden({
+      chipWidths: [140, 79.5, 60],
+      availableWidth: 274,
+      triggerWidth: 48,
+      gap: 6,
+      overflowing: true,
+    })]).toEqual([1, 2]);
+
+    expect([...computeHeaderOverflowHidden({
+      chipWidths: [100, 0, 100],
+      availableWidth: 210,
+      triggerWidth: 0,
+      gap: 6,
+      overflowing: false,
+      inFlow: [true, true, true],
+    })]).toEqual([2]);
+
+    expect([...computeHeaderOverflowHidden({
+      chipWidths: [100, 0],
+      availableWidth: 104,
+      triggerWidth: 0,
+      gap: 6,
+      overflowing: false,
+      inFlow: [true, true],
+    })]).toEqual([]);
+
+    expect([...computeHeaderOverflowHidden({
+      chipWidths: [140, 70, 60],
+      availableWidth: 280,
+      triggerWidth: 48,
+      gap: 6,
+      overflowing: true,
+      domClipped: new Set([1, 2]),
+    })]).toEqual([1, 2]);
+
+    expect([...computeHeaderOverflowHidden({
+      chipWidths: [140, 70],
+      availableWidth: 230,
+      triggerWidth: 0,
+      gap: 6,
+      overflowing: false,
+      domClipped: new Set([1]),
+    })]).toEqual([1]);
+  });
 });

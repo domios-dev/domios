@@ -305,6 +305,87 @@ it("detects a wrapped chip below a short first row in a narrow header and reache
   }
 });
 
+it("keeps the overflow trigger mounted when squeezed to 0 px or shrinking a child and counts DOM-wrapped boundary chips", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  const host = document.createElement("div");
+  host.className = "ct-tab-top-bar";
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabHeaderOverflow isActive isFocused>
+      <div data-testid="chip-a">Usage</div>
+      <span role="status"><span data-testid="status-inner">qa shell · Running</span></span>
+      <button type="button">master</button>
+    </TabHeaderOverflow>));
+    const chipA = host.querySelector<HTMLElement>('[data-testid="chip-a"]')!;
+    const status = host.querySelector<HTMLElement>('[role="status"]')!;
+    const statusInner = host.querySelector<HTMLElement>('[data-testid="status-inner"]')!;
+    const branch = host.querySelector<HTMLButtonElement>("button")!;
+    const chips = chipA.parentElement!;
+
+    // (a) Trigger mounts and squeezes inlineSlot to 0 px while chips still have height > 0 and scrollWidth > 0.
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 39));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 44, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 44, 27));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 39, 44, 15));
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 60, 44, 27));
+    Object.defineProperty(chipA, "scrollWidth", { configurable: true, value: 140 });
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 44 });
+    Object.defineProperty(statusInner, "clientWidth", { configurable: true, value: 44 });
+    Object.defineProperty(statusInner, "scrollWidth", { configurable: true, value: 140 });
+    Object.defineProperty(branch, "scrollWidth", { configurable: true, value: 68 });
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    expect(trigger).not.toBeNull();
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 48, 27));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 15));
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 16 });
+    Object.defineProperty(statusInner, "clientWidth", { configurable: true, value: 0 });
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Show all 3 hidden details"]')).not.toBeNull();
+
+    // Shrinkable status child whose inner span overflows must keep its intrinsic width and not unmount the trigger.
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 200, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 14, 27));
+    Object.defineProperty(chipA, "scrollWidth", { configurable: true, value: 14 });
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(32, 6, 120, 15));
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 120 });
+    Object.defineProperty(statusInner, "clientWidth", { configurable: true, value: 104 });
+    Object.defineProperty(statusInner, "scrollWidth", { configurable: true, value: 156 });
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 39, 68, 27));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')).not.toBeNull();
+
+    // (b) A DOM-wrapped chip near the boundary is always counted in "+N".
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 220, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 140, 27));
+    Object.defineProperty(chipA, "scrollWidth", { configurable: true, value: 140 });
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 39, 78, 27));
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 78 });
+    Object.defineProperty(statusInner, "clientWidth", { configurable: true, value: 78 });
+    Object.defineProperty(statusInner, "scrollWidth", { configurable: true, value: 78 });
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(96, 39, 60, 27));
+    Object.defineProperty(branch, "scrollWidth", { configurable: true, value: 60 });
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Show all 2 hidden details"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("closes an open overflow panel when another window takes focus", async () => {
   const callbacks: ResizeObserverCallback[] = [];
   vi.stubGlobal("ResizeObserver", class {
