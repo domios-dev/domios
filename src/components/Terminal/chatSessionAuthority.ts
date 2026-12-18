@@ -1,4 +1,10 @@
-import type { LiveRowAppend, NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
+import {
+  parseItemCountingCursor,
+  type LiveRowAppend,
+  type NormalizedChatMessage as ChatMessage,
+  type TranscriptState,
+} from "@codeterm/chat-core";
+import { isByteResumeCursor } from "./chatResume";
 
 export type TranscriptAuthority = Pick<import("../../../gen/ChatStartResult").ChatStartResult, "source_session_id" | "session_binding_nonce">;
 
@@ -82,11 +88,15 @@ export function rememberedKnownWindow(
 ): KnownChatWindow | null {
   if (payload.cursor == null || payload.offset == null || payload.source_session_id == null) return null;
   if (kind === "bytes") {
+    const previousLength = previousWindow
+      && transcriptAuthorityMatches(previousWindow, payload.source_session_id, payload.session_binding_nonce)
+      ? previousWindow.file_length
+      : 0;
     return {
       source_session_id: payload.source_session_id,
       session_binding_nonce: payload.session_binding_nonce,
       end_offset: payload.offset,
-      file_length: Math.max(payload.file_length ?? previousWindow?.file_length ?? 0, payload.offset),
+      file_length: Math.max(payload.file_length ?? previousLength, payload.offset),
       cursor: payload.cursor,
     };
   }
@@ -98,6 +108,39 @@ export function rememberedKnownWindow(
     file_length: payload.file_length,
     cursor: payload.cursor,
   };
+}
+
+export function transcriptHoldsKnownTail(
+  state: TranscriptState,
+  known: KnownChatWindow,
+): boolean {
+  if (state.detachedUnit != null) return false;
+  let unit: "bytes" | "items";
+  if (isByteResumeCursor(known.cursor)) {
+    unit = "bytes";
+  } else {
+    const itemCursor = parseItemCountingCursor(known.cursor);
+    if (itemCursor == null || state.itemEpoch !== itemCursor.epoch) return false;
+    unit = "items";
+  }
+  if (state.lastKnownEnd != null && state.lastKnownEnd.unit === unit && state.lastKnownEnd.end > known.end_offset) {
+    return false;
+  }
+  let newestEnd = -1;
+  let hasExactNonShedEnd = false;
+  let hasShedAtOrPastEnd = false;
+  for (const segment of state.segments) {
+    if (segment.range == null) continue;
+    const segUnit = segment.range.unit === "items" ? "items" : "bytes";
+    if (segUnit !== unit) continue;
+    if (segment.range.end > newestEnd) newestEnd = segment.range.end;
+    if (segment.shed) {
+      if (segment.range.end >= known.end_offset) hasShedAtOrPastEnd = true;
+      continue;
+    }
+    if (segment.range.end === known.end_offset) hasExactNonShedEnd = true;
+  }
+  return hasExactNonShedEnd && !hasShedAtOrPastEnd && newestEnd === known.end_offset;
 }
 
 export type ChatBackfillResult = Omit<import("../../../gen/ChatBackfillResult").ChatBackfillResult, "messages" | "offset_kind"> & Partial<Pick<import("../../../gen/ChatBackfillResult").ChatBackfillResult, "offset_kind">> & {messages?: ChatMessage[]};

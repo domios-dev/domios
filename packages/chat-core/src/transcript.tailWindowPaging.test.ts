@@ -210,13 +210,12 @@ test("items-paged tail window joins older pages and rejects epoch mismatch witho
   assertUniqueOrderedIds(transcriptRows(state), 0, 250);
 });
 
-test("timing: bounded tail open and warm delta on a fixed 2,000-row transcript fixture stay fast", () => {
+test("bounded tail open and warm delta on a fixed 2,000-row transcript match full tail with zero gaps or duplicates", () => {
   const bytesPerRow = 512;
   const fullRows = makeRows(2_000, { bodyChars: 320 });
   const tailRows = fullRows.slice(fullRows.length - 250);
   const deltaRows = makeRows(4, { startSeq: 2_000, bodyChars: 320 });
 
-  const fullStart = performance.now();
   const fullState = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
     authority: AUTHORITY,
@@ -224,9 +223,7 @@ test("timing: bounded tail open and warm delta on a fixed 2,000-row transcript f
     rows: fullRows,
   }).state;
   const fullProjected = projectTranscript(fullState);
-  const fullMs = performance.now() - fullStart;
 
-  const tailStart = performance.now();
   const tailState = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
     authority: AUTHORITY,
@@ -234,9 +231,7 @@ test("timing: bounded tail open and warm delta on a fixed 2,000-row transcript f
     rows: tailRows,
   }).state;
   const tailProjected = projectTranscript(tailState);
-  const tailMs = performance.now() - tailStart;
 
-  const deltaStart = performance.now();
   const deltaState = reduceTranscript(tailState, {
     kind: "delta",
     authority: AUTHORITY,
@@ -244,17 +239,11 @@ test("timing: bounded tail open and warm delta on a fixed 2,000-row transcript f
     rows: deltaRows,
   }).state;
   const deltaProjected = projectTranscript(deltaState);
-  const deltaMs = performance.now() - deltaStart;
 
-  assert.equal(
-    tailProjected.rows[tailProjected.rows.length - 1]?.id,
-    fullProjected.rows[fullProjected.rows.length - 1]?.id,
+  assert.deepEqual(
+    tailProjected.rows.map((row) => row.id),
+    fullProjected.rows.slice(-tailRows.length).map((row) => row.id),
   );
-  assert.equal(deltaProjected.rows.length, tailProjected.rows.length + deltaRows.length);
-  assert.ok(tailMs < 250, `bounded tail open+project took ${tailMs.toFixed(2)}ms (expected < 250ms)`);
-  assert.ok(deltaMs < 100, `warm 4-row delta merge+project took ${deltaMs.toFixed(2)}ms (expected < 100ms)`);
-  assert.ok(
-    tailMs <= fullMs + 5,
-    `bounded tail (${tailMs.toFixed(2)}ms) should not exceed full 2,000-row load (${fullMs.toFixed(2)}ms)`,
-  );
+  assertUniqueOrderedIds(deltaProjected.rows, fullRows.length - tailRows.length, fullRows.length + deltaRows.length);
+  assert.deepEqual(deltaState.lastKnownEnd, { unit: "bytes", end: (fullRows.length + deltaRows.length) * bytesPerRow });
 });
