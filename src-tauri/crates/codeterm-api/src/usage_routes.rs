@@ -1,10 +1,9 @@
 use axum::{
     extract::{Query, Request, State as AxumState},
-    handler::Handler,
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, MethodRouter},
+    routing::{get, post},
     Json, Router,
 };
 use codeterm_service_core::agent::kpi_ledger::CleanHistoryError;
@@ -37,15 +36,6 @@ async fn require_local_owner_without_tab(request: Request, next: Next) -> Respon
     }
 }
 
-fn clean_history_post<H, T, S>(handler: H) -> MethodRouter<S>
-where
-    H: Handler<T, S>,
-    T: 'static,
-    S: Clone + Send + Sync + 'static,
-{
-    post(handler).route_layer(middleware::from_fn(require_local_owner_without_tab))
-}
-
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/usage/latest", get(usage_latest))
@@ -59,7 +49,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/usage/audit", get(usage_audit))
         .route(
             "/api/usage/ledger/clean-history",
-            clean_history_post(usage_clean_history),
+            post(usage_clean_history)
+                .route_layer(middleware::from_fn(require_local_owner_without_tab)),
         )
         .route("/api/usage/quality/record", post(usage_quality_record))
         .route("/api/usage/unit/new", post(usage_unit_new))

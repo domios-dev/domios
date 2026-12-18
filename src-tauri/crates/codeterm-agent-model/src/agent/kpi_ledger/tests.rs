@@ -886,8 +886,6 @@ fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
             .len(),
         1
     );
-
-    cleanup(&db);
 }
 
 #[test]
@@ -1020,6 +1018,4 @@ fn prune_unread_events_bounds_no_plan_coordination_while_preserving_quality_and_
     assert_eq!(ledger.last_read_at(), 0);
     let _ = ledger.quality_minus_rows(0, now).unwrap();
     assert!(ledger.last_read_at() > 0);
-
-    cleanup(&db);
 }

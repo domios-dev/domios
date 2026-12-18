@@ -20,11 +20,11 @@ fn spans_of(name: &str, transcript: &str) -> Vec<(String, Option<(u64, u64)>)> {
         .collect()
 }
 
-fn claude_user(at: &str) -> String {
+fn user_line(at: &str) -> String {
     format!(r#"{{"type":"user","message":{{"role":"user","content":"go"}},"timestamp":"{at}"}}"#)
 }
 
-fn claude_block(id: &str, at: &str, output: u64) -> String {
+fn assistant_block(id: &str, at: &str, output: u64) -> String {
     format!(
         r#"{{"type":"assistant","requestId":"req","message":{{"id":"{id}","role":"assistant","usage":{{"input_tokens":5,"output_tokens":{output}}}}},"timestamp":"{at}"}}"#
     )
@@ -35,35 +35,35 @@ fn join(lines: &[String]) -> String {
 }
 
 #[test]
-fn claude_response_spans_from_the_owner_message_to_its_last_block() {
+fn streamed_response_spans_from_the_owner_message_to_its_last_block() {
     let transcript = join(&[
-        claude_user("2026-05-21T06:00:00.000Z"),
-        claude_block("m1", "2026-05-21T06:00:09.000Z", 1),
-        claude_block("m1", "2026-05-21T06:00:09.002Z", 400),
+        user_line("2026-05-21T06:00:00.000Z"),
+        assistant_block("m1", "2026-05-21T06:00:09.000Z", 1),
+        assistant_block("m1", "2026-05-21T06:00:09.002Z", 400),
     ]);
-    let spans = spans_of("claude-owner", &transcript);
+    let spans = spans_of("owner-span", &transcript);
     assert_eq!(spans.len(), 1);
     let (start, end) = spans[0].1.unwrap();
     assert_eq!(end - start, 9_002, "block-to-block gap is not the duration");
 }
 
 #[test]
-fn claude_response_after_a_tool_result_starts_at_the_tool_result() {
+fn streamed_response_after_a_tool_result_starts_at_the_tool_result() {
     let tool_result = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result"}]},"timestamp":"2026-05-21T06:00:30.000Z"}"#;
     let transcript = join(&[
-        claude_user("2026-05-21T06:00:00.000Z"),
-        claude_block("m1", "2026-05-21T06:00:09.000Z", 50),
+        user_line("2026-05-21T06:00:00.000Z"),
+        assistant_block("m1", "2026-05-21T06:00:09.000Z", 50),
         tool_result.to_string(),
-        claude_block("m2", "2026-05-21T06:00:40.500Z", 300),
+        assistant_block("m2", "2026-05-21T06:00:40.500Z", 300),
     ]);
-    let spans = spans_of("claude-tool", &transcript);
+    let spans = spans_of("tool-span", &transcript);
     let second = spans.iter().find(|(key, _)| key.contains("m2")).unwrap();
     let (start, end) = second.1.unwrap();
     assert_eq!(end - start, 10_500);
 }
 
 #[test]
-fn codex_token_count_spans_from_the_last_user_or_tool_output_line() {
+fn token_count_event_spans_from_the_last_user_or_tool_output_line() {
     let count = |at: &str, total: u64, output: u64| {
         format!(
             r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{total},"cached_input_tokens":0,"output_tokens":{output},"total_tokens":{}}},"last_token_usage":{{"input_tokens":{total},"cached_input_tokens":0,"output_tokens":{output},"total_tokens":{}}}}}}}}}"#,
@@ -79,7 +79,7 @@ fn codex_token_count_spans_from_the_last_user_or_tool_output_line() {
         r#"{"timestamp":"2026-05-21T06:00:25.000Z","type":"response_item","payload":{"type":"function_call_output","output":"ok"}}"#.into(),
         count("2026-05-21T06:00:31.250Z", 500, 700),
     ]);
-    let spans = spans_of("codex", &transcript);
+    let spans = spans_of("token-count", &transcript);
     let durations: Vec<u64> = spans
         .iter()
         .map(|(_, span)| span.map(|(start, end)| end - start).unwrap())
@@ -96,10 +96,10 @@ fn resume_headers() -> Vec<String> {
 
 #[test]
 fn a_resume_header_stops_the_span_at_the_following_request() {
-    let mut lines = vec![claude_user("2026-05-21T04:00:00.000Z")];
+    let mut lines = vec![user_line("2026-05-21T04:00:00.000Z")];
     lines.extend(resume_headers());
     lines.push(r#"{"type":"api-request","timestamp":"2026-05-21T06:00:12.000Z"}"#.to_string());
-    lines.push(claude_block("m-resume", "2026-05-21T06:00:14.000Z", 200));
+    lines.push(assistant_block("m-resume", "2026-05-21T06:00:14.000Z", 200));
     let spans = spans_of("resume-after-header", &join(&lines));
     let (start, end) = spans
         .iter()
@@ -113,12 +113,12 @@ fn a_resume_header_stops_the_span_at_the_following_request() {
 #[test]
 fn an_api_request_written_before_the_resume_header_still_starts_the_span() {
     let mut lines = vec![
-        claude_user("2026-05-21T04:00:00.000Z"),
-        claude_block("m-old", "2026-05-21T04:00:09.000Z", 10),
+        user_line("2026-05-21T04:00:00.000Z"),
+        assistant_block("m-old", "2026-05-21T04:00:09.000Z", 10),
         r#"{"type":"api-request","timestamp":"2026-12-11T13:12:12.561Z"}"#.to_string(),
     ];
     lines.extend(resume_headers());
-    lines.push(claude_block("m-cited", "2026-12-11T13:12:14.753Z", 200));
+    lines.push(assistant_block("m-cited", "2026-12-11T13:12:14.753Z", 200));
     let spans = spans_of("resume-before-header", &join(&lines));
     let (start, end) = spans
         .iter()
@@ -131,6 +131,6 @@ fn an_api_request_written_before_the_resume_header_still_starts_the_span() {
 
 #[test]
 fn a_response_with_no_input_before_it_has_no_span() {
-    let transcript = join(&[claude_block("m1", "2026-05-21T06:00:09.000Z", 40)]);
+    let transcript = join(&[assistant_block("m1", "2026-05-21T06:00:09.000Z", 40)]);
     assert_eq!(spans_of("no-anchor", &transcript)[0].1, None);
 }

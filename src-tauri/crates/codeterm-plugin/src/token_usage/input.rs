@@ -25,8 +25,8 @@ pub fn line_is_request_input(value: &Value) -> bool {
     }
 }
 
-/// Claude writes this block when a session resumes after compaction. A turn
-/// span must not start from an input that sits before it.
+/// Written when a session resumes after compaction. A turn span must not start
+/// from an input that sits before it.
 pub fn line_is_resume_boundary(value: &Value) -> bool {
     matches!(
         value.get("type").and_then(Value::as_str),

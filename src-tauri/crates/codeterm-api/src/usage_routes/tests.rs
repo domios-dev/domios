@@ -141,10 +141,11 @@ async fn clean_history_route_admits_only_local_owner_without_tab_id() {
         let seen = reached.clone();
         let mut router: Router = Router::new().route(
             "/api/usage/ledger/clean-history",
-            clean_history_post(move || async move {
+            post(move || async move {
                 seen.store(true, Ordering::SeqCst);
                 StatusCode::OK
-            }),
+            })
+            .route_layer(middleware::from_fn(require_local_owner_without_tab)),
         );
         let label = format!("caller={caller:?} tab_id={tab_id:?}");
         if let Some(caller) = caller {

@@ -12,7 +12,7 @@ fn identity(tab: &str, model: &str, ts: u64) -> KpiEventInput {
         task_id: None,
         tab_id: tab.into(),
         role: Some("Worker".into()),
-        provider: "claude".into(),
+        provider: "fixture-provider".into(),
         model: Some(model.into()),
         timestamp: ts,
         kind: KpiEventKind::Send,
@@ -32,7 +32,7 @@ fn identity(tab: &str, model: &str, ts: u64) -> KpiEventInput {
 fn binding(tab: &str, identity: Option<KpiEventInput>) -> UsageBinding {
     UsageBinding {
         source_key: "/logs/session.jsonl".into(),
-        provider: "claude".into(),
+        provider: "fixture-provider".into(),
         session_id: "session".into(),
         tab_id: tab.into(),
         identity,

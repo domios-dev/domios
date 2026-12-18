@@ -36,7 +36,7 @@ mod tests {
             task_id: None,
             tab_id: "tab".into(),
             role: None,
-            provider: "claude".into(),
+            provider: "fixture-provider".into(),
             model: None,
             timestamp: 1,
             kind: KpiEventKind::TokenUsage,
@@ -56,7 +56,7 @@ mod tests {
     fn snapshot(at_ms: i64, weekly_pct: f32) -> UsageSample {
         UsageSample {
             usage_details: None,
-            provider: "claude".into(),
+            provider: "fixture-provider".into(),
             billing_mode: BillingMode::default(),
             limits_reported: true,
             account_id: None,
@@ -69,7 +69,7 @@ mod tests {
             spend_limit_cents: None,
             spend_remaining_cents: None,
             spend_resets_at_ms: None,
-            raw_text: "claude quota".into(),
+            raw_text: "fixture quota".into(),
         }
     }
 

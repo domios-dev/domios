@@ -376,13 +376,6 @@ fn compare_request_body(args: &CompareArgs) -> Result<serde_json::Value, String>
         FairnessCli::SameTaskId => "same_task_id",
         FairnessCli::SameTaskClass => "same_task_class",
     };
-    let task_class = if let Some(tag) = &args.task_class_tag {
-        Some(serde_json::json!({ "tag": tag }))
-    } else if let Some(section) = &args.task_class_section {
-        Some(serde_json::json!({ "section": section }))
-    } else {
-        None
-    };
     let mut body = serde_json::json!({
         "range": { "from": args.from, "to": args.to, "tz": args.tz },
         "fairness": fairness,
@@ -399,8 +392,10 @@ fn compare_request_body(args: &CompareArgs) -> Result<serde_json::Value, String>
             serde_json::json!([role])
         };
     }
-    if let Some(task_class) = task_class {
-        body["task_class"] = task_class;
+    if let Some(tag) = &args.task_class_tag {
+        body["task_class"] = serde_json::json!({ "tag": tag });
+    } else if let Some(section) = &args.task_class_section {
+        body["task_class"] = serde_json::json!({ "section": section });
     }
     if let Some(plan) = &args.plan {
         body["plan_id"] = serde_json::json!(plan);
