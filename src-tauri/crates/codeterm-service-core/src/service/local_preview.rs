@@ -366,6 +366,8 @@ pub fn check(
         policy.authorize(path, canonical)
     });
     let readable: std::collections::HashSet<_> = result.paths.drain(..).collect();
+    // Guarded by the read of each kind, not by `readable`, which leaves videos out.
+    result.media = html_preview::inspect_preview_media(&paths, &located, &policy);
     result.paths = paths
         .into_iter()
         .zip(located)
