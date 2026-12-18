@@ -91,6 +91,16 @@ test("a paged window cannot move a historical marker into an unrelated older or 
   assert.deepEqual(projectCompactionRows(newer, withProvider), newer);
 });
 
+test("a completed observation ignores a tail anchor newer than the compaction", () => {
+  const before = { ...rows[0], timestamp: String(start.at - 1) };
+  const newer = { ...rows[1], timestamp: String(start.at + 60_000) };
+  const running = observeCompaction(emptyCompactionHistory, start);
+  const history = observeCompaction(running, { ...start, afterId: newer.id, phase: "other", at: start.at + 1000 });
+  assert.deepEqual(projectCompactionRows([before, newer], running).map(row => row.id), ["a", "b", "compact-1"]);
+  assert.deepEqual(projectCompactionRows([before, newer], history).map(row => row.id), ["a", "compact-1", "b"]);
+  assert.deepEqual(projectCompactionRows([newer], history), [newer]);
+});
+
 test("reconciled provider compaction keeps /compact before the marker and preserves its expandable summary", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   const messages: NormalizedChatMessage[] = [

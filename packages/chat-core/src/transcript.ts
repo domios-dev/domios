@@ -247,12 +247,40 @@ function isLiveSegment(segment: TranscriptSegment): boolean {
 
 /** Finished historical dividers (compaction, interrupted); never messages, replies, thinking, tools, questions or approvals. */
 function isHistoricalDivider(row: NormalizedChatMessage): boolean {
-  return row.type === "system" && (
+  return row.type === "system" && row.contextCompaction?.state !== "running" && (
     row.timelineMarker?.kind === "context_compaction"
     || row.systemSubtype === "compact_boundary"
     || row.systemSubtype === "turn_interrupted"
     || row.systemSubtype === "turn_aborted"
   );
+}
+
+function placeHistoricalDividers(rows: NormalizedChatMessage[], hasEarlierHistory: boolean): NormalizedChatMessage[] {
+  let ordered = rows;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const row = ordered[index];
+    if (!isHistoricalDivider(row)) continue;
+    const at = timestampMs(row.timestamp);
+    if (at === null) continue;
+
+    let slot = index;
+    let previous = index - 1;
+    for (; previous >= 0; previous -= 1) {
+      const candidate = ordered[previous];
+      if (candidate.sourceSessionId !== row.sourceSessionId || candidate.inheritedFromSessionId !== row.inheritedFromSessionId
+        || candidate.timelineMarker?.kind === "history_gap") break;
+      const candidateAt = timestampMs(candidate.timestamp);
+      if (candidateAt === null) continue;
+      if (candidateAt <= at) break;
+      slot = previous;
+    }
+    if (slot === index) continue;
+    if (ordered === rows) ordered = rows.slice();
+    ordered.splice(index, 1);
+    if (previous < 0 && hasEarlierHistory) index -= 1;
+    else ordered.splice(slot, 0, row);
+  }
+  return ordered;
 }
 
 /** Finished runtime_warning notices only (a later stored user turn followed their turn); never current-turn or interactive rows. */
@@ -422,7 +450,7 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
 const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 const orderedRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 
-/** Provider IDs survive every source window; the newest occurrence wins. */
+/** Provider IDs reconcile across source windows, with the newest occurrence supplying content. */
 export function transcriptSourceRows(state: TranscriptState): NormalizedChatMessage[] {
   const cached = sourceRowsCache.get(state);
   if (cached) return cached;
@@ -431,10 +459,13 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = foldCompactionRows(withoutRepeatedCommands(placeLiveRows(mergeBatchesById(
+  const merged = mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  ), segments)));
+  );
+  const folded = foldCompactionRows(withoutRepeatedCommands(placeLiveRows(merged, segments)));
+  const cursor = transcriptBackfillCursor(state);
+  const rows = placeHistoricalDividers(folded, cursor == null ? state.evictedOlder > 0 : cursor > 0);
   sourceRowsCache.set(state, rows);
   return rows;
 }

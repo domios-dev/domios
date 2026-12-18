@@ -47,6 +47,24 @@ test("a reload shows the server's order whichever of the stored window and the l
   assert.deepEqual(shown(run([snapshot(0, stored), tail(...live), snapshot(0, stored), tail(...live)])), turns(1, 2, 3));
 });
 
+test("a late completed divider keeps its time in live rows, cached snapshots, and tail-first history", () => {
+  const divider: NormalizedChatMessage = {
+    id: "compact", type: "system", systemSubtype: "compact_boundary",
+    content: "summary", isCompactSummary: true, timestamp: at(1, 8),
+  };
+  const expected = [...storedTurn(1).map(row => row.id), divider.id, ...stored.slice(2).map(row => row.id)];
+  const liveRows = stored.map((row, seq) => ({
+    ...row, seq, timestamp: row.type === "assistant" ? undefined : row.timestamp,
+  }));
+  assert.deepEqual(shown(run([tail(...liveRows), tail(divider)])), expected);
+  assert.deepEqual(shown(run([snapshot(0, [...stored, divider])])), expected);
+
+  const recent = stored.slice(2);
+  const tailFirst = run([snapshot(50, [...recent, divider])]);
+  assert.deepEqual(shown(tailFirst), recent.map(row => row.id));
+  assert.deepEqual(shown(run([older(0, 50, [...storedTurn(1), divider])], tailFirst)), expected);
+});
+
 test("a row only the host knows keeps its place between stored rows", () => {
   const withNotice = [...liveTurn(1), interrupted(1), ...liveTurn(2), ...liveTurn(3)];
   const expected = ["send-1", "reply-1", "interrupted-1", ...turns(2, 3)];
