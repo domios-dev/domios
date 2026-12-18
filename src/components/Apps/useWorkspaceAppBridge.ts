@@ -809,16 +809,19 @@ export function useWorkspaceAppBridge(
       onDrag: (message) => {
         postToIframe(message);
       },
-      onDrop: (paths) => {
+      onDrop: (paths, point) => {
         if (paths.length === 0) return;
         const targetPeer = peerIdRef.current ?? relayTarget()?.id ?? null;
         if (targetPeer) {
           postToIframe(
-            buildDomiosFilesMessage({
-              ok: false,
-              error: "drop_local_only",
-              message: "OS file drops onto remote mesh apps are not supported",
-            }),
+            buildDomiosFilesMessage(
+              {
+                ok: false,
+                error: "drop_local_only",
+                message: "OS file drops onto remote mesh apps are not supported",
+              },
+              point,
+            ),
           );
           return;
         }
@@ -834,7 +837,7 @@ export function useWorkspaceAppBridge(
             iframeRef.current?.contentWindow === frameWindow &&
             frameWindow
           ) {
-            postToVerifiedFrameWindow(frameWindow, buildDomiosFilesMessage(result));
+            postToVerifiedFrameWindow(frameWindow, buildDomiosFilesMessage(result, point));
           }
         });
       },

@@ -3,7 +3,6 @@ import {
   buildDomiosDragMessage,
   dragMetaFromPaths,
   hitTestAppDropTarget,
-  physicalToClientPoint,
   type AppDropCandidate,
   type AppDropHit,
   type DomiosDragMessage,
@@ -18,7 +17,7 @@ export interface RegisteredAppDropTarget {
   getZIndex: () => number;
   isVisible: () => boolean;
   onDrag: (message: DomiosDragMessage) => void;
-  onDrop: (paths: string[]) => void;
+  onDrop: (paths: string[], point: { x: number; y: number }) => void;
 }
 
 const targets = new Map<string, RegisteredAppDropTarget>();
@@ -69,10 +68,8 @@ function collectCandidates(clientPoint: { x: number; y: number }): AppDropCandid
   return list;
 }
 
-function hitTestPhysicalPosition(position: { x: number; y: number }): AppDropHit | null {
+function hitTestClientPosition(clientPoint: { x: number; y: number }): AppDropHit | null {
   if (targets.size === 0) return null;
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-  const clientPoint = physicalToClientPoint(position, dpr);
   return hitTestAppDropTarget(clientPoint, collectCandidates(clientPoint));
 }
 
@@ -94,14 +91,14 @@ function handleFileDropEvent(payload: FileDropEvent): void {
     activeMeta = dragMetaFromPaths(payload.paths || []);
   }
 
-  const hit = hitTestPhysicalPosition(payload.position);
+  const hit = hitTestClientPosition(payload.position);
 
   if (payload.type === "drop") {
     const paths = payload.paths || [];
     sendLeaveIfHovered();
     activeMeta = EMPTY_META;
     if (!hit || paths.length === 0) return;
-    targets.get(hit.appId)?.onDrop(paths);
+    targets.get(hit.appId)?.onDrop(paths, { x: hit.x, y: hit.y });
     return;
   }
 
@@ -164,8 +161,8 @@ export function registerAppDropTarget(target: RegisteredAppDropTarget): () => vo
  * Returns true when the native Tauri drag/drop point lands on a visible
  * Workspace App iframe, so terminal/chat drop hooks ignore it.
  */
-export function isPointOverWorkspaceAppFrame(position: { x: number; y: number }): boolean {
-  return hitTestPhysicalPosition(position) !== null;
+export function isPointOverWorkspaceAppFrame(clientPoint: { x: number; y: number }): boolean {
+  return hitTestClientPosition(clientPoint) !== null;
 }
 
 export function __resetAppDropRegistryForTest(): void {

@@ -49,6 +49,8 @@ export type DomiosFilesMessage =
       type: "domios:files";
       ok: true;
       source: "host-inbox";
+      x: number;
+      y: number;
       dropId: string;
       files: WorkspaceAppDroppedFile[];
     }
@@ -57,6 +59,8 @@ export type DomiosFilesMessage =
       type: "domios:files";
       ok: false;
       source: "host-inbox";
+      x: number;
+      y: number;
       dropId?: string;
       files: [];
       error: string;
@@ -115,17 +119,6 @@ export function dragMetaFromPaths(paths: readonly string[]): DragPayloadMeta {
   return {
     count: paths.length,
     kinds: extractDragKinds(paths),
-  };
-}
-
-export function physicalToClientPoint(
-  position: { x: number; y: number },
-  devicePixelRatio: number,
-): { x: number; y: number } {
-  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
-  return {
-    x: position.x / dpr,
-    y: position.y / dpr,
   };
 }
 
@@ -195,13 +188,18 @@ export function buildDomiosDragMessage(
   };
 }
 
-export function buildDomiosFilesMessage(result: DropWorkspaceAppFilesResult): DomiosFilesMessage {
+export function buildDomiosFilesMessage(
+  result: DropWorkspaceAppFilesResult,
+  { x, y }: { x: number; y: number },
+): DomiosFilesMessage {
   if (result.ok) {
     return {
       protocol: DOMIOS_APP_PROTOCOL,
       type: "domios:files",
       ok: true,
       source: "host-inbox",
+      x,
+      y,
       dropId: result.drop_id,
       files: result.files,
     };
@@ -211,6 +209,8 @@ export function buildDomiosFilesMessage(result: DropWorkspaceAppFilesResult): Do
     type: "domios:files",
     ok: false,
     source: "host-inbox",
+    x,
+    y,
     dropId: result.drop_id,
     files: [],
     error: result.error,

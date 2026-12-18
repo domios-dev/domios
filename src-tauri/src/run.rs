@@ -16,6 +16,14 @@ fn register_client_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tau
         })
         .plugin(startup::native_notification())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<R>::new("native-drop-position")
+                .js_init_script(format!(
+                    "window.__DOMIOS_NATIVE_DROP_POSITION_IS_PHYSICAL__ = {};",
+                    cfg!(windows)
+                ))
+                .build(),
+        )
         .plugin({
             let mut updater = tauri_plugin_updater::Builder::new();
             if let Some(token) = option_env!("UPDATER_TOKEN") {
