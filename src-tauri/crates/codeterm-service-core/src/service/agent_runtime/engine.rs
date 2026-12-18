@@ -224,7 +224,7 @@ fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
     }
 }
 
-pub(in crate::service::agent_runtime) use accounts::ensure_addressed;
+pub(in crate::service::agent_runtime) use accounts::{ensure_addressed, ensure_for_stop};
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
     accounts::ensure(svc, tab, None).await
@@ -267,7 +267,7 @@ async fn ensure_scoped(
     expected_nonce: Option<String>,
     original: Option<crate::multiplexer::types::Tab>,
     acquisition: Option<Arc<accounts::ExpectedAcquisition>>,
-    respect_person_stop: bool,
+    mode: accounts::EnsureMode,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
@@ -485,9 +485,10 @@ async fn ensure_scoped(
             .map_err(|_| RuntimeFailure::Superseded)?
             .map_err(RuntimeFailure::Refused)?;
     }
-    let (start_gen, cancellation, waiting_start) = session
-        .recovery
-        .begin_start(!account_check::running(&session), respect_person_stop)?;
+    let (start_gen, cancellation, waiting_start) = session.recovery.begin_start(
+        !account_check::running(&session),
+        mode.respect_person_stop(),
+    )?;
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
     let (permit, check) = if prepared.is_ok() {
@@ -519,7 +520,7 @@ async fn ensure_scoped(
         return Err(reason);
     }
     drop((permit, waiting_start));
-    svc.wake_user_owner_on_state_change(tab);
+    mode.finish_ensure(svc, tab);
     Ok(session)
 }
 

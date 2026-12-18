@@ -1177,3 +1177,5 @@ fn stop_refused_before_turn_started_settles_if_turn_completes_idle() {
     assert!(session.context.lock().active_turn_id.is_none());
     let _peer = crate::async_runtime::block_on(server).unwrap();
 }
+
+mod idle_queue_stop_race;
