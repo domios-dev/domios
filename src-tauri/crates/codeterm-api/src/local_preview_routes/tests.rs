@@ -608,7 +608,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
         fixture.content(&fixture.owner, content.clone());
         let response = fixture.read(&fixture.owner, &path, "document").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{content}");
-        assert_eq!(json(response).await["error"]["code"], "preview_outside");
+        assert_eq!(json(response).await["error"]["code"], "preview_unshared");
     }
     for (kind, wire) in [
         (

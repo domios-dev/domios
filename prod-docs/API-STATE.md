@@ -222,6 +222,8 @@ The browser mirror uses `POST /api/tabs/{id}/preview/read` with `{ "path": "/abs
 
 A file must be referenced by that tab's own transcript: a complete canonical `<ds-image src="…" />`, `<ds-document src="…" />` or `<ds-page src="…" />` tag, an attachment, a recorded edit/diff path, or an image result path. Client-supplied paths do not grant access. Prose mentions, incomplete/malformed tags, legacy aliases, code, quoted/list/context/handoff examples and another tab's references grant nothing. A gallery uses a JSON `sources` attribute with at most 32 paths. Unavailable and refused reads return the same `404` JSON error; batch checks omit refused paths without exposing their existence.
 
+The owner's own client and the tab itself also see PNG, JPG, JPEG, GIF, WebP and SVG images that messages from this machine's agents name in that transcript: agent and Team messages, reports, reminders, system handoffs and inbound digests, whichever folder or agent pad holds the file. These grant pictures only, never writes. A message from a Neighbor, a Neighbor's tab, Telegram, another machine, a plugin or an app grants nothing, and one such frame or a broken frame voids the routed images of its whole input. Remote peers read what they read before. A refusal names its reason: `preview_unshared` (no message here shows the file), `preview_private`, `preview_linked`, `preview_bad_path`.
+
 Read returns `{ "data": "...", "media_type": "..." }`. Images use a base64 data URL. Batch returns `{ "paths": [...], "home": "..." }`. Desktop and browser share the same limits. HTML pages allow up to 200,000 bytes, UTF-8 documents up to 1,000,000 bytes, and GIF, WebP and SVG images up to 10 MiB. PNG and JPEG previews use host thumbnails with bounded source size and dimensions.
 
 A tab may preview referenced files nested inside its own canonical agent pad. An image read can also preview a referenced PNG, JPG, JPEG, GIF, WebP or SVG file in any agent pad. Other reads and writes in foreign pads remain private, as do other instance data files. Symlinks, junctions, hardlinks, traversal, UNC and device paths, and alternate streams are refused. SSH and cloud credential directories and credential and token filenames remain denied inside pads. Use `api.preview_secret_paths = ["/absolute/private"]` to deny additional absolute file or directory roots. Invalid roots fail closed.
@@ -232,4 +234,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 60 -->
+<!-- revision: 61 -->

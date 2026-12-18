@@ -46,7 +46,8 @@ fn code(error: &str) -> &'static str {
         _ => {}
     }
     match refusal_reason(error) {
-        "unreferenced" | "invalid_path" => "preview_outside",
+        "unreferenced" => "preview_unshared",
+        "invalid_path" => "preview_bad_path",
         "private_path" => "preview_private",
         "resolve_failed" if os_error(error, &[2, 3]) => "preview_missing",
         "resolve_failed" => "preview_unreadable",
