@@ -4,14 +4,16 @@ import { localThumbnailSource, type ThumbnailSource, type ToolEvent, type ToolRi
 import { CardChevron } from "../CompactCard";
 import { useId, type ReactNode } from "react";
 import { useLocalImage } from "../localImage";
+import { useMediaSize } from "../media/mediaSizeStore";
 import { ToolOutputContent } from "../ToolOutputContent";
 import { hasLinkifiableUrl, LinkifiedText } from "../MarkdownLink";
 import { ImageResultBody } from "./ImageResultBody";
 import { toolEventVisual } from "./toolVisualModel";
 import { StatusGlyph } from "./ToolActivityStream";
 
-function thumbnailNote(source: ThumbnailSource, failed: boolean): string {
-  if (source.kind === "local") return failed ? "not shown: local file could not be read" : "not shown yet: reading local file";
+function thumbnailNote(source: ThumbnailSource): string {
+  // A local file is only described once its read has failed.
+  if (source.kind === "local") return "not shown: local file could not be read";
   if (source.reason === "remote") return "not shown: path is not local, nothing was fetched";
   if (source.reason === "relative") return "not shown: path is not absolute";
   if (source.reason === "unsupported") return "not shown: not an image file";
@@ -44,7 +46,9 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
   const summary = rowSummary(rich, event) || "Result";
   const linkedSummary = hasLinkifiableUrl(summary);
   const alt = `${rich?.origin === "viewed" ? "Viewed image" : "Generated image"}: ${rich?.path ? fileName(rich.path) : "local file"}`;
-  const imageShown = Boolean(thumbnail.src);
+  const sized = useMediaSize(source.kind === "local" ? source.path : undefined, "preview");
+  // A local picture has its box from the start, so the text fields never come and go around it.
+  const pictured = source.kind === "local" && !thumbnail.failed;
   const statusName = event.status === "unresolved" ? "no result" : event.status;
 
   return (
@@ -61,7 +65,7 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
     >
       <div className="ct-reader-row flex min-w-0 items-center gap-2 pl-3"
         onClick={(e) => { if (e.target instanceof Element && !e.target.closest('button, a, input, select, textarea, [role="button"]')) onToggle(); }}>
-        {thumbnail.src && (
+        {thumbnail.src ? (
           <img
             data-testid="chat-rich-result-thumbnail"
             src={thumbnail.src}
@@ -71,6 +75,9 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
             style={{ borderColor: "var(--ct-border)" }}
             draggable={false}
           />
+        ) : source.kind === "local" && (
+          // Holds the row's height until the picture arrives, and after a failed read.
+          <span aria-hidden className="h-9 w-9 shrink-0 rounded-md border" style={{ borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)" }} />
         )}
         <button
           type="button"
@@ -106,12 +113,12 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
       </div>
       <div id={regionId} role="region" aria-label={`${visual.label} result details`} hidden={!expanded && !fullscreen} className="pb-2 pl-8 pr-3">
         {(expanded || fullscreen) && event.result && <ToolOutputContent text={event.result} />}
-        {(expanded || fullscreen) && thumbnail.src && rich?.path && source.kind === "local" && (
-          <ImageResultBody src={thumbnail.src} path={rich.path} localPath={source.path} name={fileName(source.path)} alt={alt} />
+        {(expanded || fullscreen) && rich?.path && source.kind === "local" && (
+          <ImageResultBody src={thumbnail.src} failed={thumbnail.failed} sized={sized} onBroken={thumbnail.markFailed} path={rich.path} localPath={source.path} name={fileName(source.path)} alt={alt} />
         )}
         {(expanded || fullscreen) && (rich ? (
           <dl data-testid="chat-rich-result-detail" className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-[11.5px]">
-            {rich.origin && !imageShown && <Field name="source">{rich.origin === "viewed" ? "image view" : "image generation"}</Field>}
+            {rich.origin && !pictured && <Field name="source">{rich.origin === "viewed" ? "image view" : "image generation"}</Field>}
             {rich.query !== undefined && <Field name="query">{rich.query}</Field>}
             {rich.kind === "web" && <Field name="results">{rich.resultCount ?? "not reported"}</Field>}
             {rich.action && <Field name="action">{rich.action}</Field>}
@@ -119,8 +126,8 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
             {rich.pattern && <Field name="pattern">{rich.pattern}</Field>}
             {rich.status && <Field name="status">{rich.status}</Field>}
             {rich.prompt && <Field name="prompt">{rich.prompt}</Field>}
-            {rich.kind === "image" && !imageShown && <Field name="path">{rich.path ?? "not reported"}</Field>}
-            {rich.kind === "image" && !imageShown && <Field name="thumbnail">{thumbnailNote(source, thumbnail.failed)}</Field>}
+            {rich.kind === "image" && !pictured && <Field name="path">{rich.path ?? "not reported"}</Field>}
+            {rich.kind === "image" && !pictured && <Field name="thumbnail">{thumbnailNote(source)}</Field>}
           </dl>
         ) : (
           <p data-testid="chat-rich-result-unavailable" className="m-0 break-all font-mono text-[11.5px]" style={{ color: "var(--ct-muted-fg)" }}>

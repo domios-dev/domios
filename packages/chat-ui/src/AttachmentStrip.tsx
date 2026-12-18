@@ -8,6 +8,7 @@ import { localArtifactOpeningAvailable } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { useLocalImage } from "./localImage";
+import { MediaLoading } from "./media/MediaPlaceholder";
 
 const TILE_BORDER = "color-mix(in srgb, var(--ct-accent, #58a6ff) 38%, transparent)";
 
@@ -45,11 +46,13 @@ function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen:
             className="block h-full w-full object-contain"
             draggable={false}
           />
-        ) : (
+        ) : local.failed || !attachment.path ? (
           <span className="inline-flex h-full w-16 flex-col items-center justify-center gap-1 text-[10px]" style={{ color: "var(--ct-muted-fg)" }}>
-            <ImageIcon size={16} strokeWidth={1.75} aria-hidden className={local.failed || inline ? "" : "opacity-50"} />
+            <ImageIcon size={16} strokeWidth={1.75} aria-hidden />
             {attachment.mimeType.replace("image/", "").split("+")[0].toUpperCase()}
           </span>
+        ) : (
+          <MediaLoading />
         )}
       </button>
       {triggerOverpaint && (

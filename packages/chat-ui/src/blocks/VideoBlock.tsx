@@ -1,9 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Film } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Film, RefreshCw } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { mediaCoordinator } from "./mediaCoordinator";
 import { useMediaLease } from "./mediaLease";
+import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPlaceholder";
+import { stageRatio } from "../media/mediaSizeModel";
+import { rememberMediaSize, useMediaSize } from "../media/mediaSizeStore";
 import {
   MediaErrorNotice,
   MediaFullscreenLightbox,
@@ -41,6 +44,9 @@ export function VideoBlock({
   const title = mediaTitle(label, src);
   const videoLease = useMediaLease(src);
   const posterLease = useMediaLease(poster, Boolean(poster));
+  // A video keeps its first-paint shape for the whole view: 16:9 until its size is remembered.
+  const sized = useMediaSize(src, "original", true);
+  const shown = useMediaReveal(videoLease.url, sized.settled);
   const cardRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -109,30 +115,48 @@ export function VideoBlock({
           />
         </header>
       )}
-      <div className="ct-media-video__stage">
-        {videoLease.status === "loading" && (
-          <div role="status" className="p-6 text-xs text-[var(--ct-muted-fg)]">Loading video…</div>
-        )}
-        {videoLease.status === "ready" && (
-          <video
-            ref={videoRef}
-            className="ct-media-video__player"
-            src={videoLease.url}
-            poster={posterLease.url ?? undefined}
-            controls
-            preload="metadata"
-            playsInline
-            aria-label={title}
-            onPlay={() => {
-              setPlaybackError(null);
-              mediaCoordinator.notifyPlay(id);
-              onOpen?.();
-            }}
-            onError={() => { if (!videoLease.renew()) setPlaybackError("Video playback failed."); }}
-          />
+      <div className="ct-media-video__stage" style={{ "--ct-media-ratio": stageRatio(sized.size) } as CSSProperties}>
+        {videoLease.status === "error" ? (
+          <MediaUnavailable name={title} kind="Video" reason={videoLease.error}>
+            <button type="button" className="ct-media-btn" onClick={videoLease.retry} aria-label="Retry loading media">
+              <RefreshCw size={12} aria-hidden />
+              <span>Retry</span>
+            </button>
+          </MediaUnavailable>
+        ) : (
+          <>
+            {shown.covered && <MediaLoading label={title} leaving={shown.fading} onShown={shown.onWaited} />}
+            {videoLease.status === "ready" && (
+              // Held transparent until its first frame, so controls never draw over the animation.
+              <video
+                ref={videoRef}
+                className={`ct-media-video__player ${shown.className}`}
+                src={videoLease.url}
+                poster={posterLease.url ?? undefined}
+                controls
+                preload="metadata"
+                playsInline
+                aria-label={title}
+                onLoadedMetadata={(event) => {
+                  const { videoWidth: width, videoHeight: height } = event.currentTarget;
+                  rememberMediaSize("original", tabId, src, { width, height });
+                }}
+                onLoadedData={shown.onDecoded}
+                // With `preload="metadata"` some engines stop before the first frame and fire only this.
+                onSuspend={(event) => { if (event.currentTarget.readyState >= 1) shown.onDecoded(); }}
+                onAnimationEnd={shown.onFaded}
+                onPlay={() => {
+                  shown.onDecoded();
+                  setPlaybackError(null);
+                  mediaCoordinator.notifyPlay(id);
+                  onOpen?.();
+                }}
+                onError={() => { if (!videoLease.renew()) { shown.onDecoded(); setPlaybackError("Video playback failed."); } }}
+              />
+            )}
+          </>
         )}
       </div>
-      {videoLease.status === "error" && <MediaErrorNotice message={videoLease.error} onRetry={videoLease.retry} />}
       {playbackError && <MediaErrorNotice message={playbackError} />}
       {!bare && !inspector && !inFullscreen && fullscreen && (
         <MediaFullscreenLightbox
