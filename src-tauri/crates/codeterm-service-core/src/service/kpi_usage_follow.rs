@@ -10,11 +10,10 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Mutex;
 
 use codeterm_plugin::provider::SessionFileTurnBoundary;
-#[cfg(not(test))]
 use notify::Watcher;
 
 use super::ServiceContext;
@@ -178,16 +177,9 @@ impl ServiceContext {
     }
 }
 
-#[cfg_attr(test, allow(dead_code))]
 enum FollowCmd {
-    Arm {
-        tab_id: String,
-        paths: Vec<PathBuf>,
-    },
-    Disarm {
-        tab_id: String,
-    },
-    #[cfg(not(test))]
+    Arm { tab_id: String, paths: Vec<PathBuf> },
+    Disarm { tab_id: String },
     Event(Vec<PathBuf>),
     Shutdown,
 }
@@ -202,7 +194,6 @@ impl FollowWorker {
         Self { tx: None }
     }
 
-    #[cfg(not(test))]
     fn with_sender(tx: Sender<FollowCmd>) -> Self {
         Self { tx: Some(tx) }
     }
@@ -238,30 +229,35 @@ impl UsageFollows {
         paths: Vec<PathBuf>,
         start_worker: impl FnOnce() -> Option<FollowWorker>,
     ) -> bool {
-        if self
-            .by_tab
-            .get(tab_id)
-            .is_some_and(|existing| existing == session_id)
+        if self.worker.is_some()
+            && self
+                .by_tab
+                .get(tab_id)
+                .is_some_and(|existing| existing == session_id)
         {
             return false;
         }
         if self.worker.is_none() {
             self.worker = start_worker();
         }
+        let Some(worker) = &self.worker else {
+            return false;
+        };
         self.by_tab
             .insert(tab_id.to_string(), session_id.to_string());
-        if let Some(worker) = &self.worker {
-            worker.send(FollowCmd::Arm {
-                tab_id: tab_id.to_string(),
-                paths,
-            });
-        }
+        worker.send(FollowCmd::Arm {
+            tab_id: tab_id.to_string(),
+            paths,
+        });
         true
     }
 
+    /// Disarms one tab and tears down the shared worker when no tabs remain followed.
     pub(crate) fn remove(&mut self, tab_id: &str) {
         if self.by_tab.remove(tab_id).is_some() {
-            if let Some(worker) = &self.worker {
+            if self.by_tab.is_empty() {
+                self.worker = None;
+            } else if let Some(worker) = &self.worker {
                 worker.send(FollowCmd::Disarm {
                     tab_id: tab_id.to_string(),
                 });
@@ -273,6 +269,30 @@ impl UsageFollows {
     pub(crate) fn len(&self) -> usize {
         self.by_tab.len()
     }
+
+    #[cfg(test)]
+    pub(crate) fn has_worker(&self) -> bool {
+        self.worker.is_some()
+    }
+}
+
+trait DirWatcher: Send + 'static {
+    fn watch(&mut self, path: &Path) -> Result<(), String>;
+    fn unwatch(&mut self, path: &Path);
+}
+
+struct NotifyDirWatcher(notify::RecommendedWatcher);
+
+impl DirWatcher for NotifyDirWatcher {
+    fn watch(&mut self, path: &Path) -> Result<(), String> {
+        self.0
+            .watch(path, notify::RecursiveMode::NonRecursive)
+            .map_err(|error| error.to_string())
+    }
+
+    fn unwatch(&mut self, path: &Path) {
+        let _ = self.0.unwatch(path);
+    }
 }
 
 fn start_shared_worker(service: &ServiceContext) -> Option<FollowWorker> {
@@ -283,7 +303,11 @@ fn start_shared_worker(service: &ServiceContext) -> Option<FollowWorker> {
     }
     #[cfg(not(test))]
     {
-        match spawn_shared_worker(service.clone()) {
+        let weak = service.weak_self();
+        if weak.strong_count() == 0 {
+            return None;
+        }
+        match spawn_shared_worker(weak) {
             Ok(worker) => Some(worker),
             Err(error) => {
                 log::debug!("[kpi] shared usage follow worker not started: {error}");
@@ -293,7 +317,6 @@ fn start_shared_worker(service: &ServiceContext) -> Option<FollowWorker> {
     }
 }
 
-#[cfg(not(test))]
 fn unique_existing_parents(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut parents = Vec::new();
     for path in paths {
@@ -306,11 +329,15 @@ fn unique_existing_parents(paths: &[PathBuf]) -> Vec<PathBuf> {
     parents
 }
 
-#[cfg(not(test))]
-fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> {
+fn spawn_shared_worker_with_notify<F>(
+    on_growth: F,
+) -> Result<(FollowWorker, std::thread::JoinHandle<()>), String>
+where
+    F: FnMut(&str, &[u8]) -> bool + Send + 'static,
+{
     let (tx, rx) = std::sync::mpsc::channel::<FollowCmd>();
     let event_tx = tx.clone();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let Ok(event) = event else {
             return;
         };
@@ -319,8 +346,32 @@ fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> 
         }
     })
     .map_err(|error| error.to_string())?;
+    spawn_worker_with_watcher(NotifyDirWatcher(watcher), tx, rx, on_growth)
+}
 
-    std::thread::Builder::new()
+#[cfg(not(test))]
+fn spawn_shared_worker(service: std::sync::Weak<ServiceContext>) -> Result<FollowWorker, String> {
+    let (worker, _handle) = spawn_shared_worker_with_notify(move |tab_id, chunk| {
+        let Some(svc) = service.upgrade() else {
+            return false;
+        };
+        svc.observe_bound_source_growth(tab_id, chunk);
+        true
+    })?;
+    Ok(worker)
+}
+
+fn spawn_worker_with_watcher<W, F>(
+    mut watcher: W,
+    tx: Sender<FollowCmd>,
+    rx: Receiver<FollowCmd>,
+    mut on_growth: F,
+) -> Result<(FollowWorker, std::thread::JoinHandle<()>), String>
+where
+    W: DirWatcher,
+    F: FnMut(&str, &[u8]) -> bool + Send + 'static,
+{
+    let handle = std::thread::Builder::new()
         .name("kpi-usage-follow".into())
         .spawn(move || {
             let mut tabs: HashMap<String, Vec<PathBuf>> = HashMap::new();
@@ -328,30 +379,29 @@ fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> 
             let mut parent_refs: HashMap<PathBuf, usize> = HashMap::new();
             let mut offsets: HashMap<(String, PathBuf), u64> = HashMap::new();
 
-            let disarm_tab =
-                |tab_id: &str,
-                 tabs: &mut HashMap<String, Vec<PathBuf>>,
-                 tab_parents: &mut HashMap<String, Vec<PathBuf>>,
-                 parent_refs: &mut HashMap<PathBuf, usize>,
-                 offsets: &mut HashMap<(String, PathBuf), u64>,
-                 watcher: &mut notify::RecommendedWatcher| {
-                    if let Some(old_paths) = tabs.remove(tab_id) {
-                        for path in old_paths {
-                            offsets.remove(&(tab_id.to_string(), path));
-                        }
+            let disarm_tab = |tab_id: &str,
+                              tabs: &mut HashMap<String, Vec<PathBuf>>,
+                              tab_parents: &mut HashMap<String, Vec<PathBuf>>,
+                              parent_refs: &mut HashMap<PathBuf, usize>,
+                              offsets: &mut HashMap<(String, PathBuf), u64>,
+                              watcher: &mut W| {
+                if let Some(old_paths) = tabs.remove(tab_id) {
+                    for path in old_paths {
+                        offsets.remove(&(tab_id.to_string(), path));
                     }
-                    if let Some(old_parents) = tab_parents.remove(tab_id) {
-                        for parent in old_parents {
-                            if let Some(count) = parent_refs.get_mut(&parent) {
-                                *count = count.saturating_sub(1);
-                                if *count == 0 {
-                                    parent_refs.remove(&parent);
-                                    let _ = watcher.unwatch(&parent);
-                                }
+                }
+                if let Some(old_parents) = tab_parents.remove(tab_id) {
+                    for parent in old_parents {
+                        if let Some(count) = parent_refs.get_mut(&parent) {
+                            *count = count.saturating_sub(1);
+                            if *count == 0 {
+                                parent_refs.remove(&parent);
+                                watcher.unwatch(&parent);
                             }
                         }
                     }
-                };
+                }
+            };
 
             while let Ok(cmd) = rx.recv() {
                 match cmd {
@@ -365,19 +415,22 @@ fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> 
                             &mut watcher,
                         );
                         let parents = unique_existing_parents(&paths);
-                        for parent in &parents {
-                            let count = parent_refs.entry(parent.clone()).or_insert(0);
-                            if *count == 0 {
-                                let _ = watcher.watch(parent, notify::RecursiveMode::NonRecursive);
+                        let mut watched_parents = Vec::new();
+                        for parent in parents {
+                            if let Some(count) = parent_refs.get_mut(&parent) {
+                                *count += 1;
+                                watched_parents.push(parent);
+                            } else if watcher.watch(&parent).is_ok() {
+                                parent_refs.insert(parent.clone(), 1);
+                                watched_parents.push(parent);
                             }
-                            *count += 1;
                         }
                         for path in &paths {
                             let len = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
                             offsets.insert((tab_id.clone(), path.clone()), len);
                         }
                         tabs.insert(tab_id.clone(), paths);
-                        tab_parents.insert(tab_id, parents);
+                        tab_parents.insert(tab_id, watched_parents);
                     }
                     FollowCmd::Disarm { tab_id } => {
                         disarm_tab(
@@ -398,12 +451,21 @@ fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> 
                                 }
                             }
                         }
+                        let mut alive = true;
                         for (tab_id, path) in hits {
                             let key = (tab_id.clone(), path.clone());
                             let offset = offsets.entry(key).or_insert(0);
                             read_growth_chunks(&path, offset, MAX_GROWTH_READ_BYTES, |chunk| {
-                                service.observe_bound_source_growth(&tab_id, chunk);
+                                if alive && !on_growth(&tab_id, chunk) {
+                                    alive = false;
+                                }
                             });
+                            if !alive {
+                                break;
+                            }
+                        }
+                        if !alive {
+                            break;
                         }
                     }
                     FollowCmd::Shutdown => break,
@@ -412,10 +474,9 @@ fn spawn_shared_worker(service: ServiceContext) -> Result<FollowWorker, String> 
             drop(watcher);
         })
         .map_err(|error| error.to_string())?;
-    Ok(FollowWorker::with_sender(tx))
+    Ok((FollowWorker::with_sender(tx), handle))
 }
 
-#[cfg(not(test))]
 fn paths_hit(changed_paths: &[PathBuf], target: &Path) -> bool {
     changed_paths.iter().any(|changed| {
         changed == target
@@ -424,7 +485,8 @@ fn paths_hit(changed_paths: &[PathBuf], target: &Path) -> bool {
 }
 
 /// Reads newly appended bytes in bounded chunks (`<= max_chunk`), keeping line boundaries
-/// intact whenever a newline falls inside the chunk.
+/// intact whenever a newline falls inside the chunk. On truncation or rotation (`len < offset`),
+/// resets to byte 0 and reads `0..len`.
 fn read_growth_chunks(
     path: &Path,
     offset: &mut u64,
@@ -441,8 +503,7 @@ fn read_growth_chunks(
         return;
     };
     if len < *offset {
-        *offset = len;
-        return;
+        *offset = 0;
     }
     if len == *offset {
         return;
@@ -477,119 +538,4 @@ fn read_growth_chunks(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn completion_append_matches_only_the_declared_session_event() {
-        let boundary = SessionFileTurnBoundary {
-            event_pointer: "/sessionUpdate".into(),
-            event_value: "turn_completed".into(),
-            session_pointer: "/sessionId".into(),
-        };
-        let line = br#"{"sessionUpdate":"turn_completed","sessionId":"sess-1","usage":{"input_tokens":1}}"#;
-        assert!(boundary.matches_append("sess-1", line));
-        assert!(!boundary.matches_append("other", line));
-        assert!(!boundary.matches_append(
-            "sess-1",
-            br#"{"sessionUpdate":"stop","sessionId":"sess-1"}"#
-        ));
-    }
-
-    #[test]
-    fn second_settle_for_the_same_session_does_not_create_a_second_follow() {
-        let mut follows = UsageFollows::default();
-        let mut starts = 0;
-        let mut start = || {
-            starts += 1;
-            Some(FollowWorker::noop())
-        };
-        assert!(follows.arm("tab", "sess-1", vec![PathBuf::from("a.jsonl")], &mut start));
-        assert!(!follows.arm("tab", "sess-1", vec![PathBuf::from("a.jsonl")], &mut start));
-        assert!(follows.arm("tab", "sess-2", vec![PathBuf::from("b.jsonl")], &mut start));
-        assert_eq!(starts, 1);
-        assert_eq!(follows.len(), 1);
-        follows.remove("tab");
-        assert_eq!(follows.len(), 0);
-    }
-
-    #[test]
-    fn many_tabs_share_a_single_follow_worker() {
-        let mut follows = UsageFollows::default();
-        let mut worker_starts = 0usize;
-        for index in 0..12 {
-            let tab = format!("tab-{index}");
-            let session = format!("sess-{index}");
-            let path = PathBuf::from(format!("transcript-{index}.jsonl"));
-            assert!(follows.arm(&tab, &session, vec![path], || {
-                worker_starts += 1;
-                Some(FollowWorker::noop())
-            }));
-        }
-        assert_eq!(worker_starts, 1, "N tabs must share exactly one worker");
-        assert_eq!(follows.len(), 12);
-        for index in 0..12 {
-            follows.remove(&format!("tab-{index}"));
-        }
-        assert_eq!(follows.len(), 0);
-    }
-
-    #[test]
-    fn huge_growth_is_read_in_bounded_chunks_preserving_lines() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("huge.jsonl");
-        let mut payload = Vec::new();
-        for i in 0..200 {
-            payload.extend_from_slice(
-                format!(
-                    "{{\"seq\":{i},\"sessionUpdate\":\"turn_completed\",\"sessionId\":\"s1\"}}\n"
-                )
-                .as_bytes(),
-            );
-        }
-        std::fs::write(&path, &payload).unwrap();
-
-        let cap = 256;
-        let mut offset = 0u64;
-        let mut chunks: Vec<Vec<u8>> = Vec::new();
-        read_growth_chunks(&path, &mut offset, cap, |chunk| {
-            assert!(chunk.len() <= cap, "chunk exceeded cap");
-            assert_eq!(chunk.last(), Some(&b'\n'), "chunk split a line");
-            chunks.push(chunk.to_vec());
-        });
-
-        assert!(
-            chunks.len() > 1,
-            "huge growth must be read across multiple chunks"
-        );
-        let reassembled: Vec<u8> = chunks.into_iter().flatten().collect();
-        assert_eq!(reassembled, payload);
-        assert_eq!(offset, payload.len() as u64);
-
-        let mut second_pass = 0usize;
-        read_growth_chunks(&path, &mut offset, cap, |_| second_pass += 1);
-        assert_eq!(second_pass, 0);
-
-        let large_path = dir.path().join("production-cap.jsonl");
-        let line = format!("{}\n", "x".repeat(1023));
-        let reps = (MAX_GROWTH_READ_BYTES / line.len()) + 5;
-        let large_payload = line.repeat(reps);
-        std::fs::write(&large_path, large_payload.as_bytes()).unwrap();
-        let mut large_offset = 0u64;
-        let mut large_chunks = 0usize;
-        let mut total_bytes = 0usize;
-        read_growth_chunks(
-            &large_path,
-            &mut large_offset,
-            MAX_GROWTH_READ_BYTES,
-            |chunk| {
-                assert!(chunk.len() <= MAX_GROWTH_READ_BYTES);
-                assert_eq!(chunk.last(), Some(&b'\n'));
-                large_chunks += 1;
-                total_bytes += chunk.len();
-            },
-        );
-        assert!(large_chunks >= 2);
-        assert_eq!(total_bytes, large_payload.len());
-    }
-}
+mod tests;
