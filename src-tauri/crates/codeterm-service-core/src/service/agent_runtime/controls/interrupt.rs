@@ -262,6 +262,31 @@ pub(super) fn interrupt_typed(
     interrupt_pressed(svc, tab, StopPress::at_press(svc, tab))
 }
 
+/// Wakes queued sends after Stop releases `session.gate` when Stop had to ensure the session.
+struct DeferredEnsureWake<'a> {
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    pending: bool,
+}
+
+impl<'a> DeferredEnsureWake<'a> {
+    fn new(svc: &'a ServiceContext, tab: &'a str, pending: bool) -> Self {
+        Self { svc, tab, pending }
+    }
+
+    fn disarm(&mut self) {
+        self.pending = false;
+    }
+}
+
+impl Drop for DeferredEnsureWake<'_> {
+    fn drop(&mut self) {
+        if self.pending {
+            self.svc.wake_user_owner_on_state_change(self.tab);
+        }
+    }
+}
+
 fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
@@ -277,10 +302,13 @@ fn interrupt_pressed(
     }
     crate::async_runtime::block_on(async {
         // Use a live ready session directly so Stop never wakes queued sends before taking gate.
-        let session = match super::super::user_delivery::ready_session(svc, tab) {
-            Some(session) => session,
-            None => engine::ensure_for_stop(svc, tab).await?,
+        let (session, ensured_for_stop) = match super::super::user_delivery::ready_session(svc, tab)
+        {
+            Some(session) => (session, false),
+            None => (engine::ensure_for_stop(svc, tab).await?, true),
         };
+        // Declared before `permit` so `permit` drops first on every exit before waking queued sends.
+        let mut deferred_wake = DeferredEnsureWake::new(svc, tab, ensured_for_stop);
         #[cfg(test)]
         before_gate_acquire(tab).await;
         let Ok(permit) = tokio::time::timeout(super::GATE_WAIT, session.gate.acquire()).await
@@ -352,6 +380,7 @@ fn interrupt_pressed(
                         let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
                         drop(permit);
                         if remaining_queued {
+                            deferred_wake.disarm();
                             svc.wake_user_owner_on_state_change(tab);
                         }
                         return Ok(InterruptOutcome::Stopped {
@@ -634,6 +663,7 @@ fn interrupt_pressed(
         }
         drop(permit);
         if had_turn && ended {
+            deferred_wake.disarm();
             svc.wake_user_owner_on_state_change(tab);
         }
         if persist_interrupted {
