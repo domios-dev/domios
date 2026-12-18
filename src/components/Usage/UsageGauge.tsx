@@ -4,8 +4,6 @@ import { formatResetsAt } from "./format";
 
 function shortDesc(title: string): string {
   switch (title) {
-    case "End of today":
-      return "by end of day";
     case "End of cycle":
       return "by end of cycle";
     case "Projection at reset":
@@ -133,6 +131,7 @@ function Marker({ marker, variantDefault, introHint, showLabel = true }: MarkerP
   const [introVisible, setIntroVisible] = useState(Boolean(introHint));
   const isPinned = marker.posPct > 100;
   const left = Math.max(0, Math.min(100, marker.posPct));
+  const edgeClass = left >= 92 ? "align-right" : left <= 8 ? "align-left" : "";
   const variant = marker.variant === "session" || marker.variant === "weekly" ? variantDefault : marker.variant;
 
   useEffect(() => {
@@ -150,7 +149,7 @@ function Marker({ marker, variantDefault, introHint, showLabel = true }: MarkerP
   return (
     <div
       ref={ref}
-      className={`ct-usage-mark ${variant} ${isPinned ? "pinned" : ""}`}
+      className={`ct-usage-mark ${variant} ${isPinned ? "pinned" : ""} ${edgeClass}`.trim()}
       style={{ left: `${left}%` }}
       onMouseEnter={show}
       onMouseLeave={hide}

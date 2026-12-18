@@ -6,6 +6,8 @@ import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
+import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
+import { UsageGauge } from "./UsageGauge";
 import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -455,4 +457,55 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("Weekly");
   expect(details.textContent).not.toContain("Full view");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history" || command === "usage_projection")).toBe(false);
+});
+
+describe("projection markers on weekly and session gauges", () => {
+  const weeklyProj = (end_of_today_pct: number, end_of_cycle_pct: number) => ({
+    end_of_today_pct,
+    end_of_cycle_pct,
+    rate_per_min_recent: 0.01,
+    today_so_far: 12,
+    avg_weekday_spend: 10,
+    avg_weekend_spend: 5,
+    dow_estimates: [10, 10, 10, 10, 10, 5, 5] as [number, number, number, number, number, number, number],
+    rest_of_today_est: 0,
+    day_actuals: [],
+    confidence: "high" as const,
+  });
+
+  it("shows only the single End of cycle mark when it projects ahead of current weekly usage, never a duplicate End of today dot", () => {
+    const markers = weeklyProjectionMarkers(weeklyProj(81, 85), 81);
+    expect(markers).toHaveLength(1);
+    expect(markers[0].title).toBe("End of cycle");
+    expect(markers[0].valuePct).toBe(85);
+    expect(markers[0].variant).toBe("warn");
+
+    // No redundant marker when projection sits at or below the current bar fill.
+    expect(weeklyProjectionMarkers(weeklyProj(81, 81), 81)).toEqual([]);
+    expect(weeklyProjectionMarkers(weeklyProj(80, 79), 81)).toEqual([]);
+
+    // Overspend projection pins to the right edge in danger tone even at 100% current.
+    const overspend = weeklyProjectionMarkers(weeklyProj(102, 118), 100);
+    expect(overspend).toHaveLength(1);
+    expect(overspend[0].variant).toBe("danger");
+    expect(overspend[0].posPct).toBe(118);
+
+    // Session projection also omits a redundant dot at or below current session fill.
+    expect(sessionProjectionMarkers({ projected_pct: 40, confidence: "high" } as never, 40)).toEqual([]);
+    expect(sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40)).toHaveLength(1);
+  });
+
+  it("renders one labelled End of cycle dot and clamps labels near the right edge", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const markers = weeklyProjectionMarkers(weeklyProj(81, 97), 81);
+    await act(async () => root!.render(
+      <UsageGauge label="Weekly" variant="weekly" pct={81} resetsAt={null} state="warn" markers={markers} now={Date.now()} />,
+    ));
+    const marks = host.querySelectorAll<HTMLElement>(".ct-usage-mark");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].className).toContain("align-right");
+    expect(marks[0].querySelector(".num")?.textContent).toBe("97%");
+  });
 });
