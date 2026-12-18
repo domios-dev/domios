@@ -345,7 +345,7 @@ function TabSessionChatBody({
     chatDocumentsStore.set(tabId, documentInventory(allMessages, documentAttachmentNames));
     chatChangesStore.set(tabId, allMessages);
   }, allMessages, documentAttachmentNames);
-  const bootSetupView = chatSetupView(tab, attachmentState === "attached");
+  const bootSetupView = useMemo(() => chatSetupView(tab, attachmentState === "attached"), [tab, attachmentState]);
   const hasTranscript = enrichedMessages.length > 0;
   const hasBoundSession = agentSessionId != null || chatBacking?.session_id != null;
   const localFirstTurnSends = useMemo(() => firstTurnLocalSends(deliverySends, tab?.pty_id, tab?.session_binding_nonce),
@@ -400,15 +400,13 @@ function TabSessionChatBody({
   const restoreLoadRefused = effectiveRestoreState(runtime.state) !== null || runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
-  const preSnapshotSends = preSnapshotDeliverySends({
+  const preSnapshotSends = useMemo(() => preSnapshotDeliverySends({
     hasBoundSession,
     attachmentState,
-    attachmentBlocked: showRemoteState || remoteChatReconnecting || restoreLoadRefused || runtimeFailed,
-    bootView: bootSetupView,
-    unavailable: transcriptUnavailable,
+    attachmentPaused: remoteChat.blocked,
     localFirstTurnSends: firstTurnReady ? localFirstTurnSends : [],
     undelivered,
-  });
+  }), [hasBoundSession, attachmentState, remoteChat.blocked, firstTurnReady, localFirstTurnSends, undelivered]);
   const setupView = showRemoteState ? CHAT_BODY_NONE : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? CHAT_BODY_NONE : chatBodyView({
     restoreLoadRefused,
     firstTurnReady,
@@ -427,8 +425,8 @@ function TabSessionChatBody({
   const renderedEnrichedMessages = useMemo(
     () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
-      && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, preSnapshotSends })), transientChat),
-    [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, preSnapshotSends, transientChat],
+      && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends })), transientChat),
+    [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;

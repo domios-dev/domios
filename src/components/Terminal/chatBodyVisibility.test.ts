@@ -4,6 +4,7 @@ import { describe, expect, finish, it } from "../../test/standaloneTest";
 import { firstTurnLocalSends, isLocalSendRow } from "./firstTurnLocalRows";
 import { createTranscriptState, projectTranscript, reduceTranscript, sendRow, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { canDeleteChatSend, canRetryChatSend, deliveryProjectionSends, sendForRow, undeliveredSends } from "./chatDeliveryModel";
+import { chatSetupView } from "./chatSetupModel";
 import {
   chatBodyView,
   chatChannelLoadingRow,
@@ -308,8 +309,7 @@ describe("chatRowVisible", () => {
   const statusNotice = { id: "status:1", type: "status" as const, systemSubtype: "turn_stop_reason", content: "Stopped", timestamp: "910" };
   const textRow = { id: "a-1", type: "assistant" as const, content: "reply", timestamp: "950" };
   const attaching = {
-    hasBoundSession: true, attachmentState: "attaching" as const, attachmentBlocked: false,
-    bootView: none, unavailable: null, localFirstTurnSends: [],
+    hasBoundSession: true, attachmentState: "attaching" as const, attachmentPaused: false, localFirstTurnSends: [],
   };
   const pendingView = { snapshotReady: false, hasHeldWindow: false, setupView: none };
 
@@ -369,6 +369,30 @@ describe("chatRowVisible", () => {
     expect(chatRowVisible(sendRow({ ...undeliveredSend, flowAtMs: 2_000 }), facts)).toBe(true);
   });
 
+  it("keeps restored sending rows out while a stopped or exited chat is attaching", () => {
+    const sending = { ...priorAttemptSend, restored: true };
+    const failed = { ...undeliveredSend, restored: true, requestFailed: true };
+    const queued = { ...failed, id: "restored-queue", correlationId: "queue-token", requestFailed: false, status: {
+      state: "held" as const, tab_id: "tab", send_id: "queue-transaction", correlationId: "queue-token",
+      error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
+    } };
+    const undelivered = [sending, failed, queued];
+    const stopped = chatSetupView({ agent_runtime_state: { state: "unloaded", epoch: 2 } });
+    const exited: ChatBodyView = { kind: "exited" };
+    for (const attachmentState of ["idle", "attaching"] as const) {
+      const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, attachmentState, undelivered });
+      for (const setupView of [stopped, exited]) {
+        const facts = { ...pendingView, setupView, attachmentState, preSnapshotSends };
+        expect(chatRowVisible(sendRow(sending), facts)).toBe(false);
+        expect(chatRowVisible(sendRow(failed), facts)).toBe(true);
+        expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
+      }
+    }
+    expect(preSnapshotDeliverySends({ ...attaching, attachmentState: "awaiting_store", undelivered })).toBe(undelivered);
+    const actionableOnly = [failed, queued];
+    expect(preSnapshotDeliverySends({ ...attaching, undelivered: actionableOnly })).toBe(actionableOnly);
+  });
+
   it("shows restored failures with Retry and Delete when attach settles or stops", () => {
     const failed = { ...undeliveredSend, restored: true, requestFailed: true };
     const delivered = { ...priorAttemptSend, restored: true, echo: { content: priorAttemptSend.content, timestampMs: 500 } };
@@ -381,13 +405,13 @@ describe("chatRowVisible", () => {
     const launchFailure: ChatBodyView = { kind: "launch_failed", reason: null };
     for (const [setupView, state] of [
       [setupFailure, { attachmentState: "failed" }],
-      [unavailable, { unavailable: "no_transcript_source" }],
-      [exited, { bootView: exited }],
-      [terminal, { bootView: terminal }],
-      [launchFailure, { bootView: launchFailure }],
+      [unavailable, {}],
+      [exited, {}],
+      [terminal, {}],
+      [launchFailure, {}],
       [none, { attachmentState: "awaiting_store" }],
       [none, { attachmentState: "awaiting_session" }],
-      [none, { attachmentBlocked: true }],
+      [none, { attachmentPaused: true }],
     ] as const) {
       const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, ...state, undelivered: undeliveredSends(sends) });
       const facts = { ...pendingView, setupView, preSnapshotSends };
@@ -418,10 +442,13 @@ describe("chatRowVisible", () => {
     const reconnecting = { ...restored, requestUncertain: true };
     for (const remoteSend of [offline, reconnecting]) {
       const preSnapshotSends = preSnapshotDeliverySends({
-        ...attaching, attachmentBlocked: true, undelivered: undeliveredSends([remoteSend]),
+        ...attaching, attachmentPaused: true, attachmentState: "idle", undelivered: undeliveredSends([remoteSend]),
       });
-      const facts = { ...pendingView, preSnapshotSends };
+      const facts = { ...pendingView, preSnapshotSends, attachmentState: "idle" as const, showRemoteState: true };
       expect(chatRowVisible(sendRow(remoteSend), facts)).toBe(true);
+      expect(chatRowVisible(accountNotice, facts)).toBe(true);
+      expect(chatRowVisible(runtimeNotice, facts)).toBe(true);
+      expect(chatRowVisible(statusNotice, facts)).toBe(true);
       expect(chatRowVisible(textRow, facts)).toBe(false);
     }
   });

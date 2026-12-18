@@ -32,6 +32,7 @@ export interface ChatBodyInput {
 
 export const CHAT_BODY_NONE: ChatBodyView = { kind: "none" };
 const CHAT_BODY_LOCKED: ChatBodyView = { kind: "locked" };
+const CHAT_BODY_LOADING: ChatBodyView = { kind: "starting", label: "Loading conversation" };
 
 export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.locked) return CHAT_BODY_LOCKED;
@@ -42,7 +43,7 @@ export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if ((input.firstTurnReady || input.hasPreSnapshotSends) && !input.unavailable) return CHAT_BODY_NONE;
   if (input.hasHeldWindow) return CHAT_BODY_NONE;
   if (input.snapshotReady === false) {
-    return input.unavailable ? { kind: "failed", reason: input.unavailable } : { kind: "starting", label: "Loading conversation" };
+    return input.unavailable ? { kind: "failed", reason: input.unavailable } : CHAT_BODY_LOADING;
   }
   if (input.snapshotReady === true) return CHAT_BODY_NONE;
   if (input.hasTranscript) return CHAT_BODY_NONE;
@@ -74,9 +75,7 @@ export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
 type PreSnapshotDelivery = {
   hasBoundSession: boolean;
   attachmentState: ChatAttachmentState;
-  attachmentBlocked: boolean;
-  bootView: ChatBodyView;
-  unavailable: ChatUnavailableReason | null;
+  attachmentPaused: boolean;
   localFirstTurnSends: readonly DeliverySend[];
   undelivered: readonly DeliverySend[];
 };
@@ -85,15 +84,19 @@ function initialAttachmentPending(state: ChatAttachmentState | undefined): boole
   return state === undefined || state === "idle" || state === "attaching";
 }
 
+function waitsForTranscript(send: DeliverySend): boolean {
+  if (!send.restored) return false;
+  const state = deliveryState(send);
+  return state !== "failed" && state !== "queued";
+}
+
 export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {
   const firstTurn = facts.localFirstTurnSends.filter(send => !send.restored && deliveryState(send) === "delivered");
   const sends = firstTurn.length ? [...facts.undelivered, ...firstTurn] : facts.undelivered;
-  const waitingForHistory = facts.hasBoundSession && initialAttachmentPending(facts.attachmentState)
-    && !facts.attachmentBlocked && !facts.unavailable
-    && (facts.bootView.kind === "none" || facts.bootView.kind === "starting");
+  const waitingForHistory = facts.hasBoundSession && initialAttachmentPending(facts.attachmentState) && !facts.attachmentPaused;
 
-  // Restored sends can resemble history while the transcript is still arriving.
-  return waitingForHistory ? sends.filter(send => !send.restored) : sends;
+  // Runtime and setup notices can coexist with an in-flight history read.
+  return waitingForHistory && sends.some(waitsForTranscript) ? sends.filter(send => !waitsForTranscript(send)) : sends;
 }
 
 export function chatRowVisible(
@@ -103,6 +106,7 @@ export function chatRowVisible(
     snapshotReady: boolean;
     hasHeldWindow: boolean;
     attachmentState?: ChatAttachmentState;
+    showRemoteState?: boolean;
     preSnapshotSends: readonly DeliverySend[];
   },
 ): boolean {
@@ -115,7 +119,8 @@ export function chatRowVisible(
     return isLocalSendRow(msg, facts.preSnapshotSends);
   }
   if (facts.snapshotReady || facts.hasHeldWindow || isLocalSendRow(msg, facts.preSnapshotSends)) return true;
-  return !initialAttachmentPending(facts.attachmentState) && (msg.type === "system" || msg.type === "status");
+  return (facts.showRemoteState || !initialAttachmentPending(facts.attachmentState))
+    && (msg.type === "system" || msg.type === "status");
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */
