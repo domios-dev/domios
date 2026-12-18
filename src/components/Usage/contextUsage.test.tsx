@@ -6,7 +6,7 @@ import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
-import { contextUsage, hasQuota } from "./contextUsage";
+import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/bridge", async (original) => ({ ...(await original<typeof import("../../lib/bridge")>()), invoke: bridge.invoke, listen: bridge.listen }));
@@ -77,8 +77,10 @@ describe("the shared context projection model", () => {
     expect(afterCompaction.remaining).toBe(176_800);
     expect(afterCompaction.chipText).toBe("2%");
     expect(afterCompaction.detailValue).toBe("2%");
-    expect(afterCompaction.session.tokens).toBe(171_340);
+    expect(afterCompaction.session.tokens).toBe(2_520);
+    expect(afterCompaction.session.details).toEqual({ input: 72, output: 2_448, cacheRead: 168_820, cacheWrite: 0 });
     expect(afterCompaction.session.costMicros).toBe(0);
+    expect(afterCompaction.session.costKind).toBe("session");
 
     // Over-limit clamps remaining to 0 and usedPercent to 100 without negative values
     const overflow = contextUsage({ used_tokens: 210_000, window_tokens: 200_000 }, null)!;
@@ -112,7 +114,7 @@ describe("the shared context projection model", () => {
       expect(occupancyOnly.chipText).toBe("12.4K");
       expect(occupancyOnly.detailValue).toBe("12.4K used");
       expect(occupancyOnly.detailNote).toBe("Limit unknown");
-      expect(occupancyOnly.session.tokens).toBe(171_340);
+      expect(occupancyOnly.session.tokens).toBe(2_520);
     }
 
     // Cumulative session tokens alone never fabricate a remaining value or display cumulative total as context
@@ -122,7 +124,43 @@ describe("the shared context projection model", () => {
     expect(unknownContext.chipText).toBe("—");
     expect(unknownContext.detailValue).toBe("—");
     expect(unknownContext.detailNote).toBe("Limit unknown");
-    expect(unknownContext.session.tokens).toBe(171_340);
+    expect(unknownContext.session.tokens).toBe(2_520);
+
+    // Subscription billing marks provider-reported cost as API-equivalent rather than out-of-pocket spend.
+    const subscriptionReading = contextUsage(fill, {
+      ...sessionReading,
+      billing_mode: "subscription",
+      token_usage: {
+        captured_at: 2,
+        value: {
+          input_tokens: 210_380_000,
+          output_tokens: 430_000,
+          cache_read_tokens: 208_000_000,
+          cache_write_tokens: 2_300_000,
+          cost_micros: 68_500_000,
+        },
+      },
+    })!;
+    expect(subscriptionReading.session.tokens).toBe(2_810_000);
+    expect(subscriptionReading.session.details).toEqual({
+      input: 80_000,
+      output: 430_000,
+      cacheWrite: 2_300_000,
+      cacheRead: 208_000_000,
+    });
+    expect(subscriptionReading.session.costMicros).toBe(68_500_000);
+    expect(subscriptionReading.session.costKind).toBe("api_equivalent");
+
+    // Pure token summary covers Claude (cache write folded into wire input), Codex (cache read only),
+    // OpenCode (cache write reported outside wire input), and uncached sessions.
+    expect(summarizeSessionTokens({ input_tokens: 1_500, output_tokens: 500 })).toEqual({
+      total: 2_000,
+      details: { input: 1_500, output: 500, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(summarizeSessionTokens({ input_tokens: 1_500, output_tokens: 200, cache_read_tokens: 1_000, cache_write_tokens: 800 })).toEqual({
+      total: 1_500,
+      details: { input: 500, output: 200, cacheRead: 1_000, cacheWrite: 800 },
+    });
 
     expect(hasQuota(null)).toBe(false);
     expect(hasQuota({ session_pct: 62 } as UsageSnapshot)).toBe(true);
@@ -208,12 +246,48 @@ describe("the usage bubble for a harness without quota", () => {
     expect(Number.parseFloat(fillBar!.style.width)).toBeCloseTo((45_500 * 100) / 131_072, 2);
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
-    expect(sessionSection.textContent).toContain("Session tokens18,400");
+    expect(sessionSection.textContent).toContain("Session tokens6.4K");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]')!;
-    expect(breakdown.textContent).toContain("Input17,900");
-    expect(breakdown.textContent).toContain("Output500");
-    expect(breakdown.textContent).toContain("Cached12,000");
+    expect(Array.from(breakdown.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache read"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["5.9K", "500", "12K"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.getAttribute("title"))).toEqual(["5,900", "500", "12,000"]);
     expect(breakdown.textContent).not.toContain("Cache write");
+    expect(sessionSection.textContent).toContain("Session cost$0.04");
+  });
+
+  it("labels subscription cost as Est. API cost and separates Cache read from Session tokens", async () => {
+    await mount(compactFill, {
+      provider: "claude",
+      captured_at: Date.now(),
+      limits_reported: false,
+      runtime_usage: [{
+        tab_id: "acp",
+        thread_id: "t",
+        billing_mode: "subscription",
+        rate_limits: null,
+        token_usage: {
+          captured_at: Date.now(),
+          value: {
+            input_tokens: 210_380_000,
+            output_tokens: 430_000,
+            cache_read_tokens: 208_000_000,
+            cache_write_tokens: 2_300_000,
+            cost_micros: 68_500_000,
+          },
+        },
+      }],
+    } as UsageSnapshot);
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
+    expect(sessionSection.textContent).toContain("Session tokens2.8M");
+    expect(sessionSection.textContent).toContain("Est. API cost$68.50");
+    expect(sessionSection.textContent).not.toContain("Session cost");
+    const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]')!;
+    expect(Array.from(breakdown.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache write", "Cache read"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["80K", "430K", "2.3M", "208M"]);
+    expect(Array.from(breakdown.querySelectorAll("dd")).map(row => row.getAttribute("title"))).toEqual(["80,000", "430,000", "2,300,000", "208,000,000"]);
   });
 
   it("shows the reported decode speed inside the popover only, never in the pill", async () => {
@@ -288,9 +362,9 @@ describe("the usage bubble for a harness without quota", () => {
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(dialog.textContent).toContain("Limit unknown");
     const sessionSection = dialog.querySelector('section[aria-label="Session usage"]')!;
-    expect(sessionSection.textContent).toContain("Session tokens25,401");
+    expect(sessionSection.textContent).toContain("Session tokens313");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]');
-    expect(Array.from(breakdown?.querySelectorAll("dd") ?? []).map(row => row.textContent)).toEqual(["25,368", "33", "25,088"]);
+    expect(Array.from(breakdown?.querySelectorAll("dd") ?? []).map(row => row.textContent)).toEqual(["280", "33", "25.1K"]);
   });
 
   it("shows not reported instead of zero when an ACP runtime snapshot has no token usage", async () => {
@@ -342,8 +416,8 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("Limit unknown");
     const breakdown = popover.querySelector('[aria-label="Token breakdown"]');
     expect(breakdown).not.toBeNull();
-    expect(Array.from(breakdown!.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cached"]);
-    expect(Array.from(breakdown!.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["1,000", "500", "400"]);
+    expect(Array.from(breakdown!.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cache read"]);
+    expect(Array.from(breakdown!.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["600", "500", "400"]);
     expect(popover.textContent).toContain("Opaque reason");
   });
 });

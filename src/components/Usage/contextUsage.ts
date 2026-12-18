@@ -8,20 +8,48 @@ export function formatCompactTokens(tokens: number): string {
 }
 
 export interface ContextTokenDetails {
+  /** Fresh uncached input tokens (excluding cache reads and, when folded into wire input_tokens, cache writes). */
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
 }
 
+export type SessionCostKind = "session" | "api_equivalent";
+
 export interface SessionUsageSummary {
-  /** Cumulative session tokens (input + output) reported across the session, when available. */
+  /** Cumulative new session tokens (new input + output + cache write), excluding cache reads. */
   tokens: number | null;
   details: ContextTokenDetails | null;
   breakdown: string | null;
   costMicros: number | null;
+  costKind: SessionCostKind;
   /** Average decode speed the provider reports for the session (`tokens_per_sec`), when it reports one. */
   tokensPerSecond: number | null;
+}
+
+/**
+ * Splits wire `TokenUsage` into fresh input, output, cache write, and cache read,
+ * computing `total = fresh input + output + cache write` so repeated cache reads
+ * do not inflate the headline session token count.
+ */
+export function summarizeSessionTokens(tokens: {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+}): { total: number; details: ContextTokenDetails } {
+  const wireInput = Math.max(0, tokens.input_tokens ?? 0);
+  const output = Math.max(0, tokens.output_tokens ?? 0);
+  const cacheRead = Math.max(0, tokens.cache_read_tokens ?? 0);
+  const cacheWrite = Math.max(0, tokens.cache_write_tokens ?? 0);
+  const freshInput = cacheWrite > 0 && cacheRead + cacheWrite <= wireInput
+    ? wireInput - cacheRead - cacheWrite
+    : Math.max(0, wireInput - cacheRead);
+  return {
+    total: freshInput + output + cacheWrite,
+    details: { input: freshInput, output, cacheRead, cacheWrite },
+  };
 }
 
 interface ContextUsageBase {
@@ -143,19 +171,21 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
  * Shows percentage of the compaction threshold (or model window when no compaction threshold is reported)
  * currently used, computed from the last request's real occupancy. Unknown limits stay honest and never fabricate a percentage.
  */
-export function contextUsage(context: unknown, runtime: RuntimeUsageProjection | null | undefined): ContextUsage | null {
+export function contextUsage(
+  context: unknown,
+  runtime: RuntimeUsageProjection | null | undefined,
+  billingMode?: RuntimeUsageProjection["billing_mode"] | null,
+): ContextUsage | null {
   const { used, window: rawWindow, compactionThreshold: rawThreshold } = readContextFields(context, runtime);
   const tokens = runtime?.token_usage?.value;
+  const tokenSummary = tokens ? summarizeSessionTokens(tokens) : null;
+  const effectiveBilling = runtime?.billing_mode ?? billingMode ?? "unknown";
   const session: SessionUsageSummary = {
-    tokens: tokens ? tokens.input_tokens + tokens.output_tokens : null,
-    details: tokens ? {
-      input: tokens.input_tokens ?? 0,
-      output: tokens.output_tokens ?? 0,
-      cacheRead: tokens.cache_read_tokens ?? 0,
-      cacheWrite: tokens.cache_write_tokens ?? 0,
-    } : null,
+    tokens: tokenSummary ? tokenSummary.total : null,
+    details: tokenSummary ? tokenSummary.details : null,
     breakdown: tokens && runtime ? runtimeTokenBreakdown(runtime) : null,
     costMicros: tokens?.cost_micros ?? contextCostMicros(context),
+    costKind: effectiveBilling === "subscription" ? "api_equivalent" : "session",
     tokensPerSecond: contextTokensPerSecond(context),
   };
 
