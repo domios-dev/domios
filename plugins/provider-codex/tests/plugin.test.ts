@@ -230,7 +230,7 @@ eq(plugin.meta.displayName, "Codex", "meta.displayName");
     "detectActiveSession", "enumerateSessions", "findSession", "folderTrustAnswered", "checkForUpdate", "isDirectoryTrusted", "detectSessionModel", "detectSessionReasoningEffort", "parseSessionMessages", "parseSessionObservations", "classifyTabState",
     "detectLaunchSession", "releaseTabLaunchArtifacts", "sweepLaunchArtifacts", "classifiedPromptAutoResponse",
     "updatePromptSafeChoice", "providerSelfUpdateCapability", "runtimePlan", "runtimeResponse", "runtimeReduce", "runtimeStoredHistory", "runtimeStoredHistoryAvailable", "runtimeStoredRecords",
-    "runAgentTask", "abortAgentTask",
+    "runAgentTask", "abortAgentTask", "mcpConfig",
     "openSession", "sendMessage", "poll", "closeSession", "viewCall", "discoverRemoteTask", "pureScreenParsers",
   ].sort();
   eq(Object.keys(loadHostPlugin()).sort(), expectedSurface, "plugin exposes the supported API surface");

@@ -82,6 +82,7 @@ it("renders image, document and page embeds through invoke and authenticated web
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/pixel.png", kind: "image" } },
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/report.md", kind: "document" } },
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/view.html", kind: "page" } },
+    { path: "/api/tabs/owned-tab/preview/check", body: { paths: ["/work/pixel.png"] } },
   ]);
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for pixel.png"]')!.click());
   expect(document.querySelector<HTMLButtonElement>('button[aria-label="Reveal pixel.png"]')?.disabled).toBe(true);
@@ -193,7 +194,11 @@ it.each(["Documents", "message capsule"])("downloads the scoped original from %s
   const openLabel = isDocuments ? "Fullscreen pixel.png" : "Open image pixel.png";
   await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${openLabel}"]`)!.click());
   expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe(previewImage);
-  expect(requests).toEqual([{ path: "/api/tabs/image-owner/preview/read", body: { path: previewPath, kind: "image" } }]);
+  expect(requests).toEqual([
+    { path: "/api/tabs/image-owner/preview/read", body: { path: previewPath, kind: "image" } },
+    // The Documents reader also asks for the picture's size before it arrives.
+    ...(isDocuments ? [{ path: "/api/tabs/image-owner/preview/check", body: { paths: [previewPath] } }] : []),
+  ]);
   const downloads: { href: string; name: string }[] = [];
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     downloads.push({ href: this.getAttribute("href")!, name: this.download });
