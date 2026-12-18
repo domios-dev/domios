@@ -205,7 +205,7 @@ export function writeTomlTable(path: string[], table: TomlTable): string {
   return [`${header}\n${own.map((row) => `${row}\n`).join("")}`, ...nested].join("\n");
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
@@ -214,7 +214,7 @@ function sameValue(a: unknown, b: unknown): boolean {
       && sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
-function tableAt(data: TomlTable, path: string[]): TomlValue | undefined {
+export function tableAt(data: TomlTable, path: string[]): TomlValue | undefined {
   let value: TomlValue | undefined = data;
   for (const part of path) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -224,12 +224,13 @@ function tableAt(data: TomlTable, path: string[]): TomlValue | undefined {
 }
 
 /** Everything but the table at `path`; parents left empty by its removal do not count. */
-function without(data: TomlTable, path: string[]): TomlTable {
+export function without(data: TomlTable, path: string[]): TomlTable {
   const [head, ...rest] = path;
   const out: TomlTable = {};
   for (const [key, value] of Object.entries(data)) {
     if (key !== head) out[key] = value;
-    else if (rest.length && typeof value === "object" && !Array.isArray(value)) {
+    // A JSON file may hold null where a table is expected.
+    else if (rest.length && value && typeof value === "object" && !Array.isArray(value)) {
       const left = without(value, rest);
       if (Object.keys(left).length) out[key] = left;
     }

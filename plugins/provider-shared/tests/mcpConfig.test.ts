@@ -219,6 +219,25 @@ note = """
   assert.equal(claudeConfigFile(place(undefined, "/custom")), "/custom/.claude.json");
 }
 
+// ── JSON: only the entry's own bytes change ───────────────────────────────
+
+{
+  const place: McpPlace = { cwd: "/w", home: "/home/ann", windows: false, env: () => null };
+  const user = { scope: "user", path: "/home/ann/.claude.json" } as const;
+  const head = '{\n  "big": 12345678901234567890,\n  "order": {"10": 1, "2": [1, 2]},\n  "mcpServers": {\n    "keep": {"command": "k", "args": ["a", "b"]},\n    "old": {\n      "command": "o"\n    }';
+  const tail = '\n  },\n  "after": 1.50\n}\n';
+  const change = (change: Parameters<typeof planChange>[3], text = head + tail) => planChange(claudeMcpDialect, user, text, change, place).text;
+
+  const added = change({ kind: "put", scope: "user", name: "new", create: true, command: "n" });
+  assert.ok(added.startsWith(`${head},\n    "new": {`) && added.endsWith(`\n    }${tail}`), "adding touches nothing else");
+  assert.equal(change({ kind: "remove", scope: "user", name: "new" }, added), head + tail, "removing it restores the bytes");
+  const edited = change({ kind: "put", scope: "user", name: "old", create: false, command: "o2" });
+  assert.ok(edited.startsWith(head.slice(0, head.indexOf('"old": '))) && edited.endsWith(tail));
+  const emptied = change({ kind: "remove", scope: "user", name: "old" }, change({ kind: "remove", scope: "user", name: "keep" }));
+  assert.equal(emptied, head.slice(0, head.indexOf('"mcpServers": {') + 15) + tail.slice(tail.indexOf("}")));
+  assert.deepEqual(JSON.parse(change({ kind: "put", scope: "user", name: "n", create: true, command: "n" }, '{"a":1}')), { a: 1, mcpServers: { n: { type: "stdio", command: "n", args: [] } } });
+}
+
 // ── OpenCode ──────────────────────────────────────────────────────────────
 
 {

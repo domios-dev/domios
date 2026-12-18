@@ -7,6 +7,8 @@ import {
   hideArg, isRecord, maskArgs, maskRaw, maskUrl, Refusal, referencedNames, refuse, restoreArgs, restoreUrl,
   restoreValues, safeOutput, type Raw,
 } from "./mcpSecrets";
+import { editJsonMember } from "./jsonSpans";
+import { sameValue, tableAt, without, type TomlTable } from "./tomlDocument";
 
 export { isRecord, MASK, maskArgs, maskRaw, maskUrl, refuse, safeOutput, type Raw } from "./mcpSecrets";
 
@@ -392,35 +394,31 @@ export function* runMcpConfig(host: McpHost, dialect: McpDialect, request: McpCo
 
 /** A JSON settings file whose servers sit at `key`; everything else is written back as it was. */
 export function jsonDocument(text: string | null, key: string[]): McpDocument {
-  let root: Raw = {};
-  if (text?.trim()) {
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!isRecord(parsed)) throw new Error();
-      root = parsed;
-    } catch {
-      refuse("The settings file is not plain JSON (comments or a syntax error). Edit it by hand.");
-    }
-  }
-  let at: unknown = root;
-  for (const part of key) at = isRecord(at) ? at[part] : undefined;
-  const servers = isRecord(at) ? (at as Record<string, Raw>) : {};
+  const base = text?.trim() ? text : "{}\n";
+  const root = parseObject(base)
+    ?? refuse("The settings file is not plain JSON (comments or a syntax error). Edit it by hand.");
+  const table = tableAt(root as TomlTable, key);
+  const servers = isRecord(table) ? (table as unknown as Record<string, Raw>) : {};
   return {
     servers,
     show: (name, raw) => JSON.stringify({ [name]: raw }, null, 2),
     replace(name, raw) {
-      let parent = root;
-      for (const part of key) {
-        if (parent[part] === undefined) parent[part] = {};
-        const next = parent[part];
-        if (!isRecord(next)) refuse(`The settings file holds something else under "${part}". Edit it by hand.`);
-        parent = next as Raw;
+      const out = editJsonMember(base, key, name, raw);
+      const path = [...key, name];
+      const next = parseObject(out) as TomlTable | undefined;
+      if (!next || !sameValue(without(next, path), without(root as TomlTable, path)) || !sameValue(tableAt(next, path), raw ?? undefined)) {
+        refuse("This file cannot be rewritten safely. Edit it by hand.");
       }
-      if (raw) parent[name] = raw;
-      else delete parent[name];
-      const indent = /\n([ \t]+)\S/.exec(text ?? "")?.[1] ?? "  ";
-      const out = JSON.stringify(root, null, indent);
-      return (text === null || text.endsWith("\n") ? `${out}\n` : out).replace(/\n/g, text?.includes("\r\n") ? "\r\n" : "\n");
+      return out;
     },
   };
+}
+
+function parseObject(text: string): Raw | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
