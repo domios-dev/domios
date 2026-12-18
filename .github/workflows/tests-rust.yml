@@ -67,6 +67,8 @@ jobs:
       matrix:
         suite: [full]
     env:
+      # Linking many test binaries at once exhausts a 16 GB runner and gets it shut down.
+      CARGO_BUILD_JOBS: '2'
       # GitHub withholds secrets from fork pull requests; our hosted jobs use the private store over its public edge.
       AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
