@@ -21,6 +21,7 @@ mod macos_capture;
 #[cfg(target_os = "macos")]
 mod macos_hotkey;
 mod overlay;
+pub(crate) mod recording;
 pub(crate) mod types;
 #[cfg(windows)]
 mod windows_capture;
@@ -41,6 +42,8 @@ const EVENT_CLEAR: &str = "screenshot-clear";
 struct ActiveSession {
     session_id: String,
     tab_id: Option<String>,
+    /// The confirmed selection starts a screen recording instead of saving a still.
+    record: bool,
     hide_domios: bool,
     from_global_hotkey: bool,
     hid_main_window: bool,
@@ -65,6 +68,7 @@ pub(crate) fn shutdown_global_hotkey() {
 }
 
 pub(crate) fn destroy_all_overlays(app: &AppHandle) {
+    recording::shutdown();
     CLOSING_OVERLAYS.store(true, Ordering::Release);
     *session_slot().lock() = None;
     overlay::destroy_all_overlays(app);
@@ -76,7 +80,7 @@ pub(crate) fn is_overlay_window(label: &str) -> bool {
 }
 
 pub(crate) fn handle_overlay_window_event(window: &Window, event: &tauri::WindowEvent) {
-    if CLOSING_OVERLAYS.load(Ordering::Acquire) {
+    if CLOSING_OVERLAYS.load(Ordering::Acquire) || recording::is_control_label(window.label()) {
         return;
     }
     if matches!(
@@ -191,6 +195,9 @@ fn cancel_active_session(app: &AppHandle, expected_session_id: Option<&str>) {
     let Some(session) = take_active_session(expected_session_id) else {
         return;
     };
+    if session.record {
+        recording::emit_cancelled(app, session.tab_id.clone());
+    }
     let app_clone = app.clone();
     let session_id = session.session_id;
     let restore_main = session.hid_main_window;
@@ -209,6 +216,9 @@ async fn cancel_active_session_and_wait(app: &AppHandle) {
     let Some(session) = take_active_session(None) else {
         return;
     };
+    if session.record {
+        recording::emit_cancelled(app, session.tab_id.clone());
+    }
     let app_clone = app.clone();
     let session_id = session.session_id;
     let restore_main = session.hid_main_window;
@@ -233,10 +243,23 @@ pub(crate) async fn screenshot_begin(
     tab_id: Option<String>,
     hide_domios: bool,
     from_global_hotkey: bool,
+    record: Option<bool>,
 ) -> Result<BeginCaptureResponse, String> {
     let started_at = Instant::now();
     // Wait for any previous unfinished session's overlay hide/clear to settle before starting a new one.
     cancel_active_session_and_wait(&app).await;
+
+    let record = record.unwrap_or(false);
+    if record {
+        let refusal = if recording::is_active() {
+            Some("A recording is already running.".to_owned())
+        } else {
+            recording::unavailable_reason()
+        };
+        if let Some(message) = refusal {
+            return Ok(BeginCaptureResponse::Error { message });
+        }
+    }
 
     #[cfg(target_os = "macos")]
     if !macos_capture::has_screen_recording_permission() {
@@ -369,6 +392,7 @@ pub(crate) async fn screenshot_begin(
     *session_slot().lock() = Some(ActiveSession {
         session_id: session_id.clone(),
         tab_id,
+        record,
         hide_domios,
         from_global_hotkey,
         hid_main_window,
@@ -581,6 +605,11 @@ pub(crate) async fn screenshot_confirm(
     };
     let session = taken.ok_or_else(|| "Screenshot session is no longer active".to_string())?;
 
+    if session.record {
+        record_selection(app, session, monitor_id, (x, y, width, height)).await?;
+        return Ok(String::new());
+    }
+
     // Close all overlays and bring Domios forward in one immediate step before PNG encoding.
     let app_close = app.clone();
     let closing_id = session.session_id.clone();
@@ -644,6 +673,67 @@ pub(crate) async fn screenshot_confirm(
     Ok(saved_path)
 }
 
+/// Takes the overlays off screen first, so the first recorded frame never shows them.
+async fn record_selection(
+    app: AppHandle,
+    session: ActiveSession,
+    monitor_id: String,
+    crop: (u32, u32, u32, u32),
+) -> Result<(), String> {
+    let hide_main = session.hide_domios && !session.hid_main_window;
+    let app_main = app.clone();
+    let closing_id = session.session_id.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = app.run_on_main_thread(move || {
+        hide_overlays_cleanly(&app_main, &closing_id);
+        let _ = tx.send(hide_main && set_main_window_visible(&app_main, false));
+    });
+    let hid = rx.await.unwrap_or(false) || session.hid_main_window;
+    #[cfg(windows)]
+    tokio::task::spawn_blocking(windows_capture::flush_compositor)
+        .await
+        .ok();
+
+    let Some(monitor) = session
+        .snapshot
+        .monitors
+        .into_iter()
+        .find(|m| m.descriptor.id == monitor_id)
+    else {
+        recording::emit_cancelled(&app, session.tab_id);
+        if hid {
+            let app_main = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                set_main_window_visible(&app_main, true);
+            });
+        }
+        return Err(format!("Monitor '{monitor_id}' not found"));
+    };
+    let selection = recording::Selection {
+        monitor: monitor.descriptor,
+        logical_rect: monitor.overlay_logical_rect,
+        crop,
+    };
+    recording::start(app, selection, session.tab_id, hid).await
+}
+
+#[tauri::command]
+pub(crate) fn screen_record_stop(app: AppHandle, discard: bool) {
+    recording::request_stop(&app, discard);
+}
+
+#[tauri::command]
+pub(crate) async fn screen_record_set_global_hotkey(
+    app: AppHandle,
+    shortcut: String,
+) -> Result<GlobalHotkeyResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        hotkey::set_global_hotkey(&app, hotkey::HotkeySlot::Recording, &shortcut)
+    })
+    .await
+    .map_err(|err| format!("Global hotkey update interrupted: {err}"))
+}
+
 #[tauri::command]
 pub(crate) fn screenshot_cancel(app: AppHandle, session_id: String) -> Result<(), String> {
     cancel_active_session(&app, Some(&session_id));
@@ -655,9 +745,11 @@ pub(crate) async fn screenshot_set_global_hotkey(
     app: AppHandle,
     shortcut: String,
 ) -> Result<GlobalHotkeyResponse, String> {
-    tokio::task::spawn_blocking(move || hotkey::set_global_hotkey(&app, &shortcut))
-        .await
-        .map_err(|err| format!("Global hotkey update interrupted: {err}"))
+    tokio::task::spawn_blocking(move || {
+        hotkey::set_global_hotkey(&app, hotkey::HotkeySlot::Screenshot, &shortcut)
+    })
+    .await
+    .map_err(|err| format!("Global hotkey update interrupted: {err}"))
 }
 
 #[tauri::command]

@@ -17,16 +17,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE, WM_APP, WM_HOTKEY, WNDCLASSW,
 };
 
-use super::hotkey::{conflict_response, disabled_response, emit_global_hotkey, ok_response};
+use super::hotkey::{
+    conflict_response, disabled_response, emit_global_hotkey, ok_response, HotkeySlot,
+};
 use super::types::{GlobalHotkeyResponse, HotkeyKey, ParsedShortcut};
 
-const HOTKEY_ID: i32 = 1;
 const WM_UPDATE_HOTKEY: u32 = WM_APP + 1;
 const WM_SHUTDOWN_HOTKEY: u32 = WM_APP + 2;
 const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
 
 struct PendingUpdate {
     app: AppHandle,
+    slot: HotkeySlot,
     shortcut: String,
     parsed: Option<ParsedShortcut>,
     reply: mpsc::SyncSender<GlobalHotkeyResponse>,
@@ -34,7 +36,8 @@ struct PendingUpdate {
 
 struct HotkeyWorker {
     hwnd_raw: isize,
-    pending: Mutex<Option<PendingUpdate>>,
+    /// A queue: both shortcuts register at startup and neither may overwrite the other.
+    pending: Mutex<Vec<PendingUpdate>>,
 }
 
 static WORKER: OnceLock<Mutex<Option<HotkeyWorker>>> = OnceLock::new();
@@ -46,11 +49,12 @@ fn worker_slot() -> &'static Mutex<Option<HotkeyWorker>> {
 
 pub(crate) fn set_hotkey(
     app: AppHandle,
+    slot: HotkeySlot,
     shortcut: &str,
     parsed: Option<ParsedShortcut>,
 ) -> GlobalHotkeyResponse {
     if parsed.is_none() {
-        unregister();
+        unregister(slot);
         return disabled_response();
     }
     let Some(hwnd_raw) = ensure_worker_started() else {
@@ -64,8 +68,9 @@ pub(crate) fn set_hotkey(
     {
         let guard = worker_slot().lock();
         if let Some(worker) = guard.as_ref() {
-            *worker.pending.lock() = Some(PendingUpdate {
+            worker.pending.lock().push(PendingUpdate {
                 app,
+                slot,
                 shortcut: shortcut.to_owned(),
                 parsed,
                 reply: tx,
@@ -94,7 +99,7 @@ pub(crate) fn set_hotkey(
         })
 }
 
-pub(crate) fn unregister() {
+pub(crate) fn unregister(slot: HotkeySlot) {
     let guard = worker_slot().lock();
     let Some(worker) = guard.as_ref() else {
         return;
@@ -103,8 +108,9 @@ pub(crate) fn unregister() {
         return;
     };
     let (tx, rx) = mpsc::sync_channel(1);
-    *worker.pending.lock() = Some(PendingUpdate {
+    worker.pending.lock().push(PendingUpdate {
         app,
+        slot,
         shortcut: String::new(),
         parsed: None,
         reply: tx,
@@ -153,7 +159,7 @@ fn ensure_worker_started() -> Option<isize> {
     let hwnd_raw = ready_rx.recv().ok()??;
     *guard = Some(HotkeyWorker {
         hwnd_raw,
-        pending: Mutex::new(None),
+        pending: Mutex::new(Vec::new()),
     });
     Some(hwnd_raw)
 }
@@ -166,32 +172,38 @@ unsafe extern "system" fn hotkey_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_HOTKEY => {
-            if wparam.0 == HOTKEY_ID as usize {
+            if let Some(slot) = HotkeySlot::from_id(wparam.0 as u32) {
                 let app = ACTIVE_APP.lock().clone();
                 if let Some(app) = app {
-                    emit_global_hotkey(&app);
+                    emit_global_hotkey(&app, slot);
                 }
             }
             LRESULT(0)
         }
         WM_UPDATE_HOTKEY => {
-            let update = {
+            let updates = {
                 let guard = worker_slot().lock();
-                guard.as_ref().and_then(|w| w.pending.lock().take())
+                guard
+                    .as_ref()
+                    .map(|w| std::mem::take(&mut *w.pending.lock()))
+                    .unwrap_or_default()
             };
-            if let Some(update) = update {
-                let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+            for update in updates {
+                let id = update.slot.id() as i32;
+                let _ = UnregisterHotKey(Some(hwnd), id);
                 *ACTIVE_APP.lock() = Some(update.app);
                 let response = match update.parsed {
                     None => disabled_response(),
-                    Some(parsed) => register_on_hwnd(hwnd, &update.shortcut, parsed),
+                    Some(parsed) => register_on_hwnd(hwnd, id, &update.shortcut, parsed),
                 };
                 let _ = update.reply.send(response);
             }
             LRESULT(0)
         }
         WM_SHUTDOWN_HOTKEY => {
-            let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+            for slot in [HotkeySlot::Screenshot, HotkeySlot::Recording] {
+                let _ = UnregisterHotKey(Some(hwnd), slot.id() as i32);
+            }
             let _ = DestroyWindow(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
@@ -242,7 +254,12 @@ fn run_message_loop(ready_tx: mpsc::SyncSender<Option<isize>>) {
     }
 }
 
-fn register_on_hwnd(hwnd: HWND, shortcut: &str, parsed: ParsedShortcut) -> GlobalHotkeyResponse {
+fn register_on_hwnd(
+    hwnd: HWND,
+    id: i32,
+    shortcut: &str,
+    parsed: ParsedShortcut,
+) -> GlobalHotkeyResponse {
     let mut mods = MOD_NOREPEAT;
     if parsed.ctrl {
         mods |= MOD_CONTROL;
@@ -257,7 +274,7 @@ fn register_on_hwnd(hwnd: HWND, shortcut: &str, parsed: ParsedShortcut) -> Globa
         mods |= MOD_WIN;
     }
     let vk = vk_for_key(parsed.key);
-    let result = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID, mods, vk) };
+    let result = unsafe { RegisterHotKey(Some(hwnd), id, mods, vk) };
     match result {
         Ok(()) => ok_response(shortcut),
         Err(err) if err.code() == HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED) => {
