@@ -38,17 +38,33 @@ fn print_cron_ack(json: bool, state: &str, id: &str) {
     }
 }
 
+/// Matches the server's cron run summary cap (`run_watcher::cron_end::recovery::MAX_SUMMARY`).
+const MAX_CRON_SUMMARY_BYTES: usize = 16 * 1024;
+
 /// clap rejects `--summary` together with `--summary-file`, so at most one is set.
 fn resolve_summary(
     summary: Option<String>,
     summary_file: Option<&std::path::Path>,
 ) -> Result<Option<String>, String> {
-    match summary_file {
-        Some(path) => std::fs::read_to_string(path)
-            .map(Some)
-            .map_err(|e| format!("cannot read --summary-file {}: {e}", path.display())),
-        None => Ok(summary),
+    let Some(path) = summary_file else {
+        return Ok(summary);
+    };
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read --summary-file {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CRON_SUMMARY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read --summary-file {}: {e}", path.display()))?;
+    if bytes.len() > MAX_CRON_SUMMARY_BYTES {
+        return Err(format!(
+            "--summary-file {} exceeds the {MAX_CRON_SUMMARY_BYTES}-byte cron summary limit",
+            path.display()
+        ));
     }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| format!("--summary-file {} is not valid UTF-8: {e}", path.display()))
 }
 
 fn cron_completion_params(

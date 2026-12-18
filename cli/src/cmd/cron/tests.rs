@@ -72,3 +72,28 @@ fn summary_file_bytes_are_the_summary_and_a_missing_file_errors() {
     assert!(super::resolve_summary(None, Some(&dir.join("missing.md"))).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn summary_file_enforces_server_summary_size_cap() {
+    let dir = std::env::temp_dir().join(format!("cron-summary-cap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exact = dir.join("exact.md");
+    let exact_body = "a".repeat(super::MAX_CRON_SUMMARY_BYTES);
+    std::fs::write(&exact, &exact_body).unwrap();
+    assert_eq!(
+        super::resolve_summary(None, Some(&exact))
+            .unwrap()
+            .as_deref(),
+        Some(exact_body.as_str())
+    );
+
+    let oversized = dir.join("oversized.md");
+    std::fs::write(&oversized, "a".repeat(super::MAX_CRON_SUMMARY_BYTES + 1)).unwrap();
+    let err = super::resolve_summary(None, Some(&oversized)).unwrap_err();
+    assert!(err.contains("--summary-file"), "{err}");
+    assert!(
+        err.contains(&super::MAX_CRON_SUMMARY_BYTES.to_string()),
+        "{err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
