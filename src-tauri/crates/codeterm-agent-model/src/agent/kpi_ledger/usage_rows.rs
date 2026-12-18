@@ -108,12 +108,13 @@ impl KpiLedger {
         source_path: &str,
         cursor: UsageCursorState,
     ) -> Result<(), String> {
+        let cutoff = self.cached_clean_cutoff();
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction()
             .map_err(|e| format!("kpi ledger usage transaction: {}", e))?;
         for event in events {
-            Self::insert_with(&tx, event, false)?;
+            Self::insert_with(&tx, event, false, cutoff)?;
         }
         upsert_cursor(&tx, source_path, cursor)?;
         tx.commit()
@@ -173,6 +174,7 @@ impl KpiLedger {
         superseded: &[(u64, TokenCounts)],
         cursor: UsageCursorState,
     ) -> Result<UsageRebuildOutcome, String> {
+        let cutoff = self.cached_clean_cutoff();
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction()
@@ -196,7 +198,7 @@ impl KpiLedger {
             match owner {
                 Some(row) => {
                     outcome.plans.extend(row.plan_id.clone());
-                    Self::insert_with(&tx, &row.token_event(response), true)?;
+                    Self::insert_with(&tx, &row.token_event(response), true, cutoff)?;
                 }
                 None => {
                     if !merge_existing(&tx, response)? {

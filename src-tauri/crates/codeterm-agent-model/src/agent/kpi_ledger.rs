@@ -322,6 +322,8 @@ pub struct KpiLedger {
     /// provider/model spend cache warm.
     token_usage_generation: AtomicU64,
     last_read_at: AtomicU64,
+    /// Cached `clean_started_at` mark (`u64::MAX` when unset); avoids per-row SQL checks.
+    clean_started_at: AtomicU64,
     analytics_cache: Mutex<analytics::AggregateCache>,
     provider_model_cache: Mutex<ProviderModelCache>,
     /// Single-flight flag of the background Jev judging pass.
@@ -350,12 +352,16 @@ impl KpiLedger {
             ));
         }
         Self::init_schema(&conn).map_err(|e| format!("init kpi ledger schema: {}", e))?;
+        let clean_started_at = usage_fact::load_clean_cutoff(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             db_path: db_path.to_path_buf(),
             generation: AtomicU64::new(0),
             token_usage_generation: AtomicU64::new(0),
             last_read_at: AtomicU64::new(0),
+            clean_started_at: AtomicU64::new(
+                clean_started_at.unwrap_or(usage_fact::UNSET_CLEAN_CUTOFF),
+            ),
             analytics_cache: Mutex::default(),
             provider_model_cache: Mutex::default(),
             judging: std::sync::atomic::AtomicBool::new(false),
@@ -806,8 +812,12 @@ impl KpiLedger {
 
     /// Write-once: always appends, unlike OrchestrationLedger's UPSERT-on-report.
     pub fn insert(&self, event: &KpiEventInput) -> Result<(), String> {
+        let cutoff = self.cached_clean_cutoff();
+        if cutoff.is_some_and(|c| event.timestamp < c) {
+            return Ok(());
+        }
         let conn = self.conn.lock();
-        Self::insert_with(&conn, event, false)?;
+        Self::insert_with(&conn, event, false, cutoff)?;
         if event.kind == KpiEventKind::TokenUsage {
             self.committed_token_usage();
         } else {
@@ -818,8 +828,13 @@ impl KpiLedger {
 
     /// A colliding `dedup_key` is a retry: coordination kinds ignore it and token usage
     /// merges into its row. Kinds that leave `dedup_key` `None` insert unconditionally.
-    fn insert_with(conn: &Connection, event: &KpiEventInput, replace: bool) -> Result<(), String> {
-        if usage_fact::before_clean_cutoff(conn, event.timestamp)? {
+    fn insert_with(
+        conn: &Connection,
+        event: &KpiEventInput,
+        replace: bool,
+        clean_cutoff: Option<u64>,
+    ) -> Result<(), String> {
+        if clean_cutoff.is_some_and(|cutoff| event.timestamp < cutoff) {
             return Ok(());
         }
         let values = "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)";
@@ -869,12 +884,13 @@ impl KpiLedger {
         if events.is_empty() {
             return Ok(());
         }
+        let cutoff = self.cached_clean_cutoff();
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction()
             .map_err(|e| format!("kpi ledger transaction: {}", e))?;
         for event in events {
-            Self::insert_with(&tx, event, false)?;
+            Self::insert_with(&tx, event, false, cutoff)?;
         }
         tx.commit()
             .map_err(|e| format!("kpi ledger commit: {}", e))?;

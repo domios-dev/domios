@@ -11,8 +11,9 @@ mod clean;
 mod transcript;
 
 pub use audit::{TranscriptCoverage, UsageAuditCheck, UsageAuditReport};
-pub(super) use clean::before_clean_cutoff;
+pub(super) use clean::load_clean_cutoff;
 pub(super) use clean::CLEAN_MARK;
+pub(super) use clean::UNSET_CLEAN_CUTOFF;
 pub use clean::{CleanHistoryError, CleanHistoryOutcome};
 pub use transcript::{REASON_NO_TRANSCRIPT, REASON_UNATTRIBUTED};
 
@@ -185,13 +186,13 @@ impl KpiLedger {
         if candidate.event.kind != KpiEventKind::TokenUsage {
             return Err("usage candidates must be token_usage events".into());
         }
-        let mut conn = self.conn.lock();
         let ended_secs = candidate
             .ts_end_ms
             .map_or(candidate.event.timestamp, |ms| ms / 1000);
-        if before_clean_cutoff(&conn, ended_secs)? {
+        if self.before_clean_cutoff(ended_secs) {
             return Ok(UsageWrite::BeforeCleanCutoff);
         }
+        let mut conn = self.conn.lock();
         let tx = conn
             .transaction()
             .map_err(|e| format!("usage fact transaction: {e}"))?;

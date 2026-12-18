@@ -125,13 +125,14 @@ impl KpiLedger {
             params![key, json],
         )
         .map_err(|e| e.to_string())?;
-        Self::insert_with(&tx, &archived, false)?;
+        Self::insert_with(&tx, &archived, false, self.cached_clean_cutoff())?;
         tx.commit().map_err(|e| e.to_string())?;
         self.committed_token_usage();
         Ok(())
     }
 
     pub fn rebuild_runtime_usage(&self) -> Result<UsageRebuildOutcome, String> {
+        let cutoff = self.cached_clean_cutoff();
         let mut outcome = UsageRebuildOutcome::default();
         let mut conn = self.conn.lock();
         let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -147,7 +148,7 @@ impl KpiLedger {
                     .map_err(|e| e.to_string())?;
                 outcome.responses += 1;
                 outcome.plans.extend(event.plan_id.clone());
-                Self::insert_with(&tx, &event, true)?;
+                Self::insert_with(&tx, &event, true, cutoff)?;
             }
         }
         tx.commit().map_err(|e| e.to_string())?;

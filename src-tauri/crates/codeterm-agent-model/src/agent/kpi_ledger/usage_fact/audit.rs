@@ -77,7 +77,8 @@ impl KpiLedger {
     ) -> Result<UsageAuditReport, String> {
         let (facts, rejects, checks) = {
             let conn = self.conn.lock();
-            let transcript_check = transcript_parity(&conn, transcripts)?;
+            let transcript_check =
+                transcript_parity(&conn, transcripts, self.cached_clean_cutoff())?;
             let empty = TEXT_COLUMNS
                 .iter()
                 .map(|column| format!("TRIM({column}) = ''"))
@@ -183,6 +184,7 @@ impl KpiLedger {
 fn transcript_parity(
     conn: &Connection,
     transcripts: &[TranscriptCoverage],
+    clean_cutoff: Option<u64>,
 ) -> Result<UsageAuditCheck, String> {
     const NAME: &str = "transcript_responses_unaccounted";
     let failed = |e: rusqlite::Error| format!("{NAME}: {e}");
@@ -202,7 +204,7 @@ fn transcript_parity(
     for source in transcripts {
         let (mut total, mut facts, mut rejects) = (0u64, 0u64, 0u64);
         for (response_id, ended_secs) in &source.responses {
-            if super::before_clean_cutoff(conn, *ended_secs)? {
+            if clean_cutoff.is_some_and(|cutoff| *ended_secs < cutoff) {
                 continue;
             }
             total += 1;

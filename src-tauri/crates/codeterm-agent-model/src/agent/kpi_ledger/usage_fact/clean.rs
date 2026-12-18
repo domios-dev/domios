@@ -2,12 +2,15 @@
 //! transcript rebuild can never resurrect what was cleared. Cursors and every other
 //! table stay untouched.
 
+use std::sync::atomic::Ordering;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::agent::kpi_ledger::KpiLedger;
 
 pub(in crate::agent::kpi_ledger) const CLEAN_MARK: &str = "clean_started_at";
+pub(in crate::agent::kpi_ledger) const UNSET_CLEAN_CUTOFF: u64 = u64::MAX;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CleanHistoryOutcome {
@@ -29,14 +32,9 @@ pub enum CleanHistoryError {
     Failed(String),
 }
 
-pub(in crate::agent::kpi_ledger) fn before_clean_cutoff(
+pub(in crate::agent::kpi_ledger) fn load_clean_cutoff(
     conn: &Connection,
-    timestamp_secs: u64,
-) -> Result<bool, String> {
-    Ok(clean_cutoff(conn)?.is_some_and(|cutoff| timestamp_secs < cutoff))
-}
-
-fn clean_cutoff(conn: &Connection) -> Result<Option<u64>, String> {
+) -> Result<Option<u64>, String> {
     conn.query_row(
         "SELECT since_ts FROM kpi_ledger_marks WHERE mark = ?1",
         params![CLEAN_MARK],
@@ -48,8 +46,18 @@ fn clean_cutoff(conn: &Connection) -> Result<Option<u64>, String> {
 }
 
 impl KpiLedger {
+    pub(in crate::agent::kpi_ledger) fn cached_clean_cutoff(&self) -> Option<u64> {
+        let raw = self.clean_started_at.load(Ordering::Acquire);
+        (raw != UNSET_CLEAN_CUTOFF).then_some(raw)
+    }
+
+    pub(in crate::agent::kpi_ledger) fn before_clean_cutoff(&self, timestamp_secs: u64) -> bool {
+        self.cached_clean_cutoff()
+            .is_some_and(|cutoff| timestamp_secs < cutoff)
+    }
+
     pub fn clean_started_at(&self) -> Result<Option<u64>, String> {
-        clean_cutoff(&self.conn.lock())
+        Ok(self.cached_clean_cutoff())
     }
 
     /// Snapshots the ledger beside its file, moves the cutoff forward, then removes rows
@@ -63,7 +71,7 @@ impl KpiLedger {
     ) -> Result<CleanHistoryOutcome, CleanHistoryError> {
         let failed = |e: String| CleanHistoryError::Failed(e);
         let mut conn = self.conn.lock();
-        let current = clean_cutoff(&conn).map_err(failed)?;
+        let current = self.cached_clean_cutoff();
         let cutoff = match (since_secs, current) {
             (None, Some(cutoff)) => {
                 return Ok(CleanHistoryOutcome {
@@ -126,6 +134,7 @@ impl KpiLedger {
         };
         tx.commit()
             .map_err(|e| failed(format!("kpi clean commit: {e}")))?;
+        self.clean_started_at.store(cutoff, Ordering::Release);
         drop(conn);
         self.committed_token_usage();
         Ok(outcome)

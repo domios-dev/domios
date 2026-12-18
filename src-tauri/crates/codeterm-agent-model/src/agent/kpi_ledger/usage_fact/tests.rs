@@ -497,3 +497,36 @@ fn rebuild_replaces_a_long_stored_duration_with_the_short_rederived_span() {
         (1_700_000_000_000, 1_700_000_001_200, 1_200, 30, 12.5)
     );
 }
+
+#[test]
+fn clean_started_at_is_loaded_on_open_and_cached_without_per_row_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = KpiLedger::open(dir.path()).unwrap();
+    assert_eq!(ledger.clean_started_at().unwrap(), None);
+    ledger.clean_history(1_800_000_000, None).unwrap();
+    assert_eq!(ledger.clean_started_at().unwrap(), Some(1_800_000_000));
+    drop(ledger);
+
+    let reopened = KpiLedger::open(dir.path()).unwrap();
+    assert_eq!(reopened.clean_started_at().unwrap(), Some(1_800_000_000));
+    // Clearing the mark row behind the open handle proves writes check the atomic cache, not SQL.
+    reopened
+        .conn
+        .lock()
+        .execute(
+            "DELETE FROM kpi_ledger_marks WHERE mark = 'clean_started_at'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        reopened
+            .record_usage_candidate(&candidate(Some("high"), "pre-cutoff"))
+            .unwrap(),
+        UsageWrite::BeforeCleanCutoff
+    );
+    let mut old_event = candidate(Some("high"), "pre-cutoff-event").event;
+    old_event.kind = KpiEventKind::Send;
+    old_event.tokens = None;
+    reopened.insert(&old_event).unwrap();
+    assert!(reopened.list_all().unwrap().is_empty());
+}
