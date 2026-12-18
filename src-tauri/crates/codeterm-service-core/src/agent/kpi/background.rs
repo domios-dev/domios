@@ -251,7 +251,7 @@ mod tests {
             classify_background_session(
                 "loose",
                 None,
-                Some(r"C:\Users\zuev9\.domios\workers"),
+                Some(r"C:\Users\example\.domios\workers"),
                 &claims,
                 &roots,
             ),
