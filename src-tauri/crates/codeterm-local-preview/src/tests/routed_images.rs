@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use codeterm_types::agent::chat_types::ChatMsg;
+
 use crate::html_preview::{self, read_image_artifact_file};
-use crate::references::{named_images, path_key};
+use crate::references::{named_images, path_key, referenced_paths};
 use crate::{artifact_directive::serialize_artifact, PreviewPolicy, PreviewRoots};
 
 const NOT_REFERENCED: &str = "Preview path is not referenced";
@@ -159,6 +161,44 @@ fn a_record_never_opens_private_secret_or_non_picture_files() {
             .unwrap_err(),
         NOT_REFERENCED
     );
+}
+
+#[test]
+fn a_stamped_frame_grants_files_only_when_it_is_from_this_machine() {
+    let machine = Machine::new();
+    let notes = machine.file("elsewhere/notes.md");
+    let body = tag("document", &notes.to_string_lossy());
+    let grants = |attrs: &str, stamp: &str| {
+        let wire = format!("<domios from=\"{stamp}\" {attrs}>\n{body}\n</domios>");
+        let mut row = ChatMsg {
+            kind: "user".into(),
+            content: wire.clone(),
+            inbound_kind: Some(stamp.into()),
+            ..Default::default()
+        };
+        row.refresh_segments_from(&wire);
+        referenced_paths(&[row], None)
+    };
+    for stamp in ["tab", "report", "reminder", "system"] {
+        assert_eq!(
+            grants("tab=\"worker\"", stamp),
+            [path_key(&notes)].into(),
+            "{stamp}"
+        );
+    }
+    for (stamp, attrs) in [
+        ("telegram", "user=\"1\""),
+        ("mesh", "peer=\"studio\""),
+        ("plugin", "plugin=\"board\""),
+        ("pebble", ""),
+        ("app", ""),
+        ("tab", "mesh=\"studio\""),
+        ("report", "peer=\"studio\""),
+        ("tab", "plugin=\"board\""),
+        ("tab", "friendship=\"a\""),
+    ] {
+        assert!(grants(attrs, stamp).is_empty(), "{stamp} {attrs}");
+    }
 }
 
 #[test]
