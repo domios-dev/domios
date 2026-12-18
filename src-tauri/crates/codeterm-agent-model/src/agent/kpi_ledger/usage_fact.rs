@@ -277,13 +277,13 @@ fn insert_fact(
                 ELSE MAX(uncached_input_tokens, excluded.uncached_input_tokens) END,
             output_tokens = CASE WHEN ?19 THEN excluded.output_tokens
                 ELSE MAX(output_tokens, excluded.output_tokens) END,
-            model = CASE WHEN ?19 THEN excluded.model ELSE model END,
-            effort = CASE WHEN ?19 THEN excluded.effort ELSE effort END,
+            model = CASE WHEN ?19 OR model = ?20 THEN excluded.model ELSE model END,
+            effort = CASE WHEN ?19 OR effort = ?21 THEN excluded.effort ELSE effort END,
             workspace_id = CASE WHEN ?19 THEN excluded.workspace_id ELSE workspace_id END,
             team_id = CASE WHEN ?19 THEN excluded.team_id ELSE team_id END,
             plan_id = CASE WHEN ?19 THEN excluded.plan_id ELSE plan_id END,
             work_unit_id = CASE WHEN ?19 THEN excluded.work_unit_id ELSE work_unit_id END,
-            role = CASE WHEN ?19 THEN excluded.role ELSE role END,
+            role = CASE WHEN ?19 OR role = ?22 THEN excluded.role ELSE role END,
             tab_id = CASE WHEN ?19 THEN excluded.tab_id ELSE tab_id END,
             quota_weekly_pct = excluded.quota_weekly_pct",
         params![
@@ -306,6 +306,9 @@ fn insert_fact(
             v.output,
             event.quota_weekly_pct,
             replace,
+            identity_missing::MODEL_NOT_REPORTED,
+            identity_missing::EFFORT_NOT_REPORTED,
+            identity_missing::NO_ROLE,
         ],
     )
     .map_err(|e| format!("usage fact insert: {e}"))?;

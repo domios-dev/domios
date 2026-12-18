@@ -531,6 +531,10 @@ fn analytics_host_groups_every_dimension_with_honest_null_keys() {
         .children
         .iter()
         .all(|child| child.key.provider.as_deref() == Some("prov-a")));
+    assert_eq!(
+        keys(&prov_a.children[0].children),
+        vec![(None, Some(KeyReason::EffortNotReported))]
+    );
     assert_eq!(by_model.tokens.groups[1].label.as_deref(), Some("prov-b"));
     assert_eq!(by_model.tokens.groups[2].label, None);
     let last = &by_model.tokens.series[2];

@@ -247,6 +247,8 @@ fn usage_fact_clean_history_sets_a_cutoff_writers_honor_and_is_once_only() {
 #[test]
 fn writer_and_audit_allow_missing_dimensions_for_known_providers() {
     use crate::agent::kpi_ledger::identity_missing as missing;
+    use codeterm_plan::service_plan::state::analytics::BucketBound;
+
     let (_dir, ledger) = ledger();
     let mut unclassified = candidate(Some(missing::EFFORT_NOT_REPORTED), "s1");
     unclassified.event.model = Some(missing::MODEL_NOT_REPORTED.into());
@@ -256,6 +258,31 @@ fn writer_and_audit_allow_missing_dimensions_for_known_providers() {
         UsageWrite::Fact
     );
     assert!(ledger.usage_audit().unwrap().passed);
+    let buckets = [BucketBound {
+        start: 1_700_000_000,
+        end: 1_700_000_001,
+        label: "fixture".into(),
+    }];
+    let aggregates = ledger.analytics_aggregates(&buckets).unwrap();
+    let [usage] = aggregates.tokens.as_slice() else {
+        panic!("expected one response group");
+    };
+    assert_eq!(usage.model, None);
+    assert_eq!(usage.effort, None);
+    assert_eq!(usage.role, None);
+
+    ledger
+        .record_usage_candidate(&candidate(Some("high"), "s1"))
+        .unwrap();
+    ledger.record_usage_candidate(&unclassified).unwrap();
+    let aggregates = ledger.analytics_aggregates(&buckets).unwrap();
+    let [usage] = aggregates.tokens.as_slice() else {
+        panic!("expected one response group after enrichment");
+    };
+    assert_eq!(usage.model.as_deref(), Some("opus"));
+    assert_eq!(usage.effort.as_deref(), Some("high"));
+    assert_eq!(usage.role.as_deref(), Some("worker"));
+    assert_eq!(usage.turns, 1);
 
     let mut provider = candidate(Some("high"), "s4");
     provider.event.provider = missing::PROVIDER_NOT_REPORTED.into();

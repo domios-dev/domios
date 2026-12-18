@@ -108,7 +108,7 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
     let [usage] = aggregates.tokens.as_slice() else {
         panic!("expected one transcript usage group");
     };
-    assert_eq!(usage.role.as_deref(), Some(identity_missing::NO_ROLE));
+    assert_eq!(usage.role, None);
     assert_eq!(usage.turns, 3);
     assert_eq!(usage.input_tokens, 50_000);
     assert_eq!(usage.uncached_input_tokens, 10_000);
@@ -202,7 +202,7 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         assert_eq!(aggregates.tokens.len(), expected, "{mode} / {bound_mode}");
         if expected > 0 {
             let usage = &aggregates.tokens[0];
-            assert_eq!(usage.role.as_deref(), Some(identity_missing::NO_ROLE));
+            assert_eq!(usage.role, None);
             assert_eq!(usage.turns, 1);
             assert_eq!(usage.input_tokens, 20);
             assert_eq!(usage.uncached_input_tokens, 15);

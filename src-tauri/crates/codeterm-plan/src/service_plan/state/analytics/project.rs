@@ -233,7 +233,7 @@ fn effort_key(row: &TokenAggregateRow) -> GroupKey {
         id: effort.map(str::to_string),
         provider: Some(row.provider.clone()),
         model: row.model.clone(),
-        reason: None,
+        reason: effort.is_none().then_some(KeyReason::EffortNotReported),
     }
 }
 
