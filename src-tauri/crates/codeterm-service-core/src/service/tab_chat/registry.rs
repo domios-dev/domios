@@ -4,12 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use super::tailer::TailerHandle;
 
 const SOURCE_IDENTITY_SAMPLE_BYTES: u64 = 64;
+static BOOT_SOURCE_SALT: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 
 /// One materialization of a tab's JSONL transcript as observed by its reader.
 /// `absence_witness` names the send capture that saw the exact path absent
@@ -76,8 +78,14 @@ fn source_file_identity(path: &Path, held_offset: u64) -> io::Result<SourceFileI
 
 impl SourceFileIdentity {
     fn incarnation_id(&self) -> Arc<str> {
+        self.incarnation_id_with_salt(&BOOT_SOURCE_SALT)
+    }
+
+    fn incarnation_id_with_salt(&self, boot_salt: &str) -> Arc<str> {
         let mut hash = Sha256::new();
-        hash.update(b"domios-jsonl-source-v1\0");
+        hash.update(b"domios-jsonl-source-v2\0");
+        hash.update(boot_salt.as_bytes());
+        hash.update([0]);
         hash.update(self.volume.to_le_bytes());
         hash.update(self.file.to_le_bytes());
         if let Some(created) = self.created {
@@ -577,6 +585,22 @@ mod tests {
         let mut epoch = absent.clone();
         epoch.created = Some(std::time::UNIX_EPOCH);
         assert_ne!(absent.incarnation_id(), epoch.incarnation_id());
+    }
+
+    #[test]
+    fn incarnation_hash_changes_across_boot_salts() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("session.jsonl");
+        std::fs::write(&path, b"first\nsecond\n").unwrap();
+        let identity = source_file_identity(&path, 6).unwrap();
+        assert_eq!(
+            identity.incarnation_id_with_salt("boot-a"),
+            identity.incarnation_id_with_salt("boot-a")
+        );
+        assert_ne!(
+            identity.incarnation_id_with_salt("boot-a"),
+            identity.incarnation_id_with_salt("boot-b")
+        );
     }
 
     #[test]

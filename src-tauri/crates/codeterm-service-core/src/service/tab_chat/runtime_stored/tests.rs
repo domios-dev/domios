@@ -267,3 +267,227 @@ fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provide
     );
     assert!(explicit[1].runtime_source_item_id.is_none());
 }
+
+#[test]
+fn initial_tail_budget_reads_128kb_and_joins_backfill_without_gaps_or_duplicates() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..400usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 900).as_bytes())
+                .unwrap();
+        }
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let complete_end = total - 11;
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.end, complete_end);
+    assert!(tail.start > 0);
+    assert!(tail.end - tail.start <= INITIAL_WINDOW_BYTES);
+    assert!(tail.messages.len() >= INITIAL_MIN_ROWS);
+
+    let mut pages = vec![tail.messages];
+    let mut cursor = tail.start;
+    while cursor > 0 {
+        let page = read_stored_tail_at_path(
+            &provider,
+            file.path(),
+            "own",
+            &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+            Some(cursor),
+            1,
+        )
+        .unwrap();
+        assert_eq!(page.end, cursor);
+        assert!(page.start < cursor);
+        assert!(page.end - page.start <= BACKFILL_WINDOW_BYTES);
+        cursor = page.start;
+        pages.push(page.messages);
+    }
+    pages.reverse();
+    let ids: Vec<String> = pages.into_iter().flatten().map(|row| row.id).collect();
+    let expected: Vec<String> = (0..400usize).map(|index| index.to_string()).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn stored_delta_reads_only_appended_complete_records_and_holds_partial_tail() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let head = format!("{}{}", stored_item("0", 16), stored_item("1", 16));
+    let tail = format!("{}{}", stored_item("2", 16), stored_item("3", 16));
+    {
+        let mut handle = file.reopen().unwrap();
+        handle.write_all(head.as_bytes()).unwrap();
+        handle.write_all(tail.as_bytes()).unwrap();
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let first_end = head.len() as u64;
+    let complete_end = (head.len() + tail.len()) as u64;
+    let total = std::fs::metadata(file.path()).unwrap().len();
+
+    let delta = read_stored_delta(&provider, file.path(), "own", first_end, total).unwrap();
+    assert_eq!(delta.start, first_end);
+    assert_eq!(delta.end, complete_end);
+    let ids: Vec<&str> = delta.messages.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, vec!["2", "3"]);
+
+    let held = read_stored_delta(&provider, file.path(), "own", complete_end, total).unwrap();
+    assert_eq!(held.start, complete_end);
+    assert_eq!(held.end, complete_end);
+    assert!(held.messages.is_empty());
+}
+
+#[test]
+fn initial_tail_expands_past_128kb_without_truncating_200kb_record() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..25usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 64).as_bytes())
+                .unwrap();
+        }
+        handle
+            .write_all(stored_item("25", 200 * 1024).as_bytes())
+            .unwrap();
+    }
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.start, 0);
+    assert_eq!(tail.messages.len(), 26);
+    assert_eq!(tail.messages.last().unwrap().id, "25");
+    assert_eq!(tail.messages.last().unwrap().kind, "assistant");
+}
+
+#[test]
+fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
+    use std::io::Write;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let line0 = stored_item("0", 32);
+    let line1 = stored_item("1", 32);
+    let line2 = stored_item("2", 32);
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+    };
+    let stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let known = KnownChatWindow {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+        end_offset: total,
+        file_length: total,
+        cursor: encode_stored_cursor(epoch.clone(), &stamp, total).unwrap(),
+    };
+
+    // Exact match returns Unchanged.
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Unchanged
+    );
+
+    // Different boot-salted incarnation forces Snapshot (models server restart).
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-b-inc", total),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length in-place rewrite at the tail changes tail_hash -> forces Snapshot.
+    let rewritten_tail = stored_item("9", 32);
+    assert_eq!(rewritten_tail.len(), line2.len());
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Snapshot
+    );
+
+    // Restore original tail and append a new complete record -> Delta.
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let restored_stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let restored_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &restored_stamp, total).unwrap(),
+        ..known.clone()
+    };
+    let appended = stored_item("3", 32);
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .append(true)
+            .open(file.path())
+            .unwrap();
+        handle.write_all(appended.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    let grown = std::fs::metadata(file.path()).unwrap().len();
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        ChatStartKind::Delta
+    );
+
+    // In-place rewrite of tail bytes before end_offset while also grown -> refuses Delta, returns Snapshot.
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length rewrite with modified mtime (simulated via cursor stamp with older mtime) -> forces Snapshot.
+    let stale_mtime_stamp = StoredTailStamp {
+        mtime_nanos: restored_stamp.mtime_nanos.saturating_sub(1),
+        ..restored_stamp
+    };
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let stale_mtime_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &stale_mtime_stamp, total).unwrap(),
+        ..known
+    };
+    assert_eq!(
+        stored_attach_kind(&stale_mtime_known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Snapshot
+    );
+}

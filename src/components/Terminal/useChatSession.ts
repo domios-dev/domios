@@ -27,10 +27,12 @@ import { CHAT_REATTACHED_EVENT } from "./chatReattach";
 import {
   canAdoptTranscriptAuthority,
   chatStartBatchKind,
+  hasHeldSnapshotBinding,
   knownWindowForAuthority,
   attachmentActivity,
   attachmentStateForSnapshot,
   needsTranscriptAttachment,
+  rememberedKnownWindow,
   type TranscriptAuthority,
   type ChatAttachmentState,
   type ChatBackfillResult,
@@ -212,7 +214,9 @@ export function useChatSession({
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
   const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
-  const [loading, setLoading] = useState(true);
+  const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
+    hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);
+  const [loading, setLoading] = useState(() => !hasHeldWindow(windowKey, sessionBindingNonce));
   const [error, setError] = useState<string | null>(null);
   const [listenerReady, setListenerReady] = useState(false);
   const [listenerGeneration, setListenerGeneration] = useState(0);
@@ -373,6 +377,7 @@ export function useChatSession({
     }
     setError(null);
     setTranscriptUnavailable(null);
+    setLoading(!hasHeldWindow(windowKeyRef.current, sessionBindingNonceRef.current));
     attachmentStateRef.current = "attaching";
     setAttachmentState("attaching");
     requestedAuthorityRef.current = {
@@ -406,21 +411,20 @@ export function useChatSession({
 
   const rememberCursor = useCallback((payload: Pick<ChatMsgEvent, "cursor" | "offset" | "source_session_id" | "session_binding_nonce"> & { file_length?: number },
     outcome: TranscriptOutcome) => {
-    if (!isByteResumeCursor(payload.cursor ?? null) || payload.offset == null
+    if (payload.cursor == null || payload.offset == null
       || !["adopted", "rotated", "ignored_empty"].includes(outcome)) return;
-    const authority = bindingKey(payload.source_session_id, payload.session_binding_nonce);
-    const previous = resumeCursorRef.current;
-    if (previous?.authority === authority && previous.offset > payload.offset) return;
-    resumeCursorRef.current = { token: payload.cursor!, offset: payload.offset, authority };
-    if (payload.source_session_id != null) {
-      const previousWindow = readTranscriptMemo(windowKeyRef.current);
-      rememberTranscriptWindow(windowKeyRef.current, {
-        source_session_id: payload.source_session_id,
-        session_binding_nonce: payload.session_binding_nonce,
-        end_offset: payload.offset,
-        file_length: Math.max(payload.file_length ?? previousWindow?.file_length ?? 0, payload.offset),
-        cursor: payload.cursor!,
-      });
+    if (isByteResumeCursor(payload.cursor)) {
+      const authority = bindingKey(payload.source_session_id, payload.session_binding_nonce);
+      const previous = resumeCursorRef.current;
+      if (previous?.authority === authority && previous.offset > payload.offset) return;
+      resumeCursorRef.current = { token: payload.cursor, offset: payload.offset, authority };
+      const known = rememberedKnownWindow(payload, readTranscriptMemo(windowKeyRef.current), "bytes");
+      if (known) rememberTranscriptWindow(windowKeyRef.current, known);
+      return;
+    }
+    if (parseItemCountingCursor(payload.cursor) != null) {
+      const known = rememberedKnownWindow(payload, readTranscriptMemo(windowKeyRef.current), "items");
+      if (known) rememberTranscriptWindow(windowKeyRef.current, known);
     }
   }, []);
 
@@ -688,7 +692,7 @@ export function useChatSession({
     }) : undefined;
     const listenerStartedAt = performance.now();
     listenerStartingRef.current = true;
-    setLoading(true);
+    setLoading(!hasHeldWindow(windowKeyRef.current, sessionBindingNonceRef.current));
     (async () => {
       try {
         unlisten = await listen<ChatMsgEvent>(

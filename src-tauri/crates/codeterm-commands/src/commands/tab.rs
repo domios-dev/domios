@@ -177,10 +177,12 @@ fn chat_start_inner(
     );
     if runtime_requested {
         let mut stored_failure = None;
-        match codeterm_service_core::service::tab_chat::runtime_stored::start(
+        match codeterm_service_core::service::tab_chat::runtime_stored::start_with_known(
             svc,
             &tab_id,
             &subscription_id,
+            known_window.as_ref(),
+            follow_tail,
         ) {
             Ok(Some(snapshot)) => return Ok(snapshot),
             Ok(None) => {}
@@ -197,30 +199,35 @@ fn chat_start_inner(
                 }
             }
         }
-        let page = match codeterm_service_core::service::agent_runtime::transport::transcript_page(
-            svc, &tab_id, None,
-        ) {
-            Ok(page) => page,
-            Err(runtime_error) => {
-                let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                    tab.agent_runtime_state
-                        .as_ref()
-                        .is_some_and(|state| state["failureCode"] == "session_store_unavailable")
-                });
-                if store_unavailable {
-                    return Err(runtime_error);
+        let started =
+            match codeterm_service_core::service::agent_runtime::transport::transcript_start_page(
+                svc,
+                &tab_id,
+                known_window.as_ref(),
+            ) {
+                Ok(started) => started,
+                Err(runtime_error) => {
+                    let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
+                        tab.agent_runtime_state.as_ref().is_some_and(|state| {
+                            state["failureCode"] == "session_store_unavailable"
+                        })
+                    });
+                    if store_unavailable {
+                        return Err(runtime_error);
+                    }
+                    return Err(stored_failure.unwrap_or(runtime_error));
                 }
-                return Err(stored_failure.unwrap_or(runtime_error));
-            }
-        };
+            };
+        let page = started.page;
         log::debug!(
-            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} rows={}",
+            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} kind={:?} rows={}",
             attached_at.elapsed().as_millis(),
+            started.kind,
             page.messages.len()
         );
         return Ok(ChatStartResult {
-            kind: Default::default(),
-            file_length: None,
+            kind: started.kind,
+            file_length: started.file_length,
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
             start_offset: page.start,

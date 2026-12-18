@@ -151,6 +151,7 @@ impl ItemCache {
         if self.rereadable {
             self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
         }
+        self.bump_revision();
     }
 
     // A view places a new row before the next known row of the same batch.

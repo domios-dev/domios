@@ -790,4 +790,153 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.map(m => m.id)).toContain("a-e2");
     expect(latest?.allMessages.map(m => m.id)).toContain("a-fresh-e2");
   });
+
+  it("keeps held messages immediately visible with loading=false on tab switch and revalidates items windows via knownWindow", async () => {
+    const tabId = `conn-warm-switch-${++tabSeq}`;
+    let starts = 0;
+    const seenKnown: unknown[] = [];
+    let resolveSecondStart!: (value: unknown) => void;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      seenKnown.push(args.knownWindow);
+      if (starts === 1) {
+        return {
+          ...itemSnapshot(args.subscriptionId, [assistantRow("m-1", "Earlier"), assistantRow("m-2", "Latest")], 10, 12),
+          file_length: 42,
+          cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+        };
+      }
+      return new Promise((resolve) => {
+        resolveSecondStart = resolve;
+      });
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.loading).toBe(false);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+
+    // Switch away to another tab, then switch back.
+    await view.render(false);
+    await view.render(true);
+
+    // Even before chat_start #2 resolves, the held window is already visible with loading=false.
+    expect(starts).toBe(2);
+    expect(latest?.loading).toBe(false);
+    expect(latest?.snapshotReady).toBe(true);
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+    expect(seenKnown[1]).toEqual({
+      source_session_id: AUTHORITY.source_session_id,
+      session_binding_nonce: AUTHORITY.session_binding_nonce,
+      end_offset: 12,
+      file_length: 42,
+      cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+    });
+
+    // Server answers Unchanged (0 rows); held messages remain intact and attachment settles cleanly.
+    await act(async () => {
+      resolveSecondStart({
+        kind: "unchanged",
+        file_length: 42,
+        text: "",
+        offset_kind: "items",
+        start_offset: 12,
+        offset: 12,
+        pending: false,
+        messages: [],
+        cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+        ...AUTHORITY,
+        subscription_id: "sub-unchanged",
+      });
+    });
+    await flush();
+    expect(latest?.loading).toBe(false);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+  });
+
+  it("drops stale knownWindow and requests a full Snapshot when retention evicted the ranged tail", async () => {
+    const tabId = `conn-evicted-tail-${++tabSeq}`;
+    let starts = 0;
+    const seenKnown: unknown[] = [];
+    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
+    const byteCursor = JSON.stringify({
+      kind: "bytes",
+      epoch: AUTHORITY,
+      incarnation: "boot-1|t:abc|m:100",
+      offset: 2_000,
+    });
+    __setListenForTest(async (event, handler) => {
+      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
+      return () => {};
+    });
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      seenKnown.push(args.knownWindow);
+      if (starts === 1) {
+        return {
+          kind: "snapshot",
+          file_length: 2_000,
+          text: "",
+          offset_kind: "bytes",
+          start_offset: 1_000,
+          offset: 2_000,
+          pending: false,
+          messages: [assistantRow("snap-1", "Initial tail")],
+          cursor: byteCursor,
+          ...AUTHORITY,
+          subscription_id: args.subscriptionId,
+        };
+      }
+      return {
+        kind: "snapshot",
+        file_length: 40_000,
+        text: "",
+        offset_kind: "bytes",
+        start_offset: 30_000,
+        offset: 40_000,
+        pending: false,
+        messages: [assistantRow("fresh-tail", "Fresh server tail")],
+        cursor: JSON.stringify({ kind: "bytes", epoch: AUTHORITY, incarnation: "boot-1|t:def|m:200", offset: 40_000 }),
+        ...AUTHORITY,
+        subscription_id: args.subscriptionId,
+      };
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(starts).toBe(1);
+    expect(latest?.attachmentState).toBe("attached");
+
+    // Push 470 strictly newer live rows so retention evicts the ranged window and sets detachedUnit="bytes".
+    const baseMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const liveBurst = Array.from({ length: 470 }, (_, index) => ({
+      id: `live-${index}`,
+      type: "assistant" as const,
+      content: `Live row ${index}`,
+      timestamp: new Date(baseMs + index * 1_000).toISOString(),
+      seq: 1_000 + index,
+    }));
+    await act(async () => {
+      liveHandler?.({
+        payload: {
+          tab_id: tabId,
+          ...AUTHORITY,
+          messages: liveBurst,
+        },
+      });
+    });
+    await flush();
+
+    // Switching away and returning must NOT send the stale knownWindow after ranged-tail eviction.
+    await view.render(false);
+    await view.render(true);
+    expect(starts).toBe(2);
+    expect(seenKnown[1]).toBeUndefined();
+    expect(latest?.allMessages.map(m => m.id)).toContain("fresh-tail");
+  });
 });
