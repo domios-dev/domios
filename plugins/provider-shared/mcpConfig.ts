@@ -4,7 +4,7 @@
 import { ioFileTransaction } from "../../packages/plugin-sdk/src/ioPrograms";
 import type { HostIo, HostIoSteps } from "../../packages/plugin-sdk/src/io";
 import {
-  hideArg, isRecord, maskArgs, maskRaw, maskUrl, Refusal, referencedNames, refuse, restoreArgs, restoreUrl,
+  hideArg, isRecord, isSecretName, maskArgs, maskRaw, maskUrl, Refusal, referencedNames, refuse, restoreArgs, restoreUrl,
   restoreValues, safeOutput, type Raw,
 } from "./mcpSecrets";
 import { editJsonMember } from "./jsonSpans";
@@ -303,19 +303,28 @@ function answeredInitialize(stdout: string): boolean {
   });
 }
 
-/** What running the entry would do, before any variable is read. Secret values stay hidden. */
+/**
+ * What running the entry would do, before any variable is read. A project's command and env are
+ * the repository's own text and are shown whole, so nothing that would run can hide in them.
+ */
 function asWritten(fields: McpFields): string {
   const quoted = (part: string) => /[\s"]/.test(part) ? JSON.stringify(part) : part;
   if (fields.url) {
-    return [fields.url, ...Object.entries(fields.headers).map(([name, value]) => hideArg(`${name}: ${value}`))].join("\n");
+    return [maskUrl(fields.url), ...Object.entries(fields.headers).map(([name, value]) => hideArg(`${name}: ${value}`))].join("\n");
   }
-  const assigned = Object.entries(fields.env).map(([name, value]) => hideArg(`${name}=${value}`));
+  const assigned = Object.entries(fields.env).map(([name, value]) => `${name}=${value}`);
   return [...assigned, fields.command ?? "", ...fields.args].map(quoted).join(" ");
 }
 
-function variablesOf(fields: McpFields): string[] {
-  const written = [fields.command ?? "", fields.url ?? "", ...fields.args, ...Object.values(fields.env), ...Object.values(fields.headers)];
-  return [...new Set([...referencedNames(written), ...fields.envFrom])];
+/** `$NAME`, `$env:NAME` and `%NAME%`: read by a shell the server starts, not by the harness. */
+const SHELL_VARIABLE = /\$(?:env:)?([A-Za-z_]\w*)|%([A-Za-z_]\w*)%/g;
+
+/** The variables the entry reads: those the harness fills in, and those a shell would. */
+function variablesOf(fields: McpFields): { harness: string[]; all: string[] } {
+  const run = [fields.command ?? "", ...fields.args, ...Object.values(fields.env)];
+  const harness = [...new Set([...referencedNames([...run, fields.url ?? "", ...Object.values(fields.headers)]), ...fields.envFrom])];
+  const shell = run.flatMap((value) => [...value.matchAll(SHELL_VARIABLE)].map((match) => match[1] ?? match[2]));
+  return { harness, all: [...new Set([...harness, ...shell])] };
 }
 
 function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
@@ -329,16 +338,18 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
   const base = !fields.cwd ? place.cwd : /^([a-z]:)?[\\/]/i.test(fields.cwd) ? fields.cwd : joinPath(place.cwd, fields.cwd);
   // A shared project file arrives with a clone: nothing in it runs, or reads a variable, unseen.
   if (source.scope === "project" && !request.confirmed) {
-    return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields) };
+    return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields).all };
   }
   const expand = (value: string) => dialect.expand?.(value, place) ?? value;
   const env = Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)]));
   const headers = Object.fromEntries(Object.entries(fields.headers).map(([key, value]) => [key, expand(value)]));
   const args = fields.args.map(expand);
+  const { harness, all } = variablesOf(fields);
   const hidden = [
     ...Object.values(env),
     ...Object.values(headers),
-    ...variablesOf(fields).map((variable) => place.env(variable) ?? ""),
+    // A shell's own $HOME stays readable in the output; its $API_TOKEN does not.
+    ...all.filter((name) => harness.includes(name) || isSecretName(name)).map((name) => place.env(name) ?? ""),
     ...args.filter((arg, i) => hideArg(arg, args[i - 1] ?? "") !== arg),
   ];
   if (fields.url) return yield* checkAddress(io, expand(fields.url), headers, [...hidden, expand(fields.url)]);
@@ -348,8 +359,8 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
     bin: local(command),
     args: args.map(local),
     env,
-    // A project's server is written to start in the project; a user's one only if it says where.
-    ...(source.scope !== "user" || fields.cwd ? { cwd: base } : {}),
+    // As the harness does: in the session's folder, unless the entry says where.
+    cwd: base,
     conversation: [{ stdin: `${INITIALIZE}\n`, awaitResponseIds: [1] }],
     timeoutMs: CHECK_TIMEOUT_MS,
   });

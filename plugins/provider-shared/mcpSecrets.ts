@@ -40,10 +40,18 @@ function isReference(value: string): boolean {
   return !value.replace(REFERENCE, "").replace(/\b(bearer|basic)\b/gi, "").replace(/[\s:@/]/g, "");
 }
 
-/** A secret value as it may be shown; a reference stays readable, without a secret default. */
+/** `${NAME:-default}`; a nested reference is matched at its innermost one. */
+const DEFAULT = /(\$\{([A-Za-z_][A-Za-z0-9_]*):-)((?:(?!\$\{)[^}])+)\}/g;
+
+/** A secret value as it may be shown; a reference stays readable, without its default. */
 export function hide(value: string): string {
   if (!isReference(value)) return MASK;
-  return value.replace(/(\$\{([A-Za-z_][A-Za-z0-9_]*):-)([^}]+)\}/g, (all, head: string, name: string, fallback: string) =>
+  return value.replace(DEFAULT, (_, head: string) => `${head}${MASK}}`);
+}
+
+/** Outside a secret key, a default is hidden when its own variable or shape says it is one. */
+function hideDefaults(text: string): string {
+  return text.replace(DEFAULT, (all, head: string, name: string, fallback: string) =>
     isSecretName(name) || KNOWN_KEY.test(fallback) ? `${head}${MASK}}` : all);
 }
 
@@ -59,7 +67,7 @@ export function maskUrl(url: string): string {
     bare = scheme + (at < 0 ? rest : hide(rest.slice(0, at)) + rest.slice(at));
   }
   bare = bare.replace(/(?<=\/)(?=[^/]*\d)(?=[^/]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, MASK);
-  return bare + tail.replace(/=([^&#]+)/g, (_, value: string) => `=${hide(value)}`);
+  return hideDefaults(bare + tail.replace(/=([^&#]+)/g, (_, value: string) => `=${hide(value)}`));
 }
 
 /** Hides what follows a secret name. Names are taken one by one, so a nested one is not swallowed. */
@@ -72,8 +80,10 @@ function hideNamed(text: string): string {
     if (!isSecretName(match[1]) || text.slice(match.index - 2, match.index) === "${") continue;
     const start = names.lastIndex;
     const value = VALUE.exec(text.slice(start))?.[0];
-    if (!value || isReference(value) || value.includes(MASK) || /^(bearer|basic)$/i.test(value)) continue;
-    out += text.slice(from, start) + MASK;
+    if (!value || value.includes(MASK) || /^(bearer|basic)$/i.test(value)) continue;
+    const shown = hide(value);
+    if (shown === value) continue;
+    out += text.slice(from, start) + shown;
     from = start + value.length;
     names.lastIndex = from;
   }
@@ -87,9 +97,9 @@ export function hideArg(arg: string, previous = ""): string {
   if (whole && isSecretName(whole[1])) return whole[1] + whole[2] + hide(whole[3]);
   const spoken = arg
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, (url) => maskUrl(url))
-    .replace(/\b(bearer|basic)(\s+)([^\s"']+)/gi, (all, word: string, gap: string, value: string) =>
-      isReference(value) ? all : word + gap + MASK);
-  return hideNamed(spoken).replace(new RegExp(KNOWN_KEY.source, "g"), MASK);
+    .replace(/\b(bearer|basic)(\s+)([^\s"']+)/gi, (_, word: string, gap: string, value: string) =>
+      word + gap + hide(value));
+  return hideDefaults(hideNamed(spoken).replace(new RegExp(KNOWN_KEY.source, "g"), MASK));
 }
 
 export function maskArgs(args: readonly string[]): string[] {
@@ -98,15 +108,16 @@ export function maskArgs(args: readonly string[]): string[] {
 
 /**
  * The submitted arguments with each untouched hidden one put back. A hidden value returns only
- * inside the same key, or, when it was hidden whole, behind the same preceding argument.
+ * inside the same key or address, otherwise only behind the same preceding argument.
  */
 export function restoreArgs(next: readonly string[], previous: readonly string[]): string[] {
   const shown = maskArgs(previous);
   if (next.length === shown.length && next.every((arg, i) => arg === shown[i])) return [...previous];
   return next.map((arg, i) => {
     if (!arg.includes(MASK)) return arg;
+    const keyed = /^[\w.-]+[=:]|:\/\//.test(arg);
     const matches = shown.flatMap((item, at) =>
-      item === arg && (arg !== MASK || (shown[at - 1] ?? "") === (next[i - 1] ?? "")) ? [previous[at]] : []);
+      item === arg && (keyed || (shown[at - 1] ?? "") === (next[i - 1] ?? "")) ? [previous[at]] : []);
     if (new Set(matches).size === 1) return matches[0];
     return refuse(`Type the hidden value in argument ${i + 1} again.`);
   });
@@ -158,7 +169,7 @@ export function maskRaw(raw: unknown, key = ""): unknown {
   if (key === "command") return hideArg(raw);
   // A field that only names an environment variable holds no value of its own.
   if (/env_?(var|headers?)/i.test(key)) return raw;
-  return isSecretName(key) || KNOWN_KEY.test(raw) ? hide(raw) : raw;
+  return isSecretName(key) || KNOWN_KEY.test(raw) ? hide(raw) : hideDefaults(raw);
 }
 
 /** A server's own words with everything that could be a key taken out. */
