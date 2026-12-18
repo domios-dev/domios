@@ -9,9 +9,9 @@ mod media_header;
 mod media_info;
 mod pad_inbox;
 mod video_header;
+use file::{PinnedFile, PreviewSource};
 pub use media_header::inspect_image_header;
 pub use media_info::{inspect_preview_media, LocalPreviewMedia};
-use file::{PinnedFile, PreviewSource};
 pub use pad_inbox::write_pad_inbox;
 
 pub fn open_pad_share_source(

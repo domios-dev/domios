@@ -195,7 +195,9 @@ fn run_with_host_env_for_job(
             return err("exec cwd is not supported for a detached process");
         }
         if !sandbox.can_read(cwd) {
-            return err(&format!("exec cwd denied: {cwd} is outside plugin read roots"));
+            return err(&format!(
+                "exec cwd denied: {cwd} is outside plugin read roots"
+            ));
         }
     }
     if let Some(conversation) = opts.conversation.as_deref() {

@@ -25,7 +25,10 @@ fn jpeg(orientation: u16) -> Vec<u8> {
 }
 
 fn mp4_box(name: &str, body: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(body.len() + 8).unwrap().to_be_bytes().to_vec();
+    let mut bytes = u32::try_from(body.len() + 8)
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
     bytes.extend_from_slice(name.as_bytes());
     bytes.extend_from_slice(body);
     bytes
@@ -98,7 +101,10 @@ fn a_video_with_too_many_boxes_keeps_the_size_already_found() {
         file[at..at + 4].copy_from_slice(&grown.to_be_bytes());
     }
     file.extend(padding);
-    assert_eq!(video(file, "mp4").map(|(w, h, _)| (w, h)), Some((1920, 1080)));
+    assert_eq!(
+        video(file, "mp4").map(|(w, h, _)| (w, h)),
+        Some((1920, 1080))
+    );
 }
 
 #[test]
@@ -118,7 +124,9 @@ fn videos_report_shown_size_and_length() {
 fn webm_reports_its_video_track() {
     let mut file = vec![0x1a, 0x45, 0xdf, 0xa3, 0x80];
     // A segment of unknown size, as recorders write it.
-    file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    file.extend_from_slice(&[
+        0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    ]);
     file.extend_from_slice(&[0x16, 0x54, 0xae, 0x6b, 0x8c, 0xae, 0x8a, 0xe0, 0x88]);
     file.extend_from_slice(&[0xb0, 0x82, 0x02, 0x80, 0xba, 0x82, 0x01, 0x68]);
     file.extend_from_slice(&[0x1f, 0x43, 0xb6, 0x75, 0x80]);
