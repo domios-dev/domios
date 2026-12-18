@@ -168,8 +168,8 @@ function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void)
   };
 }
 
-export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform ?? ""): NativeBridge {
-  const isWindows = platform.startsWith("Win");
+export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform): NativeBridge {
+  const isWindows = platform?.startsWith("Win") ?? false;
   const outputFlowEnabled = native && !isWindows;
   const unavailable = (name: string): never => { throw new NativeCapabilityUnavailable(name); };
   const terminalFocus = nativeEventFanout<boolean>("terminal focus", emit => getCurrentWindow().onFocusChanged(event => emit(event.payload)));
