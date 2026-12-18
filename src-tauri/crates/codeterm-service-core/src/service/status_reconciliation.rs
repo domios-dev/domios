@@ -107,13 +107,15 @@ pub(crate) fn wait_until_snapshot_readable(mux: &MuxState, tracker: &AgentTracke
     let _tracker = tracker.lock();
 }
 
-static SNAPSHOT_RELEASE_WAKE_ARMED: AtomicBool = AtomicBool::new(false);
+#[derive(Default)]
+pub(super) struct SnapshotReleaseWake(AtomicBool);
 
 impl ServiceContext {
     /// Keeps a refusal's promise of a later state event, including when the
     /// lock owner itself never emits one (a session save, for example).
     pub fn emit_state_changed_when_snapshot_readable(self: &Arc<Self>, cause: super::MuxEmitCause) {
-        if SNAPSHOT_RELEASE_WAKE_ARMED.swap(true, Ordering::AcqRel) {
+        let armed = &self.ext::<SnapshotReleaseWake>().0;
+        if armed.swap(true, Ordering::AcqRel) {
             return;
         }
         let svc = Arc::clone(self);
@@ -121,11 +123,13 @@ impl ServiceContext {
             .name("mux-release-wake".into())
             .spawn(move || {
                 wait_until_snapshot_readable(&svc.mux, &svc.agent_tracker);
-                SNAPSHOT_RELEASE_WAKE_ARMED.store(false, Ordering::Release);
+                svc.ext::<SnapshotReleaseWake>()
+                    .0
+                    .store(false, Ordering::Release);
                 svc.emit_state_changed(cause);
             });
         if let Err(error) = spawned {
-            SNAPSHOT_RELEASE_WAKE_ARMED.store(false, Ordering::Release);
+            armed.store(false, Ordering::Release);
             log::error!("[events] snapshot release wake spawn failed: {error}");
         }
     }

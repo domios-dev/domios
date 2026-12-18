@@ -103,6 +103,9 @@ impl ExtensionsBuilder {
     }
 
     pub(crate) fn insert_service_slots(&mut self) {
+        self.insert::<crate::service::status_reconciliation::SnapshotReleaseWake>(
+            Default::default(),
+        );
         self.insert::<crate::service::dictation::DictationSessions>(Default::default());
         self.insert::<Arc<crate::service::local_recording::hotplug::LocalRecordingHotplug>>(
             Default::default(),
