@@ -1408,7 +1408,8 @@ function* writablePath(io, source) {
 function* listServers(io, dialect, place2) {
   const files = [];
   const servers = [];
-  for (const source of yield* dialect.sources(place2)) {
+  const sources = yield* dialect.sources(place2);
+  for (const source of sources) {
     const file = { ...source, exists: false };
     files.push(file);
     try {
