@@ -706,6 +706,10 @@ pub async fn submit_report(
             .map_err(|error| (StatusCode::FORBIDDEN, error))?;
         body.details = serde_json::from_value(details.unwrap_or_default())
             .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+        body.details.remote_submitter = !matches!(
+            crate::auth::caller_identity(&state, &headers),
+            Ok(crate::auth::CallerIdentity::Local | crate::auth::CallerIdentity::Tab(_))
+        );
         let result = state
             .svc
             .submit_report_with_source_outcome(

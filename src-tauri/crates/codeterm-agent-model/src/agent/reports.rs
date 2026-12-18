@@ -50,6 +50,9 @@ pub struct ReportDetails {
     pub skipped: Option<String>,
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Set by the host when another machine submitted the report; a client cannot send it.
+    #[serde(skip)]
+    pub remote_submitter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +104,9 @@ pub struct AgentReport {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::plan::AttachmentRef>,
+    /// Kept so a replay still grants no pictures.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_submitter: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -441,6 +447,7 @@ impl ReportStore {
             sender_position: host_metadata.sender_position,
             kind: host_metadata.kind,
             attachments: Vec::new(),
+            remote_submitter: details.remote_submitter,
             model: actual_model.clone(),
             planned_model,
             requested_model,

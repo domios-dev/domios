@@ -1,7 +1,7 @@
 //! Pictures that agents of this machine sent to a chat, recorded when the host delivers the message.
 //! The sender comes from the host's envelope, so no transcript text can grant anything.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -23,16 +23,37 @@ struct Grant {
     image: String,
 }
 
-/// Recipient tab to its grants, oldest first. A grant outlives its sender's tab.
+#[derive(Serialize, Deserialize)]
+struct Recipient {
+    tab: String,
+    grants: Vec<Grant>,
+}
+
+/// Oldest recipient first, each with its grants oldest first. A grant outlives its sender's tab.
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Grants(BTreeMap<String, Vec<Grant>>);
+pub(super) struct Grants(Vec<Recipient>);
 
 impl Grants {
+    fn of(&self, recipient: &str) -> impl Iterator<Item = &Grant> {
+        let entry = self.0.iter().find(|entry| entry.tab == recipient);
+        entry.into_iter().flat_map(|entry| &entry.grants)
+    }
+
     fn insert(&mut self, recipient: &str, sender: &str, images: HashSet<String>) -> bool {
-        if !self.0.contains_key(recipient) && self.0.len() >= MAX_RECIPIENTS {
-            self.0.pop_first();
-        }
-        let grants = self.0.entry(recipient.to_owned()).or_default();
+        let at = match self.0.iter().position(|entry| entry.tab == recipient) {
+            Some(at) => at,
+            None => {
+                if self.0.len() >= MAX_RECIPIENTS {
+                    self.0.remove(0);
+                }
+                self.0.push(Recipient {
+                    tab: recipient.to_owned(),
+                    grants: Vec::new(),
+                });
+                self.0.len() - 1
+            }
+        };
+        let grants = &mut self.0[at].grants;
         let mut changed = false;
         for image in images {
             if !grants.iter().any(|grant| grant.image == image) {
@@ -157,10 +178,7 @@ impl ServiceContext {
     pub(crate) fn granted_images(&self, recipient: &str) -> HashSet<String> {
         with_grants(self, |_, grants| {
             grants
-                .0
-                .get(recipient)
-                .into_iter()
-                .flatten()
+                .of(recipient)
                 .map(|grant| grant.image.clone())
                 .collect()
         })
@@ -169,7 +187,9 @@ impl ServiceContext {
     /// A closed chat keeps no grants; the grants its tab sent to other chats stay.
     pub(crate) fn revoke_image_grants(&self, recipient: &str) {
         with_grants(self, |path, grants| {
-            if grants.0.remove(recipient).is_some() {
+            let before = grants.0.len();
+            grants.0.retain(|entry| entry.tab != recipient);
+            if grants.0.len() != before {
                 if let Err(error) = save(path, grants) {
                     log::warn!("[preview.grants] revocation not saved: {error}");
                 }

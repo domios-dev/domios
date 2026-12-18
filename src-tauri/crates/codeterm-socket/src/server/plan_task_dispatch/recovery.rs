@@ -107,12 +107,14 @@ pub(crate) fn publish_action_needed_event(
             "report": report.clone(),
         }),
     );
+    let mut sender = MessageEnvelope::report(worker_title, worker_tab_id);
+    sender.from_remote_caller = report.remote_submitter;
     let message = OutboundMessage {
         target: parent_tab_id.to_string(),
         body: MessageBody::Text {
             body: report.inject_body(),
         },
-        envelope: Some(MessageEnvelope::report(worker_title, worker_tab_id)),
+        envelope: Some(sender),
         class: DeliveryClass::AgentTraffic,
         origin: MessageOrigin::System,
         idempotency_key: Some(format!("worker-recovery-event:{}", report.id)),

@@ -2,11 +2,11 @@ use axum::{
     extract::{Path, State as AxumState},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use serde::Deserialize;
 
-use crate::routes::AppState;
+use crate::{auth::CallerIdentity, routes::AppState};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,17 +54,24 @@ pub async fn create(
     AxumState(state): AxumState<AppState>,
     _headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
+    caller: Option<Extension<CallerIdentity>>,
     Json(body): Json<CreateDelayedMessageBody>,
 ) -> Result<Json<codeterm_service_core::delayed_send::DelayedMessageView>, (StatusCode, String)> {
     let tab_id = crate::routes::resolve_tab_async(&state, &raw_tab_id)
         .await
         .map_err(|(s, m)| (s, m.to_string()))?;
+    // A tab speaks only as itself, and another machine is no tab here.
+    let created_by_tab = match caller.as_deref() {
+        Some(CallerIdentity::Tab(caller)) => body.created_by_tab.map(|_| caller.tab_id.clone()),
+        Some(CallerIdentity::Local) => body.created_by_tab,
+        _ => None,
+    };
     let msg = codeterm_service_core::delayed_send::create_message(
         &state.svc,
         tab_id,
         body.text,
         body.scheduled_at_ms,
-        body.created_by_tab,
+        created_by_tab,
         body.recurrence,
     )
     .await
