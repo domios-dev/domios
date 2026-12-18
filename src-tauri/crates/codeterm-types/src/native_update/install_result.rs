@@ -159,7 +159,7 @@ pub fn settle(
     let mut result = InstallResult::judge(
         attempt.before_build,
         running_build,
-        Some(attempt.installer).filter(|_| !same_build),
+        (!same_build).then_some(attempt.installer),
         || match failure {
             Some(failure) => failure,
             None if same_build => SAME_BUILD_REASON.into(),
