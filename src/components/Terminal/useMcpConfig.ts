@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
-import type { McpChange, McpConfigCheck, McpConfigList, McpConfigPlan, McpConfigResult, McpScope } from "./mcpConfigModel";
+import type { McpChange, McpConfigCheck, McpConfigConfirm, McpConfigList, McpConfigPlan, McpConfigResult, McpEntry } from "./mcpConfigModel";
 
 export interface McpReview {
   change: McpChange;
@@ -17,7 +17,7 @@ function said(error: unknown): string {
 export function useMcpConfig(tabId: string, enabled: boolean) {
   const [list, setList] = useState<McpConfigList | null>(null);
   const [review, setReview] = useState<McpReview | null>(null);
-  const [checks, setChecks] = useState<Record<string, McpConfigCheck | "running">>({});
+  const [checks, setChecks] = useState<Record<string, McpConfigCheck | McpConfigConfirm | "running">>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -77,24 +77,27 @@ export function useMcpConfig(tabId: string, enabled: boolean) {
     await load();
   });
 
-  const check = async (scope: McpScope, name: string) => {
-    const key = `${scope}:${name}`;
+  const forget = (entry: McpEntry) => setChecks(({ [`${entry.scope}:${entry.name}`]: _, ...rest }) => rest);
+
+  /** A project entry answers with what it would do until the person confirms it. */
+  const check = async (entry: McpEntry, confirmed = false) => {
+    const key = `${entry.scope}:${entry.name}`;
     if (checks[key] === "running") return;
     setChecks((current) => ({ ...current, [key]: "running" }));
     try {
-      const result = await ask({ op: "check", scope, name });
-      if (alive.current && result.op === "check") setChecks((current) => ({ ...current, [key]: result }));
+      const result = await ask({ op: "check", scope: entry.scope, name: entry.name, revision: entry.revision, ...(confirmed ? { confirmed } : {}) });
+      if (alive.current && (result.op === "check" || result.op === "confirm")) setChecks((current) => ({ ...current, [key]: result }));
     } catch (reason) {
       if (!alive.current) return;
-      setChecks(({ [key]: _, ...rest }) => rest);
+      forget(entry);
       setError(said(reason));
     }
   };
 
-  const refresh = () => { setError(null); if (enabled) void load(); };
+  const refresh = () => { setError(null); setChecks({}); if (enabled) void load(); };
   const back = () => { setReview(null); setError(null); };
 
-  return { list, review, checks, busy, error, preview, save, check, refresh, back };
+  return { list, review, checks, busy, error, preview, save, check, forget, refresh, back };
 }
 
 export type McpConfigState = ReturnType<typeof useMcpConfig>;

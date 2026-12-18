@@ -11,7 +11,7 @@ import { SessionMcpDetails } from "./SessionMcpDetails";
 
 const entry = (patch: Partial<McpEntry> = {}): McpEntry => ({
   name: "dfhack", scope: "user", file: "/home/ann/.codex/config.toml", transport: "stdio",
-  command: "python", args: ["server.py"], env: ["TOKEN"], headers: [], envFrom: [], enabled: true, ...patch,
+  command: "python", args: ["server.py"], env: ["TOKEN"], headers: [], envFrom: [], enabled: true, revision: "v1", ...patch,
 });
 
 it("uses the closest settings entry and keeps untouched values unsent", () => {
@@ -164,6 +164,29 @@ it("adds, edits and removes a server, then offers the restart when nothing can r
     await view.press("Cancel");
     await view.press("Remove dfhack");
     expect(view.host.textContent).toContain("This server is removed.");
+  } finally {
+    await view.close();
+  }
+});
+
+it("shows what a project server would run and runs it only after a second press", async () => {
+  const view = await dialog((command, request) => {
+    if (command === "agent_runtime_mcp") return { supported: false, available: false, servers: [] };
+    if (request.op === "list") return list([entry({ scope: "project" })]);
+    if (!(request as { confirmed?: boolean }).confirmed) return { ok: true, op: "confirm", command: "python ./server.py ${TOKEN}", folder: "/work/app", variables: ["TOKEN"] };
+    return { ok: true, op: "check", answered: true, summary: "It started and answered.", output: "" };
+  });
+  const checks = () => view.calls.filter(([, request]) => request.op === "check").map(([, request]) => [request.revision, (request as { confirmed?: boolean }).confirmed]);
+  try {
+    await view.press("Details of dfhack");
+    await view.press("Run dfhack once");
+    const confirm = view.host.querySelector('[aria-label="Confirm running dfhack"]')!;
+    expect(confirm.querySelector("pre")?.textContent).toBe("python ./server.py ${TOKEN}");
+    expect(confirm.textContent).toContain("TOKEN");
+    expect(checks()).toEqual([["v1", undefined]]);
+    await view.press("Run dfhack from the project");
+    expect(checks()).toEqual([["v1", undefined], ["v1", true]]);
+    expect(view.host.textContent).toContain("It started and answered.");
   } finally {
     await view.close();
   }

@@ -10,6 +10,7 @@ export type { McpChange, McpConfigResult, McpEntry, McpScope };
 export type McpConfigList = Extract<McpConfigResult, { op: "list" }>;
 export type McpConfigPlan = Extract<McpConfigResult, { op: "plan" }>;
 export type McpConfigCheck = Extract<McpConfigResult, { op: "check" }>;
+export type McpConfigConfirm = Extract<McpConfigResult, { op: "confirm" }>;
 
 export interface McpRow {
   name: string;

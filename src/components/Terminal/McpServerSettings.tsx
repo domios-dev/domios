@@ -31,7 +31,7 @@ export function McpServerSettings({
           disabled={check === "running"}
           aria-label={`Run ${entry.name} once`}
           title="Starts it the way it is written above, asks it to answer, then stops it"
-          onClick={() => void config.check(entry.scope, entry.name)}
+          onClick={() => void config.check(entry)}
         >
           {check === "running" ? "Running..." : "Run it once"}
         </Button>
@@ -46,7 +46,18 @@ export function McpServerSettings({
           Remove
         </Button>
       </div>
-      {check && check !== "running" && (
+      {check && check !== "running" && check.op === "confirm" && (
+        <div role="group" aria-label={`Confirm running ${entry.name}`} className="flex flex-col gap-1">
+          <p className="text-[11px]">This comes with the project. It runs on this computer, in {check.folder}:</p>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--ct-border)] px-2 py-1 font-mono text-[11px]">{check.command}</pre>
+          {check.variables.length > 0 && <p className="text-[11px]">It reads from your environment: {check.variables.join(", ")}</p>}
+          <div className="flex gap-1">
+            <Button size="compact" aria-label={`Run ${entry.name} from the project`} onClick={() => void config.check(entry, true)}>Run</Button>
+            <Button variant="ghost" size="compact" onClick={() => config.forget(entry)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {check && check !== "running" && check.op === "check" && (
         <div role="status">
           <p className={check.answered ? "text-[11px]" : "text-[11px] text-[var(--ct-err)]"}>{check.summary}</p>
           {check.output && (

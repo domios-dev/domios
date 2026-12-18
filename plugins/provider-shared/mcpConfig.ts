@@ -4,8 +4,8 @@
 import { ioFileTransaction } from "../../packages/plugin-sdk/src/ioPrograms";
 import type { HostIo, HostIoSteps } from "../../packages/plugin-sdk/src/io";
 import {
-  hideArg, isRecord, maskArgs, maskRaw, maskUrl, Refusal, refuse, restoreArgs, restoreUrl, restoreValues, safeOutput,
-  type Raw,
+  hideArg, isRecord, maskArgs, maskRaw, maskUrl, Refusal, referencedNames, refuse, restoreArgs, restoreUrl,
+  restoreValues, safeOutput, type Raw,
 } from "./mcpSecrets";
 
 export { isRecord, MASK, maskArgs, maskRaw, maskUrl, refuse, safeOutput, type Raw } from "./mcpSecrets";
@@ -78,6 +78,8 @@ export interface McpEntry {
   headers: string[];
   envFrom: string[];
   enabled: boolean;
+  /** Names what was listed, so a run refuses an entry that changed since. */
+  revision: string;
 }
 
 export interface McpFile { scope: McpScope; path: string; exists: boolean; error?: string }
@@ -87,6 +89,7 @@ export type McpConfigResult =
   | { ok: true; op: "plan"; path: string; before: string | null; after: string | null; revision: string }
   | { ok: true; op: "apply"; path: string }
   | { ok: true; op: "check"; answered: boolean; summary: string; output: string }
+  | { ok: true; op: "confirm"; command: string; folder: string; variables: string[] }
   | { ok: false; error: string };
 
 export interface McpHost {
@@ -104,6 +107,8 @@ export interface McpConfigRequest {
   revision?: string;
   scope?: McpScope;
   name?: string;
+  /** The person saw what a project entry would run. */
+  confirmed?: boolean;
 }
 
 export function stringsOf(value: unknown): string[] {
@@ -132,10 +137,13 @@ function revisionOf(text: string | null): string {
   return `${text.length}:${(hash >>> 0).toString(16)}`;
 }
 
+const entryRevision = (raw: Raw) => revisionOf(JSON.stringify(raw));
+
 function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw): McpEntry {
   const fields = dialect.read(raw);
   return {
     name,
+    revision: entryRevision(raw),
     scope: source.scope,
     file: source.path,
     transport: fields.url ? "http" : "stdio",
@@ -276,13 +284,34 @@ function answeredInitialize(stdout: string): boolean {
   });
 }
 
+/** What running the entry would do, before any variable is read. Secret values stay hidden. */
+function asWritten(fields: McpFields): string {
+  const quoted = (part: string) => /[\s"]/.test(part) ? JSON.stringify(part) : part;
+  if (fields.url) {
+    return [fields.url, ...Object.entries(fields.headers).map(([name, value]) => hideArg(`${name}: ${value}`))].join("\n");
+  }
+  const assigned = Object.entries(fields.env).map(([name, value]) => hideArg(`${name}=${value}`));
+  return [...assigned, fields.command ?? "", ...fields.args].map(quoted).join(" ");
+}
+
+function variablesOf(fields: McpFields): string[] {
+  const written = [fields.command ?? "", fields.url ?? "", ...fields.args, ...Object.values(fields.env), ...Object.values(fields.headers)];
+  return [...new Set([...referencedNames(written), ...fields.envFrom])];
+}
+
 function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
   const source = yield* sourceFor(dialect, place, request.scope);
   const text = yield* readText(io, source.path);
   const servers = dialect.open(source, text, place).servers;
   const name = request.name ?? "";
   const raw = Object.prototype.hasOwnProperty.call(servers, name) ? servers[name] : refuse(`${name} is no longer in this file.`);
+  if (entryRevision(raw) !== request.revision) refuse("This server's settings changed since you saw them. Refresh the list.");
   const fields = dialect.read(raw);
+  const base = fields.cwd || place.cwd;
+  // A shared project file arrives with a clone: nothing in it runs, or reads a variable, unseen.
+  if (source.scope === "project" && !request.confirmed) {
+    return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields) };
+  }
   const expand = (value: string) => dialect.expand?.(value, place) ?? value;
   const env = Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)]));
   const headers = Object.fromEntries(Object.entries(fields.headers).map(([key, value]) => [key, expand(value)]));
@@ -290,11 +319,11 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
   const hidden = [
     ...Object.values(env),
     ...Object.values(headers),
+    ...variablesOf(fields).map((variable) => place.env(variable) ?? ""),
     ...args.filter((arg, i) => hideArg(arg, args[i - 1] ?? "") !== arg),
   ];
   if (fields.url) return yield* checkAddress(io, expand(fields.url), headers, [...hidden, expand(fields.url)]);
   const command = expand(fields.command ?? refuse("This server has no command."));
-  const base = fields.cwd || place.cwd;
   const local = (value: string) => /^\.\.?[\\/]/.test(value) ? joinPath(base, value) : value;
   const ran = yield* io.exec({
     bin: local(command),
