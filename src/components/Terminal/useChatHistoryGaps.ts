@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ChatTimelineMarker, NormalizedChatMessage } from "@codeterm/chat-core";
 import { conversationEntries, CHAT_PAGE_SIZE, earlierMessageLabel } from "./chatPagingModel";
+import { readChatHistoryPage } from "./chatHistorySearch";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 interface GapPage {
@@ -32,9 +33,9 @@ export function isBackendLogGap(message: NormalizedChatMessage): boolean {
   return marker?.kind === "history_gap" && marker.source === "backend_log";
 }
 
-async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signal: AbortSignal): Promise<GapStep | null> {
-  const rows = await loadPage(gap, signal);
-  if (rows == null) return null;
+async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signal: AbortSignal): Promise<GapStep> {
+  const rows = await readChatHistoryPage(signal, requestSignal => loadPage(gap, requestSignal));
+  if (rows == null) throw new Error("Earlier messages did not load");
   const next = rows.find(row => row.timelineMarker?.kind === "history_gap") ?? null;
   const before = gap.timelineMarker;
   const after = next?.timelineMarker;
@@ -90,19 +91,16 @@ export function useChatHistoryGaps(windowKey: string,
       let backendLogRequests = 0;
       for (let request = 0; page.entries.length < target && page.next && request < 8 && consumed < 2 * 1024 * 1024; request++) {
         if (isBackendLogGap(page.next) && backendLogRequests++ >= BACKEND_LOG_REQUESTS_PER_LOAD) break;
-        let step: GapStep | null;
+        let step: GapStep;
         try {
           step = await fetchStep(loadPage, page.next, signal);
         } catch (error) {
+          if (signal.aborted || currentKey.current !== windowKey) return 0;
           // Pages this load already fetched stay shown; only a failed first request surfaces.
           if (request === 0) throw error;
           break;
         }
         if (signal.aborted || currentKey.current !== windowKey) return 0;
-        if (step == null) {
-          if (request === 0) return 0;
-          break;
-        }
         consumed += step.consumed;
         // A backend log may resend rows the live transcript or an earlier page already shows.
         const known = knownIds();

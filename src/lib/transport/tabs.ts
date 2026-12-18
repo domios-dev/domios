@@ -183,13 +183,13 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         chat_backfill: (a: Args) => clientFor(a).json<ChatBackfillResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/backfill`, {
             before_offset: a.beforeOffset,
             offset_kind: a.offsetKind,
-        }, { timeoutMs: REST_READ_TIMEOUT_MS }),
+        }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_history_page: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/history`, {
             source: s(a, "source"),
             session_id: s(a, "sessionId"),
             before_offset: a.beforeOffset,
             ...(typeof a.cursor === "string" ? { cursor: a.cursor } : {}),
-        }, { timeoutMs: REST_READ_TIMEOUT_MS }),
+        }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_resume: (a: Args) => {
             const tabId = s(a, "tabId");
             const interest = claimChatStartInterest(tabId);

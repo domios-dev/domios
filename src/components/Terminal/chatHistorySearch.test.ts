@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
+import { REST_READ_TIMEOUT_MS } from "../../lib/restTimeoutPolicy";
+import { readChatHistoryPage, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 
 const MB = 1024 * 1024;
 /** A source of `size` pages; `rowsAt` says how many conversation rows each page adds. */
@@ -70,4 +71,34 @@ for (const cursor of [100, 101, -1]) {
 
 test("a refused page ends the step", async () => {
   assert.equal(await readOlderChatStep({ before: 100, wanted: 100, onPage: () => 0, loadPage: async () => null }), "dropped");
+});
+
+test("a page deadline aborts an unresponsive request and leaves the lifetime valid for retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const lifetime = new AbortController();
+  let requestSignal: AbortSignal | undefined;
+  const read = readChatHistoryPage(lifetime.signal, signal => {
+    requestSignal = signal;
+    return new Promise<OlderChatPage>(() => {});
+  });
+  const rejected = assert.rejects(read, { name: "TimeoutError" });
+  await Promise.resolve();
+  assert.equal(requestSignal?.aborted, false);
+  t.mock.timers.tick(REST_READ_TIMEOUT_MS - 1);
+  assert.equal(requestSignal?.aborted, false);
+  t.mock.timers.tick(1);
+  await rejected;
+  assert.equal(requestSignal?.aborted, true);
+  assert.equal(lifetime.signal.aborted, false);
+
+  const page = { cursor: 0, consumedBytes: 42, rows: 1 };
+  assert.deepEqual(await readChatHistoryPage(lifetime.signal, async () => page), page);
+});
+
+test("leaving the chat settles its read even if the request ignores cancellation", async () => {
+  const lifetime = new AbortController();
+  const read = readChatHistoryPage(lifetime.signal, () => new Promise<OlderChatPage>(() => {}));
+  await Promise.resolve();
+  lifetime.abort();
+  await assert.rejects(read, { name: "AbortError" });
 });

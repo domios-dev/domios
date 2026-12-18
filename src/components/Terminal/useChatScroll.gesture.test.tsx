@@ -375,7 +375,35 @@ async function main() {
     assert.equal(nativeTop, 11137 - step - positiveDrift, "first wheel step after End folds drift without browser-clamp overshoot");
     foldLayout = () => {};
 
-    console.log("15 chat gesture wiring checks passed");
+    // A mobile swipe may reach the top without an element scrollend even when the event is exposed.
+    await act(async () => fire("touchstart"));
+    nativeTop = 40;
+    await act(async () => fire("scroll"));
+    await act(async () => fire("touchend"));
+    await frame();
+    nativeTop = 0;
+    await act(async () => fire("scroll"));
+    await frame();
+    await frame();
+    await frame();
+    assert.equal(hook.gestureOwned, true, "touch momentum still owns the scroller before it settles");
+    writes = 0;
+    await frame();
+    assert.equal(hook.gestureOwned, false, "queued older rows can reveal once touch motion settles");
+    assert.equal(nativeTop, 0, "settling a swipe keeps the reader at the top");
+    assert.equal(writes, 0, "settling without layout drift requires no scroll write");
+
+    for (const release of ["touchend", "touchcancel"]) {
+      const touchedRow = document.createElement("div");
+      scroll.append(touchedRow);
+      await act(async () => touchedRow.dispatchEvent(new Event("touchstart", { bubbles: true })));
+      assert.equal(hook.gestureOwned, true);
+      touchedRow.remove();
+      await act(async () => touchedRow.dispatchEvent(new Event(release, { bubbles: true })));
+      assert.equal(hook.gestureOwned, false, "a detached touch target still releases the scroller");
+    }
+
+    console.log("17 chat gesture wiring checks passed");
   } finally {
     await act(async () => root.unmount());
     host.remove();
