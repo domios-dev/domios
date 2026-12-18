@@ -992,7 +992,7 @@ fn apply(
             mux_changed = true;
             if matches!(state, RuntimeTurnState::Idle) {
                 if let Some(process) = session.process.lock().clone() {
-                    process.background_changed.notify_one();
+                    process.note_turn_idle();
                 }
                 svc.staged_model_turn_completed(
                     &context.tab_id,

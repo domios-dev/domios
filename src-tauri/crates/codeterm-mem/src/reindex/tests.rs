@@ -77,3 +77,61 @@ fn reindex_existing_blueprint_uses_saved_intent_in_canonical_description() {
     assert!(!text.contains("schema_version"));
     assert!(!text.contains("echo ready"));
 }
+
+#[cfg(feature = "embeddings")]
+#[test]
+fn seed_followed_by_reindex_missing_embeds_each_seeded_item_once_via_deduped_queue() {
+    use crate::embedder::testing::{fixture, vector_rows, MockProvider, StepClock, DEADLINE};
+    use std::sync::atomic::Ordering;
+
+    let provider = MockProvider::new("mock", "m-8", 8);
+    let fx = fixture(provider.clone(), StepClock::new());
+    let (started, release) = provider.gated();
+
+    // Seed bundled starter items while the embed queue is paused on the first chunk,
+    // reproducing startup where reindex_missing runs immediately after seed_bundled_if_needed.
+    let outcome = fx.mem.seed_bundled_if_needed().unwrap();
+    assert!(outcome.created > 0);
+    started.recv_timeout(DEADLINE).unwrap();
+
+    let (queued, skipped) = fx.mem.enqueue_missing_items();
+    assert_eq!(queued, 0, "freshly seeded items must not be re-queued");
+    assert_eq!(
+        skipped, outcome.created,
+        "every freshly seeded item should already be tracked in embed_queue"
+    );
+
+    provider.ungate();
+    release.send(()).unwrap();
+    assert!(fx.mem.embed_queue.wait_idle(DEADLINE));
+
+    let rows = vector_rows(&fx.mem);
+    assert!(rows.len() >= outcome.created);
+    assert_eq!(
+        provider.passage_calls.load(Ordering::SeqCst),
+        rows.len(),
+        "each chunk of each seeded item must be embedded exactly once"
+    );
+    assert!(fx.mem.store.missing_item_vectors().is_empty());
+
+    // Genuine crash-recovery catch-up (a vectorless item not in embed_queue) still reindexes.
+    let target_id = rows
+        .iter()
+        .find(|row| !row.contains("_chunk_"))
+        .cloned()
+        .expect("at least one primary vector row");
+    let removed = fx
+        .mem
+        .with_conn(|conn| crate::embeddings::clear_vectors(conn, &target_id));
+    assert!(removed > 0);
+
+    let calls_before = provider.passage_calls.load(Ordering::SeqCst);
+    let (queued, skipped) = fx.mem.enqueue_missing_items();
+    assert_eq!((queued, skipped), (1, 0));
+    assert!(fx.mem.embed_queue.wait_idle(DEADLINE));
+    assert_eq!(
+        provider.passage_calls.load(Ordering::SeqCst),
+        calls_before + removed
+    );
+    assert!(fx.mem.store.missing_item_vectors().is_empty());
+}

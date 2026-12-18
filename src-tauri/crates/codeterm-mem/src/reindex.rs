@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use super::embeddings;
 use super::MemManager;
 
 /// Minimum trimmed body length worth embedding. Below this the item has no real
@@ -106,9 +105,27 @@ pub fn compose_embed_text(
     format!("{}\n\n{}", header, body)
 }
 
+fn enqueue_missing_from(
+    store: &dyn crate::backend::MemStore,
+    embed_queue: &crate::embed_queue::EmbedQueue,
+) -> (usize, usize) {
+    let missing = store.missing_item_vectors();
+    let mut queued = 0usize;
+    let mut skipped = 0usize;
+    for (id, embed_text) in missing {
+        if embed_queue.enqueue_if_absent(id, embed_text) {
+            queued += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    (queued, skipped)
+}
+
 impl MemManager {
     /// Catch-up for items missing vectors and items left vector pending.
-    /// Spawns a background thread; returns immediately.
+    /// Spawns a background scan thread that routes missing items through the
+    /// deduplicated embed queue instead of running a second parallel embedder.
     pub fn reindex_missing(self: &Arc<Self>) {
         self.backfill_pending();
         let store = match self.store.background_store() {
@@ -118,28 +135,29 @@ impl MemManager {
                 return;
             }
         };
-        let embedder = self.embedder.clone();
-        std::thread::spawn(move || {
-            let missing = store.missing_item_vectors();
-            if missing.is_empty() {
-                log::info!("[mem] reindex catch-up: nothing missing");
-                return;
-            }
-            log::info!(
-                "[mem] reindex catch-up: DIRECT index for {} item(s)",
-                missing.len()
-            );
-            for (id, embed_text) in missing {
-                match store.store_vectors(
-                    &crate::backend::WriteContext::system("reindex"),
-                    &id,
-                    embedder.passages(&embeddings::chunk_text(&embed_text)),
-                ) {
-                    Ok(()) => log::info!("[mem] reindex direct: indexed {}", id),
-                    Err(e) => log::warn!("[mem] reindex direct {}: {}", id, e),
+        let embed_queue = self.embed_queue.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("mem-reindex-scan".into())
+            .spawn(move || {
+                let _ = codeterm_util::thread_priority::lower_current("mem-reindex-scan");
+                let (queued, skipped) = enqueue_missing_from(store.as_ref(), &embed_queue);
+                if queued == 0 && skipped == 0 {
+                    log::info!("[mem] reindex catch-up: nothing missing");
+                } else {
+                    log::info!(
+                        "[mem] reindex catch-up: queued={queued} already_in_queue={skipped}"
+                    );
                 }
-            }
-        });
+            })
+        {
+            log::warn!("[mem] reindex catch-up thread not started: {error}");
+        }
+    }
+
+    #[cfg(all(test, feature = "embeddings"))]
+    pub(crate) fn enqueue_missing_items(&self) -> (usize, usize) {
+        self.backfill_pending();
+        enqueue_missing_from(self.store.as_ref(), &self.embed_queue)
     }
 }
 

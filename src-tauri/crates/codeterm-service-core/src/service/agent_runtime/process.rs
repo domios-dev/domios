@@ -21,6 +21,7 @@ pub struct Process {
     session_baseline: parking_lot::Mutex<HashSet<(u32, u128)>>,
     first_turn_started: AtomicBool,
     pub(super) tracked_os_background: parking_lot::Mutex<super::background::TrackedOsBackground>,
+    last_turn_ended_at: parking_lot::Mutex<Option<std::time::Instant>>,
     pub(super) background_changed: Arc<tokio::sync::Notify>,
     pub(super) background_operation: tokio::sync::Mutex<()>,
     boundary: Option<Arc<super::process_boundary::Boundary>>,
@@ -52,6 +53,7 @@ impl Process {
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
             first_turn_started: AtomicBool::new(false),
             tracked_os_background: parking_lot::Mutex::new(Default::default()),
+            last_turn_ended_at: parking_lot::Mutex::new(None),
             background_changed: Arc::new(tokio::sync::Notify::new()),
             background_operation: Default::default(),
             turn_members: parking_lot::Mutex::new(Vec::new()),
@@ -114,10 +116,19 @@ impl Process {
         Ok(())
     }
 
+    pub(super) fn note_turn_idle(&self) {
+        *self.last_turn_ended_at.lock() = Some(std::time::Instant::now());
+    }
+
+    pub(super) fn last_turn_ended_at(&self) -> Option<std::time::Instant> {
+        *self.last_turn_ended_at.lock()
+    }
+
     pub(super) async fn observe_background(
         &self,
         host_mcp: Option<super::process_boundary::HostMcpFilter>,
         fallback_cwd: String,
+        freshness: super::process_boundary::SnapshotFreshness,
     ) -> Result<super::process_boundary::OsBackgroundSnapshot, RuntimeFailure> {
         let Some(boundary) = self.boundary.clone() else {
             return Ok(super::process_boundary::OsBackgroundSnapshot {
@@ -127,7 +138,7 @@ impl Process {
         };
         let baseline: Vec<(u32, u128)> = self.session_baseline.lock().iter().copied().collect();
         tokio::task::spawn_blocking(move || {
-            boundary.observe_background(&baseline, host_mcp.as_ref(), &fallback_cwd)
+            boundary.observe_background(&baseline, host_mcp.as_ref(), &fallback_cwd, freshness)
         })
         .await
         .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
@@ -569,6 +580,7 @@ pub(super) fn spawn_with_env_removals(
         session_baseline: parking_lot::Mutex::new(HashSet::new()),
         first_turn_started: AtomicBool::new(false),
         tracked_os_background: parking_lot::Mutex::new(Default::default()),
+        last_turn_ended_at: parking_lot::Mutex::new(None),
         background_changed: Arc::new(tokio::sync::Notify::new()),
         background_operation: Default::default(),
         turn_members: parking_lot::Mutex::new(Vec::new()),

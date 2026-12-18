@@ -23,6 +23,7 @@ pub(crate) struct MockProvider {
     remote: bool,
     down: AtomicBool,
     pub calls: AtomicUsize,
+    pub passage_calls: AtomicUsize,
     gate: Mutex<Option<Gate>>,
     failures: Mutex<Vec<(String, EmbedError, bool)>>,
 }
@@ -36,6 +37,7 @@ impl MockProvider {
             remote: false,
             down: AtomicBool::new(false),
             calls: AtomicUsize::new(0),
+            passage_calls: AtomicUsize::new(0),
             gate: Mutex::new(None),
             failures: Mutex::new(Vec::new()),
         })
@@ -112,6 +114,9 @@ impl MockProvider {
             }
         }
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if gated {
+            self.passage_calls.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(self.vector(&text))
     }
 }
