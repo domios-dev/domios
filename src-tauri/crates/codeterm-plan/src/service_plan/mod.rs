@@ -203,7 +203,9 @@ pub use state::{
     LoopSnapshot, OpenLane, PlanStateSnapshot, PlanningReadiness, StrideSnapshot, TaskCounts,
     TaskPresentation,
 };
-pub use store_db::{AttemptLanePathRead, SectionRefRow};
+pub use store_db::{
+    AttemptLanePathRead, CompareAttemptProjection, CompareTaskProjection, SectionRefRow,
+};
 pub use store_queries::{
     decide_plan_delete, LivePlanTabProbe, PlanDeleteDecision, PlanDeleteWorkerCandidate,
 };

@@ -27,6 +27,7 @@ impl PluginProviderRegistrar for AgentRegistry {
 
     // Unlike provider_reloaded, never touches provider hook files.
     fn provider_settings_changed(&self, id: &str) {
+        crate::service::unit_hint::refresh_hints();
         crate::agent::model_binary_watch::refresh_agent_after_settings_change(self, id);
     }
 }

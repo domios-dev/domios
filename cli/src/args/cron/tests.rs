@@ -101,3 +101,15 @@ fn cron_complete_accepts_only_success_and_failed_statuses() {
         }
     }
 }
+
+#[test]
+fn cron_complete_summary_and_summary_file_are_mutually_exclusive() {
+    let base = ["domios", "cron", "complete", "--run-id", "run"];
+    let with = |extra: &[&str]| {
+        let mut command = base.to_vec();
+        command.extend(extra);
+        crate::args::cli::Cli::try_parse_from(command)
+    };
+    assert!(with(&["--summary-file", "f.md"]).is_ok());
+    assert!(with(&["--summary", "x", "--summary-file", "f.md"]).is_err());
+}

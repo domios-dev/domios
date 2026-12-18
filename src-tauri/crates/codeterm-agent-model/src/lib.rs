@@ -16,5 +16,6 @@ pub(crate) use codeterm_plan::plan;
 pub(crate) use codeterm_util::persisted_state;
 mod message_kind;
 pub use message_kind::MessageKind;
+pub mod signal;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

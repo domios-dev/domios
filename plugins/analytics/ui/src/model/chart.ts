@@ -1,4 +1,8 @@
-import type { AnalyticsSnapshot, AnalyticsTokenBucket, AnalyticsTotals } from "@codeterm/plugin-sdk";
+import type {
+  AnalyticsSnapshot,
+  AnalyticsTokenBucket,
+  AnalyticsTotals,
+} from "@codeterm/plugin-sdk";
 import type {
   SpendChartData,
   SpendChartDay,
@@ -7,7 +11,7 @@ import type {
   SpendChartTone,
 } from "../../../../../src/components/Canvas/missionControl/spendChart";
 import { formatClock } from "./format";
-import { chartKey, keyId, keyLabel, toneFor } from "./keys";
+import { keyId, keyLabel, toneFor } from "./keys";
 
 export type Measure = "new_input" | "generated" | "turns";
 
@@ -65,7 +69,7 @@ export function chartData(
   const days = snapshot.tokens.series.map<SpendChartDay>((bucket) => {
     const segments = new Map<string, SpendChartSegment>();
     for (const group of bucket.groups) {
-      const key = chartKey(group.key);
+      const key = group.key;
       const tone = toneFor(tones, key);
       const id = tone === "other" ? "other" : keyId(key);
       const label = tone === "other" ? "Other" : labels.get(id) ?? keyLabel(key, null);

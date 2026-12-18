@@ -40,6 +40,7 @@ export function installTestIo<T extends object>(fixture: T): T & {io: HostIo} {
   const execute = (request: HostIoRequest): unknown => {
     if (request.op === "surfaceCall") return invoke(host.surface as Port, "call", [request.verb, request.args]);
     if (request.op === "analyticsQuery") return invoke(host.analytics as Port, "query", [request.query]);
+    if (request.op === "analyticsCompare") return invoke(host.analytics as Port, "compare", [request.query]);
     if (request.op === "memSearch") return invoke(host.mem as Port, "search", [request.options]);
     if (request.op === "execStart" || request.op === "fetchStart") {
       if (typeof host[request.op] === "function") return parse(invoke(host, request.op, [JSON.stringify(request.options)]));

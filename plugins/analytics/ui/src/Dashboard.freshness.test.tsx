@@ -34,7 +34,8 @@ function installHarness() {
     Object.defineProperty(target, "cancelAnimationFrame", { configurable: true, value: cancel });
   }
   (window as unknown as { ct: unknown }).ct = {
-    invoke: vi.fn(async (_method: string, args: { query: AnalyticsQuery }) => {
+    invoke: vi.fn(async (method: string, args: { query: AnalyticsQuery }) => {
+      if (method !== "query") return { kind: "unavailable" };
       calls.push(args.query);
       if (hold && (heldGroup === null || args.query.group_by === heldGroup)) await hold;
       const outcome: QueryOutcome = { kind: "snapshot", snapshot: snapshotFor(args.query.group_by as AnalyticsGroupBy, reading) };

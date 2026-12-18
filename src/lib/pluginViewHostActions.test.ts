@@ -98,6 +98,16 @@ describe("plugin view host actions", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("focusMainTab asks the daemon once with the app's click mark and refuses arguments or a missing gesture", async () => {
+    const { fake, calls } = deps([{ ok: true }]);
+    expect(await run(fake, "focusMainTab", {})).toEqual({ ok: true });
+    expect(calls).toEqual([{ pluginId: "studio", action: "focusMainTab", click: true }]);
+    const refusedCases = deps();
+    expect(await run(refusedCases.fake, "focusMainTab", { tab: "t1" })).toEqual({ ok: false, code: "invalid", reason: "arguments" });
+    expect(await run(refusedCases.fake, "focusMainTab", {}, false)).toEqual({ ok: false, code: "denied", reason: "gesture" });
+    expect(refusedCases.calls).toEqual([]);
+  });
+
   it("downloads on the web mirror and refuses reveal there", async () => {
     const { fake, calls } = deps([], false);
     expect(await run(fake, "saveAs", { handle: HANDLE, suggestedName: "clip.mp4" })).toEqual({ ok: true });
@@ -121,8 +131,8 @@ describe("plugin view host actions", () => {
   });
 
   it("states what this app can perform so a view hides actions instead of probing them", async () => {
-    expect(viewHostSupport(deps().fake)).toEqual({ copyText: true, saveAs: true, reveal: true, pickFile: false });
-    expect(viewHostSupport(deps([], false).fake)).toEqual({ copyText: true, saveAs: true, reveal: false, pickFile: false });
+    expect(viewHostSupport(deps().fake)).toEqual({ copyText: true, saveAs: true, reveal: true, pickFile: false, focusMainTab: true });
+    expect(viewHostSupport(deps([], false).fake)).toEqual({ copyText: true, saveAs: true, reveal: false, pickFile: false, focusMainTab: true });
     expect(viewHostSupport({ ...deps().fake, pickFiles: async () => null, ingest: async () => null }).pickFile).toBe(true);
     const { fake, calls } = deps();
     const noClipboard: ViewHostDeps = { ...fake, writeText: undefined };

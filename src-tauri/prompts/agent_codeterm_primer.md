@@ -24,4 +24,4 @@ Ask owners through the same notification path, never provider-native prompts. Re
 
 Blueprints: `blueprint new --intent "<purpose>" --json` first; typed call when a card fits, otherwise author/check/apply. Read `domios docs BLUEPRINT-AUTHORING`; retain the sealed check definition for calls. Re-applying a name retargets it.
 
-<!-- revision: 6 -->
+<!-- revision: 11 -->

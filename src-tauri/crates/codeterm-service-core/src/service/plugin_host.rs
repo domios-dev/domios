@@ -196,6 +196,10 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
         self.analytics_snapshot_json(query_json)
     }
 
+    fn analytics_compare_json(&self, query_json: &str) -> String {
+        ServiceContext::analytics_compare_json(self, query_json)
+    }
+
     // ── Workspace / tab ─────────────────────────────────────────────────
 
     fn workspace_ensure_json(&self, opts_json: &str) -> String {
@@ -753,6 +757,19 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
 
     fn local_recording_plugin_registered(&self, plugin_id: &str) {
         self.restore_local_recording_plugin(plugin_id);
+    }
+
+    fn plugin_schedules_changed(&self) {
+        self.reconcile_plugin_schedules();
+        super::unit_hint::refresh_hints();
+    }
+
+    fn plugin_schedule_runs_json(&self, plugin_id: &str, schedule: &str) -> String {
+        self.own_schedule_runs_json(plugin_id, schedule)
+    }
+
+    fn plugin_schedule_trigger_json(&self, plugin_id: &str, schedule: &str) -> String {
+        self.own_schedule_trigger_json(plugin_id, schedule)
     }
 
     fn plugin_bundled_apps_changed(&self, plugin_id: &str, removed: bool) {
