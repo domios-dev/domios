@@ -159,6 +159,7 @@ impl WorkspaceAppsRegistry {
                 entry.instance.controller_tab_id = resolved_tab_id;
                 entry.instance.controller_tab_title = resolved_title;
                 entry.instance.workspace_id = new_workspace_id;
+                entry.reassign_creator(&mux);
                 let updated = entry.instance.clone();
                 drop(guard);
                 drop(mux);

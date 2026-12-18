@@ -203,6 +203,8 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 
 ## 8. Lifecycle and packaging
 
+Develop one app with one running instance. Reload it or restart it with `domios app reload <ID>`. Workers verify in that same instance and skip separate proof, lane, or QA copies. Stop any temporary instance you started before you finish.
+
 - **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
 - **Checkout development:** On DEV, the local owner or local General may point an existing core, plugin or saved app to its checkout payload with `domios app source <slug> --dir <directory>`. Inspect the active source with `domios app source <slug>`, then restore the shipped source with `domios app source <slug> --released`. File changes reload the running app; use `domios app reload <APP_ID>` to restart its backend. The source switch preserves identity, scopes and app data.
 - **Plugin-delivered apps:** With host 1.24.0 or later, include app `when`, `cli`, `skill`, `embeds`, `audience` and positive `revision` in the plugin's `apps[]` entry, and mirror each app's `slug`, `title`, `description`, `when`, `icon`, `audience`, and `hasBackend` in the channel's `channel.json` entry so uninstalled apps show in `domios app search`, `domios capabilities`, and **Store › Apps** without fetching plugins. Use a confined app directory and place `SKILL.md` there. Run the app's CLI from its payload; the host does not add it to PATH. Store backend data in `DOMIOS_APP_DATA_DIR`, outside the read-only plugin directory. For an official channel update to a core app, use the app's shared semantic version as the plugin version and advance it for each distinct release; only a newer version shadows the core copy. Local unconfined agent tabs can install plugins and apps from any source (official channels, user-added channels, `--from-dir`, and `.domapp`/`.dompl` packages with `--yes`/`--accept`) and record the agent tab in the consent ledger, while owner installs of official backend apps still prompt for explicit consent (`--yes` or **Store › Apps**) and confined/restricted launch profiles, mesh peers below Full access, reserved system plugin IDs from non-official sources, and `codeterm-core` shadowing remain refused.
@@ -238,4 +240,4 @@ Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-AP
 </ul>
 ```
 
-<!-- revision: 20 -->
+<!-- revision: 21 -->

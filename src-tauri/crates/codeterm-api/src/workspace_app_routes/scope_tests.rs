@@ -508,7 +508,17 @@ async fn routes_bundled_delete_403_install_uninstall_global_list_and_owner_mesh(
     assert_eq!(status, StatusCode::OK, "mesh uninstall: {uninstalled}");
     assert_eq!(uninstalled["installed_scopes"].as_array().unwrap().len(), 1);
 
-    // Owner Mesh deletes standalone app cleanly via DELETE /api/apps/saved/{slug}.
+    let (status, _) = send_json(
+        &h.state,
+        Method::DELETE,
+        "/api/apps/saved/scratch-pad",
+        &h.tab_a1_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Owner Mesh deletes a saved app and stops its running instance.
     let (status, deleted) = send_json(
         &h.state,
         Method::DELETE,
@@ -518,6 +528,17 @@ async fn routes_bundled_delete_403_install_uninstall_global_list_and_owner_mesh(
     )
     .await;
     assert_eq!(status, StatusCode::OK, "mesh delete standalone: {deleted}");
+    let (_, apps) = send_json(&h.state, Method::GET, "/api/apps", OWNER_TOKEN, None).await;
+    assert!(apps["active"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|app| app["app_id"].as_str() != Some(standalone_id)));
+    assert!(apps["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|app| app["slug"].as_str() != Some("scratch-pad")));
 }
 
 #[tokio::test]

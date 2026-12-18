@@ -222,6 +222,58 @@ fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
 }
 
 #[test]
+fn restore_keeps_team_app_after_creator_disappears() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let storage_root = tmp.path().join("storage-root");
+    let (mut mux, workspace_id, creator, team_id) = mux_with_tab_and_team(None);
+    let teammate = mux.create_tab(&workspace_id).unwrap();
+    mux.get_tab_mut(&teammate).unwrap().team_id = Some(team_id.clone());
+    let mut snapshot = rebuild_mux_from_snapshot(&mux);
+    snapshot
+        .close_tab_with_reason(
+            &creator,
+            crate::multiplexer::types::TabCloseReason::AgentRunEnded,
+        )
+        .unwrap();
+    let (fixture, storage) = open_fixture_with_storage(mux, &data_dir, &storage_root);
+    let svc = &fixture.service;
+    let app = svc
+        .workspace_apps()
+        .open(
+            svc,
+            Some(&creator),
+            OpenWorkspaceAppRequest {
+                title: Some("Team Draft".into()),
+                description: Some("Shared draft".into()),
+                icon: Some("box".into()),
+                scope: Some(AppScope::Team {
+                    team_id: team_id.clone(),
+                }),
+                url: Some("http://127.0.0.1:4302".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
+    storage.desk().flush().wait(DEADLINE).unwrap();
+    storage.shutdown().wait(DEADLINE).unwrap();
+    drop(storage);
+    drop(fixture);
+
+    let (restored, storage) = open_fixture_with_storage(snapshot, &data_dir, &storage_root);
+    let svc = &restored.service;
+    let registry = svc.workspace_apps();
+    assert_eq!(registry.restore_from_storage(svc), 1);
+    assert_eq!(
+        registry.resolve_content_scope(&app.app_id),
+        Some(AppScope::Team { team_id })
+    );
+    registry.close(svc, None, &app.app_id).unwrap();
+    storage.shutdown().wait(DEADLINE).unwrap();
+}
+
+#[test]
 fn persist_and_restore_preserves_app_id_scope_controller_revision_state_and_is_idempotent() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("data");
