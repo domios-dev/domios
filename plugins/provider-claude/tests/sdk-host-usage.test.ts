@@ -47,11 +47,11 @@ function accumulateRuntimeTurns(frames: Array<{ responseId: string; usage: WireU
   return total;
 }
 
-function makeHarness() {
+function makeHarness({ persisted = false } = {}) {
   const frames: Array<{ method: string; params: Record<string, any> }> = [];
   const session = createSessionRecord(
     { billingMethod: "subscription", subscriptionScope: "owner" },
-    { sessionId: SID, cwd: "/tmp/proj", model: "claude-opus-5-5" },
+    { sessionId: SID, cwd: "/tmp/proj", model: "claude-opus-5-5", persisted },
   );
   const ctx = {
     emit: (frame: any) => frames.push(frame),
@@ -342,6 +342,126 @@ function makeHarness() {
   assert.equal(t2.sessionTotals.input_tokens, 200);
   assert.equal(t2.sessionTotals.output_tokens, 70);
   assert.equal(t2.sessionTotals.cost_micros, 25_000);
+}
+
+// 6. Persisted session resume / SDK host respawn without baseline: never emit restored history as one turn's delta.
+{
+  const h = makeHarness({ persisted: true });
+  // Turn 51 (first turn after session/resume or host respawn): Claude CLI restores 50 prior turns into modelUsage + total_cost_usd.
+  h.runTurn("t-51", [
+    {
+      type: "assistant",
+      message: {
+        id: "m-51",
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 1_000, output_tokens: 500, cache_read_input_tokens: 400_000, cache_creation_input_tokens: 20_000 },
+        content: [],
+      },
+    },
+    {
+      type: "result",
+      subtype: "success",
+      usage: { input_tokens: 1_000, output_tokens: 500, cache_read_input_tokens: 400_000, cache_creation_input_tokens: 20_000 },
+      modelUsage: {
+        "claude-opus-5-5": {
+          inputTokens: 51_000,
+          outputTokens: 80_500,
+          cacheReadInputTokens: 20_400_000,
+          cacheCreationInputTokens: 1_020_000,
+          costUSD: 25.45,
+          contextWindow: 1_000_000,
+        },
+      },
+      total_cost_usd: 25.45,
+    },
+  ]);
+
+  // Turn 52 (baseline now anchored): emits exact incremental delta including subagent + cost.
+  h.runTurn("t-52", [
+    {
+      type: "result",
+      subtype: "success",
+      usage: { input_tokens: 1_200, output_tokens: 700, cache_read_input_tokens: 450_000, cache_creation_input_tokens: 10_000 },
+      modelUsage: {
+        "claude-opus-5-5": {
+          inputTokens: 52_200,
+          outputTokens: 81_200,
+          cacheReadInputTokens: 20_850_000,
+          cacheCreationInputTokens: 1_030_000,
+          costUSD: 25.95,
+          contextWindow: 1_000_000,
+        },
+      },
+      total_cost_usd: 25.95,
+    },
+  ]);
+
+  const emitted = h.usageFrames();
+  assert.equal(emitted.length, 2);
+  assert.equal(emitted[0].usage.input_tokens, 1_000 + 400_000 + 20_000, "first resumed turn emits only msg.usage floor, never 20.4M restored history");
+  assert.equal(emitted[0].usage.output_tokens, 500);
+  assert.equal(emitted[0].usage.cost_micros, undefined, "first resumed turn omits historical total_cost_usd from turn delta");
+  assert.equal(emitted[0].totalCostUsd, null);
+  assert.equal(h.contextFrames().find((c) => c.cost_micros !== undefined)?.cost_micros, 25_450_000, "context/updated still carries restored cumulative session cost");
+
+  assert.equal(emitted[1].usage.input_tokens, 1_200 + 450_000 + 10_000);
+  assert.equal(emitted[1].usage.output_tokens, 700);
+  assert.equal(emitted[1].usage.cost_micros, 500_000, "second resumed turn emits exact $0.50 cost delta");
+  assert.equal(h.contextFrames().at(-1)?.cost_micros, 25_950_000);
+}
+
+// 7. Held mid-turn results without modelUsage: accumulate per-result msg.usage across R1 then R2 (not max(u1, u2)).
+{
+  const h = makeHarness();
+  h.runTurn("t-1", [
+    {
+      type: "result",
+      subtype: "success",
+      usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 1_000, cache_creation_input_tokens: 200 },
+      total_cost_usd: 0.02,
+    },
+  ]);
+
+  const midTurn = createMidTurnInput();
+  midTurn.write("u-joined", { sendId: "s-joined", userText: "also do B", attachments: [] }, () => true);
+  h.runTurn(
+    "t-2",
+    [
+      {
+        type: "result",
+        subtype: "success",
+        user_message_uuid: "u-initial",
+        usage: { input_tokens: 80, output_tokens: 40, cache_read_input_tokens: 500, cache_creation_input_tokens: 100 },
+        total_cost_usd: 0.03,
+      },
+      {
+        type: "user",
+        uuid: "u-joined",
+        message: { role: "user", content: "also do B" },
+      },
+      {
+        type: "result",
+        subtype: "success",
+        user_message_uuid: "u-joined",
+        usage: { input_tokens: 60, output_tokens: 30, cache_read_input_tokens: 400, cache_creation_input_tokens: 50 },
+        total_cost_usd: 0.05,
+      },
+    ],
+    { expectedUserUuid: "u-initial", midTurn },
+  );
+
+  const emitted = h.usageFrames();
+  assert.equal(emitted.length, 3);
+  assert.equal(emitted[1].usage.output_tokens, 40, "held R1 emits u1");
+  assert.equal(emitted[2].usage.output_tokens, 70, "settling R2 emits u1 + u2 so max(u1, u1+u2) = u1+u2");
+  assert.equal(emitted[2].usage.input_tokens, (80 + 500 + 100) + (60 + 400 + 50));
+  assert.equal(emitted[2].usage.cost_micros, 30_000, "settling R2 emits combined turn cost delta");
+
+  const accumulated = accumulateRuntimeTurns(emitted);
+  assert.equal(accumulated.output_tokens, 50 + 40 + 30);
+  assert.equal(accumulated.input_tokens, (100 + 1_000 + 200) + (80 + 500 + 100) + (60 + 400 + 50));
+  assert.equal(accumulated.cost_micros, 50_000);
+  assert.equal(h.contextFrames().at(-1)?.cost_micros, 50_000);
 }
 
 console.log("PASS sdk-host-usage: cumulative-to-delta accounting across turns, restarts, compactions, and held results");

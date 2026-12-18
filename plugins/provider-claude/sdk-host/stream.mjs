@@ -89,7 +89,7 @@ export function createTurnStreamState({
     toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
     streamedItemIds: new Set(), toolsById: new Map(),
     latestContextTokens: null, emittedResultUsage: false,
-    hasUsageBaseline: false, usageBaseline: null,
+    hasUsageBaseline: false, usageBaseline: null, turnFallbackTokens: null,
     expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
     preResultSuggestionCount: 0, resultOutcome: null, resultError: null, errorKind: null,
@@ -660,7 +660,7 @@ export function createSessionRecord(launchScope, {
       || grantsFullAccess({ permissionMode, modeBeforePlan }, permissionMode),
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-    systemPrompt, persisted, identityPinned,
+    systemPrompt, persisted, resumedWithoutBaseline: Boolean(persisted), identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
     lastContextWindow: 0, lastAutoCompactWindow: null, lastCompactionThreshold: null, lastUsedTokens: null,
     usageState: null, promptCache: null, scope: { ...launchScope },
@@ -839,14 +839,22 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         streamState.usageBaseline = session?.usageState ?? null;
         streamState.hasUsageBaseline = true;
       }
-      const advanced = advanceSessionUsage(streamState.usageBaseline, {
-        modelUsage: msg.modelUsage,
-        usage: msg.usage,
-        totalCostUsd: msg.total_cost_usd,
-      });
+      const advanced = advanceSessionUsage(
+        streamState.usageBaseline,
+        {
+          modelUsage: msg.modelUsage,
+          usage: msg.usage,
+          totalCostUsd: msg.total_cost_usd,
+        },
+        {
+          resumedWithoutBaseline: Boolean(session?.resumedWithoutBaseline),
+          priorTurnFallback: streamState.turnFallbackTokens,
+        },
+      );
       if (advanced) {
         // Snapshot turn baseline once so a held mid-turn result and the settling result share one delta origin.
         streamState.emittedResultUsage = streamState.sawResult;
+        streamState.turnFallbackTokens = advanced.nextTurnFallback;
         if (session) session.usageState = advanced.nextState;
         const { turnDelta, turnDeltaCostUsd, sessionTotals } = advanced;
         if (turnDelta.window_tokens && session) {

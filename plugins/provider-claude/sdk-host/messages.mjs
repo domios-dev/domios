@@ -410,59 +410,6 @@ export function promptCacheTtlMs(usage, previousTtlMs = null) {
   return Number(usage?.cache_read_input_tokens) > 0 ? previousTtlMs : null;
 }
 
-export function extractModelUsageTotals(modelUsage, fallbackUsage, totalCostUsd) {
-  const byModel = modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)
-    ? Object.entries(modelUsage)
-    : [];
-  let rawInput = 0;
-  let output = 0;
-  let cacheRead = 0;
-  let cacheWrite = 0;
-  let modelCost = 0;
-  let sawModelCost = false;
-  let windowTokens = 0;
-
-  if (byModel.length > 0) {
-    for (const [, entry] of byModel) {
-      if (!entry || typeof entry !== "object") continue;
-      rawInput += Number(entry.inputTokens) || 0;
-      output += Number(entry.outputTokens) || 0;
-      cacheRead += Number(entry.cacheReadInputTokens) || 0;
-      cacheWrite += Number(entry.cacheCreationInputTokens) || 0;
-      if (typeof entry.costUSD === "number" && Number.isFinite(entry.costUSD) && entry.costUSD >= 0) {
-        modelCost += entry.costUSD;
-        sawModelCost = true;
-      }
-      if (typeof entry.contextWindow === "number" && Number.isFinite(entry.contextWindow) && entry.contextWindow > windowTokens) {
-        windowTokens = Math.round(entry.contextWindow);
-      }
-    }
-  } else if (fallbackUsage && typeof fallbackUsage === "object") {
-    rawInput = Number(fallbackUsage.input_tokens) || 0;
-    output = Number(fallbackUsage.output_tokens) || 0;
-    cacheRead = Number(fallbackUsage.cache_read_input_tokens) || 0;
-    cacheWrite = Number(fallbackUsage.cache_creation_input_tokens) || 0;
-  } else {
-    return null;
-  }
-
-  const totalInput = Math.max(0, Math.round(rawInput + cacheRead + cacheWrite));
-  const costUsd = typeof totalCostUsd === "number" && Number.isFinite(totalCostUsd) && totalCostUsd >= 0
-    ? totalCostUsd
-    : sawModelCost
-      ? modelCost
-      : undefined;
-
-  return {
-    input_tokens: totalInput,
-    output_tokens: Math.max(0, Math.round(output)),
-    cache_read_tokens: Math.max(0, Math.round(cacheRead)),
-    cache_write_tokens: Math.max(0, Math.round(cacheWrite)),
-    ...(costUsd !== undefined ? { cost_micros: Math.round(costUsd * 1e6) } : {}),
-    ...(windowTokens > 0 ? { window_tokens: windowTokens } : {}),
-  };
-}
-
 export function compactionThresholdFromWindow(autoCompactWindow, windowTokens) {
   const autoWin = Number(autoCompactWindow);
   if (!Number.isFinite(autoWin) || autoWin <= COMPACTION_BUFFER_TOKENS) return undefined;

@@ -1,3 +1,5 @@
+const ZERO_TOKENS = { rawInput: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
 function nonNegInt(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
 }
@@ -9,6 +11,15 @@ function nonNegCostMicros(usd) {
 function addOpt(a, b) {
   if (a !== undefined && b !== undefined) return a + b;
   return a !== undefined ? a : b;
+}
+
+function addTokens(a, b) {
+  return {
+    rawInput: a.rawInput + b.rawInput,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+  };
 }
 
 function toWireUsage(tokens, costMicros, windowTokens = 0) {
@@ -40,8 +51,8 @@ function parseTurnFloor(fallbackUsage) {
 
 /**
  * Extracts raw usage counters from a Claude SDK `result` frame.
- * `modelUsage` and `totalCostUsd` are cumulative per process/restored session,
- * while `fallbackUsage` (`msg.usage`) is per-turn main-loop usage.
+ * Claude CLI's CostTracker restores `modelUsage` and `total_cost_usd` across `--resume`
+ * and accumulates them across turns, while `fallbackUsage` (`msg.usage`) is per-result main-loop usage.
  */
 export function extractObservedResultUsage(modelUsage, fallbackUsage, totalCostUsd) {
   const byModel = modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)
@@ -98,43 +109,53 @@ export function extractObservedResultUsage(modelUsage, fallbackUsage, totalCostU
 /**
  * Converts a Claude SDK `result` frame's cumulative `modelUsage`/`total_cost_usd`
  * into a per-turn delta for `usage/updated` (runtime_turn accounting) plus true
- * session-cumulative totals. Handles process restarts (both restored and fresh
- * zeroed counters), `/clear`, compactions, and mid-turn held results.
+ * session-cumulative totals.
+ *
+ * - On a persisted session (`resumedWithoutBaseline: true`) whose first post-resume
+ *   result has no in-memory baseline, Claude CLI's restored cumulative `modelUsage`
+ *   and `total_cost_usd` include prior turns: anchor the baseline on `observed` and
+ *   emit only this turn's `msg.usage` floor (omitting historical cost from the turn delta)
+ *   so prior history is never re-emitted as one turn's spend.
+ * - Across held mid-turn results in the same Domios turn, `priorTurnFallback` accumulates
+ *   per-result `msg.usage` so `projections.rs`'s `max_token_usage` per `responseId` keeps
+ *   the sum `u1 + u2` rather than `max(u1, u2)`.
  */
-export function advanceSessionUsage(previousState, { modelUsage, usage, totalCostUsd }) {
+export function advanceSessionUsage(
+  previousState,
+  { modelUsage, usage, totalCostUsd },
+  { resumedWithoutBaseline = false, priorTurnFallback = null } = {},
+) {
   const observed = extractObservedResultUsage(modelUsage, usage, totalCostUsd);
   if (!observed) return null;
 
   const prevModel = previousState?.lastModelTokens ?? null;
   const prevCostMicros = previousState?.lastCostMicros;
-  const prevTotal = previousState?.sessionTotal ?? {
-    rawInput: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    costMicros: undefined,
+  const prevTotal = previousState?.sessionTotal ?? { ...ZERO_TOKENS, costMicros: undefined };
+  const observedTokens = {
+    rawInput: observed.rawInput,
+    output: observed.output,
+    cacheRead: observed.cacheRead,
+    cacheWrite: observed.cacheWrite,
   };
 
   let deltaTokens;
   let tokensReset = false;
   let nextModelTokens = prevModel;
+  let nextTurnFallback = priorTurnFallback;
+  let anchoredResumedBaseline = false;
 
   if (!observed.fromModelUsage) {
-    deltaTokens = {
-      rawInput: observed.rawInput,
-      output: observed.output,
-      cacheRead: observed.cacheRead,
-      cacheWrite: observed.cacheWrite,
-    };
+    deltaTokens = priorTurnFallback ? addTokens(priorTurnFallback, observedTokens) : observedTokens;
+    nextTurnFallback = deltaTokens;
   } else {
-    nextModelTokens = {
-      rawInput: observed.rawInput,
-      output: observed.output,
-      cacheRead: observed.cacheRead,
-      cacheWrite: observed.cacheWrite,
-    };
-    if (!prevModel) {
-      deltaTokens = { ...nextModelTokens };
+    nextModelTokens = observedTokens;
+    if (!prevModel && resumedWithoutBaseline) {
+      anchoredResumedBaseline = true;
+      const floor = observed.turnFloor ?? ZERO_TOKENS;
+      deltaTokens = priorTurnFallback ? addTokens(priorTurnFallback, floor) : floor;
+      nextTurnFallback = deltaTokens;
+    } else if (!prevModel) {
+      deltaTokens = observedTokens;
     } else {
       const monotonic =
         observed.rawInput >= prevModel.rawInput
@@ -167,7 +188,7 @@ export function advanceSessionUsage(previousState, { modelUsage, usage, totalCos
         deltaTokens = cand;
       } else {
         tokensReset = true;
-        deltaTokens = { ...nextModelTokens };
+        deltaTokens = observedTokens;
       }
     }
   }
@@ -175,7 +196,10 @@ export function advanceSessionUsage(previousState, { modelUsage, usage, totalCos
   let deltaCostMicros;
   let nextCostMicros = prevCostMicros;
   if (observed.costMicros !== undefined) {
-    if (prevCostMicros === undefined || tokensReset || observed.costMicros < prevCostMicros) {
+    if (anchoredResumedBaseline || (prevCostMicros === undefined && resumedWithoutBaseline)) {
+      // Restored total_cost_usd includes prior turns; anchor without emitting historical spend as one turn.
+      deltaCostMicros = undefined;
+    } else if (prevCostMicros === undefined || tokensReset || observed.costMicros < prevCostMicros) {
       deltaCostMicros = observed.costMicros;
     } else {
       deltaCostMicros = observed.costMicros - prevCostMicros;
@@ -183,18 +207,20 @@ export function advanceSessionUsage(previousState, { modelUsage, usage, totalCos
     nextCostMicros = observed.costMicros;
   }
 
-  const sessionTotal = {
-    rawInput: prevTotal.rawInput + deltaTokens.rawInput,
-    output: prevTotal.output + deltaTokens.output,
-    cacheRead: prevTotal.cacheRead + deltaTokens.cacheRead,
-    cacheWrite: prevTotal.cacheWrite + deltaTokens.cacheWrite,
-    costMicros: addOpt(prevTotal.costMicros, deltaCostMicros),
-  };
+  const sessionTotal = anchoredResumedBaseline
+    ? { ...observedTokens, costMicros: observed.costMicros }
+    : {
+        ...addTokens(prevTotal, deltaTokens),
+        costMicros: prevCostMicros === undefined && resumedWithoutBaseline
+          ? observed.costMicros
+          : addOpt(prevTotal.costMicros, deltaCostMicros),
+      };
 
   return {
     turnDelta: toWireUsage(deltaTokens, deltaCostMicros, observed.windowTokens),
     turnDeltaCostUsd: deltaCostMicros !== undefined ? deltaCostMicros / 1e6 : null,
     sessionTotals: toWireUsage(sessionTotal, sessionTotal.costMicros, observed.windowTokens),
+    nextTurnFallback,
     nextState: {
       lastModelTokens: nextModelTokens,
       lastCostMicros: nextCostMicros,
