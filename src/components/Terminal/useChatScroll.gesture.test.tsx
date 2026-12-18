@@ -393,7 +393,17 @@ async function main() {
     assert.equal(nativeTop, 0, "settling a swipe keeps the reader at the top");
     assert.equal(writes, 0, "settling without layout drift requires no scroll write");
 
-    console.log("16 chat gesture wiring checks passed");
+    for (const release of ["touchend", "touchcancel"]) {
+      const touchedRow = document.createElement("div");
+      scroll.append(touchedRow);
+      await act(async () => touchedRow.dispatchEvent(new Event("touchstart", { bubbles: true })));
+      assert.equal(hook.gestureOwned, true);
+      touchedRow.remove();
+      await act(async () => touchedRow.dispatchEvent(new Event(release, { bubbles: true })));
+      assert.equal(hook.gestureOwned, false, "a detached touch target still releases the scroller");
+    }
+
+    console.log("17 chat gesture wiring checks passed");
   } finally {
     await act(async () => root.unmount());
     host.remove();

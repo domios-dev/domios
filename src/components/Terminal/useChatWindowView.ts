@@ -75,7 +75,7 @@ import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
-import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
+import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readChatHistoryPage, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
 
 type ViewOverflowState = "overflows" | "short" | "unknown";
@@ -483,10 +483,11 @@ export function useChatWindowView({
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
   const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
-    : backfillNotice === "interrupted" ? "Earlier messages did not load. Try again, or go to the newest message and scroll up from there"
+    : backfillNotice === "interrupted" || backfillNotice === "stalled_cursor" ? "Earlier messages did not load. Try again, or go to the newest message and scroll up from there"
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
-    transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null);
+    transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null,
+    !backfillLoading && pendingReveal != null);
   const newerLabel = hole && newerInterrupted ? "The next messages did not load. Go to the newest"
     : newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
 
@@ -595,12 +596,10 @@ export function useChatWindowView({
           : overflow === "short" ? 1
             : Math.max(1, CHAT_INITIAL_FILL_SIZE - loaded),
         ...(fill ? { maxPages: budget.pages, maxBytes: budget.bytes } : {}),
-        loadPage: async before => {
-          const page = signal.aborted ? null : await loadOlderPage(before, CHAT_HISTORY_PAGE_BYTES, signal);
-          return signal.aborted ? null : page;
-        },
+        loadPage: before => readChatHistoryPage(signal, requestSignal => loadOlderPage(before, CHAT_HISTORY_PAGE_BYTES, requestSignal)),
         // Counted with the message below it, so a run of commands over many pages is one row, as it is shown.
         onPage: page => {
+          if (signal.aborted) return gained;
           stepPages += 1;
           stepBytes += page.consumedBytes;
           const below = top ? [top] : [];
@@ -624,7 +623,7 @@ export function useChatWindowView({
       else if (end === "lost") setBackfillNotice("lost");
       else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
     } catch {
-      if (!signal.aborted) setBackfillNotice("stalled_cursor");
+      if (!signal.aborted) setBackfillNotice("interrupted");
     } finally {
       if (backfillInFlightRef.current === signal) {
         backfillInFlightRef.current = null;
@@ -636,8 +635,9 @@ export function useChatWindowView({
   /** Puts the rows a step has read above the reader, unless they have moved on. */
   const revealReadRows = useLatestCallback(() => {
     setPendingReveal(null);
-    if (readerAway()) setBackfillNotice("resting");
-    else revealOlder();
+    if (readerAway()) {
+      if (backfillNotice !== "interrupted" && backfillNotice !== "stalled_cursor") setBackfillNotice("resting");
+    } else revealOlder();
   }, [windowKey]);
 
   /** The reader's own scrolling upward lets a step that ended at its limit go on. */
@@ -647,6 +647,7 @@ export function useChatWindowView({
 
   useEffect(() => {
     if (!historyReady || transcript.authority == null || backfillInFlightRef.current || !canBackfillOlder) return;
+    if (backfillNotice === "interrupted" || backfillNotice === "stalled_cursor") return;
     // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
     if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
     const overflow = measureViewOverflow(scrollRef);
@@ -807,7 +808,7 @@ export function useChatWindowView({
     // A step lasts until its rows are shown, so the next one is decided from where they are.
     backfillLoading: backfillLoading || pendingReveal != null,
     backfillNotice,
-    olderResting: backfillNotice === "limit" || backfillNotice === "resting" || backfillNotice === "interrupted",
+    olderResting: backfillNotice === "limit" || backfillNotice === "resting" || backfillNotice === "interrupted" || backfillNotice === "stalled_cursor",
     olderRowsRead: pendingReveal,
     revealReadRows,
     resumeOlder,

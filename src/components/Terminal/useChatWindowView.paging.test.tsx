@@ -21,7 +21,8 @@ afterEach(async () => {
 });
 
 async function mount(start: number, end: number, loadedRows = rows(start, end),
-  loadHistoryPage?: (message: NormalizedChatMessage) => Promise<NormalizedChatMessage[] | null>, sparse: boolean | number = false) {
+  loadHistoryPage?: (message: NormalizedChatMessage) => Promise<NormalizedChatMessage[] | null>, sparse: boolean | number = false,
+  dropFirstPage = false) {
   let view!: ReturnType<typeof useChatWindowView>;
   let requests = 0;
   const host = document.createElement("main");
@@ -36,6 +37,7 @@ async function mount(start: number, end: number, loadedRows = rows(start, end),
       loadHistoryPage,
       loadOlderPage: async cursor => {
         requests++;
+        if (dropFirstPage && requests === 1) return null;
         if (sparse && requests <= (typeof sparse === "number" ? sparse : 8)) {
           setTranscript(current => reduceTranscript(current, { kind: "backfill", authority,
             range: { start: cursor - 1, end: cursor, unit: "items" }, rows: [] }).state);
@@ -82,6 +84,20 @@ it("fills an initially short raw snapshot in visible units, then reveals only on
   expect(mounted.requests()).toBe(2);
   expect(mounted.view().enrichedMessages).toHaveLength(200);
   expect(mounted.view().enrichedMessages[0].msg.id).toBe("m-105");
+});
+
+it("offers retry after a refused older page and continues to the beginning", async () => {
+  const mounted = await mount(100, 200, rows(100, 200), undefined, false, true);
+  const button = mounted.host.querySelector("button")!;
+  await act(async () => button.click());
+  expect(mounted.requests()).toBe(1);
+  expect(mounted.view().backfillLoading).toBe(false);
+  expect(mounted.view().olderResting).toBe(true);
+  expect(button.textContent).toContain("Try again");
+  await act(async () => button.click());
+  expect(mounted.requests()).toBe(2);
+  expect(mounted.view().backfillNotice).toBe("exhausted");
+  expect(mounted.view().enrichedMessages[0].msg.id).toBe("m-0");
 });
 
 it("continues an inline visit gap after returning to the same harness in one tab", async () => {
