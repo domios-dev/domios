@@ -2,7 +2,9 @@
 
 import { describe, expect, finish, it } from "../../test/standaloneTest";
 import { firstTurnLocalSends, isLocalSendRow } from "./firstTurnLocalRows";
-import { sendRow } from "@codeterm/chat-core";
+import { createTranscriptState, projectTranscript, reduceTranscript, sendRow, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { canDeleteChatSend, canRetryChatSend, deliveryProjectionSends, sendForRow, undeliveredSends } from "./chatDeliveryModel";
+import { chatSetupView } from "./chatSetupModel";
 import {
   chatBodyView,
   chatChannelLoadingRow,
@@ -10,6 +12,7 @@ import {
   chatRowsPartial,
   chatRowVisible,
   placeChatRails,
+  preSnapshotDeliverySends,
   railRowCount,
   setupFlowsInLog,
   type ChatBodyView,
@@ -53,16 +56,17 @@ describe("chat body authority", () => {
     expect(own.length).toBe(1);
     expect(firstTurnLocalSends([send], "other-pty", "own-nonce").length).toBe(0);
     expect(firstTurnLocalSends([send], "own-pty", "other-nonce").length).toBe(0);
+    expect(firstTurnLocalSends([{ ...send, restored: true }], "own-pty", "own-nonce").length).toBe(1);
     expect(isLocalSendRow(sendRow(send), own)).toBe(true);
     expect(isLocalSendRow({ ...sendRow(send), sourceSessionId: "foreign-session" }, own)).toBe(false);
     expect(isLocalSendRow({ ...sendRow(send), content: "cached-content" }, own)).toBe(false);
     expect(isLocalSendRow({ ...sendRow(send), id: "cached-row" }, own)).toBe(false);
   });
-  it("an undelivered send keeps the body open while its transcript loads", () => {
-    const input = { hasUndeliveredSends: true, snapshotReady: false, hasTranscript: false,
+  it("a pre-snapshot send keeps the unbound body open", () => {
+    const input = { hasPreSnapshotSends: true, snapshotReady: false, hasTranscript: false,
       chatLoading: true, unavailable: null, bootView: { kind: "none" as const } };
     expect(chatBodyView(input).kind).toBe("none");
-    expect(chatBodyView({ ...input, hasUndeliveredSends: false }).kind).toBe("starting");
+    expect(chatBodyView({ ...input, hasPreSnapshotSends: false }).kind).toBe("starting");
     expect(chatBodyView({ ...input, bootView: { kind: "launch_failed", reason: null } }).kind).toBe("launch_failed");
     expect(chatBodyView({ ...input, attachmentError: "opaque" }).kind).toBe("attach_failed");
     expect(chatBodyView({ ...input, unavailable: "no_transcript_source" }).kind).toBe("failed");
@@ -304,17 +308,160 @@ describe("chatRowVisible", () => {
   const accountNotice = { id: "account-notice:1", type: "system" as const, systemSubtype: "account_transition", content: "Switched account", timestamp: "900" };
   const statusNotice = { id: "status:1", type: "status" as const, systemSubtype: "turn_stop_reason", content: "Stopped", timestamp: "910" };
   const textRow = { id: "a-1", type: "assistant" as const, content: "reply", timestamp: "950" };
+  const attaching = {
+    hasBoundSession: true, attachmentState: "attaching" as const, attachmentPaused: false, localFirstTurnSends: [],
+  };
+  const pendingView = { snapshotReady: false, hasHeldWindow: false, setupView: none };
+
+  it("a bound chat opens its conversation in one frame when the send ledger loads first", () => {
+    const turnCount = 240;
+    const sessionId = "stored-session";
+    const sends = Array.from({ length: turnCount }, (_, index) => ({
+      id: `send-${index}`, correlationId: `correlation-${index}`, content: `question ${index}`,
+      sentAtMs: 1_700_000_000_000 + 2 * index, restored: true,
+    }));
+    const cold = createTranscriptState();
+    const delivery = deliveryProjectionSends(sends);
+    const ledgerProjection = projectTranscript(cold, delivery);
+    expect(ledgerProjection.rows.map(row => row.type)).toEqual(sends.map(() => "user"));
+    const preSnapshotSends = preSnapshotDeliverySends({
+      ...attaching, undelivered: undeliveredSends(sends),
+    });
+    const loadingView = chatBodyView({
+      snapshotReady: false, hasPreSnapshotSends: preSnapshotSends.length > 0, hasTranscript: false,
+      chatLoading: true, unavailable: null, bootView: none,
+    });
+    const before = { snapshotReady: false, hasHeldWindow: false, setupView: loadingView,
+      attachmentState: "attaching" as const, preSnapshotSends };
+    expect(loadingView.kind).toBe("starting");
+    expect(ledgerProjection.rows.filter(row => chatRowVisible(row, before))).toEqual([]);
+    expect(ledgerProjection.rows.filter(row => chatRowVisible(row, { ...before, setupView: none }))).toEqual([]);
+
+    const rows = sends.flatMap((send, index): NormalizedChatMessage[] => [
+      { ...sendRow(send), sourceSessionId: sessionId },
+      { id: `answer-${index}`, type: "assistant", content: `answer ${index}`,
+        timestamp: String(send.sentAtMs + 1), sourceSessionId: sessionId },
+    ]);
+    const { state } = reduceTranscript(cold, {
+      kind: "snapshot", authority: { sourceSessionId: sessionId, sessionBindingNonce: "binding" },
+      range: { start: 0, end: 128 * 1024, unit: "bytes" }, rows,
+    });
+    const full = projectTranscript(state, delivery).rows;
+    const after = { ...before, snapshotReady: true, setupView: none, attachmentState: "attached" as const };
+    expect(full.filter(row => chatRowVisible(row, after)).map(row => row.id)).toEqual(rows.map(row => row.id));
+    expect(full.filter(row => chatRowVisible(row, { ...before, setupView: none, hasHeldWindow: true })))
+      .toEqual(full);
+  });
+
+  it("shows a just-sent follow-up while a bound snapshot is pending", () => {
+    const restored = { ...priorAttemptSend, restored: true };
+    const queued = { ...undeliveredSend, id: "queued", correlationId: "queue-token", status: {
+      state: "held" as const, tab_id: "tab", send_id: "queue-transaction", correlationId: "queue-token",
+      error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
+    } };
+    const preSnapshotSends = preSnapshotDeliverySends({
+      ...attaching, undelivered: undeliveredSends([restored, undeliveredSend, queued]),
+    });
+    const facts = { ...pendingView, setupView: { kind: "starting", label: "Loading conversation" } as const, preSnapshotSends };
+    expect(chatRowVisible(localRow, facts)).toBe(true);
+    expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
+    expect(chatRowVisible(sendRow(restored), facts)).toBe(false);
+    expect(chatRowVisible(sendRow({ ...undeliveredSend, flowAtMs: 2_000 }), facts)).toBe(true);
+  });
+
+  it("keeps restored sending rows out while a stopped or exited chat is attaching", () => {
+    const sending = { ...priorAttemptSend, restored: true };
+    const failed = { ...undeliveredSend, restored: true, requestFailed: true };
+    const queued = { ...failed, id: "restored-queue", correlationId: "queue-token", requestFailed: false, status: {
+      state: "held" as const, tab_id: "tab", send_id: "queue-transaction", correlationId: "queue-token",
+      error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
+    } };
+    const undelivered = [sending, failed, queued];
+    const stopped = chatSetupView({ agent_runtime_state: { state: "unloaded", epoch: 2 } });
+    const exited: ChatBodyView = { kind: "exited" };
+    for (const attachmentState of ["idle", "attaching"] as const) {
+      const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, attachmentState, undelivered });
+      for (const setupView of [stopped, exited]) {
+        const facts = { ...pendingView, setupView, attachmentState, preSnapshotSends };
+        expect(chatRowVisible(sendRow(sending), facts)).toBe(false);
+        expect(chatRowVisible(sendRow(failed), facts)).toBe(true);
+        expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
+      }
+    }
+    expect(preSnapshotDeliverySends({ ...attaching, attachmentState: "awaiting_store", undelivered })).toBe(undelivered);
+    const actionableOnly = [failed, queued];
+    expect(preSnapshotDeliverySends({ ...attaching, undelivered: actionableOnly })).toBe(actionableOnly);
+  });
+
+  it("shows restored failures with Retry and Delete when attach settles or stops", () => {
+    const failed = { ...undeliveredSend, restored: true, requestFailed: true };
+    const delivered = { ...priorAttemptSend, restored: true, echo: { content: priorAttemptSend.content, timestampMs: 500 } };
+    const sends = [failed, delivered];
+    const row = sendRow(failed);
+    const setupFailure: ChatBodyView = { kind: "attach_failed", reason: "Carrier lost" };
+    const unavailable: ChatBodyView = { kind: "failed", reason: "no_transcript_source" };
+    const exited: ChatBodyView = { kind: "exited" };
+    const terminal: ChatBodyView = { kind: "terminal_prompt" };
+    const launchFailure: ChatBodyView = { kind: "launch_failed", reason: null };
+    for (const [setupView, state] of [
+      [setupFailure, { attachmentState: "failed" }],
+      [unavailable, {}],
+      [exited, {}],
+      [terminal, {}],
+      [launchFailure, {}],
+      [none, { attachmentState: "awaiting_store" }],
+      [none, { attachmentState: "awaiting_session" }],
+      [none, { attachmentPaused: true }],
+    ] as const) {
+      const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, ...state, undelivered: undeliveredSends(sends) });
+      const facts = { ...pendingView, setupView, preSnapshotSends };
+      expect(chatRowVisible(row, facts)).toBe(true);
+      expect(chatRowVisible(sendRow(delivered), facts)).toBe(false);
+      const actionSend = sendForRow(preSnapshotSends, row);
+      expect(actionSend != null && canRetryChatSend(actionSend) && canDeleteChatSend(actionSend)).toBe(true);
+    }
+  });
+
+  it("restores the lazy first send after reload while its session is unbound or awaiting the store", () => {
+    const restored = { ...undeliveredSend, restored: true, localAttempt: { ptyId: "pty", bindingNonce: "binding" } };
+    const delivery = {
+      ...attaching, undelivered: [restored],
+      localFirstTurnSends: firstTurnLocalSends([restored], "pty", "binding"),
+    };
+    const row = sendRow(restored);
+    for (const state of [{ hasBoundSession: false }, { attachmentState: "awaiting_store" }] as const) {
+      const preSnapshotSends = preSnapshotDeliverySends({ ...delivery, ...state });
+      expect(chatRowVisible(row, { ...pendingView, preSnapshotSends })).toBe(true);
+    }
+    expect(preSnapshotDeliverySends(delivery)).toEqual([]);
+  });
+
+  it("shows the send behind a remote notice while attachment is blocked", () => {
+    const restored = { ...undeliveredSend, restored: true };
+    const offline = { ...restored, remoteFailure: { state: "offline" as const, raw: "offline", at: 1_000, neverWritten: true } };
+    const reconnecting = { ...restored, requestUncertain: true };
+    for (const remoteSend of [offline, reconnecting]) {
+      const preSnapshotSends = preSnapshotDeliverySends({
+        ...attaching, attachmentPaused: true, attachmentState: "idle", undelivered: undeliveredSends([remoteSend]),
+      });
+      const facts = { ...pendingView, preSnapshotSends, attachmentState: "idle" as const, showRemoteState: true };
+      expect(chatRowVisible(sendRow(remoteSend), facts)).toBe(true);
+      expect(chatRowVisible(accountNotice, facts)).toBe(true);
+      expect(chatRowVisible(runtimeNotice, facts)).toBe(true);
+      expect(chatRowVisible(statusNotice, facts)).toBe(true);
+      expect(chatRowVisible(textRow, facts)).toBe(false);
+    }
+  });
 
   it("hides notices only while initial attach is actively running, never on settled empty/failed chats or open prompts", () => {
     const frame1 = {
       setupView: none,
-      showRemoteState: false,
       snapshotReady: false,
       hasHeldWindow: false,
-      firstTurnReady: false,
       attachmentState: "attaching" as const,
-      localFirstTurnSends: [],
-      undelivered: [undeliveredSend],
+      preSnapshotSends: preSnapshotDeliverySends({
+        ...attaching, hasBoundSession: false, undelivered: [undeliveredSend],
+      }),
     };
     expect(chatRowVisible(localRow, frame1)).toBe(true);
     expect(chatRowVisible(priorAttemptRow, frame1)).toBe(false);
@@ -333,7 +480,7 @@ describe("chatRowVisible", () => {
       expect(chatRowVisible(priorAttemptRow, { ...frame1, attachmentState: settled })).toBe(false);
       expect(chatRowVisible(textRow, { ...frame1, attachmentState: settled })).toBe(false);
 
-      const settledLazy = { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], undelivered: [], attachmentState: settled };
+      const settledLazy = { ...frame1, attachmentState: settled, preSnapshotSends: [undeliveredSend] };
       expect(chatRowVisible(runtimeNotice, settledLazy)).toBe(true);
       expect(chatRowVisible(accountNotice, settledLazy)).toBe(true);
       expect(chatRowVisible(statusNotice, settledLazy)).toBe(true);
@@ -342,8 +489,12 @@ describe("chatRowVisible", () => {
       expect(chatRowVisible(textRow, settledLazy)).toBe(false);
     }
     // While initial attach is still running on a brand-new lazy chat, local first-turn sends show immediately and notices wait.
-    const lazyAttaching = { ...frame1, firstTurnReady: true, localFirstTurnSends: [undeliveredSend], undelivered: [] };
+    const lazyAttaching = { ...frame1, preSnapshotSends: preSnapshotDeliverySends({
+      ...attaching, localFirstTurnSends: [undeliveredSend],
+      undelivered: [{ ...priorAttemptSend, restored: true }, undeliveredSend],
+    }) };
     expect(chatRowVisible(localRow, lazyAttaching)).toBe(true);
+    expect(chatRowVisible(priorAttemptRow, lazyAttaching)).toBe(false);
     expect(chatRowVisible(runtimeNotice, lazyAttaching)).toBe(false);
     expect(chatRowVisible(accountNotice, lazyAttaching)).toBe(false);
 
