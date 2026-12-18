@@ -1,7 +1,7 @@
 import type { ChatMsg, JsonValue, OperationResult, RuntimeContext } from "@codeterm/plugin-sdk";
 import { list, object, text } from "./runtimeProtocol";
 import { oneLine } from "./plainText";
-import { withoutSecrets } from "./redact";
+import { withoutSecrets } from "../../provider-shared/redact";
 
 export const MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
 const MAX_SERVERS = 64;

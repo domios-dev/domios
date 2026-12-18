@@ -117,6 +117,14 @@ macro_rules! js_provider_metadata {
             self.manifest.badge.as_deref()
         }
 
+        fn mcp_config(&self, request: &Value) -> Option<Result<Value, String>> {
+            self.has_js("mcpConfig").then(|| {
+                // A script error could quote the request, which may hold a typed key.
+                call_json::<Value>(&self.vm, "mcpConfig", std::slice::from_ref(request))
+                    .map_err(|_| "The harness could not handle its MCP settings.".to_owned())
+            })
+        }
+
         fn update_command(&self, platform: &str) -> Option<String> {
             self.manifest.updater.get(platform).cloned()
         }

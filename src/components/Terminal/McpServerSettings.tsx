@@ -1,0 +1,59 @@
+import { Button } from "../shared/Button";
+import { mcpCommandLine, type McpEntry } from "./mcpConfigModel";
+import type { McpConfigState } from "./useMcpConfig";
+
+/** How one server is started, where that is written, and what it says when run. */
+export function McpServerSettings({
+  entry,
+  config,
+  onEdit,
+}: {
+  entry: McpEntry;
+  config: McpConfigState;
+  onEdit: () => void;
+}) {
+  const check = config.checks[`${entry.scope}:${entry.name}`];
+  const values = entry.transport === "http" ? entry.headers : entry.env;
+  return (
+    <div role="group" aria-label={`Settings of ${entry.name}`} className="flex basis-full flex-col gap-1 pt-1">
+      <code className="block break-words font-mono text-[11px] [overflow-wrap:anywhere]">{mcpCommandLine(entry)}</code>
+      <p className="break-words text-[10px] text-[var(--ct-muted-fg)] [overflow-wrap:anywhere]">{entry.file}</p>
+      {values.length > 0 && (
+        <p className="break-words text-[10px] text-[var(--ct-muted-fg)]">{values.map((name) => `${name}=••••`).join(", ")}</p>
+      )}
+      {entry.envFrom.length > 0 && (
+        <p className="break-words text-[10px] text-[var(--ct-muted-fg)]">From your environment: {entry.envFrom.join(", ")}</p>
+      )}
+      <div className="flex flex-wrap gap-1">
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={check === "running"}
+          aria-label={`Run ${entry.name} once`}
+          title="Starts it the way it is written above, asks it to answer, then stops it"
+          onClick={() => void config.check(entry.scope, entry.name)}
+        >
+          {check === "running" ? "Running..." : "Run it once"}
+        </Button>
+        <Button variant="ghost" size="compact" aria-label={`Edit ${entry.name}`} onClick={onEdit}>Edit</Button>
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={config.busy}
+          aria-label={`Remove ${entry.name}`}
+          onClick={() => void config.preview({ kind: "remove", scope: entry.scope, name: entry.name })}
+        >
+          Remove
+        </Button>
+      </div>
+      {check && check !== "running" && (
+        <div role="status">
+          <p className={check.answered ? "text-[11px]" : "text-[11px] text-[var(--ct-err)]"}>{check.summary}</p>
+          {check.output && (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--ct-border)] px-2 py-1 font-mono text-[11px]">{check.output}</pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.93",
-  "minCodeterm": "1.24.7",
+  "version": "1.14.94",
+  "minCodeterm": "1.24.9",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -68,6 +68,7 @@
     "subagentVisibility": true,
     "agentRuntime": {
       "localImagePaths": true,
+      "mcpConfig": true,
       "hostMcp": {
         "param": "neighborReplyStdio",
         "methods": [

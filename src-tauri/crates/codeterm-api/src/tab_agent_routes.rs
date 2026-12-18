@@ -66,6 +66,10 @@ pub(crate) fn mount(router: Router<AppState>) -> Router<AppState> {
             post(mcp::operate).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route(
+            "/api/tabs/{id}/agent/mcp-config",
+            post(mcp::configure).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/api/tabs/{id}/agent/capabilities/refresh",
             post(super::capability_probe_routes::refresh),
         )

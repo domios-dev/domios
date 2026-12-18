@@ -41,6 +41,7 @@ pub mod liveness;
 pub mod login;
 pub mod lost_session;
 pub mod mcp;
+pub mod mcp_config;
 pub mod model;
 mod model_unavailable;
 mod owned_context;

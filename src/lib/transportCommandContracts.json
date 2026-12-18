@@ -1304,6 +1304,12 @@
         "/api/tabs/tab/agent/runtime/goal"
       ]
     ],
+    "agent_mcp_config": [
+      [
+        "POST",
+        "/api/tabs/tab/agent/mcp-config"
+      ]
+    ],
     "agent_runtime_mcp": [
       [
         "POST",
