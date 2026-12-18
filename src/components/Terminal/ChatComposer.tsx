@@ -280,7 +280,7 @@ function ChatComposerImpl({
   const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
-    keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner });
+    keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner, editorMounted: !replacement });
   const paste = useComposerPaste({ draft: input, registryRef: capsules.registryRef, pasteFiles: handlePasteEvent,
     pasteText: [(event, text) => mentionTokens.handlePaste(event, capsules.fromPortable, text), capsules.handlePaste] });
   const addLiveFiles = useLatestCallback((event: Event) => {

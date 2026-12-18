@@ -5928,18 +5928,22 @@ button.plan-recent-activity-item:hover .plan-recent-activity-task {
 .ct-capsule__fit::after {
   content: attr(data-fit);
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  overflow-x: clip;
+  overflow-y: visible;
+  text-align: center;
   white-space: nowrap;
   color: var(--ct-fg);
   font-size: 12px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
+.ct-capsule__fit--detail::after { color: var(--ct-muted-fg, #8b949e); }
 /* The draft's plate and icon take the same size as the sent capsule's (12px text). */
-[data-testid="composer-capsule-mirror"] .ct-capsule__plate { height: 18px; }
-[data-testid="composer-capsule-mirror"] .ct-capsule__icon { width: 10px; height: 10px; }
+[data-testid="composer-capsule-mirror"] .ct-capsule__plate { inset-inline: 1px; height: 18px; }
+[data-testid="composer-capsule-mirror"] .ct-capsule__icon { left: 0.45em; width: 10px; height: 10px; }
 /* A sent message's capsule is the same small tag as the draft's: 12px name, 18px plate, 10px icon, centred on the
    text line (not sitting on its baseline). */
 .ct-user-bubble .ct-capsule-button { vertical-align: middle; margin-block: 0; }

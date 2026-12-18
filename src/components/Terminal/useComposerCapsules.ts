@@ -61,13 +61,14 @@ function insertWithPadding(el: HTMLTextAreaElement, text: string, focus = true) 
   replaceTextareaRange(el, start, end, `${lead}${text}${trail}`, focus);
 }
 
-export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true }: {
+export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true, editorMounted = true }: {
   tabId: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   sinkRef?: MutableRefObject<InlineAttachmentSink | null>;
   onError: (message: string) => void;
   keepTextInline?: boolean;
   focusAttachments?: boolean;
+  editorMounted?: boolean;
 }) {
   const [raw, setRaw, draftStatus] = usePersistentDraft(`tab-session-chat-capsules:${tabId}`);
   const [registry, setRegistry] = useState(() => decodeCapsuleRegistry(raw));
@@ -197,34 +198,71 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     if (cut) replaceTextareaRange(el, start, end, "");
   }, []);
 
-  /** True when the key acted on a whole capsule. */
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    const el = event.currentTarget;
-    if (!hasCapsuleTokens(el.value)) return false;
-    const { selectionStart: start, selectionEnd: end } = el;
-    if (event.code === "Backspace" || event.code === "Delete") {
-      const range = capsuleDeletionRange(el.value, start, end, event.code);
-      if (!range) return false;
-      event.preventDefault();
-      replaceTextareaRange(el, range.start, range.end, "");
-      return true;
-    }
-    const plainArrow = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && start === end;
-    if (plainArrow && (event.code === "ArrowLeft" || event.code === "ArrowRight")) {
-      const target = capsuleArrowTarget(el.value, start, event.code === "ArrowLeft" ? "left" : "right");
-      if (target === null) return false;
-      event.preventDefault();
-      el.setSelectionRange(target, target);
-      return true;
-    }
-    return false;
-  }, []);
-
   const snapSelection = useCallback((el: HTMLTextAreaElement) => {
     if (!hasCapsuleTokens(el.value)) return;
     const { start, end } = expandToCapsules(el.value, el.selectionStart, el.selectionEnd);
     if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
   }, []);
+
+  /** True when the key acted on a whole capsule. */
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    const el = event.currentTarget;
+    if (!hasCapsuleTokens(el.value)) return false;
+    const { selectionStart: start, selectionEnd: end, selectionDirection } = el;
+    const deleteKey = event.code === "Backspace" || event.key === "Backspace"
+      ? "Backspace"
+      : event.code === "Delete" || event.key === "Delete"
+        ? "Delete"
+        : null;
+    if (deleteKey) {
+      const range = capsuleDeletionRange(el.value, start, end, deleteKey, event.ctrlKey || event.altKey);
+      if (!range) return false;
+      event.preventDefault();
+      replaceTextareaRange(el, range.start, range.end, "");
+      return true;
+    }
+    const arrow = event.code === "ArrowLeft" || event.key === "ArrowLeft"
+      ? "left"
+      : event.code === "ArrowRight" || event.key === "ArrowRight"
+        ? "right"
+        : null;
+    if (arrow && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const backward = selectionDirection === "backward";
+      const focus = event.shiftKey ? (backward ? start : end) : start === end ? start : null;
+      const target = focus === null ? null : capsuleArrowTarget(el.value, focus, arrow);
+      if (target === null) return false;
+      event.preventDefault();
+      if (event.shiftKey) {
+        const anchor = backward ? end : start;
+        el.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target), target < anchor ? "backward" : "forward");
+      } else {
+        el.setSelectionRange(target, target);
+      }
+      return true;
+    }
+    return false;
+  }, []);
+
+  // React's onBeforeInput does not fire for native deleteContent*/deleteWord* events on iOS virtual keyboards.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const onBeforeInput = (event: globalThis.InputEvent) => {
+      if (!hasCapsuleTokens(el.value)) return;
+      const type = event.inputType;
+      if (type === "historyUndo" || type === "historyRedo") return;
+      snapSelection(el);
+      const direction = type === "deleteContentBackward" || type === "deleteWordBackward" ? "Backspace"
+        : type === "deleteContentForward" || type === "deleteWordForward" ? "Delete" : null;
+      const range = direction && capsuleDeletionRange(el.value, el.selectionStart, el.selectionEnd, direction, type.includes("Word"));
+      if (range && event.cancelable) {
+        event.preventDefault();
+        replaceTextareaRange(el, range.start, range.end, "");
+      }
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  }, [editorMounted, textareaRef, snapSelection]);
 
   const remove = useCallback((span: CapsuleSpan) => {
     const el = textareaRef.current;

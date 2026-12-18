@@ -3,10 +3,10 @@ import { BusyState } from "../shared/BusyState";
 import { Pencil, RotateCw, TriangleAlert, X } from "lucide-react";
 import { AttachmentCapsule, capsuleTitle, CapsulePreview, LocalArtifactScope, capsuleLabelParts } from "@codeterm/chat-ui";
 import {
-  CAPSULE_GAP,
   CAPSULE_LEAD,
   CAPSULE_TRAIL,
   capsuleSegments,
+  capsuleTokenTail,
   labelChars,
   typedLabel,
   type CapsuleRegistry,
@@ -48,7 +48,7 @@ function PaintedCapsule({ span, capsule, hovered, upload }: { span: CapsuleSpan;
         {/* The token keeps the textarea text's width (caret and selection stay true); the visible name is the
             same small capsule text as in a sent message. */}
         <span className="ct-capsule__fit" data-fit={capsuleTitle(capsule?.kind ?? "file", capsule?.displayName && /^[a-f\d]{16,}/i.test(name) ? capsule.displayName : name)}>{labelChars(name)}</span>
-        {detail && <span className="ct-capsule__detail">{labelChars(detail)}</span>}
+        {detail && <span className="ct-capsule__fit ct-capsule__fit--detail ct-capsule__detail" data-fit={detail}>{labelChars(detail)}</span>}
         {CAPSULE_TRAIL}
       </>}
     />
@@ -154,7 +154,7 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
             ? segment.text
             : <Fragment key={segment.span.start}>
               <PaintedCapsule span={segment.span} capsule={segment.capsule} hovered={hover?.span.start === segment.span.start} upload={uploads.find(upload => upload.id === segment.capsule?.uploadId)} />
-              {segment.token.endsWith(CAPSULE_GAP) ? CAPSULE_GAP : null}
+              {capsuleTokenTail(segment.token) || null}
             </Fragment>))}
           {value.endsWith("\n") ? " " : null}
         </div>

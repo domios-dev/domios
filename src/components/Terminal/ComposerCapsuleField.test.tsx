@@ -2,7 +2,7 @@ import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { ComposerCapsuleField } from "./ComposerCapsuleField";
-import { capsuleMirrorBox, mirrorScrollWrite } from "./composerMirror";
+import { capsuleMirrorBox, clearInnerInsetCache, mirrorScrollWrite } from "./composerMirror";
 import { ComposerMentionHighlight } from "./ComposerMentionHighlight";
 import { capsuleToken } from "./composerCapsules";
 import type { ComposerUpload } from "./composerUploadModel";
@@ -111,14 +111,15 @@ test("the mirror takes the textarea's own typography and text box", () => {
   expect(box).toMatchObject({ "font-family": "OpaqueFace", "font-size": "16px", "line-height": "20px", "letter-spacing": "0.25px", width: "287px", "box-sizing": "border-box", "padding-left": "5px", "padding-right": "7px" });
 });
 
-test("the textarea reserves the gap between the attachment and adjacent text", async () => {
+test("the mirror keeps the exact token tail between the attachment and adjacent text", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const textareaRef = createRef<HTMLTextAreaElement>();
   const name = "report.html";
   const token = capsuleToken(name);
   const existingToken = "\u2068\u2007\u2007\u00A0report.html\u00A0\u2069";
-  const value = `${existingToken}\n${token}following text`;
+  const legacyToken = "\u2068\u2007\u2007\u00A0report.html\u00A0\u2069\u2005\u200B";
+  const value = `${existingToken}\n${legacyToken}\n${token}following text`;
   try {
     await act(async () => root.render(
       <ComposerCapsuleField tabId="opaque" value={value} active registry={{ [name]: { label: name, kind: "file", path: `/tmp/${name}` } }} textareaRef={textareaRef} marginPx={0} onRemove={() => {}}>
@@ -126,10 +127,11 @@ test("the textarea reserves the gap between the attachment and adjacent text", a
       </ComposerCapsuleField>,
     ));
     const mirror = host.querySelector('[data-testid="composer-capsule-mirror"]')!;
-    const [existingCapsule, capsule] = mirror.querySelectorAll("[data-capsule-start]");
+    const [existingCapsule, legacyCapsule, capsule] = mirror.querySelectorAll("[data-capsule-start]");
     expect(mirror.textContent).toBe(textareaRef.current!.value);
     expect(existingCapsule.nextSibling?.textContent).toBe("\n");
-    expect(capsule.nextSibling?.textContent).toBe("\u2005\u200B");
+    expect(legacyCapsule.nextSibling?.textContent).toBe("\u2005\u200B");
+    expect(capsule.nextSibling?.textContent).toBe("\u200B");
   } finally {
     await act(async () => root.unmount());
   }
@@ -247,6 +249,39 @@ test("typing does not read the editor's layout to keep the mirrors aligned", asy
       expect(layer.scrollTop).toBe(13);
     }
   } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a hidden zero-width delivery does not poison the cached iOS inner inset", async () => {
+  clearInnerInsetCache();
+  const resize = stubResizeObserver();
+  let visible = false;
+  const scrollWidth = vi.spyOn(HTMLTextAreaElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLTextAreaElement) {
+    return visible && this.wrap === "off" && this.value === "" ? 6 : 0;
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const textareaRef = createRef<HTMLTextAreaElement>();
+  const value = `${capsuleToken("image1")} after`;
+  try {
+    await act(async () => root.render(
+      <ComposerCapsuleField tabId="opaque" value={value} active registry={{ image1: { label: "image1", kind: "image", path: "/tmp/a.png" } }} textareaRef={textareaRef} marginPx={0} onRemove={() => {}}>
+        <textarea ref={textareaRef} aria-label="Message" defaultValue={value} style={{ fontFamily: "HiddenThenVisibleFace", fontSize: "14px", lineHeight: "20px", paddingLeft: "0px", paddingRight: "4px" }} />
+      </ComposerCapsuleField>,
+    ));
+    resize.deliver(new DOMRectReadOnly(0, 0, 0, 0));
+    visible = true;
+    resize.deliver(new DOMRectReadOnly(0, 0, 320, 40));
+    const mirror = host.querySelector<HTMLElement>('[data-testid="composer-capsule-mirror"]')!;
+    expect(mirror.style.paddingLeft).toBe("3px");
+    expect(mirror.style.paddingRight).toBe("7px");
+  } finally {
+    scrollWidth.mockRestore();
+    clearInnerInsetCache();
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();

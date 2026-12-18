@@ -212,6 +212,26 @@ it("removes a whole capsule with Backspace and brings it back when the text is r
   expect(await sendAndRead(textarea, calls)).toEqual([`see ${formatAttachmentMarker(SHOT_1, "image", "image1")}`]);
 });
 
+it("removes a whole capsule on touch virtual-keyboard beforeinput deletion and extends selection with Shift+Arrow", async () => {
+  const { textarea, sink } = await renderComposer("capsule-touch-delete");
+  await setValue(textarea, "see ");
+  await act(async () => sink.current?.([{ path: SHOT_1, kind: "image" }]));
+  const tokenEnd = textarea.value.trimEnd().length;
+  textarea.setSelectionRange(tokenEnd, tokenEnd);
+  await act(async () => {
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", shiftKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(textarea.selectionStart).toBe(4);
+  expect(textarea.selectionEnd).toBe(tokenEnd);
+
+  textarea.setSelectionRange(tokenEnd, tokenEnd);
+  await act(async () => {
+    textarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+  });
+  expect(textarea.value).toBe("see  ");
+  expect(mirror()).toBeNull();
+});
+
 it("saves a long paste to a file and inserts a text capsule the agent reads by path", async () => {
   const { textarea, calls, handlePasteEvent } = await renderComposer("capsule-long-paste");
   const long = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
