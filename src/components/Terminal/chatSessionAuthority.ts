@@ -67,6 +67,39 @@ export function knownWindowForAuthority(
   return known && transcriptAuthorityMatches(known, sessionId, nonce) ? known : undefined;
 }
 
+export function hasHeldSnapshotBinding(
+  snapshotBinding: string | undefined,
+  windowKey: string,
+  sessionBindingNonce: string | null | undefined,
+): boolean {
+  return snapshotBinding === `${windowKey}|${sessionBindingNonce ?? ""}`;
+}
+
+export function rememberedKnownWindow(
+  payload: Pick<ChatMsgEvent, "cursor" | "offset" | "source_session_id" | "session_binding_nonce"> & { file_length?: number },
+  previousWindow: KnownChatWindow | undefined,
+  kind: "bytes" | "items",
+): KnownChatWindow | null {
+  if (payload.cursor == null || payload.offset == null || payload.source_session_id == null) return null;
+  if (kind === "bytes") {
+    return {
+      source_session_id: payload.source_session_id,
+      session_binding_nonce: payload.session_binding_nonce,
+      end_offset: payload.offset,
+      file_length: Math.max(payload.file_length ?? previousWindow?.file_length ?? 0, payload.offset),
+      cursor: payload.cursor,
+    };
+  }
+  if (payload.file_length == null) return null;
+  return {
+    source_session_id: payload.source_session_id,
+    session_binding_nonce: payload.session_binding_nonce,
+    end_offset: payload.offset,
+    file_length: payload.file_length,
+    cursor: payload.cursor,
+  };
+}
+
 export type ChatBackfillResult = Omit<import("../../../gen/ChatBackfillResult").ChatBackfillResult, "messages" | "offset_kind"> & Partial<Pick<import("../../../gen/ChatBackfillResult").ChatBackfillResult, "offset_kind">> & {messages?: ChatMessage[]};
 
 export type ChatMsgEvent = Omit<import("../../../gen/ChatMsgEvent").ChatMsgEvent, "messages" | "cursor" | "appends"> & Partial<Pick<import("../../../gen/ChatMsgEvent").ChatMsgEvent, "cursor">> & { messages: ChatMessage[]; appends?: readonly LiveRowAppend[] } & Partial<Pick<import("../../../gen/ChatStartResult").ChatStartResult, "offset_kind">>;

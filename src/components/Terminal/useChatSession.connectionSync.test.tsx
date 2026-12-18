@@ -790,4 +790,71 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.map(m => m.id)).toContain("a-e2");
     expect(latest?.allMessages.map(m => m.id)).toContain("a-fresh-e2");
   });
+
+  it("keeps held messages immediately visible with loading=false on tab switch and revalidates items windows via knownWindow", async () => {
+    const tabId = `conn-warm-switch-${++tabSeq}`;
+    let starts = 0;
+    const seenKnown: unknown[] = [];
+    let resolveSecondStart!: (value: unknown) => void;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd !== "chat_start") return [];
+      starts += 1;
+      seenKnown.push(args.knownWindow);
+      if (starts === 1) {
+        return {
+          ...itemSnapshot(args.subscriptionId, [assistantRow("m-1", "Earlier"), assistantRow("m-2", "Latest")], 10, 12),
+          file_length: 42,
+          cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+        };
+      }
+      return new Promise((resolve) => {
+        resolveSecondStart = resolve;
+      });
+    }) as never);
+
+    const view = mountSession(tabId);
+    await view.render(true);
+    expect(latest?.loading).toBe(false);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+
+    // Switch away to another tab, then switch back.
+    await view.render(false);
+    await view.render(true);
+
+    // Even before chat_start #2 resolves, the held window is already visible with loading=false.
+    expect(starts).toBe(2);
+    expect(latest?.loading).toBe(false);
+    expect(latest?.snapshotReady).toBe(true);
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+    expect(seenKnown[1]).toEqual({
+      source_session_id: AUTHORITY.source_session_id,
+      session_binding_nonce: AUTHORITY.session_binding_nonce,
+      end_offset: 12,
+      file_length: 42,
+      cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+    });
+
+    // Server answers Unchanged (0 rows); held messages remain intact and attachment settles cleanly.
+    await act(async () => {
+      resolveSecondStart({
+        kind: "unchanged",
+        file_length: 42,
+        text: "",
+        offset_kind: "items",
+        start_offset: 12,
+        offset: 12,
+        pending: false,
+        messages: [],
+        cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
+        ...AUTHORITY,
+        subscription_id: "sub-unchanged",
+      });
+    });
+    await flush();
+    expect(latest?.loading).toBe(false);
+    expect(latest?.attachmentState).toBe("attached");
+    expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
+  });
 });
