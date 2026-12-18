@@ -114,7 +114,7 @@ import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows } from "./useOutboundReportRows";
 import { flushTranscriptWindow, readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
-import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
+import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, preSnapshotDeliverySends, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
@@ -398,12 +398,16 @@ function TabSessionChatBody({
   const restoreLoadRefused = effectiveRestoreState(runtime.state) !== null || runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
+  const preSnapshotSends = preSnapshotDeliverySends({
+    hasBoundSession: agentSessionId != null || chatBacking?.session_id != null,
+    firstTurnReady, localFirstTurnSends, undelivered,
+  });
   const setupView = showRemoteState ? CHAT_BODY_NONE : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? CHAT_BODY_NONE : chatBodyView({
     restoreLoadRefused,
     firstTurnReady,
     hasTranscript,
     hasHeldWindow,
-    hasUndeliveredSends: undelivered.length > 0,
+    hasPreSnapshotSends: preSnapshotSends.length > 0,
     snapshotReady,
     chatLoading,
     unavailable: transcriptUnavailable,
@@ -416,8 +420,8 @@ function TabSessionChatBody({
   const renderedEnrichedMessages = useMemo(
     () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
-      && chatRowVisible(msg, { setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered })), transientChat),
-    [enrichedMessages, ownerStopEchoes, setupView, showRemoteState, snapshotReady, hasHeldWindow, firstTurnReady, attachmentState, localFirstTurnSends, undelivered, transientChat],
+      && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, preSnapshotSends })), transientChat),
+    [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, preSnapshotSends, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;

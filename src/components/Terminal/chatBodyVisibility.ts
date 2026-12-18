@@ -20,7 +20,7 @@ export interface ChatBodyInput {
   firstTurnReady?: boolean;
   snapshotReady?: boolean;
   hasHeldWindow?: boolean;
-  hasUndeliveredSends?: boolean;
+  hasPreSnapshotSends?: boolean;
   hasTranscript: boolean;
   chatLoading: boolean;
   unavailable: ChatUnavailableReason | null;
@@ -39,7 +39,7 @@ export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.bootView.kind === "launch_failed" || input.bootView.kind === "terminal_prompt" || input.bootView.kind === "exited") return input.bootView;
   if (input.attachmentError) return { kind: "attach_failed", reason: input.attachmentError };
   if (input.unavailable === "authority_mismatch") return { kind: "failed", reason: input.unavailable };
-  if ((input.firstTurnReady || input.hasUndeliveredSends) && !input.unavailable) return CHAT_BODY_NONE;
+  if ((input.firstTurnReady || input.hasPreSnapshotSends) && !input.unavailable) return CHAT_BODY_NONE;
   if (input.hasHeldWindow) return CHAT_BODY_NONE;
   if (input.snapshotReady === false) {
     return input.unavailable ? { kind: "failed", reason: input.unavailable } : { kind: "starting", label: "Loading conversation" };
@@ -56,7 +56,6 @@ export function chatRailsVisible(view: ChatBodyView): boolean {
   return view.kind === "none";
 }
 
-/** Only part of the transcript is drawn while a relaunch reattaches it: local send rows, without the rows they follow. */
 export function chatRowsPartial(view: ChatBodyView, facts: { snapshotReady: boolean; hasHeldWindow: boolean; firstTurnReady: boolean }): boolean {
   return view.kind !== "none" || (!facts.snapshotReady && !facts.hasHeldWindow && !facts.firstTurnReady);
 }
@@ -72,33 +71,39 @@ export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
   return false;
 }
 
-/** Rows allowed to paint in the log before a snapshot or held window lands:
- *  open interactive prompts always paint, current-attempt local sends paint
- *  immediately, and notices paint once initial attach settles (`awaiting_store`,
- *  `awaiting_session`, `failed`) — never stale prior-attempt sends. */
+type PreSnapshotDelivery = {
+  hasBoundSession: boolean;
+  firstTurnReady: boolean;
+  localFirstTurnSends: readonly DeliverySend[];
+  undelivered: readonly DeliverySend[];
+};
+
+const NO_SENDS: readonly DeliverySend[] = [];
+
+export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {
+  if (facts.firstTurnReady) return facts.localFirstTurnSends;
+  return facts.hasBoundSession ? NO_SENDS : facts.undelivered;
+}
+
 export function chatRowVisible(
   msg: NormalizedChatMessage,
   facts: {
     setupView: ChatBodyView;
-    showRemoteState: boolean;
     snapshotReady: boolean;
     hasHeldWindow: boolean;
-    firstTurnReady: boolean;
     attachmentState?: ChatAttachmentState;
-    localFirstTurnSends: readonly DeliverySend[];
-    undelivered: readonly DeliverySend[];
+    preSnapshotSends: readonly DeliverySend[];
   },
 ): boolean {
   if (isOpenInteractiveRow(msg)) return true;
   if (facts.setupView.kind !== "none") {
     if ((facts.setupView.kind === "attach_failed" || facts.setupView.kind === "failed")
-      && (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow)) {
+      && (facts.snapshotReady || facts.hasHeldWindow)) {
       return true;
     }
-    return isLocalSendRow(msg, facts.undelivered);
+    return isLocalSendRow(msg, facts.preSnapshotSends);
   }
-  if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
-  if (isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered)) return true;
+  if (facts.snapshotReady || facts.hasHeldWindow || isLocalSendRow(msg, facts.preSnapshotSends)) return true;
   const initialAttachPending = facts.attachmentState === undefined
     || facts.attachmentState === "idle"
     || facts.attachmentState === "attaching";

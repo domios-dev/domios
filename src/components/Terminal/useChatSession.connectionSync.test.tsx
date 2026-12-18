@@ -402,13 +402,10 @@ describe("useChatSession connection sync & recovery", () => {
     expect(renderedView).toEqual({ kind: "failed", reason: "authority_mismatch" });
     expect(chatRowVisible(latest!.allMessages[0]!, {
       setupView: renderedView,
-      showRemoteState: false,
       snapshotReady: latest!.snapshotReady,
       hasHeldWindow: false,
-      firstTurnReady: false,
       attachmentState: latest!.attachmentState,
-      localFirstTurnSends: [],
-      undelivered: [],
+      preSnapshotSends: [],
     })).toBe(true);
 
     await act(async () => latest?.retry());
