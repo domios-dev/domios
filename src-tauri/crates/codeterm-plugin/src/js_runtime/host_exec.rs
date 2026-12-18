@@ -10,7 +10,7 @@ mod output;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -338,27 +338,11 @@ fn run_conversation(
 
     let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     child.add_reader(std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout_pipe);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    if line_tx.send(line.clone()).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
+        output::forward_lines(stdout_pipe, &line_tx)
     }));
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     child.add_reader(std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut reader = BufReader::new(stderr_pipe);
-        let _ = reader.read_to_end(&mut bytes);
-        // A localised console's error text is not UTF-8; losing all of it would hide the reason.
-        let _ = err_tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        let _ = err_tx.send(output::tail_text(stderr_pipe));
     }));
 
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).max(1));
