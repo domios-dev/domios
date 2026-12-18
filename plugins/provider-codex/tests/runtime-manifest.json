@@ -1,6 +1,7 @@
 {
   "agentRuntime": {
     "localImagePaths": true,
+    "mcpConfig": true,
     "hostMcp": {
       "param": "neighborReplyStdio",
       "methods": [

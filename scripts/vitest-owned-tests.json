@@ -673,5 +673,6 @@
   "src/components/Terminal/composerMessageLimit.test.ts",
   "src/test/endlessAnimation.guard.test.tsx",
   "src/components/Terminal/conciergeRecoveryFooter.test.tsx",
-  "src/components/Apps/remoteAppFrame.test.tsx"
+  "src/components/Apps/remoteAppFrame.test.tsx",
+  "src/lib/installFailure.test.ts"
 ]

@@ -1351,6 +1351,7 @@
     }
   },
   "capability": {
+    "mcpConfig": true,
     "runtime": "http-sse",
     "command": {
       "binary": "opencode",
