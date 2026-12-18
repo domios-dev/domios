@@ -78,6 +78,23 @@ for (const reference of ["--token=${TOKEN}", "API_KEY={env:KEY}", "Authorization
 assert.deepEqual(maskArgs(["--token", "${TOKEN}", "--token=${TOKEN:-sk-live-0123456789abcdefXYZ}"]), ["--token", "${TOKEN}", `--token=\${TOKEN:-${MASK}}`]);
 assert.deepEqual(maskArgs(["--token", "${TOKEN} and-a-literal"]), ["--token", MASK]);
 
+// A hidden value never moves beside another flag or swaps places with another one.
+{
+  const config = "/work/app/.mcp.json";
+  const stored = JSON.stringify({ mcpServers: { s: { command: "run", args: ["--token", "abc123", "--secret", "zzz999"] } } });
+  const box = machine({ [config]: stored });
+  const plan = (args: string[]) => box.call(claudeMcpDialect, { op: "plan", change: { kind: "put", scope: "project", name: "s", create: false, command: "run", args } });
+  for (const moved of [["x", MASK], [MASK], ["--other", MASK, "--secret", MASK]]) {
+    const answer = plan(moved);
+    assert.match(refused(answer), /again/, `${moved.join(" ")} must be typed again`);
+    assert.ok(!JSON.stringify(answer).includes("abc123"));
+  }
+  const reordered = ok(plan(["--secret", MASK, "--token", MASK]), "plan");
+  const applied = box.call(claudeMcpDialect, { op: "apply", revision: reordered.revision, change: { kind: "put", scope: "project", name: "s", create: false, command: "run", args: ["--secret", MASK, "--token", MASK] } });
+  ok(applied, "apply");
+  assert.deepEqual(JSON.parse(box.files[config]).mcpServers.s.args, ["--secret", "zzz999", "--token", "abc123"], "each value follows its own flag");
+}
+
 // ── TOML: only the named table changes ────────────────────────────────────
 
 const TOML = `# my settings

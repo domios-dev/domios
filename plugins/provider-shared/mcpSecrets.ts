@@ -81,13 +81,17 @@ export function maskArgs(args: readonly string[]): string[] {
   return args.map((arg, i) => hideArg(arg, args[i - 1] ?? ""));
 }
 
-/** The submitted arguments with each untouched hidden one put back. */
+/**
+ * The submitted arguments with each untouched hidden one put back. A hidden value returns only
+ * inside the same key, or, when it was hidden whole, behind the same preceding argument.
+ */
 export function restoreArgs(next: readonly string[], previous: readonly string[]): string[] {
   const shown = maskArgs(previous);
+  if (next.length === shown.length && next.every((arg, i) => arg === shown[i])) return [...previous];
   return next.map((arg, i) => {
     if (!arg.includes(MASK)) return arg;
-    if (shown[i] === arg) return previous[i];
-    const matches = shown.flatMap((item, at) => item === arg ? [previous[at]] : []);
+    const matches = shown.flatMap((item, at) =>
+      item === arg && (arg !== MASK || (shown[at - 1] ?? "") === (next[i - 1] ?? "")) ? [previous[at]] : []);
     if (new Set(matches).size === 1) return matches[0];
     return refuse(`Type the hidden value in argument ${i + 1} again.`);
   });
