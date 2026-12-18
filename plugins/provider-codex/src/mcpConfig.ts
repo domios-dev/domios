@@ -5,7 +5,7 @@ import {
   isRecord, joinPath, stringMap, stringsOf,
   type McpDialect, type McpFields, type McpPlace, type McpSource, type Raw,
 } from "../../provider-shared/mcpConfig";
-import { readToml, replaceTomlTable, writeTomlTable, type TomlTable } from "../../provider-shared/tomlDocument";
+import { readToml, replaceTomlTable, sameValue, setTomlValue, writeTomlTable, type TomlTable } from "../../provider-shared/tomlDocument";
 
 function userConfig(place: McpPlace): string {
   return joinPath(place.configHome || place.env("CODEX_HOME") || joinPath(place.home, ".codex"), "config.toml");
@@ -35,10 +35,21 @@ export const codexMcpDialect: McpDialect = {
   },
 
   open(_source, text) {
-    const table = readToml(text ?? "").data.mcp_servers;
+    const file = readToml(text ?? "");
+    const table = file.data.mcp_servers;
+    const servers = isRecord(table) ? (table as unknown as Record<string, Raw>) : {};
     return {
-      servers: isRecord(table) ? (table as unknown as Record<string, Raw>) : {},
-      replace: (name, raw) => replaceTomlTable(text ?? "", ["mcp_servers", name], raw as TomlTable | null),
+      servers,
+      replace(name, raw) {
+        const path = ["mcp_servers", name];
+        const current = servers[name];
+        // Switching on or off touches that one key, so comments inside the entry stay.
+        if (current && raw && typeof raw.enabled === "boolean" && sameValue({ ...current, enabled: raw.enabled }, raw)) {
+          return setTomlValue(text ?? "", path, "enabled", raw.enabled);
+        }
+        return replaceTomlTable(text ?? "", path, raw as TomlTable | null);
+      },
+      lostComments: (after) => readToml(after).comments < file.comments,
       show: (name, raw) => writeTomlTable(["mcp_servers", name], raw as TomlTable).trimEnd(),
     };
   },

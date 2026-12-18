@@ -3,13 +3,21 @@
 export type TomlValue = string | number | boolean | TomlValue[] | { [key: string]: TomlValue };
 export type TomlTable = { [key: string]: TomlValue };
 
-interface Section { path: string[]; start: number; end: number }
+interface Section {
+  path: string[];
+  start: number;
+  /** Where the lines after the header begin. */
+  body: number;
+  end: number;
+  keys: Array<{ name: string; valueStart: number; valueEnd: number }>;
+}
 
 const BARE = /^[A-Za-z0-9_-]+/;
 const ESCAPES: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\", e: "\x1b" };
 
 class Reader {
   at = 0;
+  comments = 0;
   constructor(readonly text: string) {}
 
   fail(): never {
@@ -21,8 +29,10 @@ class Reader {
     for (;;) {
       const c = this.text[this.at];
       if (c === " " || c === "\t" || c === "\r" || (newlines && c === "\n")) this.at += 1;
-      else if (c === "#") while (this.at < this.text.length && this.text[this.at] !== "\n") this.at += 1;
-      else return;
+      else if (c === "#") {
+        this.comments += 1;
+        while (this.at < this.text.length && this.text[this.at] !== "\n") this.at += 1;
+      } else return;
     }
   }
 
@@ -141,7 +151,7 @@ function child(table: TomlTable, key: string): TomlTable {
 }
 
 /** The parsed values, and where each table's own header and lines sit in the text. */
-export function readToml(text: string): { data: TomlTable; sections: Section[] } {
+export function readToml(text: string): { data: TomlTable; sections: Section[]; comments: number } {
   const reader = new Reader(text);
   const data: TomlTable = {};
   const sections: Section[] = [];
@@ -149,7 +159,7 @@ export function readToml(text: string): { data: TomlTable; sections: Section[] }
   let section: Section | undefined;
   for (;;) {
     reader.space(true);
-    if (reader.at >= text.length) return { data, sections };
+    if (reader.at >= text.length) return { data, sections, comments: reader.comments };
     const start = text.lastIndexOf("\n", reader.at) + 1;
     if (text[reader.at] === "[") {
       const array = text[reader.at + 1] === "[";
@@ -166,16 +176,22 @@ export function readToml(text: string): { data: TomlTable; sections: Section[] }
         list.push(table);
         parent[name] = list;
       } else table = child(parent, name);
-      section = { path, start, end: start };
+      section = { path, start, body: -1, end: start, keys: [] };
       sections.push(section);
     } else {
       const key = reader.key();
       reader.expect("=");
+      reader.space(false);
+      const valueStart = reader.at;
       assign(table, key, reader.value());
+      section?.keys.push({ name: key.join("."), valueStart, valueEnd: reader.at });
     }
     reader.space(false);
     if (reader.at < text.length && text[reader.at] !== "\n") reader.fail();
-    if (section) section.end = Math.min(text.length, reader.at + 1);
+    if (section) {
+      section.end = Math.min(text.length, reader.at + 1);
+      if (section.body < 0) section.body = section.end;
+    }
   }
 }
 
@@ -238,6 +254,27 @@ export function without(data: TomlTable, path: string[]): TomlTable {
   return out;
 }
 
+/** Sets one key of a table in place, so the comments and layout around it stay. */
+export function setTomlValue(text: string, path: string[], key: string, value: string | number | boolean): string {
+  const { data, sections } = readToml(text);
+  const section = sections.find((item) => item.path.length === path.length && path.every((part, i) => item.path[i] === part));
+  const current = tableAt(data, path);
+  if (!section || !current || typeof current !== "object" || Array.isArray(current)) {
+    throw new Error("This entry is written in a form Domios does not rewrite. Edit the file by hand.");
+  }
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const found = section.keys.find((item) => item.name === key);
+  const glue = text[section.body - 1] === "\n" ? "" : eol;
+  const out = found
+    ? text.slice(0, found.valueStart) + inline(value) + text.slice(found.valueEnd)
+    : `${text.slice(0, section.body)}${glue}${tomlKey(key)} = ${inline(value)}${eol}${text.slice(section.body)}`;
+  const next = readToml(out).data;
+  if (!sameValue(without(next, path), without(data, path)) || !sameValue(tableAt(next, path), { ...current, [key]: value })) {
+    throw new Error("This file cannot be rewritten safely. Edit it by hand.");
+  }
+  return out;
+}
+
 /** Replaces, adds or (with null) removes one table, refusing unless the result reads back exactly. */
 export function replaceTomlTable(text: string, path: string[], table: TomlTable | null): string {
   const { data, sections } = readToml(text);
@@ -251,9 +288,12 @@ export function replaceTomlTable(text: string, path: string[], table: TomlTable 
     out += text.slice(from, section.start) + (i === 0 ? block : "");
     rest += text.slice(from, section.start);
     from = section.end;
+    // A removed table takes one of the blank lines around it, and no line anywhere else.
+    if (!table && (!out || out.endsWith(eol + eol)) && text.startsWith(eol, from)) from += eol.length;
   });
   out += text.slice(from);
   rest += text.slice(from);
+  if (!table && own.length && from >= text.length && out.endsWith(eol + eol)) out = out.slice(0, -eol.length);
   // Keys that define the entry outside its own tables would clash with the rewritten one.
   if (tableAt(readToml(rest).data, path) !== undefined) {
     throw new Error("This entry is written in a form Domios does not rewrite. Edit the file by hand.");
@@ -262,7 +302,6 @@ export function replaceTomlTable(text: string, path: string[], table: TomlTable 
     const gap = !out ? "" : out.endsWith(eol + eol) ? "" : out.endsWith("\n") ? eol : eol + eol;
     out += gap + block;
   }
-  if (!table) out = out.replace(/(\r?\n){3,}/g, eol + eol);
   const next = readToml(out).data;
   if (!sameValue(without(next, path), without(data, path)) || !sameValue(tableAt(next, path), table ?? undefined)) {
     throw new Error("This file cannot be rewritten safely. Edit it by hand.");

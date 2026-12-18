@@ -38,6 +38,8 @@ export interface McpDocument {
   replace(name: string, raw: Raw | null): string;
   /** How one entry reads in the file, for the preview. */
   show(name: string, raw: Raw): string;
+  /** Whether comments of this file are missing from the rewritten one. */
+  lostComments?(after: string): boolean;
 }
 
 export interface McpPlace {
@@ -88,7 +90,7 @@ export interface McpFile { scope: McpScope; path: string; exists: boolean; error
 
 export type McpConfigResult =
   | { ok: true; op: "list"; files: McpFile[]; servers: McpEntry[]; toggle: boolean; envHint: string }
-  | { ok: true; op: "plan"; path: string; before: string | null; after: string | null; revision: string }
+  | { ok: true; op: "plan"; path: string; before: string | null; after: string | null; revision: string; note?: string }
   | { ok: true; op: "apply"; path: string }
   | { ok: true; op: "check"; answered: boolean; summary: string; output: string }
   | { ok: true; op: "confirm"; command: string; folder: string; variables: string[] }
@@ -197,7 +199,9 @@ export function planChange(dialect: McpDialect, source: McpSource, text: string 
     }
   }
   const show = (raw: Raw | undefined | null) => raw ? document.show(name, maskRaw(raw) as Raw) : null;
-  return { text: document.replace(name, next), before: show(previous), after: show(next) };
+  const written = document.replace(name, next);
+  const note = next && document.lostComments?.(written) ? "Comments written inside this entry are not kept." : undefined;
+  return { text: written, before: show(previous), after: show(next), note };
 }
 
 function* readText(io: HostIo, path: string): HostIoSteps<string | null> {
@@ -254,7 +258,8 @@ function* edit(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpCon
   if (request.op === "plan") {
     const text = yield* readText(io, source.path);
     const plan = planChange(dialect, source, text, change, place);
-    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision: serversRevision(dialect, source, text, place) };
+    const revision = serversRevision(dialect, source, text, place);
+    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...(plan.note ? { note: plan.note } : {}) };
   }
   const path = yield* writablePath(io, source);
   // The host's lock opens and locks the file it is given, so it never gets the settings file itself.

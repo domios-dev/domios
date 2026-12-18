@@ -98,6 +98,7 @@ export function McpChangeReview({ config, onSaved }: { config: McpConfigState; o
       )}
       <span className="text-[11px] text-[var(--ct-muted-fg)]">{review.plan.after ? "After" : "This server is removed."}</span>
       {review.plan.after && <pre data-testid="mcp-review-after" className={CODE}>{review.plan.after}</pre>}
+      {review.plan.note && <p className="text-[11px] text-[var(--ct-warn)]">{review.plan.note}</p>}
       <div className="flex justify-end gap-1">
         <Button variant="ghost" size="compact" disabled={config.busy} onClick={config.back}>Back</Button>
         <Button

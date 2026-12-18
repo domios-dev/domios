@@ -134,6 +134,21 @@ note = """
   assert.throws(() => replaceTomlTable(split, ["mcp_servers", "x"], { command: "b" }), /does not rewrite/);
 }
 
+{
+  const place: McpPlace = { cwd: "/w", home: "/home/ann", windows: false, env: () => null };
+  const source = { scope: "user", path: "/home/ann/.codex/config.toml" } as const;
+  const file = '[mcp_servers.a]\n# why it is here\ncommand = "a" # the binary\n\n\n\n[other]\nx = 1\n\n[mcp_servers.b]\ncommand = "b"\n';
+  const off = planChange(codexMcpDialect, source, file, { kind: "enable", scope: "user", name: "a", enabled: false }, place);
+  assert.equal(off.text, file.replace("[mcp_servers.a]\n", "[mcp_servers.a]\nenabled = false\n"), "comments inside the entry stay");
+  assert.equal(off.note, undefined);
+  const on = planChange(codexMcpDialect, source, off.text, { kind: "enable", scope: "user", name: "a", enabled: true }, place);
+  assert.equal(on.text, off.text.replace("enabled = false", "enabled = true"));
+  const rewritten = planChange(codexMcpDialect, source, file, { kind: "put", scope: "user", name: "a", create: false, command: "c" }, place);
+  assert.match(rewritten.note!, /not kept/);
+  const removed = planChange(codexMcpDialect, source, file, { kind: "remove", scope: "user", name: "b" }, place).text;
+  assert.equal(removed, file.slice(0, file.indexOf("\n[mcp_servers.b]")), "blank lines elsewhere in the file stay");
+}
+
 // ── Codex: list, preview, write ───────────────────────────────────────────
 
 {
