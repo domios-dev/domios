@@ -99,13 +99,9 @@ impl KpiLedger {
                     &conn,
                     "identity_sentinel_stored",
                     &format!(
-                        "SELECT response_id || ' ' || provider || '/' || model || '/' || effort
-                             || '/' || role FROM usage_fact
-                         WHERE provider = '{}' OR model = '{}' OR effort = '{}' OR role = '{}'",
+                        "SELECT response_id || ' ' || provider FROM usage_fact
+                         WHERE provider = '{}'",
                         identity_missing::PROVIDER_NOT_REPORTED,
-                        identity_missing::MODEL_NOT_REPORTED,
-                        identity_missing::EFFORT_NOT_REPORTED,
-                        identity_missing::NO_ROLE,
                     ),
                     [],
                 )?,

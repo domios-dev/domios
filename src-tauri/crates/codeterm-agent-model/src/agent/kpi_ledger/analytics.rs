@@ -334,15 +334,19 @@ fn read_token_rows(
         .map_err(|e| format!("kpi analytics usage prepare: {e}"))?;
     let rows = stmt
         .query_map(params_from_iter(values), |r| {
+            let dimension = |index: usize, missing: &str| {
+                r.get::<_, String>(index)
+                    .map(|value| (value != missing).then_some(value))
+            };
             Ok(TokenAggregateRow {
                 bucket: r.get::<_, i64>(0)? as usize,
                 provider: r.get(1)?,
-                model: Some(r.get(2)?),
+                model: dimension(2, identity_missing::MODEL_NOT_REPORTED)?,
                 workspace_id: Some(r.get(3)?),
                 team_id: Some(r.get(4)?),
                 plan_id: Some(r.get(5)?),
-                role: Some(r.get(6)?),
-                effort: Some(r.get(7)?),
+                role: dimension(6, identity_missing::NO_ROLE)?,
+                effort: dimension(7, identity_missing::EFFORT_NOT_REPORTED)?,
                 work_unit_id: Some(r.get(8)?),
                 turns: r.get::<_, i64>(9)? as u64,
                 input_tokens: r.get::<_, i64>(10)? as u64,

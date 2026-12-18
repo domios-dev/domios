@@ -112,17 +112,8 @@ fn validate(candidate: &UsageCandidate) -> Result<Valid<'_>, &'static str> {
     let session_id = present(candidate.session_id.as_deref()).ok_or("session_id")?;
     let response_id = present(candidate.response_id.as_deref()).ok_or("response_id")?;
     let model = present(event.model.as_deref()).ok_or("model")?;
-    if model == identity_missing::MODEL_NOT_REPORTED {
-        return Err("model_not_reported");
-    }
     let effort = present(event.effort.as_deref()).ok_or("effort")?;
-    if effort == identity_missing::EFFORT_NOT_REPORTED {
-        return Err("effort_not_reported");
-    }
     let role = present(event.role.as_deref()).ok_or("role")?;
-    if role == identity_missing::NO_ROLE {
-        return Err("role_not_reported");
-    }
     let workspace_id = present(event.workspace_id.as_deref()).ok_or("workspace_id")?;
     let team_id = present(event.team_id.as_deref()).ok_or("team_id")?;
     let plan_id = present(event.plan_id.as_deref()).ok_or("plan_id")?;
@@ -286,13 +277,13 @@ fn insert_fact(
                 ELSE MAX(uncached_input_tokens, excluded.uncached_input_tokens) END,
             output_tokens = CASE WHEN ?19 THEN excluded.output_tokens
                 ELSE MAX(output_tokens, excluded.output_tokens) END,
-            model = CASE WHEN ?19 THEN excluded.model ELSE model END,
-            effort = CASE WHEN ?19 THEN excluded.effort ELSE effort END,
+            model = CASE WHEN ?19 OR model = ?20 THEN excluded.model ELSE model END,
+            effort = CASE WHEN ?19 OR effort = ?21 THEN excluded.effort ELSE effort END,
             workspace_id = CASE WHEN ?19 THEN excluded.workspace_id ELSE workspace_id END,
             team_id = CASE WHEN ?19 THEN excluded.team_id ELSE team_id END,
             plan_id = CASE WHEN ?19 THEN excluded.plan_id ELSE plan_id END,
             work_unit_id = CASE WHEN ?19 THEN excluded.work_unit_id ELSE work_unit_id END,
-            role = CASE WHEN ?19 THEN excluded.role ELSE role END,
+            role = CASE WHEN ?19 OR role = ?22 THEN excluded.role ELSE role END,
             tab_id = CASE WHEN ?19 THEN excluded.tab_id ELSE tab_id END,
             quota_weekly_pct = excluded.quota_weekly_pct",
         params![
@@ -315,6 +306,9 @@ fn insert_fact(
             v.output,
             event.quota_weekly_pct,
             replace,
+            identity_missing::MODEL_NOT_REPORTED,
+            identity_missing::EFFORT_NOT_REPORTED,
+            identity_missing::NO_ROLE,
         ],
     )
     .map_err(|e| format!("usage fact insert: {e}"))?;
