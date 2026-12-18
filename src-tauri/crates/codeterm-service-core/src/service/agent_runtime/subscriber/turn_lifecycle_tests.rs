@@ -71,6 +71,16 @@ async fn runtime_turn_start_and_completion_publish_tab_status() {
         plugin_id: scene.session.provider.clone(),
         session_id: "thread".into(),
     };
+    let (status_tx, mut status_rx) = tokio::sync::mpsc::unbounded_channel();
+    let watched_tab = tab_id.clone();
+    scene
+        .fixture
+        .ui
+        .listen("tab-status-changed", move |payload| {
+            if payload["tab_id"] == watched_tab {
+                let _ = status_tx.send(payload["status"].clone());
+            }
+        });
     for (state, expected, at) in [
         (RuntimeTurnState::Working, TabStatus::Working, 10),
         (RuntimeTurnState::Idle, TabStatus::Idle, 20),
@@ -79,15 +89,11 @@ async fn runtime_turn_start_and_completion_publish_tab_status() {
         let svc = &scene.fixture.service;
         let snapshot = svc.snapshot_with_reconciled_status();
         assert_eq!(snapshot.tab_statuses.get(&tab_id), Some(&expected));
-        {
-            let events = scene.fixture.ui.0.lock();
-            let (_, payload) = events
-                .iter()
-                .rev()
-                .find(|(name, payload)| name == "tab-status-changed" && payload["tab_id"] == tab_id)
-                .unwrap();
-            assert_eq!(payload["status"], format!("{expected:?}"));
-        }
+        let published = tokio::time::timeout(std::time::Duration::from_secs(2), status_rx.recv())
+            .await
+            .expect("tab status is published")
+            .expect("tab status listener stays connected");
+        assert_eq!(published, format!("{expected:?}"));
         let mux = svc.mux.read();
         assert_eq!(
             svc.resolved_tab_status(mux.get_tab(&tab_id).unwrap()),

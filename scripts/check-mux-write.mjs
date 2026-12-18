@@ -7,8 +7,10 @@ const core = 'crates/codeterm-service-core/src/service/';
 const contentionFixtures = [
   { file: 'crates/codeterm-pty/src/dispatch/tests.rs', binding: 'writer', reason: 'contention fixture' },
   { file: `${core}command_port_impl.rs`, binding: 'lifecycle_owner', reason: 'contention fixture' },
-  { file: `${core}status_reconciliation.rs`, binding: '_lifecycle_owner', reason: 'contention fixture' },
-  { file: `${core}status_reconciliation.rs`, binding: 'lifecycle_owner', reason: 'contention fixture' },
+  { file: `${core}status_reconciliation/tests.rs`, binding: '_lifecycle_owner', reason: 'contention fixture' },
+  { file: `${core}status_reconciliation/tests.rs`, binding: 'lifecycle_owner', reason: 'contention fixture' },
+  { file: `${core}status_reconciliation/tests.rs`, binding: 'first_mux', reason: 'contention fixture' },
+  { file: `${core}status_reconciliation/tests.rs`, binding: '_second_mux', reason: 'contention fixture' },
   { file: 'crates/codeterm-api/src/tab_chat_routes.rs', binding: 'guard', reason: 'contention fixture' },
 ];
 const guard = /\blet\s+([a-z_][a-z_0-9]*)\s*=\s*(?:[a-zA-Z_][a-zA-Z_0-9]*\s*\.\s*)*mux\s*\.\s*write\s*\(\s*\)\s*;/g;

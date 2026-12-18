@@ -175,3 +175,47 @@ fn snapshot_release_wait_completes_only_after_lifecycle_owner_releases() {
     waiter.join().unwrap();
     assert!(try_snapshot_with_reconciled_status(&mux, &tracker, &registry).is_some());
 }
+
+#[test]
+fn contended_status_publication_wakes_each_service() {
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::test_fixture::ServiceFixture;
+    use std::{sync::mpsc, time::Duration};
+
+    let chat_fixture = || {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        mux.get_tab_mut(&tab_id).unwrap().backing = TabBacking::ChatBackend {
+            plugin_id: "fixture".into(),
+            session_id: "thread".into(),
+        };
+        let fixture = ServiceFixture::new(mux);
+        let (tx, rx) = mpsc::channel();
+        fixture.ui.listen("tab-status-changed", move |payload| {
+            if payload["tab_id"] == tab_id {
+                let _ = tx.send(payload["status"].clone());
+            }
+        });
+        (fixture, rx)
+    };
+    let (first, first_status) = chat_fixture();
+    let (second, second_status) = chat_fixture();
+
+    let first_mux = first.service.mux.write();
+    first.service.publish_authoritative_tab_statuses();
+    {
+        let _second_mux = second.service.mux.write();
+        second.service.publish_authoritative_tab_statuses();
+    }
+    let second_published = second_status.recv_timeout(Duration::from_secs(2));
+    drop(first_mux);
+    assert_eq!(
+        second_published.expect("second service publishes Idle"),
+        "Idle"
+    );
+    assert_eq!(
+        first_status
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first service publishes Idle"),
+        "Idle"
+    );
+}
