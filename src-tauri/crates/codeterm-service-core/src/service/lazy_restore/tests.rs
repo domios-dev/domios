@@ -191,11 +191,10 @@ fn opening_a_tab_never_reloads_a_session_the_provider_lost() {
 }
 
 #[test]
-fn degraded_retryable_runtime_and_wake_reject_provider_refused_and_access_failure() {
+fn degraded_retryable_runtime_guards_refusals_and_allows_limited_access_tabs() {
     let (mut mux, id) = MultiplexerState::new();
     let tab = mux.get_tab_mut(&id).unwrap();
     tab.protected = false;
-    tab.boot_stage = Some(BootStage::SpawnFailed);
 
     for code in ["process_unavailable", "deadline"] {
         tab.agent_runtime_state = Some(serde_json::json!({
@@ -203,7 +202,16 @@ fn degraded_retryable_runtime_and_wake_reject_provider_refused_and_access_failur
             "failureCode": code,
         }));
         assert!(degraded_retryable_runtime(tab), "{code} stays retryable");
-        assert!(wake_eligible(tab, true), "{code} stays wake-eligible");
+
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "degraded",
+            "failureCode": code,
+            "accessFailure": "full_access_unavailable: opaque",
+        }));
+        assert!(
+            degraded_retryable_runtime(tab),
+            "{code} with full_access_unavailable stays retryable"
+        );
     }
 
     for state in [
@@ -221,20 +229,18 @@ fn degraded_retryable_runtime_and_wake_reject_provider_refused_and_access_failur
             "failureCode": "process_unavailable",
             "accessFailure": "neighbor_restore_grant_required",
         }),
+        serde_json::json!({
+            "state": "degraded",
+            "failureCode": "deadline",
+            "accessFailure": "neighbor_restore_grant_required",
+        }),
     ] {
         tab.agent_runtime_state = Some(state.clone());
         assert!(
             !degraded_retryable_runtime(tab),
             "must not auto-retry on wake: {state}"
         );
-        assert!(!wake_eligible(tab, true), "must not wake-retry: {state}");
     }
-
-    tab.frozen = true;
-    assert!(
-        wake_eligible(tab, false),
-        "a sleeping tab still enters wake"
-    );
 }
 
 #[test]

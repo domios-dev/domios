@@ -490,7 +490,15 @@ fn provider_update_refusal_stays_provider_refused_and_wake_does_not_retry() {
     assert_eq!(state["state"], "degraded");
     assert_eq!(state["failureCode"], "provider_refused");
 
-    fixture.service.wake_tab_on_request(&fixture.tab).unwrap();
+    assert!(agent_runtime::transport::send(
+        &fixture.service,
+        &fixture.tab,
+        &crate::service::messenger::AgentInput::Human(
+            crate::service::messenger::HumanInput::composer("opaque refused follow-up"),
+        ),
+        None,
+    )
+    .is_err());
     assert_eq!(fixture.requests().len(), after_update);
 
     {
