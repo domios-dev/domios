@@ -24,6 +24,7 @@ import { tabChatCapable } from "../../lib/chatUiMode";
 import type { Tab, Workspace } from "../../lib/types";
 import { ScreenshotOverlay } from "./ScreenshotOverlay";
 import { MacScreenRecordingDialog } from "./MacScreenRecordingDialog";
+import { useScreenRecording } from "./useScreenRecording";
 
 export interface ScreenshotHostProps {
   bindings: AppShortcutBindings;
@@ -98,6 +99,13 @@ export function ScreenshotHost({
     if (owner) activate(owner.id, tabId);
   }, []);
 
+  const showMacPermission = useCallback((settingsUrl: string) => {
+    if (!hasExplainedMacScreenRecording()) markExplainedMacScreenRecording();
+    setMacPermission({ settingsUrl });
+  }, []);
+
+  useScreenRecording({ bindings, resolveDestination, activateTargetTab, onPermissionRequired: showMacPermission });
+
   const startCapture = useCallback(async (detail: ScreenshotRequestDetail) => {
     const targetTabId = resolveDestination(detail.tabId);
     if (!targetTabId) {
@@ -130,17 +138,14 @@ export function ScreenshotHost({
         activateTargetTab(targetTabId);
         deliverScreenshotToComposer({ tabId: targetTabId, path: result.path });
       } else if (result.kind === "permission_required") {
-        if (!hasExplainedMacScreenRecording()) {
-          markExplainedMacScreenRecording();
-        }
-        setMacPermission({ settingsUrl: result.settingsUrl });
+        showMacPermission(result.settingsUrl);
       } else if (result.kind === "error") {
         stateRef.current.onNotice?.(result.message);
       }
     } catch (error) {
       stateRef.current.onNotice?.(error instanceof Error ? error.message : String(error));
     }
-  }, [activateTargetTab, resolveDestination]);
+  }, [activateTargetTab, resolveDestination, showMacPermission]);
 
   useEffect(() => {
     const onRequest = (event: Event) => {

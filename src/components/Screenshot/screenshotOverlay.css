@@ -142,3 +142,53 @@
   pointer-events: none;
   white-space: nowrap;
 }
+
+.ct-rec-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--ct-border, #30363d);
+  border-radius: 999px;
+  background: var(--ct-surface, #161b22);
+  color: var(--ct-fg, #e6edf3);
+  font: 500 12px/1 system-ui, sans-serif;
+  user-select: none;
+}
+
+.ct-rec-pill__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #e5484d;
+}
+
+.ct-rec-pill__time {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ct-rec-pill__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ct-rec-pill__button--quiet {
+  padding: 0 7px;
+  background: transparent;
+}
+
+.ct-rec-pill__button:disabled {
+  opacity: 0.5;
+}

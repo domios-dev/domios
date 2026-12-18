@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { AppShortcutBindings } from "../../lib/appShortcuts";
 import type { ComposerActionOptions } from "../../lib/mentionSources/actions";
-import { useGlobalHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
+import { useGlobalHotkeyState, useRecordingHotkeyState, type GlobalHotkeyKind } from "../../lib/screenshot/globalHotkeyStatus";
 import {
+  COMPOSER_NOTICE_EVENT,
   DICTATION_TOGGLE_EVENT,
+  isScreenRecordingAvailable,
   isScreenshotAvailable,
   SCREENSHOT_ATTACH_EVENT,
   takePendingScreenshots,
+  type ComposerNoticeDetail,
   type DictationToggleDetail,
   type ScreenshotAttachDetail,
 } from "../../lib/screenshot/screenshotCapability";
 
+const hotkeyFailed = (status: GlobalHotkeyKind) => status === "conflict" || status === "error";
+
 export function useComposerMentionActionOptions(bindings: AppShortcutBindings | undefined): ComposerActionOptions {
   const screenshotAvailable = isScreenshotAvailable();
-  const globalHotkeyState = useGlobalHotkeyState();
-  const screenshotHotkeyInactive = globalHotkeyState.status === "conflict" || globalHotkeyState.status === "error";
+  const screenshotHotkeyInactive = hotkeyFailed(useGlobalHotkeyState().status);
+  const screenRecordingAvailable = isScreenRecordingAvailable();
+  const screenRecordingHotkeyInactive = hotkeyFailed(useRecordingHotkeyState().status);
   return useMemo<ComposerActionOptions>(
-    () => ({ bindings, screenshotAvailable, screenshotHotkeyInactive }),
-    [bindings, screenshotAvailable, screenshotHotkeyInactive],
+    () => ({ bindings, screenshotAvailable, screenshotHotkeyInactive, screenRecordingAvailable, screenRecordingHotkeyInactive }),
+    [bindings, screenshotAvailable, screenshotHotkeyInactive, screenRecordingAvailable, screenRecordingHotkeyInactive],
   );
 }
 
@@ -104,6 +110,15 @@ export function useComposerActionEvents({
     window.addEventListener(DICTATION_TOGGLE_EVENT, onToggleDictation);
     return () => window.removeEventListener(DICTATION_TOGGLE_EVENT, onToggleDictation);
   }, [tabId, isActive, replacement, liveLocked]);
+
+  useEffect(() => {
+    const onNotice = (event: Event) => {
+      const detail = (event as CustomEvent<ComposerNoticeDetail>).detail;
+      if (detail?.tabId === tabId) latest.current.flagError(detail.message);
+    };
+    window.addEventListener(COMPOSER_NOTICE_EVENT, onNotice);
+    return () => window.removeEventListener(COMPOSER_NOTICE_EVENT, onNotice);
+  }, [tabId]);
 
   useEffect(() => {
     if (replacement) return;

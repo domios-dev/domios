@@ -24,7 +24,7 @@ import { RemoteLocalOnlyNotice, SettingsCard, SettingsPage, SettingsPill, Toggle
 import { useSettingsConfig, useSettingsRemoteTarget } from "./useSettingsTarget";
 import { KeybindGroup } from "./KeybindGroup";
 import { REMOVABLE_APP_SHORTCUTS } from "../../lib/appShortcuts";
-import { globalHotkeyNoticeForState, useGlobalHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
+import { globalHotkeyNoticeForState, useGlobalHotkeyState, useRecordingHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
 import { readHideDomiosPreference, writeHideDomiosPreference } from "../../lib/screenshot/captureModel";
 import { AboutPage } from "./AboutPage";
 import { ShellDiagnosticsBanner } from "./ShellDiagnosticsBanner";
@@ -142,6 +142,7 @@ export function SettingsPanel({
 
   const globalHotkeyState = useGlobalHotkeyState();
   const screenshotHotkeyNotice = globalHotkeyNoticeForState(globalHotkeyState);
+  const recordingHotkeyNotice = globalHotkeyNoticeForState(useRecordingHotkeyState());
   const remoteTarget = useSettingsRemoteTarget();
   const settingsConfig = useSettingsConfig(config, onUpdateConfig, remoteTarget);
   const activeConfig = settingsConfig.config;
@@ -571,21 +572,26 @@ export function SettingsPanel({
                     title="Actions"
                     bindings={[
                       ["screenshot", "Take screenshot (global)"],
+                      ["screen_recording", "Record screen (global)"],
                       ["dictation", "Start dictation"],
                     ]}
                     descriptions={{
                       screenshot: "Drag an area or click a window. Press Enter for full screen, Esc to cancel.",
+                      screen_recording: "Select like a screenshot. Press again to stop; the clip goes to the chat.",
                       dictation: "Also triggered by holding Space in an empty composer",
                     }}
                     config={localConfig}
                     onUpdate={saveDraft}
                     removable={REMOVABLE_APP_SHORTCUTS}
-                    notices={{ screenshot: remoteTarget ? null : screenshotHotkeyNotice }}
+                    notices={{
+                      screenshot: remoteTarget ? null : screenshotHotkeyNotice,
+                      screen_recording: remoteTarget ? null : recordingHotkeyNotice,
+                    }}
                     extras={{
                       screenshot: !remoteTarget && nativeBridge.screenshot ? (
                         <div className="pt-1 pb-0.5" data-testid="settings-screenshot-hide-domios">
                           <Toggle
-                            label="Hide Domios during screenshot"
+                            label="Hide Domios during capture"
                             checked={hideDomiosOnScreenshot}
                             onChange={(next) => {
                               setHideDomiosOnScreenshot(next);

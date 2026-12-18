@@ -1,10 +1,14 @@
-import { useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Film, FolderOpen, Link2, X } from "lucide-react";
 import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { FullscreenOverlay } from "./FullscreenOverlay";
+import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { localArtifactOpeningAvailable } from "./localArtifactLoader";
+import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { revealLocalFile, REVEAL_UNAVAILABLE } from "./ImageFullscreen";
 import { useLocalVideo } from "./localVideo";
+import { OverpaintGlyph } from "./OverpaintTileActions";
+import { captureVideoFrame } from "./videoFrame";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 
 export function VideoFullscreen({ label, path, anchorRef, onClose }: {
@@ -14,8 +18,39 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const tabId = useLocalArtifactTabId();
   const video = useLocalVideo(path, true);
+  const [frameFailed, setFrameFailed] = useState(false);
   const canReveal = localArtifactOpeningAvailable();
+  const canDraw = isImageEditorAvailable() && Boolean(video.src);
+
+  const drawOnFrame = useCallback(() => {
+    const player = videoRef.current;
+    if (!player) return;
+    player.pause();
+    setFrameFailed(false);
+    const name = `${label} frame ${Math.floor(player.currentTime)}s`;
+    void captureVideoFrame(player).then(
+      (src) => {
+        onClose();
+        openChatImageEditor({ src, label: name, tabId });
+      },
+      () => setFrameFailed(true),
+    );
+  }, [label, onClose, tabId]);
+
+  useEffect(() => {
+    if (!canDraw) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "KeyD" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      drawOnFrame();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canDraw, drawOnFrame]);
+
   const menuItems: ChatCardMenuItem[] = [
     {
       label: "Reveal in file manager",
@@ -39,6 +74,18 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
           <span className="min-w-0 truncate font-medium" title={path}>{label}</span>
         </div>
         <div className="ct-lightbox-cluster">
+          {canDraw && (
+            <button
+              type="button"
+              className="ct-glass-pill ct-overpaint-fullscreen-btn"
+              aria-label={`Overpaint this frame of ${label}`}
+              title="Pause and draw on this frame (D)"
+              onClick={drawOnFrame}
+            >
+              <OverpaintGlyph size={14} />
+              <span>Overpaint frame</span>
+            </button>
+          )}
           <div className="ct-glass-menu-circle">
             <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
           </div>
@@ -47,9 +94,11 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
           </button>
         </div>
       </header>
+      {frameFailed && <p role="alert" className="ct-glass-pill ct-glass-pill--alert mx-auto my-0 text-xs">Couldn't read this frame.</p>}
       <div className="ct-lightbox-stage" onClick={onClose}>
         {video.src ? (
           <video
+            ref={videoRef}
             src={video.src}
             controls
             autoPlay

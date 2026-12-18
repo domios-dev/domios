@@ -3,6 +3,32 @@ import { nativeBridge } from "../nativeBridge";
 export const DICTATION_TOGGLE_EVENT = "codeterm-toggle-dictation";
 export const SCREENSHOT_REQUEST_EVENT = "codeterm-screenshot-request";
 export const SCREENSHOT_ATTACH_EVENT = "codeterm-screenshot-attach";
+export const SCREEN_RECORDING_TOGGLE_EVENT = "codeterm-screen-recording-toggle";
+export const COMPOSER_NOTICE_EVENT = "codeterm-composer-notice";
+
+export interface ComposerNoticeDetail {
+  tabId: string;
+  message: string;
+}
+
+export interface ScreenRecordingToggleDetail {
+  tabId?: string | null;
+}
+
+/** Screen recording is native only: a browser cannot record without its own picker. */
+export function isScreenRecordingAvailable(native: boolean = Boolean(nativeBridge.screenRecording)): boolean {
+  return native;
+}
+
+export function requestScreenRecordingToggle(detail: ScreenRecordingToggleDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<ScreenRecordingToggleDetail>(SCREEN_RECORDING_TOGGLE_EVENT, { detail }));
+}
+
+export function notifyComposer(detail: ComposerNoticeDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<ComposerNoticeDetail>(COMPOSER_NOTICE_EVENT, { detail }));
+}
 
 export interface DictationToggleDetail {
   tabId: string;

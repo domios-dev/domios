@@ -6,7 +6,9 @@ use std::sync::{mpsc, OnceLock};
 use codeterm_client_shell::app_runtime::AppHandle;
 use parking_lot::Mutex;
 
-use super::hotkey::{conflict_response, disabled_response, emit_global_hotkey, ok_response};
+use super::hotkey::{
+    conflict_response, disabled_response, emit_global_hotkey, ok_response, HotkeySlot,
+};
 use super::linux_capture::is_wayland;
 use super::types::{GlobalHotkeyResponse, HotkeyKey, ParsedShortcut};
 
@@ -110,9 +112,13 @@ extern "C" {
 enum WorkerCmd {
     Set {
         app: AppHandle,
+        slot: HotkeySlot,
         shortcut: String,
         parsed: Option<ParsedShortcut>,
         reply: mpsc::SyncSender<GlobalHotkeyResponse>,
+    },
+    Clear {
+        slot: HotkeySlot,
     },
     Shutdown,
 }
@@ -138,11 +144,12 @@ unsafe extern "C" fn x11_grab_error_handler(_display: *mut c_void, err: *mut XEr
 
 pub(crate) fn set_hotkey(
     app: AppHandle,
+    slot: HotkeySlot,
     shortcut: &str,
     parsed: Option<ParsedShortcut>,
 ) -> GlobalHotkeyResponse {
     if parsed.is_none() {
-        unregister();
+        unregister(slot);
         return disabled_response();
     }
     if is_wayland() {
@@ -150,7 +157,7 @@ pub(crate) fn set_hotkey(
             status: "unsupported",
             shortcut: shortcut.to_owned(),
             message: Some(
-                "Global shortcuts are restricted on Wayland; use the @ menu or bind Screenshot in your desktop settings."
+                "Global shortcuts are restricted on Wayland; use the @ menu or bind the action in your desktop settings."
                     .into(),
             ),
         };
@@ -174,6 +181,7 @@ pub(crate) fn set_hotkey(
             .tx
             .send(WorkerCmd::Set {
                 app,
+                slot,
                 shortcut: shortcut.to_owned(),
                 parsed,
                 reply: reply_tx,
@@ -200,8 +208,14 @@ pub(crate) fn set_hotkey(
         })
 }
 
-pub(crate) fn unregister() {
-    shutdown();
+/// Releases one grab; the listener stays up for the other shortcut.
+pub(crate) fn unregister(slot: HotkeySlot) {
+    let guard = worker_slot().lock();
+    let Some(handle) = guard.as_ref() else {
+        return;
+    };
+    let _ = handle.tx.send(WorkerCmd::Clear { slot });
+    wake_worker(handle.wake_fd);
 }
 
 pub(crate) fn shutdown() {
@@ -255,7 +269,8 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
         }
         let root = XDefaultRootWindow(display);
         let x_fd = XConnectionNumber(display);
-        let mut active_grab: Option<(c_int, c_uint)> = None;
+        let mut grabs: [Option<(HotkeySlot, c_int, c_uint)>; HotkeySlot::COUNT] =
+            [None; HotkeySlot::COUNT];
         let mut active_app: Option<AppHandle> = None;
 
         loop {
@@ -287,11 +302,12 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
                     match cmd {
                         WorkerCmd::Set {
                             app,
+                            slot,
                             shortcut,
                             parsed,
                             reply,
                         } => {
-                            if let Some((kc, mods)) = active_grab.take() {
+                            if let Some((_, kc, mods)) = grabs[slot.index()].take() {
                                 ungrab_key_variants(display, root, kc, mods);
                             }
                             active_app = Some(app);
@@ -299,8 +315,8 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
                                 None => disabled_response(),
                                 Some(parsed) => {
                                     match grab_parsed_key(display, root, &shortcut, parsed) {
-                                        Ok(grabbed) => {
-                                            active_grab = Some(grabbed);
+                                        Ok((kc, mods)) => {
+                                            grabs[slot.index()] = Some((slot, kc, mods));
                                             ok_response(&shortcut)
                                         }
                                         Err(resp) => resp,
@@ -308,6 +324,11 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
                                 }
                             };
                             let _ = reply.send(response);
+                        }
+                        WorkerCmd::Clear { slot } => {
+                            if let Some((_, kc, mods)) = grabs[slot.index()].take() {
+                                ungrab_key_variants(display, root, kc, mods);
+                            }
                         }
                         WorkerCmd::Shutdown => {
                             should_exit = true;
@@ -323,19 +344,18 @@ fn run_x11_loop(read_fd: c_int, rx: mpsc::Receiver<WorkerCmd>) {
                 let mut event: XEvent = std::mem::zeroed();
                 XNextEvent(display, &mut event);
                 if event.kind == KEY_PRESS {
-                    if let Some((kc, mods)) = active_grab {
-                        let ev_mods = event.key.state & !(LOCK_MASK | MOD2_MASK);
-                        if event.key.keycode as c_int == kc && ev_mods == mods {
-                            if let Some(app) = &active_app {
-                                emit_global_hotkey(app);
-                            }
-                        }
+                    let ev_mods = event.key.state & !(LOCK_MASK | MOD2_MASK);
+                    let pressed = grabs.iter().flatten().find(|(_, kc, mods)| {
+                        event.key.keycode as c_int == *kc && ev_mods == *mods
+                    });
+                    if let (Some((slot, _, _)), Some(app)) = (pressed, &active_app) {
+                        emit_global_hotkey(app, *slot);
                     }
                 }
             }
         }
 
-        if let Some((kc, mods)) = active_grab.take() {
+        for (_, kc, mods) in grabs.into_iter().flatten() {
             ungrab_key_variants(display, root, kc, mods);
         }
         XCloseDisplay(display);
