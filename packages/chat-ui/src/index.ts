@@ -35,6 +35,8 @@ export { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
 export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
 export type { CanvasEditor } from "./blocks/canvasEditing";
 export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
+export { configureMediaSizeProbe, clearMediaSizes, type MediaSizeProbe } from "./media/mediaSizeStore";
+export type { ProbedMedia } from "./media/mediaSizeModel";
 export {
   SHARED_CACHE_BUDGET_CHARS,
   sharedCacheBudget,
