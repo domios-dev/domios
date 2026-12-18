@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::references::{is_shown_image, path_key, routed_image_key};
+use super::references::{is_shown_image, path_key};
 use crate::html_preview::{checked_path, is_text_media, passive_media_mime};
 
 mod own_files;
@@ -11,6 +11,8 @@ pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
     /// Items of a referenced `<ds-canvas src>` file count as referenced through that board.
     canvas_items: HashSet<String>,
+    /// Pictures the host recorded from this machine's agents; only the owner's view reads them.
+    owner_images: HashSet<String>,
     denied: Vec<String>,
     uploads: Vec<PathBuf>,
     upload_denied: Vec<String>,
@@ -86,6 +88,7 @@ impl PreviewPolicy {
         Ok(Self {
             references: references.into(),
             canvas_items: HashSet::new(),
+            owner_images: HashSet::new(),
             denied: roots,
             uploads: Vec::new(),
             upload_denied: Vec::new(),
@@ -105,11 +108,17 @@ impl PreviewPolicy {
         })
     }
 
-    /// The owner's view: the tab's own pad and workspace files open without a chat reference, and
-    /// so do images that routed messages from this machine's agents name.
+    /// Admits reads of the tab's own pad and workspace files without a chat reference.
     /// Private roots, secret names and link escapes stay refused, and writes still need a reference.
     pub fn with_own_files(mut self) -> Self {
         self.own_files = true;
+        self
+    }
+
+    /// Adds the host-recorded pictures. They count only together with `with_own_files`, only for
+    /// picture formats, and never for writes.
+    pub fn with_owner_images(mut self, images: HashSet<String>) -> Self {
+        self.owner_images = images;
         self
     }
 
@@ -192,9 +201,7 @@ impl PreviewPolicy {
         self.named(requested)
             || (self.own_files
                 && is_shown_image(requested)
-                && self
-                    .references
-                    .contains(&routed_image_key(&path_key(requested))))
+                && self.owner_images.contains(&path_key(requested)))
     }
 
     /// Named by the chat itself, so every viewer of the tab may read it.

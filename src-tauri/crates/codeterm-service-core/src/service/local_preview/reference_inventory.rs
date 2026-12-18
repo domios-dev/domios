@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::{tab_authority, TabAuthority};
+use super::{references, tab_authority, TabAuthority};
 use crate::service::{
     tab_chat::{
         jsonl_kernel,
@@ -17,6 +17,8 @@ use crate::service::{
     },
     ServiceContext,
 };
+
+mod grants;
 
 const MAX_ENTRIES: usize = 32;
 const MAX_REFERENCE_BYTES: usize = 512 * 1024;
@@ -120,6 +122,8 @@ impl Prepared {
 #[derive(Default)]
 pub struct ReferenceInventory {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    /// Loaded from disk on first use.
+    grants: Mutex<Option<grants::Grants>>,
 }
 
 impl ReferenceInventory {
@@ -464,8 +468,7 @@ fn build(svc: &ServiceContext, tab: &str, entry: &Entry) -> Result<(), String> {
             .into_iter()
             .map(crate::agent::chat_types::ChatMsg::with_segments)
             .collect();
-            paths.extend(super::transcript_references(
-                svc,
+            paths.extend(references::referenced_paths(
                 &rows,
                 entry.source.authority.cwd.as_deref(),
             ));

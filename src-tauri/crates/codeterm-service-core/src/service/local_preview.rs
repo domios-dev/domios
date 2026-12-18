@@ -44,28 +44,28 @@ fn tab_authority(svc: &super::ServiceContext, tab_id: &str) -> Result<TabAuthori
     })
 }
 
-/// Everything a tab's transcript rows name, including what only the owner may read.
-fn transcript_references(
-    svc: &super::ServiceContext,
-    messages: &[crate::agent::chat_types::ChatMsg],
-    cwd: Option<&str>,
-) -> std::collections::HashSet<String> {
-    let mut paths = references::referenced_paths(messages, cwd);
-    // A tab working for a Neighbor is an outside sender even though it runs here.
-    paths.extend(references::routed_images(messages, &|sender| {
-        let mux = svc.mux.read();
-        mux.resolve_tab_id(sender)
-            .and_then(|id| mux.get_tab(&id))
-            .is_some_and(|tab| tab.neighbor_authority.is_some())
-    }));
-    paths
-}
-
-/// Whether the viewer is the owner, who also opens the tab's own files and routed images.
+/// Whether the viewer may open the tab's own pad and workspace files without a chat reference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnFiles {
+    /// The owner's own client.
     Open,
+    /// The tab reading itself.
+    Itself,
     ReferencedOnly,
+}
+
+/// Pictures the host recorded for this chat when it delivered them; transcript text grants none.
+fn viewer_images(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    own_files: OwnFiles,
+) -> std::collections::HashSet<String> {
+    match own_files {
+        OwnFiles::Open => svc.granted_images(tab_id),
+        // A Neighbor's concierge, or its child, reading itself is not the owner.
+        OwnFiles::Itself if !svc.is_neighbor_tab(tab_id) => svc.granted_images(tab_id),
+        _ => Default::default(),
+    }
 }
 
 /// Own files skip the reference inventory, so neither its size nor its state can refuse them.
@@ -76,7 +76,7 @@ fn viewer_policy(
     configured: &[String],
     paths: &[String],
 ) -> Result<PreviewPolicy, String> {
-    if own_files == OwnFiles::Open {
+    if own_files != OwnFiles::ReferencedOnly {
         let authority = tab_authority(svc, tab_id)?;
         let policy =
             artifact_policy(svc, Some(tab_id), Default::default(), configured)?.with_own_files();
@@ -105,6 +105,7 @@ fn tab_policy(
             generated.insert(references::path_key(std::path::Path::new(path)));
         }
     }
+    let granted = viewer_images(svc, tab_id, own_files);
     let authority_us = started.elapsed().as_micros();
     let transcript_started = std::time::Instant::now();
     let mut unsettled = None;
@@ -114,9 +115,10 @@ fn tab_policy(
         match reference_inventory::lookup(svc, tab_id) {
             Ok(Some(mut references)) => {
                 let missing = paths.iter().any(|path| {
-                    let path = std::path::Path::new(path);
-                    !generated.contains(&references::path_key(path))
-                        && !references::holds(&references, path)
+                    let key = references::path_key(std::path::Path::new(path));
+                    !generated.contains(&key)
+                        && !references.contains(&key)
+                        && !granted.contains(&key)
                 });
                 if missing {
                     match reference_inventory::catch_up_if_grown(svc, tab_id) {
@@ -134,8 +136,7 @@ fn tab_policy(
             }
             Ok(None) => {
                 let (messages, _) = super::tab_chat::tab_chat_snapshot(svc, tab_id, 0)?;
-                generated.extend(transcript_references(
-                    svc,
+                generated.extend(references::referenced_paths(
                     &messages,
                     authority.cwd.as_deref(),
                 ));
@@ -157,8 +158,9 @@ fn tab_policy(
     let count = references.len();
     let mut policy = artifact_policy(svc, Some(tab_id), Default::default(), configured)?
         .with_reference_inventory(references)
-        .with_unsettled_inventory(unsettled);
-    if own_files == OwnFiles::Open {
+        .with_unsettled_inventory(unsettled)
+        .with_owner_images(granted);
+    if own_files != OwnFiles::ReferencedOnly {
         policy = policy.with_own_files();
     }
     log::debug!(

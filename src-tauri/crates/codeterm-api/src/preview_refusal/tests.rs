@@ -65,7 +65,7 @@ fn only_the_owner_and_the_tab_itself_open_own_files_without_a_reference() {
     let owner = AuthenticatedOrigin::Owner;
     for (caller, origin, expected) in [
         (CallerIdentity::Local, owner, OwnFiles::Open),
-        (agent("own"), AuthenticatedOrigin::Agent, OwnFiles::Open),
+        (agent("own"), AuthenticatedOrigin::Agent, OwnFiles::Itself),
         (
             agent("other"),
             AuthenticatedOrigin::Agent,

@@ -69,6 +69,12 @@ impl ServiceContext {
         report: &AgentReport,
         delivery: &impl HierarchyReportDelivery,
     ) -> bool {
+        // Record while the sender is open: a replay after it closes cannot vouch for its pictures.
+        let sender = crate::service::messenger::MessageEnvelope::report(
+            &report.from_title,
+            &report.from_tab_id,
+        );
+        self.record_image_grants(&gate.recipient_tab_id, &sender, &report.inject_body());
         if !gate.allows_report(&report.id) || !self.report_store.lock().claim(&report.id) {
             return false;
         }

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::artifact_directive::{
@@ -7,10 +7,7 @@ use crate::artifact_directive::{
 };
 use crate::html_preview::{checked_path, extension};
 use codeterm_types::agent::chat_types::ChatMsg;
-use codeterm_wire::envelope::{parse_envelope, FrameKind, MessageSegment};
-
-/// Marks a key that only the machine owner's reads may use; no absolute path starts like this.
-const ROUTED_IMAGE: &str = "routed-image:";
+use codeterm_wire::envelope::MessageSegment;
 
 /// The formats a chat draws as a picture.
 pub(crate) fn is_shown_image(path: &Path) -> bool {
@@ -20,89 +17,16 @@ pub(crate) fn is_shown_image(path: &Path) -> bool {
     )
 }
 
-pub(crate) fn routed_image_key(key: &str) -> String {
-    format!("{ROUTED_IMAGE}{key}")
-}
-
-/// Whether `references` already holds `path` in either form.
-pub fn holds(references: &HashSet<String>, path: &Path) -> bool {
-    let key = path_key(path);
-    references.contains(&key) || references.contains(&routed_image_key(&key))
-}
-
-/// Images that agents on this machine name in messages routed to the tab, keyed for the owner
-/// only. `outside_sender` tells whether a sender tab works for someone other than the owner.
-pub fn routed_images(
-    messages: &[ChatMsg],
-    outside_sender: &dyn Fn(&str) -> bool,
-) -> HashSet<String> {
-    let mut named = HashSet::new();
-    for message in messages.iter().filter(|message| message.kind == "user") {
-        let segments = message.segments.as_deref().unwrap_or_default();
-        // A host-stamped row must carry the frame it was stamped with.
-        let forged = message.inbound_kind.as_deref().is_some_and(|stamp| {
-            segments.iter().any(
-                |part| matches!(part, MessageSegment::Frame { kind, .. } if kind.as_str() != stamp),
-            )
-        });
-        if !forged && from_local_agents(segments, outside_sender) {
-            collect_images(segments, outside_sender, &mut named);
-        }
+/// Pictures a message body names, as path keys. Who may grant them is the caller's decision.
+pub fn named_images(body: &str) -> HashSet<String> {
+    let scan = scan_artifacts(body, true);
+    let cards = scan.cards.into_iter().flat_map(|card| card.paths);
+    let mut paths = HashSet::new();
+    for path in cards.chain(scan.attachment_paths) {
+        insert(&mut paths, &path, None);
     }
-    named
-        .into_iter()
-        .filter(|key| is_shown_image(Path::new(key)))
-        .map(|key| routed_image_key(&key))
-        .collect()
-}
-
-/// One outside or broken frame voids every frame beside it: its text may have closed early and
-/// forged the rest.
-fn from_local_agents(segments: &[MessageSegment], outside_sender: &dyn Fn(&str) -> bool) -> bool {
-    segments.iter().all(|part| match part {
-        MessageSegment::Frame { kind, attrs, .. } => local_agent(*kind, attrs, outside_sender),
-        MessageSegment::UnknownFrame { .. } | MessageSegment::PartialFrame { .. } => false,
-        _ => true,
-    })
-}
-
-fn local_agent(
-    kind: FrameKind,
-    attrs: &BTreeMap<String, String>,
-    outside_sender: &dyn Fn(&str) -> bool,
-) -> bool {
-    matches!(
-        kind,
-        FrameKind::Tab | FrameKind::Report | FrameKind::Reminder | FrameKind::System
-    ) && !["mesh", "peer", "plugin", "friendship", "friend"]
-        .iter()
-        .any(|name| attrs.contains_key(*name))
-        && !attrs.get("tab").is_some_and(|tab| outside_sender(tab))
-}
-
-fn collect_images(
-    segments: &[MessageSegment],
-    outside_sender: &dyn Fn(&str) -> bool,
-    named: &mut HashSet<String>,
-) {
-    for part in segments {
-        let MessageSegment::Frame { attrs, body, .. } = part else {
-            continue;
-        };
-        // A digest holds other messages, each of which must pass on its own.
-        if attrs.get("context").map(String::as_str) == Some("inbound-digest") {
-            let held = parse_envelope(body);
-            if !from_local_agents(&held, outside_sender) {
-                continue;
-            }
-            collect_images(&held, outside_sender, named);
-        }
-        let scan = scan_artifacts(body, true);
-        let cards = scan.cards.into_iter().flat_map(|card| card.paths);
-        for path in cards.chain(scan.attachment_paths) {
-            insert(named, &path, None);
-        }
-    }
+    paths.retain(|key| is_shown_image(Path::new(key)));
+    paths
 }
 
 pub fn path_key(path: &Path) -> String {
