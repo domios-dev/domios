@@ -75,7 +75,13 @@ fn mp4_size<R: Read + Seek>(file: &mut R) -> Option<VideoSize> {
             };
             budget = left;
             match &item.name {
-                b"moov" | b"trak" => pending.push((item.body, item.end)),
+                // All that is wanted sits in the index: walk it now, and nothing after it, so
+                // the fragments of a fragmented movie never spend the budget first.
+                b"moov" => {
+                    pending = vec![(item.body, item.end)];
+                    break;
+                }
+                b"trak" => pending.push((item.body, item.end)),
                 b"mvhd" => found.duration = mp4_duration(file, item.body),
                 // Only the video track declares a size.
                 b"tkhd" if found.width == 0 => {

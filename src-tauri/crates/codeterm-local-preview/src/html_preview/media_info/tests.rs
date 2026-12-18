@@ -102,6 +102,13 @@ fn a_video_with_too_many_boxes_keeps_the_size_already_found() {
 }
 
 #[test]
+fn a_fragmented_movie_reports_its_size_however_many_fragments_follow() {
+    let mut file = mp4(false);
+    file.extend((0..5000).flat_map(|_| mp4_box("moof", &[])));
+    assert_eq!(video(file, "mp4"), Some((1920, 1080, Some(2.5))));
+}
+
+#[test]
 fn videos_report_shown_size_and_length() {
     assert_eq!(video(mp4(false), "mp4"), Some((1920, 1080, Some(2.5))));
     assert_eq!(video(mp4(true), "mov"), Some((1080, 1920, Some(2.5))));

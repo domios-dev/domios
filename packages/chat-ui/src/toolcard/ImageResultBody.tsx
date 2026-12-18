@@ -4,7 +4,8 @@ import { ImageFullscreen, REVEAL_UNAVAILABLE, revealLocalFile } from "../ImageFu
 import { localArtifactOpeningAvailable } from "../localArtifactLoader";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPlaceholder";
 import { resultImageBox } from "../media/mediaSizeModel";
-import { useShownSize, type useMediaSize } from "../media/mediaSizeStore";
+import { rememberMediaSize, useShownSize, type useMediaSize } from "../media/mediaSizeStore";
+import { useLocalArtifactTabId } from "../LocalArtifactScope";
 
 const FOOTER_ACTION = "ct-liquid-interactive inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]";
 
@@ -42,6 +43,7 @@ export function ImageResultBody({ src, failed, sized, onBroken, path, localPath,
   const close = useCallback(() => setFullscreen(false), []);
   const figureRef = useRef<HTMLElement>(null);
   const canReveal = localArtifactOpeningAvailable();
+  const tabId = useLocalArtifactTabId();
   const shown = useMediaReveal(src);
   const box = resultImageBox(useShownSize(sized.size, shown.revealed));
   return (
@@ -67,7 +69,12 @@ export function ImageResultBody({ src, failed, sized, onBroken, path, localPath,
                   alt={alt}
                   draggable={false}
                   className={`absolute inset-0 h-full w-full object-contain ${shown.className}`}
-                  onLoad={shown.onDecoded}
+                  onLoad={(event) => {
+                    // The decode is the truth: it corrects an overwritten file or an unanswered probe.
+                    const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+                    rememberMediaSize("preview", tabId, localPath, { width, height });
+                    shown.onDecoded();
+                  }}
                   onError={onBroken}
                   onAnimationEnd={shown.onFaded}
                 />
