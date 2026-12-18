@@ -85,7 +85,18 @@ pub(super) fn escape_neighbor_text(body: &str) -> String {
 
 pub(super) fn neighbor_body(envelope: &super::MessageEnvelope, body: &str) -> String {
     if envelope.from_neighbor.is_none() {
-        return body.to_owned();
+        let outside = matches!(
+            envelope.kind,
+            super::MessageKind::Mesh | super::MessageKind::Telegram
+        ) || envelope.from_mesh.is_some()
+            || envelope.peer.is_some()
+            || envelope.from_plugin.is_some()
+            || envelope.from_limited_peer;
+        return if outside {
+            codeterm_wire::domios::defuse_frames(body)
+        } else {
+            body.to_owned()
+        };
     }
     let body = escape_neighbor_text(body);
     match &envelope.neighbor_friend {
@@ -139,10 +150,27 @@ impl FramedDelivery {
     pub(crate) fn with_body(mut self, body: String) -> Self {
         self.body = if self.provenance == InputProvenance::Neighbor {
             escape_neighbor_text(&body)
+        } else if self.from_outside() {
+            codeterm_wire::domios::defuse_frames(&body)
         } else {
             body
         };
         self
+    }
+
+    /// Whether the host's opening tag says the text came from outside this machine's agents.
+    fn from_outside(&self) -> bool {
+        let opening = format!(
+            "{}{}",
+            self.opening_tag,
+            codeterm_wire::domios::DOMIOS_CLOSE_TAG
+        );
+        self.provenance == InputProvenance::LimitedPeer
+            || codeterm_wire::domios::parse_message(&opening).is_some_and(|frame| {
+                matches!(frame.attr("from"), Some("telegram" | "mesh"))
+                    || frame.attr("mesh").is_some()
+                    || frame.attr("plugin").is_some()
+            })
     }
 
     fn neighbor_reply_ids(&self) -> Option<(String, String)> {
