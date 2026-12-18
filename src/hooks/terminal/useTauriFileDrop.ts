@@ -81,16 +81,15 @@ export async function materializeDroppedPaths(paths: string[]): Promise<string[]
 }
 
 function isDropInside(
-  position: { x: number; y: number },
+  clientPoint: { x: number; y: number },
   el: HTMLElement,
 ): boolean {
-  if (isPointOverWorkspaceAppFrame(position)) return false;
-  const dpr = window.devicePixelRatio || 1;
-  const target = document.elementFromPoint(position.x / dpr, position.y / dpr);
+  if (isPointOverWorkspaceAppFrame(clientPoint)) return false;
+  const { x, y } = clientPoint;
+  const target = document.elementFromPoint(x, y);
   if (target && (target === el || el.contains(target))) return true;
   const composer = el.querySelector<HTMLElement>('[data-testid="chat-composer-shell"]');
   if (!composer || (target && !target.contains(composer))) return false;
   const rect = composer.getBoundingClientRect();
-  const x = position.x / dpr, y = position.y / dpr;
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }

@@ -22,6 +22,15 @@ export type FileDropEvent =
   | { type: "over"; position: { x: number; y: number } }
   | { type: "leave" };
 
+export function nativeDropPositionToClient(
+  position: { x: number; y: number },
+  isPhysical: boolean,
+  devicePixelRatio: number,
+): { x: number; y: number } {
+  if (!isPhysical || !Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return position;
+  return { x: position.x / devicePixelRatio, y: position.y / devicePixelRatio };
+}
+
 export type NativeOutputFlowUpdate =
   | { action: "rendered"; tab_id: string; pty_id: string; attachment: string; offset: number; attach: boolean }
   | { action: "detach"; pty_id: string; attachment: string }
@@ -160,10 +169,21 @@ function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void)
 }
 
 export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform): NativeBridge {
-  const outputFlowEnabled = native && !platform.startsWith("Win");
+  const isWindows = platform.startsWith("Win");
+  const outputFlowEnabled = native && !isWindows;
   const unavailable = (name: string): never => { throw new NativeCapabilityUnavailable(name); };
   const terminalFocus = nativeEventFanout<boolean>("terminal focus", emit => getCurrentWindow().onFocusChanged(event => emit(event.payload)));
-  const fileDrop = nativeEventFanout<FileDropEvent>("file drop", (emit) => getCurrentWebview().onDragDropEvent((event) => emit(event.payload)));
+  const fileDrop = nativeEventFanout<FileDropEvent>("file drop", (emit) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "leave") {
+        emit(payload);
+        return;
+      }
+      // Wry reports physical pixels on WebView2 and logical coordinates on AppKit and GTK.
+      const position = nativeDropPositionToClient(payload.position, isWindows, window.devicePixelRatio);
+      emit({ ...payload, position });
+    }),
+  );
   const resizeStart = nativeEventFanout<void>("resize", (emit) => listen("terminal-window-resize-start", () => emit()));
   const resizeCommit = nativeEventFanout<void>("resize", (emit) => listen("terminal-window-resize-commit", () => emit()));
   const clipboard = () => {

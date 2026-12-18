@@ -803,7 +803,13 @@
           file: f
         });
       }
-      emitFiles({ ok: true, source: "html5", files: list });
+      emitFiles({
+        ok: true,
+        source: "html5",
+        x: Math.round(e.clientX),
+        y: Math.round(e.clientY),
+        files: list
+      });
     });
   }
 
@@ -1627,6 +1633,8 @@
       var filesPayload = {
         ok: data.ok === true,
         source: typeof data.source === "string" ? data.source : "host-inbox",
+        x: typeof data.x === "number" ? data.x : undefined,
+        y: typeof data.y === "number" ? data.y : undefined,
         dropId: typeof data.dropId === "string" ? data.dropId : undefined,
         files: Array.isArray(data.files) ? data.files.slice() : []
       };
