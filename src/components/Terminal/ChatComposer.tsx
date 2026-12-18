@@ -4,7 +4,7 @@ import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { composerAttachmentError } from "./composerAttachmentAdmission";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useConfig } from "../../hooks/useConfig";
-import { formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
+import { attachmentKindForPath, formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
 import { canSendDelayedMessage, keepHeldEmpty, sendCurrentDelayedMessage } from "./delayedMessageModel";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { onResync } from "../../lib/resync";
@@ -69,8 +69,8 @@ import { remoteDictationUnavailable } from "../../lib/transport/dictation";
 import { relayTarget } from "../../lib/webApi";
 import { ExpandedDictationStatus } from "./voice/DictationStatus";
 import { createSpaceDictationHold, SPACE_DICTATION_POP_MS } from "./voice/spaceDictationHold";
-import { DICTATION_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
-import { requestScreenshotCapture } from "../../lib/screenshot/screenshotCapability";
+import { DICTATION_ACTION, SCREEN_RECORDING_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
+import { requestScreenRecordingToggle, requestScreenshotCapture } from "../../lib/screenshot/screenshotCapability";
 import { useComposerActionEvents, useComposerMentionActionOptions } from "./useComposerActionEvents";
 import { canonicalMentionSlice, replaceMentionRange } from "./composerMentionTokens";
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
@@ -429,10 +429,11 @@ function ChatComposerImpl({
   const mentionPicker = useRef<ComposerMentionsHandle>(null);
   const mentionActionOptions = useComposerMentionActionOptions(config.keybindings);
   function pickMention(mention: ComposerMention, query: MentionQuery) {
-    if (mention.id === SCREENSHOT_ACTION) {
+    if (mention.id === SCREENSHOT_ACTION || mention.id === SCREEN_RECORDING_ACTION) {
       const editor = textareaRef.current;
       if (editor && editor.value === displayInput) replaceTextareaRange(editor, query.start, query.end, "", false);
-      requestScreenshotCapture({ tabId, source: "mention" });
+      if (mention.id === SCREENSHOT_ACTION) requestScreenshotCapture({ tabId, source: "mention" });
+      else requestScreenRecordingToggle({ tabId });
       return;
     }
     if (mention.id !== DICTATION_ACTION) { mentionTokens.insert(mention, query); return; }
@@ -454,7 +455,7 @@ function ChatComposerImpl({
   }, [capsules.uploads, promptSuggestion.consumeOnInput]);
   const attachScreenshotPath = useLatestCallback((path: string) => {
     promptSuggestion.consumeOnInput();
-    capsules.insert([{ path, kind: "image" }]);
+    capsules.insert([{ path, kind: attachmentKindForPath(path) }]);
   }, []);
   useComposerActionEvents({
     tabId, isActive, replacement: Boolean(replacement), liveLocked,

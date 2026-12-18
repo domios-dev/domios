@@ -88,7 +88,7 @@ import { appShellStateEqual } from "./store/multiplexer/selectors";
 import type { ExtendedState } from "./store/multiplexer/tree";
 import { zoomedFontSize } from "./lib/appShortcuts";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
-import { dispatchDictationToggle, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
+import { dispatchDictationToggle, isScreenRecordingAvailable, isScreenshotAvailable, requestScreenRecordingToggle, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
 import { useFolderPicker } from "./hooks/useFolderPicker";
 import { copyFromTab, pasteToTab } from "./lib/tabClipboardRegistry";
 import { buildSidebarCycleItems, cycleStep } from "./components/Sidebar/sidebarCycle";
@@ -790,6 +790,7 @@ function AppInner() {
     open_settings: () => openSettings(),
     dictation: () => dispatchDictationToggle(focusedTabId()),
     screenshot: () => { if (!isScreenshotAvailable()) return false; requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" }); },
+    screen_recording: () => { if (!isScreenRecordingAvailable()) return false; requestScreenRecordingToggle({ tabId: focusedTabId() }); },
     toggle_sidebar: toggleSidebar,
   }, locked);
 

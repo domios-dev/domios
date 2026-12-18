@@ -1,5 +1,6 @@
 import type { TransportClient } from "./transportClient";
 import { handleNeighborLink } from "./notificationActions";
+import type { NativeRecordingUpdate } from "./screenshot/recordingModel";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -73,7 +74,8 @@ export interface NativeBridge {
     viewportHeight: number;
   }) => Promise<number[]>;
   screenshot: {
-    begin(args: { tabId: string | null; hideDomios: boolean; fromGlobalHotkey: boolean }): Promise<
+    /** `record` turns the confirmed selection into a screen recording instead of a still. */
+    begin(args: { tabId: string | null; hideDomios: boolean; fromGlobalHotkey: boolean; record?: boolean }): Promise<
       | { kind: "overlay"; sessionId: string }
       | { kind: "captured"; path: string }
       | { kind: "cancelled" }
@@ -99,6 +101,12 @@ export interface NativeBridge {
     onSessionStart(handler: (payload: { sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }) => void): Promise<NativeUnsubscribe>;
     onReveal(handler: (payload: { sessionId: string }) => void): Promise<NativeUnsubscribe>;
     onClear(handler: (payload: { sessionId?: string }) => void): Promise<NativeUnsubscribe>;
+  } | undefined;
+  screenRecording: {
+    stop(args: { discard: boolean }): Promise<void>;
+    setGlobalHotkey(shortcut: string): Promise<{ status: "ok" | "disabled" | "conflict" | "unsupported" | "error"; shortcut: string; message: string | null }>;
+    onGlobalHotkey(handler: () => void): Promise<NativeUnsubscribe>;
+    onState(handler: (update: NativeRecordingUpdate) => void): Promise<NativeUnsubscribe>;
   } | undefined;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
@@ -287,6 +295,12 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
       onSessionStart: (handler) => listen<{ sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }>("screenshot-session-start", (event) => handler(event.payload)),
       onReveal: (handler) => listen<{ sessionId: string }>("screenshot-reveal", (event) => handler(event.payload)),
       onClear: (handler) => listen<{ sessionId?: string }>("screenshot-clear", (event) => handler(event.payload ?? {})),
+    } : undefined,
+    screenRecording: native ? {
+      stop: (args) => invoke("screen_record_stop", args),
+      setGlobalHotkey: (shortcut) => invoke("screen_record_set_global_hotkey", { shortcut }),
+      onGlobalHotkey: (handler) => listen("screen-record-global-hotkey", () => handler()),
+      onState: (handler) => listen<NativeRecordingUpdate>("screen-record-state", (event) => handler(event.payload)),
     } : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),
