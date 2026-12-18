@@ -109,7 +109,8 @@ it("shows why a server failed, retries it, and writes a change only after it is 
 
     refuse = null;
     await view.press("Save");
-    const applied = view.calls.filter(([, request]) => request.op === "apply").at(-1)![1];
+    const applies = view.calls.filter(([, request]) => request.op === "apply");
+    const applied = applies[applies.length - 1][1];
     expect([applied.revision, applied.change]).toEqual(["r1", { kind: "enable", scope: "user", name: "dfhack", enabled: false }]);
     expect(view.ops().slice(-3)).toEqual(["apply", "list", "reload"]);
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
@@ -150,12 +151,13 @@ it("adds, edits and removes a server, then offers the restart when nothing can r
     expect(view.byLabel<HTMLInputElement>("Command")!.value).toBe("npx");
     await view.press("Review");
     await view.press("Save");
-    expect(view.calls.filter(([, request]) => request.op === "apply").at(-1)![1].change).toEqual({
+    const applies = view.calls.filter(([, request]) => request.op === "apply");
+    expect(applies[applies.length - 1][1].change).toEqual({
       kind: "put", scope: "user", name: "docs", create: true, command: "npx", args: ["-y", "docs-mcp"], env: [{ name: "KEY", value: "secret" }],
     });
     expect(view.host.textContent).toContain("takes effect when the agent restarts");
     await view.press("Restart agent");
-    expect(view.calls.at(-1)![0]).toBe("restart_agent_tab");
+    expect(view.calls[view.calls.length - 1][0]).toBe("restart_agent_tab");
     expect(view.byLabel("Restart agent")).toBeUndefined();
 
     await view.press("Details of dfhack");
