@@ -433,21 +433,37 @@ fn user_audience_prompt_stays_out_of_bell_and_routes_parsed_options_once() {
     });
     set_pending_prompt(&fixture, &child, asked.clone());
 
-    assert_eq!(
-        fixture
-            .service
-            .route_pending_prompt(&child, &asked, PromptKind::Provider),
-        Some(owner.clone())
-    );
-    assert_eq!(
-        fixture
-            .service
-            .route_pending_prompt(&child, &asked, PromptKind::Provider),
-        None
-    );
+    let (report_tx, report_rx) = std::sync::mpsc::channel();
+    let (target, ask_number, report_thread) = fixture
+        .service
+        .route_pending_prompt_with(
+            &child,
+            &asked,
+            PromptKind::Provider,
+            move |_, reporter, recipient, body| {
+                report_tx
+                    .send((reporter.to_owned(), recipient.to_owned(), body))
+                    .expect("report receiver");
+                Ok(())
+            },
+        )
+        .expect("route to the owner");
+    report_thread.join().expect("prompt routing thread");
+    assert_eq!(target, owner);
+    assert!(fixture
+        .service
+        .route_pending_prompt_with(&child, &asked, PromptKind::Provider, |_, _, _, _| {
+            panic!("duplicate prompt report")
+        })
+        .is_none());
 
     assert!(records_for(&fixture, &child).is_empty());
-    let report = super::parent_prompt_report_body(&child, &asked);
+    fixture.service.clear_pending_prompt(&child);
+    fixture.service.screen_prompt_unanswered(&child, ask_number);
+
+    let (reporter, recipient, report) = report_rx.try_recv().expect("delivered prompt report");
+    assert_eq!(reporter, child);
+    assert_eq!(recipient, owner);
     assert!(report.contains("1. Trust once (value: 1)"));
     assert!(report.contains("2. Trust always (value: trust_always)"));
 }
