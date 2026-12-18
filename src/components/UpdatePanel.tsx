@@ -2,6 +2,7 @@ import { CheckCircle2, CircleAlert, Clock3, Download, Globe, Puzzle, RotateCw, S
 import type { ReactNode } from "react";
 import { useUpdatePanel } from "../hooks/useUpdatePanel";
 import { useTouchOptimizedUi } from "../hooks/useTouchOptimizedUi";
+import { UPDATE_NOT_INSTALLED_TITLE } from "../lib/installFailure";
 import { groupUpdates, type UpdateGroup } from "../lib/updatePanelModel";
 import { updateRestartDescription } from "../lib/updateStatusModel";
 import { SettingsCard } from "./Settings/shared";
@@ -49,7 +50,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
     && (item.canApply ?? update.items.some(offer => offer.id === item.id)),
   );
   const hasFailedRow = update.rows.some(row => row.state === "failed");
-  const panelErrorTooltip = update.error && !hasFailedRow
+  const panelErrorTooltip = update.error && !hasFailedRow && !update.installFailure
     ? formatErrorTooltip(update.error, update.errorRecovery, update.errorDetails)
     : null;
   return (
@@ -129,6 +130,15 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                 })}
               </section>
             ))}
+          </div>
+        )}
+        {update.installFailure && (
+          <div role="alert" className="flex flex-col items-start gap-1.5 text-xs">
+            <strong className="font-medium text-[var(--ct-fg)]">{UPDATE_NOT_INSTALLED_TITLE}</strong>
+            <p title={update.errorDetails ?? undefined} className="break-words text-[var(--ct-muted-fg)]">{update.installFailure}</p>
+            <Button variant="primary" size="compact" disabled={update.busy || update.checking} onClick={() => void update.tryInstallAgain()}>
+              Try again
+            </Button>
           </div>
         )}
         <UpdateBlockingTabs tabs={update.blockingTabs} />

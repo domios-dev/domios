@@ -377,6 +377,19 @@ it.each([
   } finally { await act(async () => root.unmount()); }
 });
 
+it("says why the update did not install and retries it from the same notice", async () => {
+  Object.assign(fake.app, { phase: "error", error: "Domios installer preflight failed: Close the install-file holders and choose Retry: C:\\Tool\\scan.exe (PID 41)." });
+  const { host, dispose } = await renderPanel({ errors: {}, items: [runningApp] });
+  try {
+    const alerts = host.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toContain("scan.exe (PID 41)");
+    const again = Array.from(alerts[0]!.querySelectorAll("button")).find(button => button.textContent === "Try again")!;
+    await act(async () => again.click());
+    expect(fake.app.applyUpdate).toHaveBeenCalledExactlyOnceWith({ failureSurface: "inline", retry: true });
+  } finally { await dispose(); }
+});
+
 it("exposes the typed install handoff failure reason and relaunch recovery on the error icon tooltip", async () => {
   fake.app.error = JSON.stringify({
     ok: false,

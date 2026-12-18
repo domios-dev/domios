@@ -57,7 +57,7 @@ export interface NativeBridge {
   updater: {
     check(force?: boolean, channel?: string, retireErrorRevision?: string | null): Promise<unknown>;
     status(): Promise<unknown>;
-    install(channel?: string): Promise<{ status: string }>;
+    install(channel?: string, retry?: boolean): Promise<{ status: string }>;
   } | undefined;
   deepLinks: { subscribe(handler: (urls: string[]) => void): Promise<NativeUnsubscribe> } | undefined;
   /** `.team` packages the OS opened Domios with, delivered once each, including one waiting from before the subscription. */
@@ -250,7 +250,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     updater: native ? {
       check: (force = false, channel?: string, retireErrorRevision?: string | null) => invoke("check_for_update", { force, channel, retireErrorRevision }),
       status: () => invoke("get_update_status"),
-      install: (channel?: string) => invoke("install_app_update", { channel }),
+      install: (channel?: string, retry?: boolean) => invoke("install_app_update", retry ? { channel, retry } : { channel }),
     } : undefined,
     deepLinks: undefined,
     openedTeamFiles: native ? {

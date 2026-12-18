@@ -17,6 +17,6 @@ export function getUpdateStatus(): Promise<unknown> {
   return nativeBridge.updater?.status() ?? Promise.reject(new NativeCapabilityUnavailable("app updater"));
 }
 
-export function installAppUpdate(channel?: string): Promise<unknown> {
-  return nativeBridge.updater?.install(channel) ?? Promise.reject(new NativeCapabilityUnavailable("app updater"));
+export function installAppUpdate(channel?: string, retry?: boolean): Promise<unknown> {
+  return nativeBridge.updater?.install(channel, retry) ?? Promise.reject(new NativeCapabilityUnavailable("app updater"));
 }

@@ -9,6 +9,7 @@ import { blockingUpdateTabs, classifyUpdateFailure, classifyUpdateStatus, update
 import { useProviderUpdateRows } from "./useProviderUpdateRows";
 import { launchProviderUpdate } from "../lib/providerUpdate";
 import { DEV_BUILD } from "../lib/devBuild";
+import { installFailureReason } from "../lib/installFailure";
 
 function savedIntent(): UpdateIntent | null {
   return readUpdateIntent(localStorage.getItem(UPDATE_INTENT_KEY));
@@ -276,6 +277,14 @@ function useUpdatePanelController() {
     finally { setChecking(false); }
   };
 
+  const installFailure = app.phase === "error" && app.error ? installFailureReason(app.error) : null;
+  const tryInstallAgain = async () => {
+    save(null);
+    setError(null);
+    setOutcomes({});
+    await app.applyUpdate({ failureSurface: "inline", retry: true });
+  };
+
   const activeId = stepKind === "plugin" ? pluginId : stepKind === "provider" ? providerRowId : stepKind === "interface" ? "frontend"
     : intent?.stage === "app" && !restoredFailure && !app.error && !appIntentSatisfied(intent, hostVersion) ? "app" : null;
   const providerRows = providerUpdates.rows
@@ -302,6 +311,7 @@ function useUpdatePanelController() {
     frontendRelease, checking,
     busy: starting || (!failure && intent !== null) || app.installing || anyProviderActive,
     error: failure, errorRecovery, errorDetails, blockingTabs: blockingUpdateTabs(errorDetails),
+    installFailure, tryInstallAgain,
     updateAll, applyItem, retry, refresh,
     pluginHasUpdate: (id: string) => hasUpdateBadge(snapshot.items.find(item => item.kind === "plugin" && item.id === id && (!item.channel || !status.errors[item.channel]))),
   };

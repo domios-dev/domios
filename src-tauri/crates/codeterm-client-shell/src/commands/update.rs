@@ -45,9 +45,15 @@ pub async fn install_app_update(
     app: AppHandle,
     update_state: tauri::State<'_, UpdateStateHandle>,
     channel: Option<Channel>,
+    retry: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if let Some(channel) = channel {
         update_state.lock().channel = channel;
+    }
+    if retry == Some(true) {
+        if let Some(response) = crate::update::local_retry::rerun(&update_state).await? {
+            return Ok(response);
+        }
     }
     let channel = update_state.lock().channel;
     let updater = app
