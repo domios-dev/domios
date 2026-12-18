@@ -21,6 +21,7 @@ import { recordMarkedPath } from "./imageEditorStore";
 import { ImageMarkupDialog } from "./ImageMarkupDialog";
 import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
+import { handleCapsuleBeforeInput } from "./useComposerCapsules";
 import type { ComposerUpload } from "./composerUploadModel";
 
 interface Hover {
@@ -70,7 +71,7 @@ function UploadCard({ upload, span, onRemove, onRetry }: { upload: ComposerUploa
  * The composer textarea with its capsules painted on an inert mirror; the textarea keeps
  * editing, IME and undo while its own glyphs go transparent under the mirror.
  */
-export function ComposerCapsuleField({ tabId, value, registry, active, tabActive = true, textareaRef, marginPx, onRemove, onReplacePath, onRetry = () => {}, uploads = [], children }: {
+export function ComposerCapsuleField({ tabId, value, registry, active, tabActive = true, textareaRef, marginPx, onRemove, onReplacePath, onRetry = () => {}, uploads = [], isComposing, children }: {
   tabId: string;
   value: string;
   registry: CapsuleRegistry;
@@ -84,14 +85,26 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
   children: ReactNode;
   uploads?: ComposerUpload[];
   onRetry?: (id: number) => void;
+  isComposing?: () => boolean;
 }) {
   const fieldRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const isComposingRef = useRef(isComposing);
+  isComposingRef.current = isComposing;
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<ComposerCapsule | null>(null);
 
   useComposerMirror(textareaRef, mirrorRef, active);
+
+  // Shares the textarea lifecycle across expanded-editor remounts; React's onBeforeInput misses native deleteContent*.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const onBeforeInput = (event: globalThis.InputEvent) => handleCapsuleBeforeInput(el, event, Boolean(isComposingRef.current?.()));
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  }, [textareaRef]);
 
   useEffect(() => {
     if (!tabActive) setHover(null);

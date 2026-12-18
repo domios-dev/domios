@@ -61,14 +61,35 @@ function insertWithPadding(el: HTMLTextAreaElement, text: string, focus = true) 
   replaceTextareaRange(el, start, end, `${lead}${text}${trail}`, focus);
 }
 
-export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true, editorMounted = true }: {
+const isCompositionInput = (type: string) => /composition/i.test(type);
+
+/** Handles native beforeinput on a textarea holding capsule tokens (e.g. iOS virtual keyboards). */
+export function handleCapsuleBeforeInput(el: HTMLTextAreaElement, event: globalThis.InputEvent, composing = false) {
+  if (event.defaultPrevented || el.readOnly || el.disabled || event.isComposing || composing) return;
+  const type = event.inputType;
+  if (type === "historyUndo" || type === "historyRedo" || isCompositionInput(type)) return;
+  if (!hasCapsuleTokens(el.value)) return;
+  const direction = type === "deleteContentBackward" || type === "deleteWordBackward" ? "Backspace"
+    : type === "deleteContentForward" || type === "deleteWordForward" ? "Delete" : null;
+  if (direction) {
+    const range = capsuleDeletionRange(el.value, el.selectionStart, el.selectionEnd, direction, type.includes("Word"));
+    if (range && event.cancelable) {
+      event.preventDefault();
+      replaceTextareaRange(el, range.start, range.end, "");
+    }
+    return;
+  }
+  const { start, end } = expandToCapsules(el.value, el.selectionStart, el.selectionEnd);
+  if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
+}
+
+export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true }: {
   tabId: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   sinkRef?: MutableRefObject<InlineAttachmentSink | null>;
   onError: (message: string) => void;
   keepTextInline?: boolean;
   focusAttachments?: boolean;
-  editorMounted?: boolean;
 }) {
   const [raw, setRaw, draftStatus] = usePersistentDraft(`tab-session-chat-capsules:${tabId}`);
   const [registry, setRegistry] = useState(() => decodeCapsuleRegistry(raw));
@@ -242,27 +263,6 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     }
     return false;
   }, []);
-
-  // React's onBeforeInput does not fire for native deleteContent*/deleteWord* events on iOS virtual keyboards.
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const onBeforeInput = (event: globalThis.InputEvent) => {
-      if (!hasCapsuleTokens(el.value)) return;
-      const type = event.inputType;
-      if (type === "historyUndo" || type === "historyRedo") return;
-      snapSelection(el);
-      const direction = type === "deleteContentBackward" || type === "deleteWordBackward" ? "Backspace"
-        : type === "deleteContentForward" || type === "deleteWordForward" ? "Delete" : null;
-      const range = direction && capsuleDeletionRange(el.value, el.selectionStart, el.selectionEnd, direction, type.includes("Word"));
-      if (range && event.cancelable) {
-        event.preventDefault();
-        replaceTextareaRange(el, range.start, range.end, "");
-      }
-    };
-    el.addEventListener("beforeinput", onBeforeInput);
-    return () => el.removeEventListener("beforeinput", onBeforeInput);
-  }, [editorMounted, textareaRef, snapSelection]);
 
   const remove = useCallback((span: CapsuleSpan) => {
     const el = textareaRef.current;

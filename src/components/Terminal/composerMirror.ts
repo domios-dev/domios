@@ -99,7 +99,7 @@ function readMirrors(editor: HTMLTextAreaElement, mirrors: Iterable<HTMLDivEleme
       const width = content
         ? content.width + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
         : editor.clientWidth;
-      const inset = innerInsetFor(editor, mirrorFontKey(style) || style.font);
+      const inset = innerInsetFor(editor, mirrorFontKey(style));
       box = capsuleMirrorBox(style, width, inset);
     }
   }
