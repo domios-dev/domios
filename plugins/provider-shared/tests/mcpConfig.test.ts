@@ -163,6 +163,17 @@ note = """
   assert.equal(box.writes.length, 1);
 }
 
+// Claude Code rewrites its file while it runs; only a change to the servers themselves is stale.
+{
+  const config = "/home/ann/.claude.json";
+  const box = machine({ [config]: '{"numStartups":1,"mcpServers":{}}' });
+  const add = { kind: "put", scope: "user", name: "a", create: true, command: "a" } as const;
+  const plan = ok(box.call(claudeMcpDialect, { op: "plan", change: add }), "plan");
+  box.files[config] = '{"numStartups":2,"mcpServers":{}}';
+  ok(box.call(claudeMcpDialect, { op: "apply", change: add, revision: plan.revision }), "apply");
+  assert.equal(JSON.parse(box.files[config]).numStartups, 2);
+}
+
 {
   const user = "/home/ann/.codex/config.toml";
   const box = machine({ [user]: TOML });

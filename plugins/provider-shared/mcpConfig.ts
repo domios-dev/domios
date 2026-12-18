@@ -132,14 +132,18 @@ export function expandHome(path: string, home: string): string {
 
 // ── list, preview, write ─────────────────────────────────────────────────────
 
-function revisionOf(text: string | null): string {
-  if (text === null) return "absent";
+function revisionOf(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
   return `${text.length}:${(hash >>> 0).toString(16)}`;
 }
 
 const entryRevision = (raw: Raw) => revisionOf(JSON.stringify(raw));
+
+/** Covers the server entries only: a harness rewrites the rest of its file while it runs. */
+function serversRevision(dialect: McpDialect, source: McpSource, text: string | null, place: McpPlace): string {
+  return revisionOf(JSON.stringify(dialect.open(source, text, place).servers));
+}
 
 function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw): McpEntry {
   const fields = dialect.read(raw);
@@ -250,14 +254,16 @@ function* edit(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpCon
   if (request.op === "plan") {
     const text = yield* readText(io, source.path);
     const plan = planChange(dialect, source, text, change, place);
-    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision: revisionOf(text) };
+    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision: serversRevision(dialect, source, text, place) };
   }
   const path = yield* writablePath(io, source);
   // The host's lock opens and locks the file it is given, so it never gets the settings file itself.
   const lock = joinPath(place.home, ".domios", "mcp-config.lock");
   return yield* ioFileTransaction(io.fs, [lock], function* (): HostIoSteps<McpConfigResult> {
     const text = yield* readText(io, path);
-    if (revisionOf(text) !== request.revision) refuse("The file changed since you saw this. Review the change again.");
+    if (serversRevision(dialect, source, text, place) !== request.revision) {
+      refuse("The file's MCP servers changed since you saw this. Review the change again.");
+    }
     const plan = planChange(dialect, source, text, change, place);
     const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
     if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
