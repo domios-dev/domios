@@ -612,3 +612,107 @@ fn provider_update_stopped_by_person_neither_retries_nor_degrades() {
         agent_runtime::model::RuntimePhase::Unloaded { reason: None }
     ));
 }
+
+#[test]
+fn provider_update_stopped_during_teardown_stays_stopped_until_next_send_or_wake() {
+    for mode in ["send", "wake"] {
+        let fixture = RuntimeFixture::new();
+        let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+        let thread = session.context.lock().thread_id.clone();
+        let spawns_before = fixture.exits.lock().len();
+        let requests_before = fixture.requests().len();
+        let (entered, release) = agent_runtime::engine::hold_publication_for_test(&fixture.tab);
+
+        crate::service::provider_runtime_update::completed(
+            &fixture.service,
+            PROVIDER,
+            "1.0",
+            "fixture-runtime",
+        );
+        entered.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let stop = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+            fixture.service.clone(),
+            fixture.tab.clone(),
+        ))
+        .unwrap();
+        assert_eq!(stop["reason"], "recovery_cancelled");
+        release.send(()).unwrap();
+
+        crate::async_runtime::block_on(async {
+            let mut changes = session.control_changes.subscribe();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    changes.borrow_and_update();
+                    if fixture
+                        .service
+                        .mux
+                        .read()
+                        .get_tab(&fixture.tab)
+                        .unwrap()
+                        .agent_runtime_state
+                        .as_ref()
+                        .is_some_and(|state| state["state"] == "unloaded")
+                    {
+                        break;
+                    }
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        });
+
+        assert_eq!(fixture.exits.lock().len(), spawns_before);
+        assert_eq!(fixture.requests().len(), requests_before);
+        let tab = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .clone();
+        let state = tab.agent_runtime_state.as_ref().unwrap();
+        assert_eq!(state["state"], "unloaded");
+        assert!(state["reason"].is_null());
+        assert!(!tab.agent_booting);
+        assert!(matches!(
+            session.state.lock().phase,
+            agent_runtime::model::RuntimePhase::Unloaded { reason: None }
+        ));
+
+        match mode {
+            "send" => {
+                agent_runtime::transport::send(
+                    &fixture.service,
+                    &fixture.tab,
+                    &crate::service::messenger::AgentInput::Human(
+                        crate::service::messenger::HumanInput::composer("opaque post-stop input"),
+                    ),
+                    None,
+                )
+                .unwrap();
+            }
+            "wake" => {
+                fixture.service.wake_tab_on_request(&fixture.tab).unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        assert_eq!(fixture.exits.lock().len(), spawns_before + 1);
+        let current = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+        assert!(matches!(
+            current.state.lock().phase,
+            agent_runtime::model::RuntimePhase::Ready
+        ));
+        assert_eq!(current.context.lock().thread_id, thread);
+        let tab = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .clone();
+        assert_eq!(tab.agent_runtime_state.as_ref().unwrap()["state"], "loaded");
+    }
+}
