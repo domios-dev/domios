@@ -1,4 +1,9 @@
-use super::results::{ChatBackfillResult, ChatOffsetKind, ChatStartResult};
+use super::results::{
+    ChatBackfillResult, ChatOffsetKind, ChatStartKind, ChatStartResult, KnownChatWindow,
+};
+use super::resume_cursor::ChatEpoch;
+use super::session_window::{attach_kind, SessionSnapshot};
+use super::snapshot_rows::SNAPSHOT_ROW_LIMIT;
 use crate::{
     agent::{chat_types::ChatMsg, provider::AgentProvider},
     service::ServiceContext,
@@ -57,6 +62,10 @@ impl StoredHistoryFailure {
 }
 
 const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
+const INITIAL_WINDOW_BYTES: u64 = 128 * 1024;
+const INITIAL_EXPANDED_BYTES: u64 = 512 * 1024;
+const BACKFILL_WINDOW_BYTES: u64 = 256 * 1024;
+const INITIAL_MIN_ROWS: usize = 24;
 /// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
 const SOURCE_END: u64 = (1 << 53) - 1;
 static STARTING: LazyLock<parking_lot::Mutex<HashSet<(String, String)>>> =
@@ -120,7 +129,6 @@ struct Window {
     nonce: Option<String>,
     start: u64,
     end: u64,
-    frozen: bool,
 }
 
 struct StoredWindow {
@@ -137,12 +145,54 @@ enum StoredInput {
     Records(codeterm_plugin::jsonl_window::records::RecordWindow),
 }
 
+fn runtime_needs_attach(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session_id: &str,
+    nonce: Option<&str>,
+) -> bool {
+    let Some(nonce) = nonce else {
+        return false;
+    };
+    let Some(session) = crate::service::agent_runtime::engine::for_tab(tab_id) else {
+        return true;
+    };
+    if !session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return true;
+    }
+    if crate::service::agent_runtime::engine::validate_binding(svc, &session).is_err() {
+        return true;
+    }
+    let active_or_mismatch = {
+        let context = session.context.lock();
+        context.thread_id.as_deref() != Some(session_id)
+            || context.binding_nonce != nonce
+            || context.active_turn_id.is_some()
+    };
+    if active_or_mismatch {
+        return true;
+    }
+    !session.prompts.lock().is_empty()
+}
+
+#[cfg(test)]
 fn read_window(path: &Path, before: Option<u64>) -> Result<(String, u64, u64), String> {
+    read_window_with_budget(path, before, WINDOW_BYTES)
+}
+
+fn read_window_with_budget(
+    path: &Path,
+    before: Option<u64>,
+    budget: u64,
+) -> Result<(String, u64, u64), String> {
     let total = std::fs::metadata(path)
         .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
         .len();
     let end = before.unwrap_or(total).min(total);
-    let page = codeterm_plugin::jsonl_window::page_before(path, end, WINDOW_BYTES)
+    let page = codeterm_plugin::jsonl_window::page_before(path, end, budget)
         .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?;
     if page.end > 0 && page.start >= page.end {
         return Err("Stored history record exceeds backward scan limit".into());
@@ -157,6 +207,19 @@ fn read_window(path: &Path, before: Option<u64>) -> Result<(String, u64, u64), S
         records
     };
     Ok((records, start, page.end))
+}
+
+fn read_range_text(path: &Path, from: u64, until: u64) -> Result<(String, u64, u64), String> {
+    let (mut bytes, start) = codeterm_plugin::jsonl_window::read_range(path, from, until)
+        .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?;
+    let Some(last_newline) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+        return Ok((String::new(), start, start));
+    };
+    bytes.truncate(last_newline + 1);
+    let end = start + bytes.len() as u64;
+    let records =
+        String::from_utf8(bytes).map_err(|error| StoredHistoryFailure::Corrupt.error(error))?;
+    Ok((records, start, end))
 }
 
 fn store_environment(
@@ -220,7 +283,13 @@ pub(crate) fn readable(
     })
 }
 
-fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Option<Window>, String> {
+fn read_with_budgets(
+    svc: &ServiceContext,
+    tab_id: &str,
+    before: Option<u64>,
+    budgets: &[u64],
+    min_rows: usize,
+) -> Result<Option<Window>, String> {
     let tab = svc
         .mux
         .read()
@@ -247,12 +316,14 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     let store_env = store_environment(svc, &tab, provider.id());
     let Some(mut stored) =
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
-            read_stored_window(
+            read_stored_window_adaptive(
                 provider.as_ref(),
                 tab.cwd.as_deref().unwrap_or_default(),
                 session,
                 before,
                 crate::service::agent_runtime::engine::has_live_bound_session(&tab),
+                budgets,
+                min_rows,
             )
         })?
     else {
@@ -287,18 +358,145 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
         nonce: tab.session_binding_nonce,
         start: stored.start,
         end: stored.end,
-        frozen: tab.frozen,
     }))
 }
 
-fn read_stored_window(
+fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Option<Window>, String> {
+    read_with_budgets(svc, tab_id, before, &[WINDOW_BYTES], 0)
+}
+
+fn project_stored_input(
+    provider: &dyn AgentProvider,
+    session: &str,
+    input: StoredInput,
+    started: std::time::Instant,
+    read_us: u128,
+) -> Result<StoredWindow, String> {
+    let projecting = std::time::Instant::now();
+    let (mut messages, start, end) = match input {
+        StoredInput::Text(records, start, end) => (
+            if records.is_empty() {
+                Vec::new()
+            } else {
+                provider
+                    .runtime_stored_history(session, &records)
+                    .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?
+            },
+            start,
+            end,
+        ),
+        StoredInput::Records(window) => {
+            let start = window.meta.from_offset;
+            let end = window.meta.new_offset;
+            let messages = if window.records.is_empty() {
+                Vec::new()
+            } else {
+                provider
+                    .runtime_stored_records(session, &window)
+                    .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?
+            };
+            (messages, start, end)
+        }
+    };
+    stamp_stored_item_cursors(&mut messages);
+    for row in &mut messages {
+        bootstrap_origin::clear(row);
+    }
+    handoff_origin::restore(provider.id(), session, &mut messages);
+    compact_origin::restore(provider.id(), session, &mut messages);
+    let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
+    let projection_us = projecting.elapsed().as_micros();
+    Ok(StoredWindow {
+        messages,
+        start,
+        end,
+        elapsed_ms: started.elapsed().as_millis(),
+        read_us,
+        projection_us,
+    })
+}
+
+fn read_stored_window_at_path(
+    provider: &dyn AgentProvider,
+    path: &Path,
+    session: &str,
+    before: Option<u64>,
+    budget: u64,
+) -> Result<StoredWindow, String> {
+    let started = std::time::Instant::now();
+    let reading = std::time::Instant::now();
+    let input = if provider.record_source("storedHistory").is_some() {
+        StoredInput::Records(
+            super::jsonl_kernel::stored_window_with_limit(
+                provider,
+                session,
+                path,
+                before,
+                budget,
+                WINDOW_BYTES,
+            )
+            .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?,
+        )
+    } else {
+        let (records, start, end) = read_window_with_budget(path, before, budget)
+            .map_err(StoredHistoryFailure::projection)?;
+        StoredInput::Text(records, start, end)
+    };
+    let read_us = reading.elapsed().as_micros();
+    project_stored_input(provider, session, input, started, read_us)
+}
+
+fn read_stored_delta(
+    provider: &dyn AgentProvider,
+    path: &Path,
+    session: &str,
+    from: u64,
+    until: u64,
+) -> Result<StoredWindow, String> {
+    let started = std::time::Instant::now();
+    let reading = std::time::Instant::now();
+    let input = if provider.record_source("storedHistory").is_some() {
+        StoredInput::Records(
+            super::jsonl_kernel::stored_range(provider, session, path, from, until, WINDOW_BYTES)
+                .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?,
+        )
+    } else {
+        let (records, start, end) =
+            read_range_text(path, from, until).map_err(StoredHistoryFailure::projection)?;
+        StoredInput::Text(records, start, end)
+    };
+    let read_us = reading.elapsed().as_micros();
+    project_stored_input(provider, session, input, started, read_us)
+}
+
+fn read_stored_tail_at_path(
+    provider: &dyn AgentProvider,
+    path: &Path,
+    session: &str,
+    budgets: &[u64],
+    before: Option<u64>,
+    min_rows: usize,
+) -> Result<StoredWindow, String> {
+    let mut last = None;
+    for &budget in budgets {
+        let window = read_stored_window_at_path(provider, path, session, before, budget)?;
+        if window.start == 0 || window.messages.len() >= min_rows {
+            return Ok(window);
+        }
+        last = Some(window);
+    }
+    Ok(last.expect("budgets must not be empty"))
+}
+
+fn read_stored_window_adaptive(
     provider: &dyn AgentProvider,
     cwd: &str,
     session: &str,
     before: Option<u64>,
     live_session_may_be_unmaterialized: bool,
+    budgets: &[u64],
+    min_rows: usize,
 ) -> Result<Option<StoredWindow>, String> {
-    let started = std::time::Instant::now();
     // An offset inside the source came from a page already read from it, so its head is not read again.
     let continues = before.is_some_and(|offset| offset < SOURCE_END);
     if !provider
@@ -326,51 +524,32 @@ fn read_stored_window(
             )))
         };
     }
-    let reading = std::time::Instant::now();
-    let input = if provider.record_source("storedHistory").is_some() {
-        StoredInput::Records(
-            super::jsonl_kernel::stored_window(provider, session, &path, before, WINDOW_BYTES)
-                .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?,
-        )
-    } else {
-        let (records, start, end) =
-            read_window(&path, before).map_err(StoredHistoryFailure::projection)?;
-        StoredInput::Text(records, start, end)
-    };
-    let read_us = reading.elapsed().as_micros();
-    let projecting = std::time::Instant::now();
-    let (mut messages, start, end) = match input {
-        StoredInput::Text(records, start, end) => (
-            provider
-                .runtime_stored_history(session, &records)
-                .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?,
-            start,
-            end,
-        ),
-        StoredInput::Records(window) => (
-            provider
-                .runtime_stored_records(session, &window)
-                .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?,
-            window.meta.from_offset,
-            window.meta.new_offset,
-        ),
-    };
-    stamp_stored_item_cursors(&mut messages);
-    for row in &mut messages {
-        bootstrap_origin::clear(row);
-    }
-    handoff_origin::restore(provider.id(), session, &mut messages);
-    compact_origin::restore(provider.id(), session, &mut messages);
-    let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
-    let projection_us = projecting.elapsed().as_micros();
-    Ok(Some(StoredWindow {
-        messages,
-        start,
-        end,
-        elapsed_ms: started.elapsed().as_millis(),
-        read_us,
-        projection_us,
-    }))
+    Ok(Some(read_stored_tail_at_path(
+        provider,
+        path.as_path(),
+        session,
+        budgets,
+        before,
+        min_rows,
+    )?))
+}
+
+fn read_stored_window(
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+    before: Option<u64>,
+    live_session_may_be_unmaterialized: bool,
+) -> Result<Option<StoredWindow>, String> {
+    read_stored_window_adaptive(
+        provider,
+        cwd,
+        session,
+        before,
+        live_session_may_be_unmaterialized,
+        &[WINDOW_BYTES],
+        0,
+    )
 }
 
 fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
@@ -506,31 +685,406 @@ pub fn start(
     tab_id: &str,
     subscription: &str,
 ) -> Result<Option<ChatStartResult>, String> {
-    let Some(window) = read(svc, tab_id, None)? else {
+    start_with_known(svc, tab_id, subscription, None, true)
+}
+
+fn binding_matches(
+    svc: &ServiceContext,
+    tab_id: &str,
+    tab: &crate::multiplexer::types::Tab,
+) -> Result<(), String> {
+    let current = svc.mux.read().get_tab(tab_id).is_some_and(|current| {
+        current.agent_type == tab.agent_type
+            && current.agent_session_id == tab.agent_session_id
+            && current.session_binding_nonce == tab.session_binding_nonce
+    });
+    if !current {
+        return Err("Transcript binding changed during stored read".into());
+    }
+    Ok(())
+}
+
+struct ResolvedStart {
+    kind: ChatStartKind,
+    file_length: u64,
+    start: u64,
+    end: u64,
+    messages: Vec<ChatMsg>,
+    cursor: Option<String>,
+    always_attach_runtime: bool,
+}
+
+fn stored_snapshot_for_cache(
+    messages: &[ChatMsg],
+    start: u64,
+    end: u64,
+    total: u64,
+) -> SessionSnapshot {
+    SessionSnapshot {
+        row_record_starts: vec![start; messages.len()],
+        messages: messages.to_vec(),
+        total,
+        start_offset: start,
+        end_offset: end,
+        bytes_read: end.saturating_sub(start),
+        ..Default::default()
+    }
+}
+
+pub fn start_with_known(
+    svc: &ServiceContext,
+    tab_id: &str,
+    subscription: &str,
+    known_window: Option<&KnownChatWindow>,
+    follow_tail: bool,
+) -> Result<Option<ChatStartResult>, String> {
+    let tab = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .cloned()
+        .ok_or("Tab not found")?;
+    if tab.is_transcript_router() {
+        return Err("Attached transcript history requires its exact owner".into());
+    }
+    let Some(provider) = tab
+        .agent_type
+        .as_deref()
+        .and_then(|id| svc.agent_registry.provider_arc(id))
+    else {
         return Ok(None);
     };
-    super::structured_sink::seed_snapshot(
-        tab_id,
-        Some(&window.session),
-        window.nonce.as_deref(),
-        &window.messages,
-    );
-    if !window.frozen {
-        start_runtime(svc, tab_id, window.nonce.as_deref());
+    if !provider
+        .agent_runtime()
+        .is_some_and(|capability| capability.stored_history)
+    {
+        return Ok(None);
+    }
+    let Some(session) = tab
+        .agent_session_id
+        .as_deref()
+        .filter(|session| !session.is_empty())
+    else {
+        return Ok(None);
+    };
+    let cwd = tab.cwd.as_deref().unwrap_or_default();
+    let nonce = tab.session_binding_nonce.clone();
+    let epoch = ChatEpoch {
+        source_session_id: session.to_owned(),
+        session_binding_nonce: nonce.clone(),
+    };
+    let store_env = store_environment(svc, &tab, provider.id());
+    let live_unmaterialized = crate::service::agent_runtime::engine::has_live_bound_session(&tab);
+    let known_matches_epoch = known_window.is_some_and(|known| {
+        known.source_session_id == epoch.source_session_id
+            && known.session_binding_nonce == epoch.session_binding_nonce
+    });
+    let warm_candidate = known_matches_epoch || svc.chat_registry.row_cache.has_tab(tab_id);
+    let source = svc.chat_registry.jsonl_source(tab_id);
+
+    let resolved = codeterm_plugin::provider_account::with_store_environment(
+        store_env,
+        || -> Result<Option<ResolvedStart>, String> {
+            // Warm clients and cached tabs already proved availability for this incarnation;
+            // skipping the 256 KiB head scan avoids redundant I/O and QuickJS on every switch.
+            let mut availability_checked = false;
+            if !warm_candidate {
+                availability_checked = true;
+                if !provider.runtime_stored_history_available(cwd, session) {
+                    return Ok(None);
+                }
+            }
+            let path = match provider
+                .session_file_path_checked(cwd, session)
+                .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
+            {
+                Some(path) => path,
+                None => {
+                    if !availability_checked
+                        && !provider.runtime_stored_history_available(cwd, session)
+                    {
+                        return Ok(None);
+                    }
+                    return Err(StoredHistoryFailure::Missing
+                        .error("Provider has no recorded runtime session"));
+                }
+            };
+            if !path
+                .try_exists()
+                .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
+            {
+                if !availability_checked && !provider.runtime_stored_history_available(cwd, session)
+                {
+                    return Ok(None);
+                }
+                return if live_unmaterialized {
+                    Ok(None)
+                } else {
+                    Err(StoredHistoryFailure::Missing.error(format!(
+                        "Stored runtime history is unavailable for session {session}"
+                    )))
+                };
+            }
+            let total = std::fs::metadata(&path)
+                .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
+                .len();
+
+            // Fast-path 1: client already holds this exact window (unchanged or small appended delta).
+            if let Some(known) = known_window.filter(|_| known_matches_epoch) {
+                if let Some(incarnation) = super::resume::capture_incarnation(
+                    &source,
+                    &epoch,
+                    &path,
+                    known.end_offset,
+                    None,
+                ) {
+                    let kind = attach_kind(known, &epoch, &incarnation.id, total);
+                    let aligned = kind != ChatStartKind::Snapshot
+                        && super::resume::boundary(&path, known.end_offset).unwrap_or(false);
+                    if aligned && kind == ChatStartKind::Unchanged {
+                        return Ok(Some(ResolvedStart {
+                            kind: ChatStartKind::Unchanged,
+                            file_length: total,
+                            start: known.end_offset,
+                            end: known.end_offset,
+                            messages: Vec::new(),
+                            cursor: Some(known.cursor.clone()),
+                            always_attach_runtime: false,
+                        }));
+                    }
+                    if aligned
+                        && kind == ChatStartKind::Delta
+                        && total.saturating_sub(known.end_offset) <= INITIAL_WINDOW_BYTES
+                    {
+                        let mut delta = read_stored_delta(
+                            provider.as_ref(),
+                            &path,
+                            session,
+                            known.end_offset,
+                            total,
+                        )?;
+                        let same_incarnation = super::resume::capture_incarnation(
+                            &source,
+                            &epoch,
+                            &path,
+                            delta.end,
+                            Some(&incarnation),
+                        )
+                        .is_some_and(|current| current == incarnation);
+                        if same_incarnation {
+                            if delta.end == known.end_offset {
+                                return Ok(Some(ResolvedStart {
+                                    kind: ChatStartKind::Unchanged,
+                                    file_length: known.file_length,
+                                    start: known.end_offset,
+                                    end: known.end_offset,
+                                    messages: Vec::new(),
+                                    cursor: Some(known.cursor.clone()),
+                                    always_attach_runtime: false,
+                                }));
+                            }
+                            if !(follow_tail && delta.messages.len() > SNAPSHOT_ROW_LIMIT) {
+                                bootstrap_origin::restore(
+                                    tab_id,
+                                    provider.id(),
+                                    session,
+                                    cwd,
+                                    &mut delta.messages,
+                                );
+                                let cursor = super::resume::encode_cursor(
+                                    epoch.clone(),
+                                    &incarnation,
+                                    delta.end,
+                                );
+                                if let Some(cursor_str) = cursor.clone() {
+                                    let snap = stored_snapshot_for_cache(
+                                        &delta.messages,
+                                        delta.start,
+                                        delta.end,
+                                        total,
+                                    );
+                                    svc.chat_registry.row_cache.extend_delta(
+                                        tab_id,
+                                        &epoch,
+                                        &incarnation.id,
+                                        cursor_str,
+                                        &snap,
+                                    );
+                                }
+                                return Ok(Some(ResolvedStart {
+                                    kind: ChatStartKind::Delta,
+                                    file_length: total,
+                                    start: delta.start,
+                                    end: delta.end,
+                                    messages: delta.messages,
+                                    cursor,
+                                    always_attach_runtime: false,
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fast-path 2: server RowCache already holds this tab's tail window for the same incarnation.
+            if let Some(incarnation) =
+                super::resume::capture_incarnation(&source, &epoch, &path, total, None)
+            {
+                if let Some(entry) =
+                    svc.chat_registry
+                        .row_cache
+                        .get(tab_id, &epoch, &incarnation.id, total)
+                {
+                    let resumed = entry.resume(&epoch, &incarnation.id, total, |known| {
+                        if total.saturating_sub(known.end_offset) > INITIAL_WINDOW_BYTES
+                            || !super::resume::boundary(&path, known.end_offset).unwrap_or(false)
+                        {
+                            return None;
+                        }
+                        let mut delta = read_stored_delta(
+                            provider.as_ref(),
+                            &path,
+                            session,
+                            known.end_offset,
+                            total,
+                        )
+                        .ok()?;
+                        let same = super::resume::capture_incarnation(
+                            &source,
+                            &epoch,
+                            &path,
+                            delta.end,
+                            Some(&incarnation),
+                        )
+                        .is_some_and(|current| current == incarnation);
+                        if !same || delta.end == known.end_offset {
+                            return None;
+                        }
+                        bootstrap_origin::restore(
+                            tab_id,
+                            provider.id(),
+                            session,
+                            cwd,
+                            &mut delta.messages,
+                        );
+                        Some(stored_snapshot_for_cache(
+                            &delta.messages,
+                            delta.start,
+                            delta.end,
+                            total,
+                        ))
+                    });
+                    if let Some(snap) = resumed {
+                        if snap.start_offset == 0 || snap.messages.len() >= INITIAL_MIN_ROWS {
+                            let cursor = super::resume::encode_cursor(
+                                epoch.clone(),
+                                &incarnation,
+                                snap.end_offset,
+                            );
+                            if entry.file_length() != total {
+                                if let Some(cursor_str) = cursor.clone() {
+                                    svc.chat_registry
+                                        .row_cache
+                                        .insert(tab_id, &epoch, cursor_str, &snap);
+                                }
+                            }
+                            return Ok(Some(ResolvedStart {
+                                kind: ChatStartKind::Snapshot,
+                                file_length: total,
+                                start: snap.start_offset,
+                                end: snap.end_offset,
+                                messages: snap.messages,
+                                cursor,
+                                always_attach_runtime: true,
+                            }));
+                        }
+                    }
+                }
+            }
+
+            // Cold tail-first read: start with 128 KiB and expand only when too few rows fit.
+            if !availability_checked && !provider.runtime_stored_history_available(cwd, session) {
+                return Ok(None);
+            }
+            let mut stored = read_stored_tail_at_path(
+                provider.as_ref(),
+                &path,
+                session,
+                &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+                None,
+                INITIAL_MIN_ROWS,
+            )?;
+            bootstrap_origin::restore(tab_id, provider.id(), session, cwd, &mut stored.messages);
+            let total =
+                std::fs::metadata(&path).map_or(stored.end, |meta| meta.len().max(stored.end));
+            let cursor =
+                super::resume::capture_incarnation(&source, &epoch, &path, stored.end, None)
+                    .and_then(|incarnation| {
+                        let cursor =
+                            super::resume::encode_cursor(epoch.clone(), &incarnation, stored.end)?;
+                        let snap = stored_snapshot_for_cache(
+                            &stored.messages,
+                            stored.start,
+                            stored.end,
+                            total,
+                        );
+                        svc.chat_registry
+                            .row_cache
+                            .insert(tab_id, &epoch, cursor.clone(), &snap);
+                        Some(cursor)
+                    });
+            log::debug!(
+            "[chat-attach] tab={tab_id} phase=stored_snapshot elapsed_ms={} read_us={} projection_us={} bytes={} rows={}",
+            stored.elapsed_ms,
+            stored.read_us,
+            stored.projection_us,
+            stored.end.saturating_sub(stored.start),
+            stored.messages.len()
+        );
+            Ok(Some(ResolvedStart {
+                kind: ChatStartKind::Snapshot,
+                file_length: total,
+                start: stored.start,
+                end: stored.end,
+                messages: stored.messages,
+                cursor,
+                always_attach_runtime: true,
+            }))
+        },
+    )?;
+
+    let Some(ResolvedStart {
+        kind,
+        file_length,
+        start,
+        end,
+        messages,
+        cursor,
+        always_attach_runtime,
+    }) = resolved
+    else {
+        return Ok(None);
+    };
+    binding_matches(svc, tab_id, &tab)?;
+    super::structured_sink::seed_snapshot(tab_id, Some(session), nonce.as_deref(), &messages);
+    if !tab.frozen
+        && (always_attach_runtime || runtime_needs_attach(svc, tab_id, session, nonce.as_deref()))
+    {
+        start_runtime(svc, tab_id, nonce.as_deref());
     }
     Ok(Some(ChatStartResult {
-        kind: Default::default(),
-        file_length: None,
+        kind,
+        file_length: Some(file_length),
         text: String::new(),
         offset_kind: ChatOffsetKind::Bytes,
-        start_offset: window.start,
-        offset: window.end,
+        start_offset: start,
+        offset: end,
         pending: false,
-        messages: Some(window.messages),
+        messages: Some(messages),
         archived_messages: None,
-        cursor: None,
-        source_session_id: Some(window.session),
-        session_binding_nonce: window.nonce,
+        cursor,
+        source_session_id: Some(session.to_owned()),
+        session_binding_nonce: nonce,
         subscription_id: Some(subscription.to_owned()),
         source_missing: false,
     }))
@@ -541,18 +1095,23 @@ pub fn backfill(
     tab_id: &str,
     before: u64,
 ) -> Result<Option<ChatBackfillResult>, String> {
-    Ok(
-        read(svc, tab_id, Some(before))?.map(|window| ChatBackfillResult {
-            text: String::new(),
-            offset_kind: ChatOffsetKind::Bytes,
-            start_offset: window.start,
-            end_offset: window.end,
-            messages: window.messages,
-            source_session_id: Some(window.session),
-            session_binding_nonce: window.nonce,
-            older_lost: false,
-        }),
-    )
+    Ok(read_with_budgets(
+        svc,
+        tab_id,
+        Some(before),
+        &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+        1,
+    )?
+    .map(|window| ChatBackfillResult {
+        text: String::new(),
+        offset_kind: ChatOffsetKind::Bytes,
+        start_offset: window.start,
+        end_offset: window.end,
+        messages: window.messages,
+        source_session_id: Some(window.session),
+        session_binding_nonce: window.nonce,
+        older_lost: false,
+    }))
 }
 
 pub(super) fn messages(

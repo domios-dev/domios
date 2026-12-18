@@ -323,6 +323,13 @@ impl RowCache {
         }
     }
 
+    pub fn has_tab(&self, tab_id: &str) -> bool {
+        self.entries
+            .lock()
+            .iter()
+            .any(|entry| entry.tab_id == tab_id)
+    }
+
     pub fn drop_tab(&self, tab_id: &str) {
         self.entries.lock().retain(|entry| entry.tab_id != tab_id);
     }

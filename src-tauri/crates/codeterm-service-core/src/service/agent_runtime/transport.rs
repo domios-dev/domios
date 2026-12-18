@@ -863,7 +863,7 @@ pub fn snapshot(
 }
 
 mod pages;
-pub use pages::{transcript_page, TranscriptPage};
+pub use pages::{transcript_page, transcript_start_page, TranscriptPage, TranscriptStartPage};
 
 #[cfg(test)]
 mod tests;

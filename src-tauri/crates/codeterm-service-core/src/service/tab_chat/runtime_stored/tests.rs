@@ -267,3 +267,119 @@ fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provide
     );
     assert!(explicit[1].runtime_source_item_id.is_none());
 }
+
+#[test]
+fn initial_tail_budget_reads_128kb_and_joins_backfill_without_gaps_or_duplicates() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..400usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 900).as_bytes())
+                .unwrap();
+        }
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let complete_end = total - 11;
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.end, complete_end);
+    assert!(tail.start > 0);
+    assert!(tail.end - tail.start <= INITIAL_WINDOW_BYTES);
+    assert!(tail.messages.len() >= INITIAL_MIN_ROWS);
+
+    let mut pages = vec![tail.messages];
+    let mut cursor = tail.start;
+    while cursor > 0 {
+        let page = read_stored_tail_at_path(
+            &provider,
+            file.path(),
+            "own",
+            &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+            Some(cursor),
+            1,
+        )
+        .unwrap();
+        assert_eq!(page.end, cursor);
+        assert!(page.start < cursor);
+        assert!(page.end - page.start <= BACKFILL_WINDOW_BYTES);
+        cursor = page.start;
+        pages.push(page.messages);
+    }
+    pages.reverse();
+    let ids: Vec<String> = pages.into_iter().flatten().map(|row| row.id).collect();
+    let expected: Vec<String> = (0..400usize).map(|index| index.to_string()).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn stored_delta_reads_only_appended_complete_records_and_holds_partial_tail() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let head = format!("{}{}", stored_item("0", 16), stored_item("1", 16));
+    let tail = format!("{}{}", stored_item("2", 16), stored_item("3", 16));
+    {
+        let mut handle = file.reopen().unwrap();
+        handle.write_all(head.as_bytes()).unwrap();
+        handle.write_all(tail.as_bytes()).unwrap();
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let first_end = head.len() as u64;
+    let complete_end = (head.len() + tail.len()) as u64;
+    let total = std::fs::metadata(file.path()).unwrap().len();
+
+    let delta = read_stored_delta(&provider, file.path(), "own", first_end, total).unwrap();
+    assert_eq!(delta.start, first_end);
+    assert_eq!(delta.end, complete_end);
+    let ids: Vec<&str> = delta.messages.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, vec!["2", "3"]);
+
+    let held = read_stored_delta(&provider, file.path(), "own", complete_end, total).unwrap();
+    assert_eq!(held.start, complete_end);
+    assert_eq!(held.end, complete_end);
+    assert!(held.messages.is_empty());
+}
+
+#[test]
+fn initial_tail_expands_past_128kb_without_truncating_200kb_record() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..25usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 64).as_bytes())
+                .unwrap();
+        }
+        handle
+            .write_all(stored_item("25", 200 * 1024).as_bytes())
+            .unwrap();
+    }
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.start, 0);
+    assert_eq!(tail.messages.len(), 26);
+    assert_eq!(tail.messages.last().unwrap().id, "25");
+    assert_eq!(tail.messages.last().unwrap().kind, "assistant");
+}

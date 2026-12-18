@@ -90,6 +90,7 @@ pub struct ItemCache {
     evicted: settled::EvictedRows,
     evicted_any: bool,
     pub(super) counting_epoch: String,
+    revision: u64,
 }
 
 impl Default for ItemCache {
@@ -111,6 +112,7 @@ impl Default for ItemCache {
             evicted: settled::EvictedRows::default(),
             evicted_any: false,
             counting_epoch: next_counting_epoch(),
+            revision: 0,
         }
     }
 }
@@ -122,6 +124,12 @@ impl ItemCache {
     }
     pub(in crate::service::agent_runtime) fn counting_epoch(&self) -> &str {
         &self.counting_epoch
+    }
+    pub(in crate::service::agent_runtime) fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub(super) fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
     pub(in crate::service::agent_runtime) fn has_evicted(&self) -> bool {
         self.evicted_any
@@ -168,6 +176,7 @@ impl ItemCache {
             archive_tracking: self.archive_tracking,
             backfill_generation: self.backfill_generation + 1,
             counting_epoch: next_counting_epoch(),
+            revision: self.revision.wrapping_add(1),
             ..Self::default()
         };
     }
@@ -185,6 +194,7 @@ impl ItemCache {
         serde_json::to_vec(row).map_or(usize::MAX, |bytes| bytes.len())
     }
     fn evict(&mut self) {
+        let mut evicted = false;
         while self.rereadable
             && (self.items.len() > REREADABLE_CACHE_ROWS
                 || self.cached_bytes > REREADABLE_CACHE_BYTES)
@@ -192,6 +202,7 @@ impl ItemCache {
             let Some(row) = self.items.pop_front() else {
                 break;
             };
+            evicted = true;
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
             self.evicted.remember(&row);
             self.evicted_any = true;
@@ -202,6 +213,9 @@ impl ItemCache {
             self.history_origin.remove(&row.id);
             self.live_during_backfill.remove(&row.id);
             self.head += 1;
+        }
+        if evicted {
+            self.bump_revision();
         }
     }
 
@@ -230,6 +244,7 @@ impl ItemCache {
                 .enumerate()
                 .map(|(index, row)| (row.id.clone(), index as i64))
                 .collect();
+            self.bump_revision();
         }
         if self.rereadable {
             self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
@@ -382,8 +397,12 @@ impl ItemCache {
             }
             self.items.push_front(item);
         }
+        self.bump_revision();
     }
     fn append_history_rows(&mut self, rows: Vec<ChatMsg>) {
+        if rows.is_empty() {
+            return;
+        }
         for mut item in rows {
             item.seq = self.items.back().map_or(0, |row| row.seq + 1);
             self.positions
@@ -394,6 +413,7 @@ impl ItemCache {
             }
             self.items.push_back(item);
         }
+        self.bump_revision();
     }
     fn insert_anchored_history_rows(&mut self, entries: Vec<(String, ChatMsg)>) {
         let count = entries.len();
@@ -451,6 +471,9 @@ impl ItemCache {
         }
         if renumbered {
             self.counting_epoch = next_counting_epoch();
+        }
+        if count > 0 {
+            self.bump_revision();
         }
     }
     pub fn reconcile_live(&mut self, item: ChatMsg, at: u64) -> ChatMsg {
@@ -554,6 +577,7 @@ impl ItemCache {
         if let Some(source) = Self::user_source_id(&item) {
             self.user_source_ids.insert(source.into());
         }
+        self.bump_revision();
         item
     }
     pub fn next_ordinal(&self) -> u64 {
@@ -652,6 +676,7 @@ impl ItemCache {
         }
         if truncated {
             self.counting_epoch = next_counting_epoch();
+            self.bump_revision();
         }
         true
     }
@@ -677,6 +702,7 @@ impl ItemCache {
         if self.rereadable {
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
         }
+        self.bump_revision();
     }
     pub fn last_message_id(&self) -> Option<&str> {
         self.items.back().map(|row| row.id.as_str())
