@@ -183,6 +183,16 @@ fn withdraw_session_continuation(
     }
 }
 
+/// The running daemon is the installed pair; this CLI stands in only when it cannot answer.
+fn installed_build(http: &crate::local_api::LocalApiClient, base_url: &str) -> String {
+    http.get(&format!("{base_url}/api/health"))
+        .send()
+        .ok()
+        .and_then(|response| response.json::<serde_json::Value>().ok())
+        .and_then(|body| body["build_sha"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| codeterm_build_info::sha().to_owned())
+}
+
 fn install_with_withdrawal(
     install: impl FnOnce() -> Result<(), String>,
     withdraw: impl FnOnce(),
@@ -488,8 +498,9 @@ pub fn handle_update(
                         tab.as_deref(),
                     );
                 }
+                let before_build = installed_build(&http, &base_url);
                 if let Err(error) = install_with_withdrawal(
-                    || crate::cmd::install::run_install_from_file(&path, json),
+                    || crate::cmd::install::run_install_from_file(&path, &before_build, json),
                     || {
                         withdraw_session_continuation(
                             &http,

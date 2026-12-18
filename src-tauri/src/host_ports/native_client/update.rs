@@ -193,6 +193,41 @@ fn persist_at(data: &std::path::Path, record: &NativeUpdateHandoff) -> Result<()
 }
 
 pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
+    recover_handoff(client)?;
+    settle_local_install(client);
+    Ok(())
+}
+
+/// Only the first attachment of a process settles: later ones may race a helper that is still installing.
+fn settle_local_install(client: &NativeHostClient) {
+    static SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SETTLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let refusal = std::env::current_exe().ok().and_then(|executable| {
+        codeterm_update::native_handoff::installer_refusal::message(executable.parent()?)
+    });
+    match codeterm_update::install_result::settle(
+        &client.ready.identity.data,
+        codeterm_build_info::sha(),
+        refusal.as_deref(),
+    ) {
+        Ok(Some(result)) => {
+            if let Some(reason) = result.reason {
+                log::warn!(target: "native_updater", "local_install outcome=unchanged cause={reason}");
+                client
+                    .app
+                    .state::<UpdateStateHandle>()
+                    .lock()
+                    .set_error(reason);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => log::warn!("[updater] could not settle the local install: {error}"),
+    }
+}
+
+fn recover_handoff(client: &NativeHostClient) -> Result<(), String> {
     if client
         .app
         .state::<Arc<UpdateOperation>>()
