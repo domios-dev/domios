@@ -68,3 +68,37 @@ fn updated_declarations_only_leave_new_permissions_undecided() {
             .all(|state| !state.allowed && !state.decided));
     }
 }
+
+#[test]
+fn schedules_and_signal_hints_are_not_auto_granted_for_non_bundled_plugins() {
+    let manifest = json!({
+        "id": "third-party",
+        "permissions": { "schedules": true, "signal_hints": true }
+    });
+    let mut grants = codeterm_util::plugin_grants::PluginGrants::default();
+
+    let non_bundled = permission_states_for_origin(&manifest, &grants, false);
+    assert_eq!(non_bundled.len(), 2);
+    assert!(non_bundled.iter().all(|s| !s.allowed && !s.decided));
+
+    let bundled = permission_states_for_origin(&manifest, &grants, true);
+    assert!(bundled.iter().all(|s| s.allowed && !s.decided));
+
+    grants.permissions.insert("schedules".into(), true);
+    grants.permissions.insert("signal_hints".into(), false);
+    let decided = permission_states_for_origin(&manifest, &grants, false);
+    assert!(
+        decided
+            .iter()
+            .find(|s| s.key == "schedules")
+            .unwrap()
+            .allowed
+    );
+    assert!(
+        !decided
+            .iter()
+            .find(|s| s.key == "signal_hints")
+            .unwrap()
+            .allowed
+    );
+}

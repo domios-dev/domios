@@ -24,7 +24,7 @@ function window(provider: string, label: string, variant: "session" | "weekly", 
   return [{ key: `${provider}-${variant}`, label: `${label} ${variant}`, pct, resetsAt, state: classify(pct) }];
 }
 
-/** Providers report allowance per account; no figure here is ever split by model, workspace, team or plan. */
+/** Providers report allowance per account; no figure here is ever split by model, effort, workspace, team or plan. */
 export function allowanceAccounts(entries: readonly AnalyticsAllowance[], labels: ReadonlyMap<string, string>): AllowanceAccount[] {
   return entries.map(({ provider, allowance }) => {
     const label = labels.get(provider) ?? provider;

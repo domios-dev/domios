@@ -181,16 +181,115 @@ body {
   }
 }
 
-.analytics-breakdown .analytics-child-name {
-  padding-left: var(--mc-space-4);
+/* Group-by lives under the Breakdown title so long labels never cover numeric columns. */
+.analytics-breakdown-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-space-2);
+  min-width: 0;
+  margin-bottom: var(--mc-space-2);
+}
+
+.analytics-breakdown-toolbar .analytics-group-by {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.analytics-breakdown .mc-board-models-row[data-depth="1"] .analytics-child-name {
+  padding-left: 1.25rem;
+}
+
+.analytics-breakdown .mc-board-models-row[data-depth="2"] .analytics-child-name {
+  padding-left: 3rem;
+}
+
+.analytics-breakdown .mc-board-models-row[data-depth="3"] .analytics-child-name {
+  padding-left: 4.75rem;
 }
 
 .analytics-breakdown .mc-board-models-row[data-depth="0"] > th {
   font-weight: 600;
 }
 
+.analytics-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-right: 0.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mc-radius-sm, 4px);
+  background: transparent;
+  color: var(--mc-fg-muted, inherit);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.analytics-tree-toggle:hover,
+.analytics-tree-toggle:focus-visible {
+  color: var(--mc-fg, inherit);
+  background: var(--mc-hover, transparent);
+}
+
 .analytics-breakdown .mc-board-swatch {
   margin-right: var(--mc-space-2);
+}
+
+.analytics-value-chip {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.75em;
+  white-space: nowrap;
+}
+
+.analytics-value-chip[data-value-label="optimal"] {
+  color: var(--ct-green, #3fb950);
+}
+
+.analytics-value-chip[data-value-label="overkill"] {
+  color: var(--ct-yellow, #d29922);
+}
+
+.analytics-value-chip[data-value-label="under-powered"] {
+  color: var(--ct-red, #f85149);
+}
+
+.analytics-value-chip[data-value-label="not enough data"] {
+  opacity: 0.7;
+}
+
+.analytics-sort-th {
+  white-space: nowrap;
+}
+
+.analytics-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.analytics-sort-btn:hover,
+.analytics-sort-btn:focus-visible {
+  text-decoration: underline;
+}
+
+.analytics-sort-marker {
+  font-size: 0.75em;
+  opacity: 0.8;
 }
 
 .analytics-row-toggle {
@@ -436,3 +535,66 @@ body {
   gap: var(--mc-space-2);
   width: 100%;
 }
+
+.analytics-compare {
+  display: grid;
+  gap: var(--mc-space-3);
+  min-width: 0;
+}
+
+.analytics-compare-cards {
+  display: grid;
+  gap: var(--mc-space-2);
+  min-width: 0;
+}
+
+.analytics-compare-table-wrap {
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.analytics-compare-table {
+  width: 100%;
+  min-width: 36rem;
+}
+
+.analytics-compare-class {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-space-1);
+  min-width: 0;
+}
+
+.analytics-compare-class-input {
+  min-width: 10rem;
+  max-width: 16rem;
+  height: 1.75rem;
+  padding: 0 var(--mc-space-2);
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-radius-md);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font: inherit;
+}
+
+.analytics[data-layout="narrow"] .analytics-compare-class {
+  width: 100%;
+}
+
+.analytics[data-layout="narrow"] .analytics-compare-class-input {
+  width: 100%;
+  max-width: none;
+  min-height: 2.75rem;
+}
+
+.analytics-why-list { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12px; }
+.analytics-why-list dt { font-weight: 600; grid-column: 1; }
+.analytics-why-list dd { margin: 0; grid-column: 2; }
+.analytics-why-toggle { margin-left: 6px; }
+
+.analytics-advice-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.analytics-advice-run { display: grid; gap: 4px; }
+.analytics-advice-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; }
+.analytics-advice-summary { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.analytics-advice-details > summary { cursor: pointer; font-size: 12px; opacity: 0.8; }

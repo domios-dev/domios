@@ -4,6 +4,8 @@ import type { SpendChartTone } from "../../../../../src/components/Canvas/missio
 const REASON_COPY: Record<AnalyticsKeyReason, string> = {
   provider_not_reported: "Provider not reported",
   model_not_reported: "Model not reported",
+  effort_not_reported: "Effort not reported",
+  no_role: "No role",
   workspace_not_recorded: "Workspace not recorded",
   workspace_deleted: "Deleted workspace",
   no_plan: "No plan",
@@ -26,17 +28,6 @@ export function keyLabel(key: AnalyticsGroupKey, label: string | null | undefine
   if (key.id === null) return reason ?? "Not reported";
   if (reason) return `${reason} · ${key.id}`;
   return label ?? key.id;
-}
-
-export function providerKey(provider: string): AnalyticsGroupKey {
-  return provider.trim()
-    ? { dimension: "provider", id: provider }
-    : { dimension: "provider", id: null, reason: "provider_not_reported" };
-}
-
-/** The chart stacks by the Breakdown's top level, so a model key rolls up to its provider. */
-export function chartKey(key: AnalyticsGroupKey): AnalyticsGroupKey {
-  return key.dimension === "model" ? providerKey(key.provider ?? "") : key;
 }
 
 export function groupLabels(groups: readonly AnalyticsGroup[]): Map<string, string> {

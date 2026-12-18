@@ -343,6 +343,11 @@ fn ledger_event(plan_id: &str, kind: KpiEventKind, tokens: Option<TokenCounts>) 
         dedup_key: Some(ulid::Ulid::new().to_string()),
         workspace_id: None,
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     }
 }
 
@@ -495,6 +500,7 @@ fn enabled_kpi_hooks_produce_plan_token_and_turn_aggregate() {
         tab.cwd = Some(fixture.temp.path().display().to_string());
         tab.agent_session_id = Some("sess-kpi".into());
         tab.role = Some(AgentRole::Worker);
+        tab.agent_runtime_state = Some(serde_json::json!({"last_turn_duration_ms": 1_500}));
     }
 
     let plan = live_plan(&fixture);

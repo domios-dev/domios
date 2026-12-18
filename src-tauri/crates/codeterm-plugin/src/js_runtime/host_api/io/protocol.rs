@@ -153,6 +153,15 @@ pub(super) enum Request {
     AnalyticsQuery {
         query: Value,
     },
+    AnalyticsCompare {
+        query: Value,
+    },
+    ScheduleRuns {
+        schedule: String,
+    },
+    ScheduleTrigger {
+        schedule: String,
+    },
     WorkspaceEnsure {
         options: Value,
     },
@@ -211,6 +220,8 @@ impl Request {
                 | Self::SecretGet { .. }
                 | Self::MemSearch { .. }
                 | Self::AnalyticsQuery { .. }
+                | Self::AnalyticsCompare { .. }
+                | Self::ScheduleRuns { .. }
                 | Self::WorkspaceTabs { .. }
                 | Self::WorkerPoll { .. }
                 | Self::ExecPoll { .. }

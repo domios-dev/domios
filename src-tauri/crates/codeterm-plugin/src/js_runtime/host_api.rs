@@ -176,6 +176,8 @@ pub(super) struct PluginSandbox {
     spawn_agents_allowed: bool,
     /// Whether `host.analytics` is permitted (`analytics` grant).
     analytics_allowed: bool,
+    /// `schedules` grant: read and start the plugin's own declared schedule runs.
+    schedules_allowed: bool,
     graph_events_allowed: bool,
     local_recording_allowed: bool,
     receiver_status_query: Option<codeterm_local_recording::ReceiverStatusQuery>,
@@ -216,6 +218,7 @@ impl PluginSandbox {
             manage_workspaces_allowed: true,
             spawn_agents_allowed: true,
             analytics_allowed: true,
+            schedules_allowed: true,
             graph_events_allowed: true,
             local_recording_allowed: false,
             receiver_status_query: None,
@@ -252,6 +255,7 @@ impl PluginSandbox {
             manage_workspaces_allowed: false,
             spawn_agents_allowed: false,
             analytics_allowed: false,
+            schedules_allowed: false,
             graph_events_allowed: false,
             local_recording_allowed: false,
             receiver_status_query: None,
@@ -287,6 +291,7 @@ impl PluginSandbox {
         self.manage_workspaces_allowed = self.unrestricted || perms.manage_workspaces;
         self.spawn_agents_allowed = self.unrestricted || perms.spawn_agents;
         self.analytics_allowed = self.unrestricted || perms.analytics;
+        self.schedules_allowed = self.unrestricted || perms.schedules;
         self.graph_events_allowed = self.unrestricted || perms.graph_events;
         self.local_recording_allowed = perms.local_recording;
         self
@@ -416,6 +421,10 @@ impl PluginSandbox {
     /// Whether the plugin may read machine-wide KPI aggregates (`host.analytics`).
     pub(super) fn analytics_allowed(&self) -> bool {
         self.analytics_allowed
+    }
+
+    pub(super) fn schedules_allowed(&self) -> bool {
+        self.schedules_allowed
     }
 
     pub(super) fn lifecycle_permission_allowed(&self, permission: &str) -> bool {

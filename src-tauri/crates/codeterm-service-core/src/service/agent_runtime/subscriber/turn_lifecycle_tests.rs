@@ -97,6 +97,45 @@ async fn runtime_turn_start_and_completion_publish_tab_status() {
 }
 
 #[tokio::test]
+async fn begin_turn_to_settle_publishes_positive_last_turn_duration_ms() {
+    let scene = fixtures::scene();
+    let tab_id = scene.session.context.lock().tab_id.clone();
+    scene.session.state.lock().working(false, 1_000, None);
+    assert_eq!(
+        scene.session.state.lock().active_turn_started_at_ms,
+        Some(1_000)
+    );
+    publish(
+        &scene,
+        vec![turn(Some("first"), RuntimeTurnState::Working)],
+        1_050,
+    )
+    .await;
+    assert_eq!(
+        scene.session.state.lock().active_turn_started_at_ms,
+        Some(1_000),
+        "Working must keep the begin_turn wall stamp"
+    );
+    publish(
+        &scene,
+        vec![turn(Some("first"), RuntimeTurnState::Idle)],
+        1_800,
+    )
+    .await;
+    assert_idle(&scene);
+    assert_eq!(scene.session.state.lock().last_turn_duration_ms, Some(800));
+    let mux = scene.fixture.service.mux.read();
+    let published = mux
+        .get_tab(&tab_id)
+        .unwrap()
+        .agent_runtime_state
+        .as_ref()
+        .unwrap();
+    assert_eq!(published["last_turn_duration_ms"], 800);
+    assert!(published["active_turn_started_at_ms"].is_null());
+}
+
+#[tokio::test]
 async fn command_completion_after_a_new_turn_cannot_resurrect_the_previous_turn() {
     let scene = fixtures::scene();
     publish(

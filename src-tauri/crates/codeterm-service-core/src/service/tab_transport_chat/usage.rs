@@ -71,21 +71,29 @@ impl ServiceContext {
             }
             last_input = rows.last().map(|row| row.tokens.input);
             if self.kpi.is_enabled() {
-                let attribution = match self.kpi_attribution(&bound.tab_id) {
+                let mut attribution = match self.kpi_attribution(&bound.tab_id) {
                     Ok(attribution) if attribution.provider == plugin => attribution,
                     _ => return,
                 };
+                attribution.mark_quota_stamped();
                 for row in rows {
                     let identity = serde_json::json!([plugin, session, row.response_id]);
                     let mut attribution = attribution.clone();
                     attribution.model = row.model.filter(|model| !model.is_empty());
-                    self.kpi.record_session_runtime_usage(
-                        attribution.token_event_at(
-                            row.tokens,
-                            row.timestamp,
-                            format!("usage:runtime:{identity}"),
-                        ),
-                        session,
+                    // Completed rows carry no response span: the token event is kept and the
+                    // ledger's own fact validation decides whether a usage fact is written.
+                    self.kpi.record_runtime_usage(
+                        crate::agent::kpi_ledger::UsageCandidate {
+                            event: attribution.token_event_at(
+                                row.tokens,
+                                row.timestamp,
+                                format!("usage:runtime:{identity}"),
+                            ),
+                            session_id: Some(session.to_string()),
+                            response_id: Some(row.response_id.clone()),
+                            ts_end_ms: None,
+                        },
+                        None,
                     );
                 }
             }

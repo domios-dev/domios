@@ -82,3 +82,87 @@ fn persisted_usage_row_keeps_the_api_wire_contract() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn clean_history_route_admits_only_local_owner_without_tab_id() {
+    use axum::{body::Body, http::Request, Extension};
+    use codeterm_service_core::mesh::types::AccessLevel;
+    use codeterm_service_core::service::tab_credentials::TabCaller;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let cases = [
+        (Some(CallerIdentity::Local), None, StatusCode::OK),
+        (Some(CallerIdentity::Local), Some("   "), StatusCode::OK),
+        (
+            Some(CallerIdentity::Local),
+            Some("tab-agent"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(CallerIdentity::Tab(TabCaller {
+                tab_id: "tab-agent".into(),
+                binding_nonce: "nonce".into(),
+            })),
+            None,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(CallerIdentity::Tab(TabCaller {
+                tab_id: "tab-agent".into(),
+                binding_nonce: "nonce".into(),
+            })),
+            Some("tab-agent"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(CallerIdentity::Peer {
+                instance_id: "peer-a".into(),
+                access_level: AccessLevel::Full,
+                relay_protocol_version: 0,
+            }),
+            None,
+            StatusCode::FORBIDDEN,
+        ),
+        (Some(CallerIdentity::Relayed), None, StatusCode::FORBIDDEN),
+        (
+            Some(CallerIdentity::ServicePush {
+                service_id: "svc".into(),
+            }),
+            None,
+            StatusCode::FORBIDDEN,
+        ),
+        (None, None, StatusCode::FORBIDDEN),
+    ];
+
+    for (caller, tab_id, expected) in cases {
+        let reached = Arc::new(AtomicBool::new(false));
+        let seen = reached.clone();
+        let mut router: Router = Router::new().route(
+            "/api/usage/ledger/clean-history",
+            clean_history_post(move || async move {
+                seen.store(true, Ordering::SeqCst);
+                StatusCode::OK
+            }),
+        );
+        let label = format!("caller={caller:?} tab_id={tab_id:?}");
+        if let Some(caller) = caller {
+            router = router.layer(Extension(caller));
+        }
+        let mut req = Request::post("/api/usage/ledger/clean-history");
+        if let Some(tab_id) = tab_id {
+            req = req.header("x-codeterm-tab-id", tab_id);
+        }
+        let response = router
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{label}");
+        assert_eq!(
+            reached.load(Ordering::SeqCst),
+            expected == StatusCode::OK,
+            "{label}"
+        );
+    }
+}

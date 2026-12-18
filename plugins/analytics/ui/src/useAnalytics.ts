@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AnalyticsGroupBy } from "@codeterm/plugin-sdk";
 import { createRefreshGate, type RefreshGate } from "../../../../src/lib/refreshGate";
-import type { QueryOutcome } from "../../src/plugin";
-import { onHostNotice, queryAnalytics } from "./bridge";
+import type { CompareOutcome, QueryOutcome } from "../../src/plugin";
+import { compareAnalytics, onHostNotice, queryAnalytics } from "./bridge";
+import {
+  buildCompareQuery,
+  compareNeedsClass,
+  type CompareFilterState,
+} from "./model/compare";
 import type { Catalog } from "./model/options";
 import { activeFilterCount, buildQuery, GROUP_BY_OPTIONS, NO_FILTERS, type FilterState } from "./model/query";
 import { localTimeZone, rangeFor, type LocalRange, type RangePreset } from "./model/range";
@@ -110,4 +115,83 @@ export function useAnalytics({ preset, groupBy, filters }: AnalyticsRequest): An
   }, [refresh]);
 
   return { ...loaded, refreshing, refresh };
+}
+
+export interface CompareRequest {
+  preset: RangePreset;
+  filters: CompareFilterState;
+  enabled: boolean;
+}
+
+export interface CompareData {
+  outcome: CompareOutcome | null;
+  nowMs: number;
+  range: LocalRange;
+  refreshing: boolean;
+  refresh: () => void;
+  classMissing: boolean;
+}
+
+/** Host compare projection only; medians and money stay as the host returned them. */
+export function useCompareAnalytics({ preset, filters, enabled }: CompareRequest): CompareData {
+  const [nonce, setNonce] = useState(0);
+  const [refreshing, setRefreshing] = useState(enabled);
+  const [loaded, setLoaded] = useState<{ outcome: CompareOutcome | null; nowMs: number; range: LocalRange }>(() => ({
+    outcome: null,
+    nowMs: Date.now(),
+    range: rangeFor(preset, new Date()),
+  }));
+  const sequence = useRef(0);
+  const gate = useRef<RefreshGate | null>(null);
+  const filtersKey = JSON.stringify(filters);
+  const classMissing = compareNeedsClass(filters);
+
+  useEffect(() => {
+    if (!enabled || classMissing) {
+      setRefreshing(false);
+      if (classMissing) setLoaded((prev) => ({ ...prev, outcome: null, range: rangeFor(preset, new Date()) }));
+      return;
+    }
+    const id = ++sequence.current;
+    const now = new Date();
+    const range = rangeFor(preset, now);
+    const tz = localTimeZone();
+    setRefreshing(true);
+    void compareAnalytics(buildCompareQuery(range, tz, filters)).then((outcome) => {
+      if (id !== sequence.current) return;
+      setLoaded({ outcome, nowMs: now.getTime(), range });
+      setRefreshing(false);
+      gate.current?.settled();
+    });
+  }, [preset, filtersKey, nonce, enabled, classMissing, filters]);
+
+  const refresh = useCallback(() => setNonce((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const freshness = createRefreshGate(refresh);
+    gate.current = freshness;
+    let shown = true;
+    const stop = onHostNotice((notice) => {
+      if (notice === "hidden") {
+        shown = false;
+        freshness.cancel();
+        return;
+      }
+      if (notice === "shown") {
+        if (shown) return;
+        shown = true;
+      } else if (!shown) {
+        return;
+      }
+      freshness.request();
+    });
+    return () => {
+      stop();
+      freshness.cancel();
+      if (gate.current === freshness) gate.current = null;
+    };
+  }, [refresh, enabled]);
+
+  return { ...loaded, refreshing, refresh, classMissing };
 }

@@ -14,11 +14,13 @@ pub fn grants_path(bundle_dir: &Path) -> PathBuf {
     codeterm_plugins::system_fallback::state_dir(bundle_dir).join("grants.yaml")
 }
 
-const TOGGLEABLE: [&str; 8] = [
+const TOGGLEABLE: [&str; 10] = [
     "project_write",
     "manage_workspaces",
     "spawn_agents",
     "agent_commands",
+    "schedules",
+    "signal_hints",
     "surfaces",
     "secrets",
     "analytics",
@@ -67,9 +69,19 @@ pub fn load_grants(bundle_dir: &Path) -> PluginGrants {
     }
 }
 
-/// Apply the user's persisted grant overrides onto manifest-derived perms. A
-/// present key wins over the manifest; absent keys leave the manifest value.
+/// Apply the user's persisted grant overrides onto manifest-derived perms.
+/// Non-bundled plugins require an explicit persisted grant for `schedules` and
+/// `signal_hints` (matching `local_recording`); bundled plugins keep their
+/// manifest defaults unless explicitly revoked.
 pub fn apply_persisted(perms: &mut PermissionsConfig, bundle_dir: &Path) {
+    apply_persisted_for_plugin(perms, bundle_dir, false);
+}
+
+pub fn apply_persisted_for_plugin(
+    perms: &mut PermissionsConfig,
+    bundle_dir: &Path,
+    is_bundled: bool,
+) {
     let g = load_grants(bundle_dir);
     perms.local_recording = g.permissions.get("local_recording") == Some(&true);
     if let Some(v) = g.permissions.get("manage_workspaces") {
@@ -80,6 +92,17 @@ pub fn apply_persisted(perms: &mut PermissionsConfig, bundle_dir: &Path) {
     }
     if let Some(v) = g.permissions.get("agent_commands") {
         perms.agent_commands = *v;
+    }
+    if is_bundled {
+        if let Some(v) = g.permissions.get("schedules") {
+            perms.schedules = *v;
+        }
+        if let Some(v) = g.permissions.get("signal_hints") {
+            perms.signal_hints = *v;
+        }
+    } else {
+        perms.schedules = g.permissions.get("schedules") == Some(&true);
+        perms.signal_hints = g.permissions.get("signal_hints") == Some(&true);
     }
     if let Some(v) = g.permissions.get("surfaces") {
         perms.surfaces = *v;

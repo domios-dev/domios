@@ -12,6 +12,9 @@ impl PluginHostCtx for Host {
     fn analytics_query_json(&self, _query_json: &str) -> String {
         unreachable!()
     }
+    fn analytics_compare_json(&self, _query_json: &str) -> String {
+        unreachable!()
+    }
     fn workspace_ensure_json(&self, _opts_json: &str) -> String {
         unreachable!()
     }

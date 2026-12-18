@@ -3,30 +3,55 @@ use std::sync::Arc;
 use super::attribution::{deliver_event_kind, KpiAttribution};
 use super::recorder::KpiRecorder;
 use super::usage::UsageSource;
-use crate::agent::kpi_ledger::{KpiEventKind, KpiEventRecord, KpiLedger, TokenCounts};
+use crate::agent::kpi_ledger::{
+    identity_missing, KpiEventKind, KpiEventRecord, KpiLedger, TokenCounts,
+};
 use crate::multiplexer::types::AgentRole;
 use crate::service::messenger::MessageKind;
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("kpi-wiring-{}-{}", name, ulid::Ulid::new()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> crate::agent::kpi::scratch_dir::ScratchDir {
+    crate::agent::kpi::scratch_dir::ScratchDir::new(&format!("kpi-wiring-{name}"))
+}
+
+fn with_settle_envelope(mut attribution: KpiAttribution) -> KpiAttribution {
+    if attribution.workspace_id.is_none() {
+        attribution.workspace_id = Some("ws-test".into());
+    }
+    if attribution.team_id.is_none() {
+        attribution.team_id = Some(identity_missing::NO_TEAM.into());
+    }
+    if attribution.effort.is_none() {
+        attribution.effort = Some("high".into());
+    }
+    if attribution.plan_id.is_none() {
+        attribution.plan_id = Some(identity_missing::NO_PLAN.into());
+    }
+    if attribution.work_unit_id.is_none() {
+        attribution.work_unit_id = Some(format!("tab:{}", attribution.tab_id));
+    }
+    attribution.mark_quota_stamped();
+    attribution
 }
 
 fn orchestrator(tab: &str) -> KpiAttribution {
-    KpiAttribution::for_tab(tab)
-        .plan(Some("pl_dwojf1".into()), Some("task_xr8mx3".into()))
-        .role(Some(AgentRole::Manager), Some("orchestrator"))
-        .provider(Some("codex".into()))
-        .model(Some("gpt-5.6-terra".into()))
+    with_settle_envelope(
+        KpiAttribution::for_tab(tab)
+            .plan(Some("pl_dwojf1".into()), Some("task_xr8mx3".into()))
+            .role(Some(AgentRole::Manager), Some("orchestrator"))
+            .provider(Some("codex".into()))
+            .model(Some("gpt-5.6-terra".into())),
+    )
 }
 
 fn worker(tab: &str) -> KpiAttribution {
-    KpiAttribution::for_tab(tab)
-        .plan(Some("pl_dwojf1".into()), Some("task_xr8mx3".into()))
-        .role(Some(AgentRole::Worker), None)
-        .provider(Some("claude".into()))
-        .model(Some("claude-opus-4-8".into()))
+    with_settle_envelope(
+        KpiAttribution::for_tab(tab)
+            .plan(Some("pl_dwojf1".into()), Some("task_xr8mx3".into()))
+            .role(Some(AgentRole::Worker), None)
+            .provider(Some("claude".into()))
+            .model(Some("claude-opus-4-8".into()))
+            .work_unit(Some("task_xr8mx3".into())),
+    )
 }
 
 fn summary(row: &KpiEventRecord) -> (KpiEventKind, String, Option<String>, u64) {
@@ -156,8 +181,6 @@ fn scripted_orchestrator_worker_exchange_writes_the_expected_event_sequence() {
 
     let plan_scoped = ledger.list_for_plan("pl_dwojf1").unwrap();
     assert_eq!(plan_scoped.len(), 6);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -205,8 +228,6 @@ fn ingested_usage_lands_as_attributed_token_and_compaction_events() {
         4,
         "a second pass over an unchanged log appends nothing"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// An opencode-shaped sqlite log holds every session's rows. A provider-declared,
@@ -222,6 +243,8 @@ fn opencode_scoped_sqlite_usage_reaches_the_analytics_board() {
     conn.execute_batch(
         "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, \
          time_updated INTEGER, data TEXT);
+         INSERT INTO message VALUES ('msg_own_0', 'ses_own', 1, 1,
+           '{\"role\":\"user\",\"time\":{\"created\":100}}');
          INSERT INTO message VALUES ('msg_own_1', 'ses_own', 1, 1,
            '{\"role\":\"assistant\",\"modelID\":\"big-pickle\",\"providerID\":\"opencode\",\"tokens\":{\"total\":23895,\"input\":279,\"output\":73,\"reasoning\":247,\"cache\":{\"read\":23296,\"write\":0}},\"time\":{\"created\":1000}}');
          INSERT INTO message VALUES ('msg_own_2', 'ses_own', 1, 1,
@@ -234,9 +257,12 @@ fn opencode_scoped_sqlite_usage_reaches_the_analytics_board() {
 
     let ledger = Arc::new(KpiLedger::open(&dir).unwrap());
     let recorder = KpiRecorder::with_ledger(ledger.clone());
-    let attribution = KpiAttribution::for_tab("tab-oc")
-        .provider(Some("opencode".into()))
-        .model(Some("big-pickle".into()));
+    let attribution = with_settle_envelope(
+        KpiAttribution::for_tab("tab-oc")
+            .provider(Some("opencode".into()))
+            .model(Some("big-pickle".into()))
+            .role(Some(AgentRole::Worker), None),
+    );
     recorder.request_ingest(UsageSource::scoped(&db, "ses_own"), attribution);
     recorder.drain();
 
@@ -264,8 +290,6 @@ fn opencode_scoped_sqlite_usage_reaches_the_analytics_board() {
     assert_eq!(board.input_tokens, 279 + 23_296 + 21 + 1_700 + 30_000);
     assert_eq!(board.uncached_input_tokens, 279 + 21 + 1_700);
     assert_eq!(board.output_tokens, 73 + 247 + 400 + 100);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A daemon restart replaces the `KpiRecorder` (and its in-process `UsageIngestor`)
@@ -299,8 +323,6 @@ fn restarted_recorder_resumes_from_the_persisted_cursor_instead_of_reingesting()
         4,
         "restart must resume from the persisted watermark, not re-ingest from byte zero"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 const SUBAGENT_PARENT_FIXTURE: &str = include_str!(
@@ -335,24 +357,23 @@ fn sidechain_usage_is_ingested_once_beside_the_main_session() {
     }
 
     let rows = ledger.list_all().unwrap();
-    assert_eq!(rows.len(), 1 + 3);
+    // The parent's only usage line opens its transcript, so it has no preceding stamp.
+    assert_eq!(rows.len(), 3);
+    assert_eq!(ledger.usage_reject_counts_by_reason().unwrap().len(), 1);
     let tokens: Vec<_> = rows.iter().filter_map(|r| r.tokens).collect();
     let totals = (
         tokens.iter().map(|t| t.input).sum::<u64>(),
         tokens.iter().map(|t| t.uncached_input).sum::<u64>(),
         tokens.iter().map(|t| t.output).sum::<u64>(),
     );
-    // Parent: 2 fresh + 76 cache write, 116_217 cache read, 544 output.
     // Sidechain, largest line per response: 26 fresh + 40_534 cache write, 74_554 cache read, 838 output.
-    assert_eq!(totals, (116_295 + 115_114, 78 + 40_560, 544 + 838));
+    assert_eq!(totals, (115_114, 40_560, 838));
     for row in &rows {
         assert_eq!(row.tab_id, "tab-worker");
         assert_eq!(row.plan_id.as_deref(), Some("pl_dwojf1"));
         assert_eq!(row.task_id.as_deref(), Some("task_xr8mx3"));
         assert_eq!(row.workspace_id.as_deref(), Some("ws_subagents"));
     }
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -393,8 +414,6 @@ fn disabled_recorder_writes_nothing_and_creates_no_ledger_file() {
         .filter(|name| name != "session.jsonl")
         .collect();
     assert!(stray.is_empty(), "disabled collection wrote {:?}", stray);
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Send-path cost comparison.
@@ -516,8 +535,6 @@ fn kpi_hook_cost_on_the_send_path_is_bounded() {
         ITERATIONS * ROUNDS,
         "every instrumented send landed in the ledger"
     );
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -564,8 +581,6 @@ fn unattributed_tab_still_produces_a_workspace_scoped_event() {
     );
     assert_eq!(rows[0].role, None);
     assert_eq!(rows[0].provider, "opencode");
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

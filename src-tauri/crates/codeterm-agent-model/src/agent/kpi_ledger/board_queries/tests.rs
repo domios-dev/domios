@@ -25,6 +25,11 @@ fn board_queries_group_tokens_and_bound_the_range() {
                 dedup_key: Some(format!("row-{index}")),
                 workspace_id: None,
                 tab_kind: None,
+                team_id: None,
+                effort: None,
+                quota_weekly_pct: None,
+                work_unit_id: None,
+                duration_ms: None,
             })
             .unwrap();
     }
@@ -59,7 +64,7 @@ fn board_queries_use_covering_indexes() {
     assert_eq!(dropped, KpiLedger::DEAD_INDEXES);
     assert_eq!(ledger.drop_next_dead_index().unwrap(), None);
 
-    // Reopening at user_version 7 must never recreate the dropped indexes.
+    // Reopening at the current schema version must never recreate the dropped indexes.
     drop(ledger);
     let ledger = KpiLedger::open(root.path()).unwrap();
     let conn = ledger.conn.lock();
@@ -73,7 +78,7 @@ fn board_queries_use_covering_indexes() {
             .unwrap();
         assert_eq!(
             count, 0,
-            "redundant index {removed} should remain dropped at user_version 7"
+            "redundant index {removed} should remain dropped after reopen"
         );
     }
     for (sql, expected) in [
