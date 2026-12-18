@@ -28,6 +28,7 @@ use super::validation::{
 use crate::service::ServiceContext;
 
 pub(super) struct ActiveEntry {
+    creator: Option<AppCreator>,
     pub(super) instance: ActiveAppInstance,
     pub(super) ephemeral_dir: Option<PathBuf>,
     pub(super) backend: Option<Arc<ManagedBackend>>,
@@ -1082,25 +1083,38 @@ impl WorkspaceAppsRegistry {
 
     pub(crate) fn close_ended_tab_scopes(&self, svc: &ServiceContext) {
         let ended = std::mem::take(&mut *self.ended_tab_scopes.lock());
-        let ids: Vec<String> = {
-            let mux = svc.mux.read();
-            let guard = self.inner.lock();
-            guard
-                .active
-                .iter()
-                .filter(|(_, entry)| {
-                    scope_should_close(&entry.instance.scope, &ended, |id| {
-                        mux.get_tab(id).is_some()
-                    })
+        if let Err(error) = svc.with_app_root_read(|| {
+            let removed = {
+                let mux = svc.mux.read();
+                self.take_active_instances(|entry| {
+                    scope_should_close(
+                        &entry.instance.scope,
+                        entry.creator.as_ref().map(|owner| owner.tab_id.as_str()),
+                        &ended,
+                        |id| mux.get_tab(id).is_some(),
+                    )
                 })
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for id in ids {
-            if let Err(error) = self.close(svc, None, &id) {
-                log::debug!("[workspace-apps] tab close {id}: {error}");
+            };
+            for entry in removed {
+                self.finish_active_close(svc, entry);
             }
+        }) {
+            log::warn!("[workspace-apps] tab close cleanup failed: {error}");
         }
+    }
+
+    fn take_active_instances(&self, matches: impl Fn(&ActiveEntry) -> bool) -> Vec<ActiveEntry> {
+        let mut guard = self.inner.lock();
+        let ids: HashSet<String> = guard
+            .active
+            .iter()
+            .filter(|(_, entry)| matches(entry))
+            .map(|(id, _)| id.clone())
+            .collect();
+        guard.order.retain(|id| !ids.contains(id));
+        ids.into_iter()
+            .filter_map(|id| guard.active.remove(&id))
+            .collect()
     }
 
     pub fn close(
@@ -1120,10 +1134,13 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_control(svc, caller_tab_id, &current)?;
+        self.remove_active_instance(svc, caller_tab_id, &current)
+    }
 
-        let entry = self.remove_active_instance(svc, caller_tab_id, &current)?;
-
+    fn finish_active_close(&self, svc: &ServiceContext, entry: ActiveEntry) -> String {
+        let app_id = &entry.instance.app_id;
+        self.persist_delete(svc, app_id);
+        self.release_app_site(app_id);
         self.inspect.clear_app(app_id);
         self.unregister_app_watch(app_id);
         self.stop_capture_for_closed_builtin(svc, &entry.instance);
@@ -1136,7 +1153,7 @@ impl WorkspaceAppsRegistry {
             }
         }
         emit_apps_changed(svc, &entry.instance.workspace_id);
-        Ok(entry.instance.app_id)
+        entry.instance.app_id
     }
 }
 
@@ -1147,8 +1164,8 @@ mod launch_reservation;
 mod lifecycle;
 mod singleton;
 pub(super) use lifecycle::scope_can_register;
-use lifecycle::scope_should_close;
 pub use lifecycle::AppAssociationEvidence;
+use lifecycle::{scope_should_close, AppCreator};
 pub(super) use lifecycle::{LaunchInstancePublication, OpenInstancePublication};
 mod persist;
 mod watch;

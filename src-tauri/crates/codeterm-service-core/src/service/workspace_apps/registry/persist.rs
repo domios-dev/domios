@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::{
     emit_apps_changed, forbidden_ports, refresh_controller_title, scope_can_register, ActiveEntry,
-    AppAssociationEvidence, WorkspaceAppsRegistry,
+    AppAssociationEvidence, AppCreator, WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::core_apps;
@@ -92,11 +92,21 @@ fn clean_display_path(path: &Path) -> String {
     codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
-fn to_desk_record(
-    instance: &ActiveAppInstance,
-    backend_base_dir: Option<&Path>,
-) -> Result<DeskWorkspaceApp, String> {
-    let scope_json = serde_json::to_string(&instance.scope).map_err(|e| e.to_string())?;
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredInstanceScope {
+    #[serde(flatten)]
+    scope: AppScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    creator: Option<AppCreator>,
+}
+
+fn to_desk_record(entry: &ActiveEntry) -> Result<DeskWorkspaceApp, String> {
+    let instance = &entry.instance;
+    let scope_json = serde_json::to_string(&StoredInstanceScope {
+        scope: instance.scope.clone(),
+        creator: entry.creator.clone(),
+    })
+    .map_err(|e| e.to_string())?;
     let open_handles_json =
         serde_json::to_string(&instance.open_handles).map_err(|e| e.to_string())?;
     let source_json = serde_json::to_string(&instance.source).map_err(|e| e.to_string())?;
@@ -128,7 +138,7 @@ fn to_desk_record(
         saved: instance.saved,
         source_json,
         backend_spec_json,
-        backend_base_dir: backend_base_dir.map(clean_display_path),
+        backend_base_dir: entry.backend_base_dir.as_deref().map(clean_display_path),
         controller_tab_id: instance.controller_tab_id.clone(),
         controller_tab_title: instance.controller_tab_title.clone(),
         revision: instance.revision.max(1),
@@ -167,6 +177,7 @@ fn single_sentence_error(raw: &str) -> String {
 
 struct DecodedRow {
     scope: AppScope,
+    creator: Option<AppCreator>,
     open_handles: Vec<String>,
     source: WorkspaceAppSource,
     backend_spec: Option<AppBackendSpec>,
@@ -174,7 +185,7 @@ struct DecodedRow {
 }
 
 fn decode_row(row: &DeskWorkspaceApp) -> Result<DecodedRow, String> {
-    let scope: AppScope = serde_json::from_str(&row.scope_json)
+    let StoredInstanceScope { scope, creator } = serde_json::from_str(&row.scope_json)
         .map_err(|err| format!("invalid scope JSON: {err}"))?;
     let open_handles: Vec<String> = serde_json::from_str(&row.open_handles_json)
         .map_err(|err| format!("invalid open_handles JSON: {err}"))?;
@@ -197,6 +208,7 @@ fn decode_row(row: &DeskWorkspaceApp) -> Result<DecodedRow, String> {
         .transpose()?;
     Ok(DecodedRow {
         scope,
+        creator,
         open_handles,
         source,
         backend_spec,
@@ -366,28 +378,20 @@ impl WorkspaceAppsRegistry {
         let Some(storage) = storage_from_service(svc) else {
             return;
         };
-        let snapshot = {
-            let guard = self.inner.lock();
-            guard
-                .active
-                .get(app_id)
-                .map(|entry| (entry.instance.clone(), entry.backend_base_dir.clone()))
-        };
-        let Some((instance, backend_base_dir)) = snapshot else {
+        let guard = self.inner.lock();
+        let Some(entry) = guard.active.get(app_id) else {
             return;
         };
-        let row = match to_desk_record(&instance, backend_base_dir.as_deref()) {
+        let row = match to_desk_record(entry) {
             Ok(row) => row,
             Err(err) => {
-                log::warn!(
-                    "[workspace-apps] failed to serialize running app '{}': {err}",
-                    instance.app_id
-                );
+                log::warn!("[workspace-apps] failed to serialize running app '{app_id}': {err}");
                 return;
             }
         };
         let id = row.app_id.clone();
         let completion = storage.desk().upsert_workspace_app(row);
+        drop(guard);
         svc.rt.spawn(async move {
             if let Err(err) = completion.await {
                 log::warn!("[workspace-apps] failed to persist running app '{id}': {err}");
@@ -453,6 +457,13 @@ impl WorkspaceAppsRegistry {
             let Ok(decoded) = decode_row(row) else {
                 continue;
             };
+            if decoded
+                .creator
+                .as_ref()
+                .is_some_and(|creator| !creator.is_live(&svc.mux.read()))
+            {
+                continue;
+            }
             let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) else {
                 continue;
             };
@@ -484,6 +495,19 @@ impl WorkspaceAppsRegistry {
                     continue;
                 }
             };
+            if decoded
+                .creator
+                .as_ref()
+                .is_some_and(|creator| !creator.is_live(&svc.mux.read()))
+            {
+                if !row.saved {
+                    if let Ok(dir) = AppsPaths::at(apps_root).ephemeral_app_dir(&row.app_id) {
+                        store::cleanup_ephemeral_dir(apps_root, &dir);
+                    }
+                }
+                enqueue_delete(svc, &storage, &row.app_id);
+                continue;
+            }
             if let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) {
                 let is_winner = singleton_winners
                     .get(builtin_id)
@@ -950,6 +974,14 @@ impl WorkspaceAppsRegistry {
                         ));
                     }
                     let mut guard = self.inner.lock();
+                    if decoded
+                        .creator
+                        .as_ref()
+                        .is_some_and(|creator| !creator.is_live(&mux))
+                    {
+                        enqueue_delete(svc, &storage, &instance.app_id);
+                        return Ok(false);
+                    }
                     if guard.active.contains_key(&instance.app_id)
                         || !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some())
                     {
@@ -961,6 +993,7 @@ impl WorkspaceAppsRegistry {
                             instance.app_id.clone(),
                             ActiveEntry {
                                 instance,
+                                creator: decoded.creator,
                                 ephemeral_dir,
                                 backend: managed_backend,
                                 backend_base_dir: resolved_base_dir,

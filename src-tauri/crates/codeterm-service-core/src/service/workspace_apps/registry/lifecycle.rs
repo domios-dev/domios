@@ -27,6 +27,30 @@ pub struct AppAssociationEvidence {
     pub controller_tab_id: Option<String>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct AppCreator {
+    pub(super) tab_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) team_id: Option<String>,
+}
+
+impl AppCreator {
+    fn from_tab(tab: &crate::multiplexer::types::Tab) -> Self {
+        Self {
+            tab_id: tab.id.clone(),
+            team_id: tab.team_id.clone(),
+        }
+    }
+
+    pub(super) fn is_live(&self, mux: &crate::multiplexer::state::MultiplexerState) -> bool {
+        mux.get_tab(&self.tab_id).is_some()
+            && self
+                .team_id
+                .as_deref()
+                .is_none_or(|id| mux.get_team(id).is_some())
+    }
+}
+
 pub(in super::super) struct OpenInstancePublication<'a> {
     pub caller_tab_id: Option<&'a str>,
     pub requested_workspace_id: Option<&'a str>,
@@ -52,7 +76,7 @@ pub(in super::super) struct LaunchInstancePublication<'a> {
     pub backend_base_dir: Option<PathBuf>,
 }
 
-fn entry_matches_saved_dir(
+pub(super) fn entry_matches_saved_dir(
     id: &str,
     entry: &ActiveEntry,
     slug: &str,
@@ -169,6 +193,9 @@ impl WorkspaceAppsRegistry {
                     instance.app_id.clone(),
                     ActiveEntry {
                         instance: instance.clone(),
+                        creator: caller_tab_id
+                            .and_then(|id| mux.get_tab(id))
+                            .map(AppCreator::from_tab),
                         ephemeral_dir: None,
                         backend: managed_backend,
                         backend_base_dir,
@@ -199,36 +226,17 @@ impl WorkspaceAppsRegistry {
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
         current: &ActiveAppInstance,
-    ) -> Result<ActiveEntry, WorkspaceAppError> {
-        let team_ids = scope::active_app_team_ids(
-            svc,
-            current,
-            &current.scope,
-            current.controller_tab_id.as_deref(),
-        )?;
+    ) -> Result<String, WorkspaceAppError> {
+        let legacy_team =
+            caller_tab_id.and_then(|caller| orphaned_controller_team(svc, caller, current));
+        let team_ids = scope::stoppable_app_team_ids(&svc.mux.read(), current)?;
         let identities = scope::capture_app_team_identities(svc, &team_ids)?;
         scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
             let mux = svc.mux.read();
-            if scope::active_app_team_ids_locked(
-                &mux,
-                current,
-                &current.scope,
-                current.controller_tab_id.as_deref(),
-            )? != team_ids
-            {
+            if scope::stoppable_app_team_ids(&mux, current)? != team_ids {
                 return Err(WorkspaceAppError::Forbidden(
                     "App Team admission changed".into(),
                 ));
-            }
-            if !scope::has_full_control_locked(&mux, caller_tab_id, current) {
-                return Err(WorkspaceAppError::ControlledByAnotherTab {
-                    controller_tab_id: current.controller_tab_id.clone(),
-                    controller_tab_title: current
-                        .controller_tab_id
-                        .as_deref()
-                        .and_then(|id| mux.get_tab(id).map(|tab| tab.title.clone()))
-                        .or_else(|| current.controller_tab_title.clone()),
-                });
             }
             let mut guard = self.inner.lock();
             let entry = guard.active.get(&current.app_id).ok_or_else(|| {
@@ -237,15 +245,21 @@ impl WorkspaceAppsRegistry {
             if entry.instance != *current {
                 return Err(WorkspaceAppError::Forbidden("App changed".into()));
             }
+            if !can_stop_instance(&mux, caller_tab_id, entry, legacy_team.as_deref()) {
+                return Err(WorkspaceAppError::ControlledByAnotherTab {
+                    controller_tab_id: stop_owner_tab(entry).map(str::to_owned),
+                    controller_tab_title: stop_owner_tab(entry)
+                        .and_then(|id| mux.get_tab(id).map(|tab| tab.title.clone()))
+                        .or_else(|| current.controller_tab_title.clone()),
+                });
+            }
             guard.order.retain(|id| id != &current.app_id);
             let removed = guard.active.remove(&current.app_id).ok_or_else(|| {
                 WorkspaceAppError::NotFound(format!("App '{}' not found", current.app_id))
             })?;
             drop(guard);
             drop(mux);
-            self.persist_delete(svc, &current.app_id);
-            self.release_app_site(&current.app_id);
-            Ok(removed)
+            Ok(self.finish_active_close(svc, removed))
         })
     }
 
@@ -321,6 +335,9 @@ impl WorkspaceAppsRegistry {
                     instance.app_id.clone(),
                     ActiveEntry {
                         instance: instance.clone(),
+                        creator: caller_tab_id
+                            .and_then(|id| mux.get_tab(id))
+                            .map(AppCreator::from_tab),
                         ephemeral_dir,
                         backend: managed_backend,
                         backend_base_dir,
@@ -597,56 +614,31 @@ impl WorkspaceAppsRegistry {
         if team_id.is_empty() {
             return;
         }
+        if let Err(error) = svc.with_app_root_read(|| self.close_team_apps_under_root(svc, team_id))
+        {
+            log::warn!("[workspace-apps] Team {team_id} app cleanup failed: {error}");
+        }
+    }
+
+    fn close_team_apps_under_root(&self, svc: &ServiceContext, team_id: &str) {
         let target_scope = AppScope::Team {
             team_id: team_id.to_string(),
         };
         let mut touched_workspaces: Vec<String> = Vec::new();
 
-        let (closed_ids, removed_backends, removed_ephemeral) = {
-            let mut guard = self.inner.lock();
-            let to_close: Vec<String> = guard
-                .active
-                .iter()
-                .filter(|(_, entry)| entry.instance.scope == target_scope)
-                .map(|(id, _)| id.clone())
-                .collect();
-            let mut backends = Vec::new();
-            let mut ephemerals = Vec::new();
-            for id in &to_close {
-                if let Some(entry) = guard.active.remove(id) {
-                    if !touched_workspaces.contains(&entry.instance.workspace_id) {
-                        touched_workspaces.push(entry.instance.workspace_id.clone());
-                    }
-                    if let Some(backend) = entry.backend {
-                        backends.push(backend);
-                    }
-                    if !entry.instance.saved {
-                        if let Some(dir) = entry.ephemeral_dir {
-                            ephemerals.push(dir);
-                        }
-                    }
-                }
-                guard.order.retain(|item| item != id);
-            }
-            (to_close, backends, ephemerals)
-        };
-
-        for id in &closed_ids {
-            self.inspect.clear_app(id);
-            self.unregister_app_watch(id);
-        }
-        for backend in removed_backends {
-            backend.stop();
+        let closed = self.take_active_instances(|entry| {
+            entry.instance.scope == target_scope
+                || entry
+                    .creator
+                    .as_ref()
+                    .and_then(|owner| owner.team_id.as_deref())
+                    == Some(team_id)
+        });
+        for entry in closed {
+            self.finish_active_close(svc, entry);
         }
         let apps_paths = AppsPaths::from_service(svc);
         let apps_root = apps_paths.root();
-        for dir in removed_ephemeral {
-            store::cleanup_ephemeral_dir(apps_root, &dir);
-        }
-        for id in &closed_ids {
-            self.persist_delete(svc, id);
-            self.release_app_site(id);
-        }
 
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
         for saved in store::list_all_saved_apps(apps_root) {
@@ -958,15 +950,89 @@ impl WorkspaceAppsRegistry {
     }
 }
 
+fn scoped_controller(instance: &ActiveAppInstance) -> Option<&str> {
+    instance
+        .controller_tab_id
+        .as_deref()
+        .or(match &instance.scope {
+            AppScope::Tab { tab_id } => Some(tab_id.as_str()),
+            _ => None,
+        })
+}
+
+fn stop_owner_tab(entry: &ActiveEntry) -> Option<&str> {
+    entry
+        .creator
+        .as_ref()
+        .map(|creator| creator.tab_id.as_str())
+        .or_else(|| scoped_controller(&entry.instance))
+}
+
+fn orphaned_controller_team(
+    svc: &ServiceContext,
+    caller: &str,
+    instance: &ActiveAppInstance,
+) -> Option<String> {
+    let owner = scoped_controller(instance)?;
+    let history = {
+        let mux = svc.mux.read();
+        if mux.get_tab(owner).is_some() || !mux.get_tab(caller)?.has_team_authority() {
+            return None;
+        }
+        mux.closed_transcripts()
+    };
+    history
+        .by_tab(owner)
+        .ok()
+        .flatten()
+        .filter(|record| record.tab_id == owner)?
+        .team_id
+}
+
+fn can_stop_instance(
+    mux: &crate::multiplexer::state::MultiplexerState,
+    caller_tab_id: Option<&str>,
+    entry: &ActiveEntry,
+    legacy_team: Option<&str>,
+) -> bool {
+    let Some(caller_id) = caller_tab_id else {
+        return true;
+    };
+    let Some(caller) = mux.get_tab(caller_id) else {
+        return false;
+    };
+    let instance = &entry.instance;
+    let Some(owner_id) = stop_owner_tab(entry) else {
+        return scope::has_full_control_locked(mux, Some(caller_id), instance);
+    };
+    if mux.get_tab(owner_id).is_some() {
+        return caller_id == owner_id;
+    }
+
+    let owner_team = match &entry.creator {
+        Some(creator) => creator.team_id.as_deref(),
+        None => legacy_team.or(match &instance.scope {
+            AppScope::Team { team_id } => Some(team_id.as_str()),
+            _ => instance.bundled_by_team.as_deref(),
+        }),
+    };
+    scope::can_manage_orphaned_app(
+        scope::is_general_tab(mux, caller_id),
+        owner_team.filter(|id| mux.get_team(id).is_some()),
+        caller.team_id.as_deref(),
+        caller.has_team_authority(),
+    )
+}
+
 pub(super) fn scope_should_close(
     scope: &AppScope,
+    creator_tab_id: Option<&str>,
     ended: &[String],
-    tab_exists: impl FnOnce(&str) -> bool,
+    tab_exists: impl Fn(&str) -> bool,
 ) -> bool {
-    match scope {
-        AppScope::Tab { tab_id } => ended.contains(tab_id) || !tab_exists(tab_id),
-        _ => false,
-    }
+    let tab_ended = |id: &str| ended.iter().any(|tab| tab == id) || !tab_exists(id);
+    creator_tab_id.is_some_and(|id| !tab_exists(id))
+        || matches!(scope, AppScope::Tab { tab_id } if tab_ended(tab_id))
 }
 
 pub(in super::super) fn scope_can_register(

@@ -424,8 +424,12 @@ fn team_scoped_app_allows_all_team_members_and_restricts_non_members_to_open_han
     )
     .expect("same-workspace non-member can call declared open handle");
 
-    apps.close(&s.fixture.service, Some(&s.tab_a2), &team_app.app_id)
-        .expect("team member can close");
+    assert!(matches!(
+        apps.close(&s.fixture.service, Some(&s.tab_a2), &team_app.app_id),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    apps.close(&s.fixture.service, Some(&s.tab_a1), &team_app.app_id)
+        .expect("creator can close");
 }
 
 #[test]

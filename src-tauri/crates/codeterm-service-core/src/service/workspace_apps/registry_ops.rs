@@ -310,6 +310,7 @@ impl WorkspaceAppsRegistry {
             created_temp_ephemeral,
             backend_fallback_dir,
         } = params;
+        let _launch = self.reserve_launch(&slug);
         let apps_paths = AppsPaths::from_service(svc);
         let data_dir = apps_paths.root();
         if !super::paths::paths_equal(data_dir, &initial_root) {

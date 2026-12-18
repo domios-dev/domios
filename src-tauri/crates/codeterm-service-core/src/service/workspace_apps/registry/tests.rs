@@ -489,19 +489,91 @@ fn cleanup_selects_ended_or_missing_tab_scopes_only() {
     let ended = vec!["a".to_string()];
     let a = AppScope::Tab { tab_id: "a".into() };
     let b = AppScope::Tab { tab_id: "b".into() };
-    assert!(super::scope_should_close(&a, &ended, |_| true));
-    assert!(super::scope_should_close(&b, &ended, |_| false));
-    assert!(!super::scope_should_close(&b, &ended, |_| true));
+    assert!(super::scope_should_close(&a, None, &ended, |_| true));
+    assert!(super::scope_should_close(&b, None, &ended, |_| false));
+    assert!(!super::scope_should_close(&b, None, &ended, |_| true));
     assert!(!super::scope_should_close(
         &AppScope::Team {
             team_id: "a".into()
         },
+        None,
         &ended,
         |_| false
     ));
     assert!(!super::scope_should_close(
         &AppScope::General,
+        None,
         &ended,
         |_| false
     ));
+    assert!(super::scope_should_close(
+        &AppScope::General,
+        Some("creator"),
+        &ended,
+        |_| false
+    ));
+    assert!(!super::scope_should_close(
+        &AppScope::General,
+        Some("a"),
+        &ended,
+        |_| true
+    ));
+}
+
+#[test]
+fn orphan_stop_requires_general_or_manager_of_its_live_team() {
+    use super::super::scope::can_manage_orphaned_app;
+    assert!(can_manage_orphaned_app(true, None, None, false));
+    assert!(can_manage_orphaned_app(false, Some("a"), Some("a"), true));
+    assert!(!can_manage_orphaned_app(false, Some("a"), Some("a"), false));
+    assert!(!can_manage_orphaned_app(false, Some("a"), Some("b"), true));
+    assert!(!can_manage_orphaned_app(false, None, None, true));
+}
+
+#[test]
+fn creator_close_cleans_up_team_app_through_surface_disposal() {
+    let (fixture, workspace_id, team_id, creator) = setup_team_fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    {
+        let mut mux = svc.mux.write();
+        let other_tab = mux.create_tab(&workspace_id).unwrap();
+        mux.get_tab_mut(&other_tab).unwrap().team_id = Some(team_id.clone());
+    }
+    let app = registry
+        .open(
+            svc,
+            Some(&creator),
+            OpenWorkspaceAppRequest {
+                title: Some("Team Draft".into()),
+                description: Some("Shared draft".into()),
+                icon: Some("box".into()),
+                scope: Some(AppScope::Team {
+                    team_id: team_id.clone(),
+                }),
+                workspace_id: Some(workspace_id),
+                html: Some("<h1>Draft</h1>".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
+    let dir = registry.inner.lock().active[&app.app_id]
+        .ephemeral_dir
+        .clone()
+        .unwrap();
+    svc.mux
+        .write()
+        .close_tab_with_reason(
+            &creator,
+            crate::multiplexer::types::TabCloseReason::AgentRunEnded,
+        )
+        .unwrap();
+    svc.dispose_closed_surface_runtimes();
+    let guard = registry.inner.lock();
+    assert!(!guard.active.contains_key(&app.app_id));
+    assert!(!guard.order.contains(&app.app_id));
+    drop(guard);
+    assert!(!dir.exists());
+    assert!(svc.mux.read().get_team(&team_id).is_some());
 }

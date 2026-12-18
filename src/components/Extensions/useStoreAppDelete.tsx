@@ -32,7 +32,7 @@ export function useStoreAppDelete({
 }: {
   peerId: string | null;
   setBusyKey: (key: string | null) => void;
-  setActionError: (message: string | null) => void;
+  setActionError: (error: unknown) => void;
   onDeleted: (item: StoreAppItem) => Promise<void>;
 }) {
   const [pending, setPending] = useState<StoreAppItem | null>(null);
@@ -47,7 +47,7 @@ export function useStoreAppDelete({
       await deleteStoreApp(item, peerId);
       await onDeleted(item);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(err);
     } finally {
       setBusyKey(null);
     }

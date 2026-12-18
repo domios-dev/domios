@@ -543,10 +543,10 @@ async fn close_team_inner(
         codeterm_service_core::service::structured_prompt::clear_tab(tab_id);
         svc.remote_workers.forget_orchestrator(tab_id);
     }
-    svc.dispose_closed_surface_runtimes();
     let (service, closed_tabs) = (svc.clone(), cleanup.agent_providers);
     let (pty_ids, chat_backings) = (cleanup.pty_ids, cleanup.chat_backings);
     let backing_cleanup = tokio::task::spawn_blocking(move || {
+        service.dispose_closed_surface_runtimes();
         service.kill_ptys(&pty_ids);
         for tab_id in &member_tab_ids {
             service.flag_bound_tasks_for_gone_tab(tab_id, 0);
