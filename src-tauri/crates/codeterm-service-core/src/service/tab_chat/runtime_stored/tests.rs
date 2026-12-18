@@ -383,3 +383,111 @@ fn initial_tail_expands_past_128kb_without_truncating_200kb_record() {
     assert_eq!(tail.messages.last().unwrap().id, "25");
     assert_eq!(tail.messages.last().unwrap().kind, "assistant");
 }
+
+#[test]
+fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
+    use std::io::Write;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let line0 = stored_item("0", 32);
+    let line1 = stored_item("1", 32);
+    let line2 = stored_item("2", 32);
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+    };
+    let stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let known = KnownChatWindow {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+        end_offset: total,
+        file_length: total,
+        cursor: encode_stored_cursor(epoch.clone(), &stamp, total).unwrap(),
+    };
+
+    // Exact match returns Unchanged.
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Unchanged
+    );
+
+    // Different boot-salted incarnation forces Snapshot (models server restart).
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-b-inc", total),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length in-place rewrite at the tail changes tail_hash -> forces Snapshot.
+    let rewritten_tail = stored_item("9", 32);
+    assert_eq!(rewritten_tail.len(), line2.len());
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Snapshot
+    );
+
+    // Restore original tail and append a new complete record -> Delta.
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let restored_stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let restored_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &restored_stamp, total).unwrap(),
+        ..known.clone()
+    };
+    let appended = stored_item("3", 32);
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .append(true)
+            .open(file.path())
+            .unwrap();
+        handle.write_all(appended.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    let grown = std::fs::metadata(file.path()).unwrap().len();
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        ChatStartKind::Delta
+    );
+
+    // In-place rewrite of tail bytes before end_offset while also grown -> refuses Delta, returns Snapshot.
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length rewrite with modified mtime (simulated via cursor stamp with older mtime) -> forces Snapshot.
+    let stale_mtime_stamp = StoredTailStamp {
+        mtime_nanos: restored_stamp.mtime_nanos.saturating_sub(1),
+        ..restored_stamp
+    };
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let stale_mtime_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &stale_mtime_stamp, total).unwrap(),
+        ..known
+    };
+    assert_eq!(
+        stored_attach_kind(&stale_mtime_known, &epoch, file.path(), "boot-a-inc", total),
+        ChatStartKind::Snapshot
+    );
+}

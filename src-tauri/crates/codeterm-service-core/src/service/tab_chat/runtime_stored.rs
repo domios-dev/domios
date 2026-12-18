@@ -1,14 +1,20 @@
 use super::results::{
     ChatBackfillResult, ChatOffsetKind, ChatStartKind, ChatStartResult, KnownChatWindow,
 };
-use super::resume_cursor::ChatEpoch;
-use super::session_window::{attach_kind, SessionSnapshot};
+use super::resume_cursor::{ChatEpoch, ResumeCursor};
+use super::session_window::SessionSnapshot;
 use super::snapshot_rows::SNAPSHOT_ROW_LIMIT;
 use crate::{
     agent::{chat_types::ChatMsg, provider::AgentProvider},
     service::ServiceContext,
 };
-use std::{collections::HashSet, path::Path, sync::LazyLock};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    sync::LazyLock,
+};
 
 pub(crate) mod bootstrap_origin;
 pub(crate) mod compact_origin;
@@ -66,6 +72,7 @@ const INITIAL_WINDOW_BYTES: u64 = 128 * 1024;
 const INITIAL_EXPANDED_BYTES: u64 = 512 * 1024;
 const BACKFILL_WINDOW_BYTES: u64 = 256 * 1024;
 const INITIAL_MIN_ROWS: usize = 24;
+const TAIL_FINGERPRINT_BYTES: u64 = 256;
 /// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
 const SOURCE_END: u64 = (1 << 53) - 1;
 static STARTING: LazyLock<parking_lot::Mutex<HashSet<(String, String)>>> =
@@ -145,37 +152,122 @@ enum StoredInput {
     Records(codeterm_plugin::jsonl_window::records::RecordWindow),
 }
 
-fn runtime_needs_attach(
-    svc: &ServiceContext,
-    tab_id: &str,
-    session_id: &str,
-    nonce: Option<&str>,
-) -> bool {
-    let Some(nonce) = nonce else {
-        return false;
-    };
-    let Some(session) = crate::service::agent_runtime::engine::for_tab(tab_id) else {
-        return true;
-    };
-    if !session
-        .thread_loaded
-        .load(std::sync::atomic::Ordering::Acquire)
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StoredTailStamp {
+    incarnation_id: String,
+    tail_hash: String,
+    mtime_nanos: i128,
+}
+
+impl StoredTailStamp {
+    fn capture(path: &Path, incarnation_id: &str, offset: u64) -> Option<Self> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if offset > metadata.len() {
+            return None;
+        }
+        let modified = metadata.modified().ok()?;
+        let mtime_nanos = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos() as i128)
+            .unwrap_or_else(|error| -(error.duration().as_nanos() as i128));
+        let start = offset.saturating_sub(TAIL_FINGERPRINT_BYTES);
+        let len = (offset - start) as usize;
+        let mut sample = vec![0u8; len];
+        if len > 0 {
+            file.seek(SeekFrom::Start(start)).ok()?;
+            file.read_exact(&mut sample).ok()?;
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"domios-stored-tail-v1\0");
+        hash.update(offset.to_le_bytes());
+        hash.update(&sample);
+        Some(Self {
+            incarnation_id: incarnation_id.to_owned(),
+            tail_hash: format!("{:x}", hash.finalize()),
+            mtime_nanos,
+        })
+    }
+
+    fn encode(&self) -> String {
+        format!(
+            "{}|t:{}|m:{}",
+            self.incarnation_id, self.tail_hash, self.mtime_nanos
+        )
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        let (incarnation_id, rest) = raw.split_once("|t:")?;
+        let (tail_hash, mtime_raw) = rest.split_once("|m:")?;
+        if incarnation_id.is_empty() || tail_hash.is_empty() {
+            return None;
+        }
+        let mtime_nanos = mtime_raw.parse::<i128>().ok()?;
+        Some(Self {
+            incarnation_id: incarnation_id.to_owned(),
+            tail_hash: tail_hash.to_owned(),
+            mtime_nanos,
+        })
+    }
+}
+
+fn encode_stored_cursor(epoch: ChatEpoch, stamp: &StoredTailStamp, offset: u64) -> Option<String> {
+    ResumeCursor::Bytes {
+        epoch,
+        incarnation: stamp.encode(),
+        offset,
+    }
+    .encode()
+    .ok()
+}
+
+fn stored_attach_kind(
+    known: &KnownChatWindow,
+    epoch: &ChatEpoch,
+    path: &Path,
+    incarnation_id: &str,
+    total: u64,
+) -> ChatStartKind {
+    if known.source_session_id != epoch.source_session_id
+        || known.session_binding_nonce != epoch.session_binding_nonce
+        || known.end_offset > known.file_length
+        || known.file_length > total
+        || total.saturating_sub(known.end_offset) > INITIAL_WINDOW_BYTES
     {
-        return true;
+        return ChatStartKind::Snapshot;
     }
-    if crate::service::agent_runtime::engine::validate_binding(svc, &session).is_err() {
-        return true;
-    }
-    let active_or_mismatch = {
-        let context = session.context.lock();
-        context.thread_id.as_deref() != Some(session_id)
-            || context.binding_nonce != nonce
-            || context.active_turn_id.is_some()
+    let Ok(ResumeCursor::Bytes {
+        epoch: cursor_epoch,
+        incarnation: cursor_incarnation,
+        offset,
+    }) = ResumeCursor::decode(&known.cursor)
+    else {
+        return ChatStartKind::Snapshot;
     };
-    if active_or_mismatch {
-        return true;
+    if cursor_epoch != *epoch || offset != known.end_offset {
+        return ChatStartKind::Snapshot;
     }
-    !session.prompts.lock().is_empty()
+    let Some(expected) = StoredTailStamp::parse(&cursor_incarnation) else {
+        return ChatStartKind::Snapshot;
+    };
+    let Some(actual) = StoredTailStamp::capture(path, incarnation_id, known.end_offset) else {
+        return ChatStartKind::Snapshot;
+    };
+    if expected.incarnation_id != actual.incarnation_id
+        || expected.tail_hash != actual.tail_hash
+        || !super::resume::boundary(path, known.end_offset).unwrap_or(false)
+    {
+        return ChatStartKind::Snapshot;
+    }
+    if total == known.file_length {
+        if expected.mtime_nanos == actual.mtime_nanos {
+            ChatStartKind::Unchanged
+        } else {
+            ChatStartKind::Snapshot
+        }
+    } else {
+        ChatStartKind::Delta
+    }
 }
 
 #[cfg(test)]
@@ -711,7 +803,6 @@ struct ResolvedStart {
     end: u64,
     messages: Vec<ChatMsg>,
     cursor: Option<String>,
-    always_attach_runtime: bool,
 }
 
 fn stored_snapshot_for_cache(
@@ -829,7 +920,7 @@ pub fn start_with_known(
                 .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
                 .len();
 
-            // Fast-path 1: client already holds this exact window (unchanged or small appended delta).
+            // Fast-path 1: client already holds this exact boot-salted incarnation and tail stamp.
             if let Some(known) = known_window.filter(|_| known_matches_epoch) {
                 if let Some(incarnation) = super::resume::capture_incarnation(
                     &source,
@@ -838,10 +929,8 @@ pub fn start_with_known(
                     known.end_offset,
                     None,
                 ) {
-                    let kind = attach_kind(known, &epoch, &incarnation.id, total);
-                    let aligned = kind != ChatStartKind::Snapshot
-                        && super::resume::boundary(&path, known.end_offset).unwrap_or(false);
-                    if aligned && kind == ChatStartKind::Unchanged {
+                    let kind = stored_attach_kind(known, &epoch, &path, &incarnation.id, total);
+                    if kind == ChatStartKind::Unchanged {
                         return Ok(Some(ResolvedStart {
                             kind: ChatStartKind::Unchanged,
                             file_length: total,
@@ -849,13 +938,9 @@ pub fn start_with_known(
                             end: known.end_offset,
                             messages: Vec::new(),
                             cursor: Some(known.cursor.clone()),
-                            always_attach_runtime: false,
                         }));
                     }
-                    if aligned
-                        && kind == ChatStartKind::Delta
-                        && total.saturating_sub(known.end_offset) <= INITIAL_WINDOW_BYTES
-                    {
+                    if kind == ChatStartKind::Delta {
                         let mut delta = read_stored_delta(
                             provider.as_ref(),
                             &path,
@@ -880,7 +965,6 @@ pub fn start_with_known(
                                     end: known.end_offset,
                                     messages: Vec::new(),
                                     cursor: Some(known.cursor.clone()),
-                                    always_attach_runtime: false,
                                 }));
                             }
                             if !(follow_tail && delta.messages.len() > SNAPSHOT_ROW_LIMIT) {
@@ -891,26 +975,12 @@ pub fn start_with_known(
                                     cwd,
                                     &mut delta.messages,
                                 );
-                                let cursor = super::resume::encode_cursor(
-                                    epoch.clone(),
-                                    &incarnation,
-                                    delta.end,
-                                );
-                                if let Some(cursor_str) = cursor.clone() {
-                                    let snap = stored_snapshot_for_cache(
-                                        &delta.messages,
-                                        delta.start,
-                                        delta.end,
-                                        total,
-                                    );
-                                    svc.chat_registry.row_cache.extend_delta(
-                                        tab_id,
-                                        &epoch,
-                                        &incarnation.id,
-                                        cursor_str,
-                                        &snap,
-                                    );
-                                }
+                                let cursor =
+                                    StoredTailStamp::capture(&path, &incarnation.id, delta.end)
+                                        .and_then(|stamp| {
+                                            encode_stored_cursor(epoch.clone(), &stamp, delta.end)
+                                        });
+                                svc.chat_registry.row_cache.drop_tab(tab_id);
                                 return Ok(Some(ResolvedStart {
                                     kind: ChatStartKind::Delta,
                                     file_length: total,
@@ -918,7 +988,6 @@ pub fn start_with_known(
                                     end: delta.end,
                                     messages: delta.messages,
                                     cursor,
-                                    always_attach_runtime: false,
                                 }));
                             }
                         }
@@ -926,77 +995,31 @@ pub fn start_with_known(
                 }
             }
 
-            // Fast-path 2: server RowCache already holds this tab's tail window for the same incarnation.
+            // Fast-path 2: server RowCache serves an exact unchanged tail hit (same boot incarnation, tail hash, and mtime).
             if let Some(incarnation) =
                 super::resume::capture_incarnation(&source, &epoch, &path, total, None)
             {
-                if let Some(entry) =
-                    svc.chat_registry
+                if let Some(stamp) = StoredTailStamp::capture(&path, &incarnation.id, total) {
+                    let encoded_stamp = stamp.encode();
+                    if let Some(entry) = svc
+                        .chat_registry
                         .row_cache
-                        .get(tab_id, &epoch, &incarnation.id, total)
-                {
-                    let resumed = entry.resume(&epoch, &incarnation.id, total, |known| {
-                        if total.saturating_sub(known.end_offset) > INITIAL_WINDOW_BYTES
-                            || !super::resume::boundary(&path, known.end_offset).unwrap_or(false)
-                        {
-                            return None;
-                        }
-                        let mut delta = read_stored_delta(
-                            provider.as_ref(),
-                            &path,
-                            session,
-                            known.end_offset,
-                            total,
-                        )
-                        .ok()?;
-                        let same = super::resume::capture_incarnation(
-                            &source,
-                            &epoch,
-                            &path,
-                            delta.end,
-                            Some(&incarnation),
-                        )
-                        .is_some_and(|current| current == incarnation);
-                        if !same || delta.end == known.end_offset {
-                            return None;
-                        }
-                        bootstrap_origin::restore(
-                            tab_id,
-                            provider.id(),
-                            session,
-                            cwd,
-                            &mut delta.messages,
-                        );
-                        Some(stored_snapshot_for_cache(
-                            &delta.messages,
-                            delta.start,
-                            delta.end,
-                            total,
-                        ))
-                    });
-                    if let Some(snap) = resumed {
-                        if snap.start_offset == 0 || snap.messages.len() >= INITIAL_MIN_ROWS {
-                            let cursor = super::resume::encode_cursor(
-                                epoch.clone(),
-                                &incarnation,
-                                snap.end_offset,
-                            );
-                            if entry.file_length() != total {
-                                if let Some(cursor_str) = cursor.clone() {
-                                    svc.chat_registry
-                                        .row_cache
-                                        .insert(tab_id, &epoch, cursor_str, &snap);
-                                }
+                        .get(tab_id, &epoch, &encoded_stamp, total)
+                        .filter(|entry| entry.file_length() == total)
+                    {
+                        if let Some(snap) = entry.resume(&epoch, &encoded_stamp, total, |_| None) {
+                            if snap.start_offset == 0 || snap.messages.len() >= INITIAL_MIN_ROWS {
+                                let cursor =
+                                    encode_stored_cursor(epoch.clone(), &stamp, snap.end_offset);
+                                return Ok(Some(ResolvedStart {
+                                    kind: ChatStartKind::Snapshot,
+                                    file_length: total,
+                                    start: snap.start_offset,
+                                    end: snap.end_offset,
+                                    messages: snap.messages,
+                                    cursor,
+                                }));
                             }
-                            return Ok(Some(ResolvedStart {
-                                kind: ChatStartKind::Snapshot,
-                                file_length: total,
-                                start: snap.start_offset,
-                                end: snap.end_offset,
-                                messages: snap.messages,
-                                cursor,
-                                always_attach_runtime: true,
-                            }));
                         }
                     }
                 }
@@ -1020,8 +1043,8 @@ pub fn start_with_known(
             let cursor =
                 super::resume::capture_incarnation(&source, &epoch, &path, stored.end, None)
                     .and_then(|incarnation| {
-                        let cursor =
-                            super::resume::encode_cursor(epoch.clone(), &incarnation, stored.end)?;
+                        let stamp = StoredTailStamp::capture(&path, &incarnation.id, stored.end)?;
+                        let cursor = encode_stored_cursor(epoch.clone(), &stamp, stored.end)?;
                         let snap = stored_snapshot_for_cache(
                             &stored.messages,
                             stored.start,
@@ -1048,7 +1071,6 @@ pub fn start_with_known(
                 end: stored.end,
                 messages: stored.messages,
                 cursor,
-                always_attach_runtime: true,
             }))
         },
     )?;
@@ -1060,16 +1082,15 @@ pub fn start_with_known(
         end,
         messages,
         cursor,
-        always_attach_runtime,
     }) = resolved
     else {
         return Ok(None);
     };
     binding_matches(svc, tab_id, &tab)?;
-    super::structured_sink::seed_snapshot(tab_id, Some(session), nonce.as_deref(), &messages);
-    if !tab.frozen
-        && (always_attach_runtime || runtime_needs_attach(svc, tab_id, session, nonce.as_deref()))
-    {
+    if kind != ChatStartKind::Unchanged && !messages.is_empty() {
+        super::structured_sink::seed_snapshot(tab_id, Some(session), nonce.as_deref(), &messages);
+    }
+    if !tab.frozen {
         start_runtime(svc, tab_id, nonce.as_deref());
     }
     Ok(Some(ChatStartResult {
