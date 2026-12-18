@@ -116,6 +116,17 @@ with full RPC paging and item cursors. Missing hooks retain the static capabilit
 hook failures decline native storage. Core runs the check off the async runtime.
 Keep own-session filtering in the stored projector and cover native/JS policy parity.
 
+`agentRuntime.mcpConfig` declares an `mcpConfig(request)` export that lists, previews,
+applies and checks the MCP servers in the harness's own settings files. Build it from
+`runMcpConfig` in `plugins/provider-shared/mcpConfig.ts` with a dialect: the files per
+scope, how one entry reads and writes, and whether the file can turn a server off.
+Values of variables and headers never leave the module, a write needs the revision of
+the preview, and the lock is a sidecar file (the host's `lockFile` creates and locks the
+path it is given). The host supplies `cwd` and the account's `configHome`. A provider
+without the export declares nothing and the dialog offers no settings management.
+`host.exec` takes an optional `cwd`: the plugin must be able to read that folder, and
+a detached process refuses it.
+
 Runtime agent rows may carry `agent_parent_thread_id` beside `agent_id`, `agent_ordinal`, `agent_state`, `agent_description`, `agent_model` and `agent_reasoning_effort` in `toolInput`. Emit the parent marker only for provider-authenticated spawn/activity receivers. The host records those children under the current root binding and permits descendant `readHistory` requests with an exact `call.target.threadId`, never child sends, rebinds, notifications or response side effects. Ordinary references to another thread grant no inspection authority.
 
 Live agent activity also carries `agent_binding_nonce` and `agent_runtime_epoch` from its runtime context. Historical activity cannot establish liveness: the background panel shows unknown status without elapsed time unless those fields match the current parent binding.

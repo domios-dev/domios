@@ -268,6 +268,9 @@ pub struct AgentRuntimeCapability {
     pub http_sse: Option<super::RuntimeHttpSse>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub local_image_paths: bool,
+    /// The plugin's `mcpConfig` export reads and edits the harness's own MCP server settings.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mcp_config: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub host_mcp: Option<super::RuntimeHostMcpDeclaration>,

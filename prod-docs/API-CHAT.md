@@ -117,7 +117,8 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming from `cursor` (optional `{eventStreamId?, chatTabGeneration?, chatTabs?}` updates SSE chat interest before reading deltas). |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
 | POST | `/api/tabs/{id}/agent/runtime/mcp` | Local owner only: inspect sanitized live MCP server status (`status`) or reconnect/toggle an approved named server (`reconnect`, `toggle`) on the tab's existing live SDK session without spawning. |
+| POST | `/api/tabs/{id}/agent/mcp-config` | Local owner only: `list` the MCP servers in the harness's own settings files, `plan` and `apply` one add, edit, remove or on/off change, or `check` one server by running it once. `check` needs the listed server's `revision`; for a project entry it first answers `confirm` with what would run, and runs only when sent again with `confirmed`. Values of variables and headers are not returned, except a project entry's env values in that `confirm` answer. |
 | GET | `/api/tabs/{id}/prompt-suggestion` | Read the tab's current composer next-prompt suggestion. |
 | DELETE | `/api/tabs/{id}/prompt-suggestion` | Dismiss the tab's current or pending composer next-prompt suggestion (optional `?turn_key=...` scopes dismissal to that turn). |
 
-<!-- revision: 24 -->
+<!-- revision: 26 -->

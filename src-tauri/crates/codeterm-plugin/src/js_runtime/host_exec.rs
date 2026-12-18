@@ -10,7 +10,7 @@ mod output;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -96,6 +96,10 @@ struct ExecOpts {
     bin: String,
     #[serde(default)]
     args: Vec<String>,
+    /// Folder the process starts in; it must be readable by the plugin. Not for detached ones.
+    #[serde(default)]
+    #[ts(optional)]
+    cwd: Option<String>,
     #[serde(default)]
     env: HashMap<String, String>,
     #[serde(default)]
@@ -186,6 +190,14 @@ fn run_with_host_env_for_job(
     if let Err(error) = validate_detached_log(&opts, sandbox) {
         return err(&error);
     }
+    if let Some(cwd) = opts.cwd.as_deref() {
+        if opts.detach {
+            return err("exec cwd is not supported for a detached process");
+        }
+        if !sandbox.can_read(cwd) {
+            return err(&format!("exec cwd denied: {cwd} is outside plugin read roots"));
+        }
+    }
     if let Some(conversation) = opts.conversation.as_deref() {
         return run_conversation(&opts, conversation, sandbox.extra_bin_dirs());
     }
@@ -203,6 +215,9 @@ fn run_with_host_env_for_job(
         Err(error) => return err(&error),
     };
     apply_search_path(&mut command, &resolved, &opts.env, sandbox.extra_bin_dirs());
+    if let Some(cwd) = &opts.cwd {
+        command.current_dir(cwd);
+    }
     let mut child = match child::Owned::spawn(
         command
             .args(&opts.args)
@@ -295,6 +310,9 @@ fn run_conversation(
         Err(error) => return err(&error),
     };
     apply_search_path(&mut command, &resolved, &opts.env, extra_bin_dirs);
+    if let Some(cwd) = &opts.cwd {
+        command.current_dir(cwd);
+    }
     let mut child = match child::Owned::spawn(
         command
             .args(&opts.args)
@@ -320,26 +338,11 @@ fn run_conversation(
 
     let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     child.add_reader(std::thread::spawn(move || {
-        let mut reader = BufReader::new(stdout_pipe);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    if line_tx.send(line.clone()).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
+        output::forward_lines(stdout_pipe, &line_tx)
     }));
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     child.add_reader(std::thread::spawn(move || {
-        let mut text = String::new();
-        let mut reader = BufReader::new(stderr_pipe);
-        let _ = reader.read_to_string(&mut text);
-        let _ = err_tx.send(text);
+        let _ = err_tx.send(output::tail_text(stderr_pipe));
     }));
 
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).max(1));

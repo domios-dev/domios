@@ -59,7 +59,7 @@ import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { lockedView } from "../billing/freeLimitModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
-import { liveMcpVisible } from "./mcpModel";
+import { mcpConfigurable, mcpVisible } from "./mcpModel";
 import { SessionMcpDialog } from "./SessionMcpDialog";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
@@ -167,7 +167,7 @@ export function TabTopBar({
     && !tabMenu.tab.locked
     && !tabMenu.tab.ownership
     && !tabMenu.tab.neighbor_authority
-    && liveMcpVisible(tabMenu.context.descriptor?.agent_runtime, tabMenu.tab),
+    && mcpVisible(tabMenu.context.descriptor?.agent_runtime, tabMenu.tab),
   );
   const mcpLocked = Boolean(tabMenu && (tabMenu.context.lock ?? lockedView("agent.tabs", tabMenu.tab)).locked);
   const mcpSessionKey = `${tabId}:${menuTab?.agent_type ?? ""}:${menuTab?.agent_session_id ?? ""}:${menuTab?.session_binding_nonce ?? ""}:${menuTab?.account?.id ?? ""}`;
@@ -484,6 +484,7 @@ export function TabTopBar({
           sessionKey={mcpSessionKey}
           anchorRef={actionsTriggerRef}
           onClose={() => setMcpOpen(false)}
+          configurable={mcpConfigurable(tabMenu?.context.descriptor?.agent_runtime, menuTab)}
         />
       )}
       {memberClose.dialog}

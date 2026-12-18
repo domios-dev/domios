@@ -648,6 +648,7 @@
   "src/components/Terminal/composerQueueModel.test.ts",
   "src/lib/slashCommands.test.ts",
   "src/components/Terminal/SessionMcpDetails.test.tsx",
+  "src/components/Terminal/SessionMcpSettings.test.tsx",
   "src/components/Terminal/missingFolderRecovery.test.tsx",
   "packages/chat-ui/src/CommandOutput.test.tsx",
   "src/store/multiplexer/requestTabClose.test.ts",

@@ -81,3 +81,26 @@ fn live_snapshot_mirrors_the_bounded_prefix_and_holds_back_a_split_character() {
     assert_eq!(live.snapshot().stderr.map(|text| text.len()), Some(LIMIT));
     assert_eq!(captured.bytes, LIMIT + 7);
 }
+
+#[test]
+fn conversation_output_is_bounded_while_it_is_read() {
+    let noise = format!("{}\n", "x".repeat(1024)).repeat(LIMIT / 1024 + 8);
+    let reply = "{\"id\":1,\"result\":{}}\n";
+    let stdout = format!("{noise}{reply}");
+    let (sender, received) = std::sync::mpsc::channel();
+    forward_lines(stdout.as_bytes(), &sender);
+    drop(sender);
+    let lines: Vec<String> = received.iter().collect();
+    assert!(lines.iter().map(String::len).sum::<usize>() <= LIMIT + reply.len());
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(reply),
+        "a reply survives the noise before it"
+    );
+
+    let mut stderr = vec![b'x'; 3 * LIMIT];
+    stderr.extend_from_slice(b"\xff reason");
+    let tail = tail_text(stderr.as_slice());
+    assert!(tail.len() <= LIMIT + 2);
+    assert!(tail.ends_with(" reason"));
+}

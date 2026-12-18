@@ -13,6 +13,8 @@ import { decisionModel } from "./decisionModel";
 import { variantLaunch } from "./modelVariants";
 import {runtimePlan, runtimeResponse, runtimeReduce} from "./runtime";
 import {cliGeneration, v2Arguments, v2ConfigCommand, type CliGeneration} from "./cliLaunch";
+import { runMcpConfig, type McpConfigRequest } from "../../provider-shared/mcpConfig";
+import { openCodeMcpDialect } from "./mcpConfig";
 
 // OpenCode (sst/opencode) provider plugin (runtime logic, capability: agentProvider).
 // ProviderPlugin contract is the separate src/index.ts artifact the app imports.
@@ -87,6 +89,7 @@ const plugin = {
   parseUsageRecord,
   usageSqlQuery: (scoped: boolean) => `SELECT rowid, id, data FROM message WHERE rowid > ?1 AND rowid <= ?2 ${scoped ? "AND session_id = ?3 " : ""}ORDER BY rowid ASC`,
   ...runPromptSteps(() => host.agentRun),
+  mcpConfig: (request: McpConfigRequest) => runMcpConfig(host, openCodeMcpDialect(host.io), request),
   sessionResume: () => ({ exact: true }),
   checkForUpdate: checkOpencodeUpdate,
   ...modelSwitch,

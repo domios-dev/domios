@@ -10,6 +10,7 @@ export interface SessionMcpDialogProps {
   sessionKey: string;
   anchorRef: RefObject<HTMLElement | null>;
   onClose: () => void;
+  configurable?: boolean;
 }
 
 function SessionMcpDialogBody({
@@ -17,6 +18,7 @@ function SessionMcpDialogBody({
   sessionKey,
   anchorRef,
   onClose,
+  configurable,
 }: Omit<SessionMcpDialogProps, "open">) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -52,6 +54,7 @@ function SessionMcpDialogBody({
         key={sessionKey}
         tabId={tabId}
         titleId={titleId}
+        configurable={configurable}
         headerActions={(
           <Button
             ref={closeButtonRef}
@@ -77,6 +80,7 @@ export function SessionMcpDialog(props: SessionMcpDialogProps) {
       sessionKey={props.sessionKey}
       anchorRef={props.anchorRef}
       onClose={props.onClose}
+      configurable={props.configurable}
     />
   );
 }
