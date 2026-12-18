@@ -152,14 +152,14 @@ async fn cron_entry_off_runtime_route_disable_parks_commit_while_unrelated_route
 
 #[test]
 fn unregistered_run_provider_resolves_through_the_owning_session() {
-    let owner = || Some(("claude".to_string(), Some("/proj".to_string())));
+    let owner = || Some(("provider-a".to_string(), Some("/proj".to_string())));
     let (provider, cwd) =
         super::resolve_run_provider(false, "launch-alias".into(), "/old".into(), owner).unwrap();
-    assert_eq!((provider.as_str(), cwd.as_str()), ("claude", "/proj"));
+    assert_eq!((provider.as_str(), cwd.as_str()), ("provider-a", "/proj"));
 
     let (provider, cwd) =
-        super::resolve_run_provider(true, "codex".into(), "/old".into(), || None).unwrap();
-    assert_eq!((provider.as_str(), cwd.as_str()), ("codex", "/old"));
+        super::resolve_run_provider(true, "provider-b".into(), "/old".into(), || None).unwrap();
+    assert_eq!((provider.as_str(), cwd.as_str()), ("provider-b", "/old"));
 
     assert!(
         super::resolve_run_provider(false, "launch-alias".into(), "/old".into(), || None).is_err()

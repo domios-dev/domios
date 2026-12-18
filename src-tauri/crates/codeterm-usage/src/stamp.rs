@@ -54,30 +54,30 @@ mod tests {
     #[test]
     fn latest_parsed_snapshot_at_or_before_the_fact() {
         let rows = [
-            reading(1_000, "claude", Some("a"), true, Some(10.0)),
-            reading(2_000, "claude", Some("a"), true, Some(20.0)),
-            reading(3_000, "claude", Some("a"), true, Some(30.0)),
-            reading(2_500, "claude", Some("a"), false, Some(99.0)),
-            reading(2_400, "claude", Some("a"), true, None),
-            reading(2_200, "codex", Some("a"), true, Some(5.0)),
-            reading(1_800, "claude", Some("b"), true, Some(7.0)),
+            reading(1_000, "fixture-a", Some("a"), true, Some(10.0)),
+            reading(2_000, "fixture-a", Some("a"), true, Some(20.0)),
+            reading(3_000, "fixture-a", Some("a"), true, Some(30.0)),
+            reading(2_500, "fixture-a", Some("a"), false, Some(99.0)),
+            reading(2_400, "fixture-a", Some("a"), true, None),
+            reading(2_200, "fixture-b", Some("a"), true, Some(5.0)),
+            reading(1_800, "fixture-a", Some("b"), true, Some(7.0)),
         ];
         assert_eq!(
-            latest_weekly_pct(&rows, "claude", Some("a"), 2_500),
+            latest_weekly_pct(&rows, "fixture-a", Some("a"), 2_500),
             Some(20.0)
         );
         assert_eq!(
-            latest_weekly_pct(&rows, "claude", Some("a"), 1_000),
+            latest_weekly_pct(&rows, "fixture-a", Some("a"), 1_000),
             Some(10.0)
         );
-        assert_eq!(latest_weekly_pct(&rows, "claude", Some("a"), 999), None);
+        assert_eq!(latest_weekly_pct(&rows, "fixture-a", Some("a"), 999), None);
         assert_eq!(
-            latest_weekly_pct(&rows, "claude", None, 1_900),
+            latest_weekly_pct(&rows, "fixture-a", None, 1_900),
             Some(7.0),
             "an unknown account uses the latest reading for the provider"
         );
         assert_eq!(
-            latest_weekly_pct(&rows, "claude", Some("missing"), 9_000),
+            latest_weekly_pct(&rows, "fixture-a", Some("missing"), 9_000),
             None
         );
     }

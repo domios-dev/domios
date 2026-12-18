@@ -47,7 +47,7 @@ fn settle_attribution(tab: &str, provider: &str, plan: Option<&str>) -> KpiAttri
         )
         .role(Some(AgentRole::Worker), None)
         .provider(Some(provider.into()))
-        .model(Some("claude-fixture".into()))
+        .model(Some("fixture-model".into()))
         .workspace(Some("ws-rebuild".into()))
         .team(Some(identity_missing::NO_TEAM.into()))
         .effort(Some("high".into()))
@@ -452,17 +452,34 @@ fn fact_keys(db: &Path) -> Vec<String> {
     rows.collect::<Result<_, _>>().unwrap()
 }
 
+const STREAMED_FIXTURE: &str = concat!(
+    r#"{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"List the enum-like constants in the demo folder."},"uuid":"00000000-0000-4000-8000-000000000001","timestamp":"2026-09-13T18:55:51.854Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000001","isSidechain":false,"message":{"model":"fixture-model","id":"msg_01AAAAAAAAAAAAAAAAAAAAAA","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"","signature":""}],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":8,"cache_creation_input_tokens":1896,"cache_read_input_tokens":36329,"cache_creation":{"ephemeral_5m_input_tokens":1896,"ephemeral_1h_input_tokens":0},"output_tokens":1,"service_tier":"standard"}},"apiBlockIndex":0,"requestId":"req_01AAAAAAAAAAAAAAAAAAAAAA","type":"assistant","uuid":"00000000-0000-4000-8000-000000000002","timestamp":"2026-09-13T18:55:55.756Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000002","isSidechain":false,"message":{"model":"fixture-model","id":"msg_01AAAAAAAAAAAAAAAAAAAAAA","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01AAAAAAAAAAAAAAAAAAAAA1","name":"Grep","input":{"pattern":"enum","path":"/repo/demo"}}],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":8,"cache_creation_input_tokens":1896,"cache_read_input_tokens":36329,"cache_creation":{"ephemeral_5m_input_tokens":1896,"ephemeral_1h_input_tokens":0},"output_tokens":160,"service_tier":"standard"}},"apiBlockIndex":1,"requestId":"req_01AAAAAAAAAAAAAAAAAAAAAA","type":"assistant","uuid":"00000000-0000-4000-8000-000000000003","timestamp":"2026-09-13T18:55:56.329Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000003","isSidechain":false,"message":{"model":"fixture-model","id":"msg_01AAAAAAAAAAAAAAAAAAAAAA","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01AAAAAAAAAAAAAAAAAAAAA2","name":"Glob","input":{"pattern":"**/*.py"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":8,"cache_creation_input_tokens":1896,"cache_read_input_tokens":36329,"cache_creation":{"ephemeral_5m_input_tokens":1896,"ephemeral_1h_input_tokens":0},"output_tokens":160,"service_tier":"standard"}},"apiBlockIndex":2,"requestId":"req_01AAAAAAAAAAAAAAAAAAAAAA","type":"assistant","uuid":"00000000-0000-4000-8000-000000000004","timestamp":"2026-09-13T18:55:56.394Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000004","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01AAAAAAAAAAAAAAAAAAAAA1","type":"tool_result","content":"demo/constants.py"}]},"uuid":"00000000-0000-4000-8000-000000000005","timestamp":"2026-09-13T18:55:57.100Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000005","isSidechain":false,"message":{"model":"fixture-model","id":"msg_01BBBBBBBBBBBBBBBBBBBBBB","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"","signature":""}],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":8,"cache_creation_input_tokens":2309,"cache_read_input_tokens":38225,"cache_creation":{"ephemeral_5m_input_tokens":2309,"ephemeral_1h_input_tokens":0},"output_tokens":1,"service_tier":"standard"}},"apiBlockIndex":0,"requestId":"req_01BBBBBBBBBBBBBBBBBBBBBB","type":"assistant","uuid":"00000000-0000-4000-8000-000000000006","timestamp":"2026-09-13T18:55:58.824Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+    r#"{"parentUuid":"00000000-0000-4000-8000-000000000006","isSidechain":false,"message":{"model":"fixture-model","id":"msg_01BBBBBBBBBBBBBBBBBBBBBB","type":"message","role":"assistant","content":[{"type":"text","text":"Found three enum-like constant groups."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":8,"cache_creation_input_tokens":2309,"cache_read_input_tokens":38225,"cache_creation":{"ephemeral_5m_input_tokens":2309,"ephemeral_1h_input_tokens":0},"output_tokens":447,"service_tier":"standard"}},"apiBlockIndex":1,"requestId":"req_01BBBBBBBBBBBBBBBBBBBBBB","type":"assistant","uuid":"00000000-0000-4000-8000-000000000007","timestamp":"2026-09-13T18:55:59.976Z","userType":"external","entrypoint":"cli","cwd":"/repo/demo","sessionId":"11111111-1111-4111-8111-111111111111","version":"2.1.270","gitBranch":"HEAD"}"#,
+    "\n",
+);
+
 #[test]
 fn rebuild_usage_regenerates_facts_from_transcripts_and_is_idempotent() {
     let dir = scratch("facts");
-    let claude = dir.join("claude.jsonl");
-    write(&claude, CLAUDE_STREAMED);
+    let transcript = dir.join("streamed.jsonl");
+    write(&transcript, STREAMED_FIXTURE);
     let db = dir.join("kpi_ledger.db");
     let ledger = Arc::new(KpiLedger::open_at(&db).unwrap());
     let recorder = KpiRecorder::with_ledger(ledger.clone());
     recorder.request_ingest(
-        UsageSource::new(&claude),
-        settle_attribution("tab-claude", "claude", Some("pl_claude")),
+        UsageSource::new(&transcript),
+        settle_attribution("tab-fixture", "fixture-provider", Some("pl_fixture")),
     );
     recorder.drain();
     let ingested = fact_keys(&db);
@@ -487,18 +504,18 @@ fn rebuild_usage_regenerates_facts_from_transcripts_and_is_idempotent() {
 #[test]
 fn rebuild_usage_rejects_rows_without_a_usable_transcript() {
     let dir = scratch("rejects");
-    let claude = dir.join("claude.jsonl");
+    let transcript = dir.join("streamed.jsonl");
     let gone = dir.join("gone.jsonl");
-    write(&claude, CLAUDE_STREAMED);
+    write(&transcript, STREAMED_FIXTURE);
     write(&gone, SIDECHAIN);
     let db = dir.join("kpi_ledger.db");
     let source = |path: &PathBuf| LegacySource {
         path: path.clone(),
-        tab: "tab-claude",
-        plan: "pl_claude",
-        provider: "claude",
+        tab: "tab-fixture",
+        plan: "pl_fixture",
+        provider: "fixture-provider",
     };
-    legacy_ledger(&db, &[source(&claude), source(&gone)]);
+    legacy_ledger(&db, &[source(&transcript), source(&gone)]);
     let ledger = Arc::new(KpiLedger::open_at(&db).unwrap());
     let recorder = KpiRecorder::with_ledger(ledger.clone());
     std::fs::remove_file(&gone).unwrap();

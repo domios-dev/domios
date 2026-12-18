@@ -8,7 +8,7 @@ fn candidate(effort: Option<&str>, response: &str) -> UsageCandidate {
             task_id: None,
             tab_id: "tab".into(),
             role: Some("worker".into()),
-            provider: "claude".into(),
+            provider: "fixture-provider".into(),
             model: Some("opus".into()),
             timestamp: 1_700_000_000,
             kind: KpiEventKind::TokenUsage,
@@ -400,7 +400,7 @@ fn transcript_parity_fails_per_session_until_each_response_has_a_fact_or_reject(
     let (_dir, ledger) = ledger();
     let coverage = |responses: &[(&str, u64)]| {
         vec![TranscriptCoverage {
-            provider: "claude".into(),
+            provider: "fixture-provider".into(),
             session_id: "bound-session".into(),
             fact_session: "session".into(),
             responses: responses
@@ -432,7 +432,10 @@ fn transcript_parity_fails_per_session_until_each_response_has_a_fact_or_reject(
         parity(&report),
         (
             1,
-            vec!["claude/bound-session: transcript=3 facts=0 rejects=0 missing=3".to_string()]
+            vec![
+                "fixture-provider/bound-session: transcript=3 facts=0 rejects=0 missing=3"
+                    .to_string()
+            ]
         )
     );
 
@@ -444,7 +447,9 @@ fn transcript_parity_fails_per_session_until_each_response_has_a_fact_or_reject(
         .unwrap();
     assert_eq!(
         parity(&ledger.usage_audit_with(&all).unwrap()).1,
-        vec!["claude/bound-session: transcript=3 facts=1 rejects=1 missing=1".to_string()]
+        vec![
+            "fixture-provider/bound-session: transcript=3 facts=1 rejects=1 missing=1".to_string()
+        ]
     );
 
     ledger

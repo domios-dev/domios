@@ -469,6 +469,19 @@ fn record_kpi_runtime_usage_refuses_incomplete_envelope() {
     );
 }
 
+const SESSION_USAGE_FIXTURE: &str = concat!(
+    r#"{"type":"user","timestamp":"2026-07-17T13:01:20.100Z","message":{"role":"user","content":"start"}}"#,
+    "\n",
+    r#"{"type":"assistant","timestamp":"2026-07-17T13:01:25.834Z","message":{"role":"assistant","model":"fixture-model","usage":{"input_tokens":2,"cache_creation_input_tokens":24382,"cache_read_input_tokens":25382,"output_tokens":204}}}"#,
+    "\n",
+    r#"{"type":"assistant","timestamp":"2026-07-17T13:02:01.010Z","message":{"role":"assistant","model":"fixture-model","usage":{"input_tokens":6,"cache_creation_input_tokens":1200,"cache_read_input_tokens":49764,"output_tokens":88}}}"#,
+    "\n",
+    r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-07-17T13:05:00.000Z","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":944410,"postTokens":413282,"cumulativeDroppedTokens":531128,"durationMs":101922}}"#,
+    "\n",
+    r#"{"type":"assistant","timestamp":"2026-07-17T13:06:11.500Z","message":{"role":"assistant","model":"fixture-model","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":413282,"output_tokens":1508}}}"#,
+    "\n",
+);
+
 #[test]
 fn request_kpi_usage_ingest_refuses_incomplete_envelope() {
     use crate::agent::kpi::UsageSource;
@@ -476,20 +489,16 @@ fn request_kpi_usage_ingest_refuses_incomplete_envelope() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     {
         let pane = mux.get_tab_mut(&tab).unwrap();
-        pane.agent_type = Some("claude".into());
+        pane.agent_type = Some("fixture-provider".into());
         pane.role = Some(AgentRole::Worker);
     }
     let (fixture, ledger) = fixture_with_kpi(mux);
     let session = fixture.temp.path().join("session.jsonl");
-    std::fs::write(
-        &session,
-        include_str!("../../agent/kpi/usage/fixtures/claude-session.jsonl"),
-    )
-    .unwrap();
+    std::fs::write(&session, SESSION_USAGE_FIXTURE).unwrap();
 
     let incomplete = crate::agent::kpi::KpiAttribution::for_tab(&tab)
-        .provider(Some("claude".into()))
-        .model(Some("claude-opus".into()));
+        .provider(Some("fixture-provider".into()))
+        .model(Some("fixture-model".into()));
     assert!(incomplete.token_usage_refuse_reason().is_some());
     fixture
         .service
@@ -521,11 +530,7 @@ fn tab_usage_sources_skips_without_session_id() {
     }
     let (fixture, ledger) = fixture_with_kpi(mux);
     let session = fixture.temp.path().join("session.jsonl");
-    std::fs::write(
-        &session,
-        include_str!("../../agent/kpi/usage/fixtures/claude-session.jsonl"),
-    )
-    .unwrap();
+    std::fs::write(&session, SESSION_USAGE_FIXTURE).unwrap();
     fixture.service.agent_registry.register_provider(Box::new(
         crate::agent::test_provider::MockProvider::with_session_file("worker-mock", session),
     ));
@@ -691,11 +696,7 @@ fn on_agent_turn_settled_worker_with_sources_records_token_usage() {
     }
     let (fixture, ledger) = fixture_with_kpi(mux);
     let session = fixture.temp.path().join("session.jsonl");
-    std::fs::write(
-        &session,
-        include_str!("../../agent/kpi/usage/fixtures/claude-session.jsonl"),
-    )
-    .unwrap();
+    std::fs::write(&session, SESSION_USAGE_FIXTURE).unwrap();
     fixture.service.agent_registry.register_provider(Box::new(
         crate::agent::test_provider::MockProvider::with_session_file("worker-mock", session)
             .with_session_model("sess-worker", "grok-4.5"),

@@ -198,7 +198,7 @@ mod tests {
             team_id: Some("team-cron".into()),
             model: Some("sonnet".into()),
             effort: Some("medium".into()),
-            provider: Some("claude".into()),
+            provider: Some("fixture-provider".into()),
         }
     }
 
@@ -282,7 +282,7 @@ mod tests {
             task_id: None,
             tab_id: "tab-cron".into(),
             role: Some(identity_missing::NO_ROLE.into()),
-            provider: "claude".into(),
+            provider: "fixture-provider".into(),
             model: Some("sonnet".into()),
             timestamp: 0,
             kind: KpiEventKind::TokenUsage,
