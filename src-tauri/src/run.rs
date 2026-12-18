@@ -1,5 +1,7 @@
 mod development_context;
 mod isolated_update;
+#[cfg(target_os = "macos")]
+mod macos_undo_shortcuts;
 mod quit_plan;
 
 use crate::crash;
@@ -119,6 +121,7 @@ pub fn run(
             startup::build_system_tray(app)?;
             #[cfg(target_os = "macos")]
             {
+                macos_undo_shortcuts::install();
                 let _ = MAC_CLIENT_APP.set(app_handle.clone());
                 codeterm_crash::crash::macos_quit::install_quit_hook_with(mac_client_quit);
             }
