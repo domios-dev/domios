@@ -135,7 +135,7 @@ export function configureLocalPreviews(): void {
   configureHtmlFileLoader((path, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
   configureLocalArtifactLoader((path, kind, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
   // Older peers answer the check without `media`; their pictures keep the 16:9 box.
-  configureMediaSizeProbe(async (tabId, paths) => (await invoke<{ media?: ProbedMedia[] }>("check_local_preview_files", { paths, tabId })).media ?? []);
+  configureMediaSizeProbe(async (tabId, paths) => (await invoke<{ media?: ProbedMedia[] }>("check_local_preview_files", { paths, tabId, sizesOnly: true })).media ?? []);
   configureMediaLeaseLoader((tabId, path, signal) => measuredPreview(tabId, () => {
     const load = () => leaseMedia(tabId, path, signal);
     return tabId ? recoverPreview(tabId, load, signal) : load();

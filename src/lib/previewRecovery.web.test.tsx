@@ -150,9 +150,8 @@ it("shows all 120 pictures of 60 comparisons while loading only a few at once", 
   let running = 0;
   let most = 0;
   serve(async (path, body) => {
-    // The one batched size request and its preparation are not picture loads.
+    // The one batched size request is not a picture load.
     if (path.endsWith("/preview/check")) return Response.json({ paths: [], home: null, media: [] });
-    if (path.endsWith("/preview/prepare")) return Response.json({ state: "ready", index_id: "idx" });
     running += 1;
     most = Math.max(most, running);
     await Promise.resolve();
