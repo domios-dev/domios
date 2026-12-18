@@ -3,7 +3,6 @@ import {
   computeToolDiffs,
   extractAutoCompactInfo,
   extractContextTokens,
-  extractModelUsageTotals,
   extractToolResultText,
   isImageDisplayMetadata,
   mapRateLimitEvent,
@@ -12,6 +11,7 @@ import {
   summarizeToolCall,
   extractMsgSessionId,
 } from "./messages.mjs";
+import { advanceSessionUsage } from "./usageDelta.mjs";
 import {
   createBackgroundTaskLedger,
   handleSdkTaskMessage,
@@ -89,6 +89,7 @@ export function createTurnStreamState({
     toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
     streamedItemIds: new Set(), toolsById: new Map(),
     latestContextTokens: null, emittedResultUsage: false,
+    hasUsageBaseline: false, usageBaseline: null,
     expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
     preResultSuggestionCount: 0, resultOutcome: null, resultError: null, errorKind: null,
@@ -662,7 +663,7 @@ export function createSessionRecord(launchScope, {
     systemPrompt, persisted, identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
     lastContextWindow: 0, lastAutoCompactWindow: null, lastCompactionThreshold: null, lastUsedTokens: null,
-    promptCache: null, scope: { ...launchScope },
+    usageState: null, promptCache: null, scope: { ...launchScope },
   };
 }
 
@@ -833,36 +834,48 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     }
     // A late message is answered in its own result, which must not inherit this one's failure.
     streamState.errorKind = null;
-    const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
-    if (totals && !streamState.emittedResultUsage) {
-      // Totals are cumulative per process, so the result that ends the turn replaces a held one.
-      streamState.emittedResultUsage = streamState.sawResult;
-      if (totals.window_tokens && session) {
-        session.lastContextWindow = totals.window_tokens;
+    if (!streamState.emittedResultUsage) {
+      if (!streamState.hasUsageBaseline) {
+        streamState.usageBaseline = session?.usageState ?? null;
+        streamState.hasUsageBaseline = true;
       }
-      const usedTokens = resultContextTokens(msg.usage, streamState);
-      if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;
-      const windowTokens = totals.window_tokens || session?.lastContextWindow || 0;
-      const threshold = resolveSessionCompactionThreshold(session, windowTokens);
-      if (usedTokens !== null) {
-        emit(makeRpcNotification("context/updated", {
+      const advanced = advanceSessionUsage(streamState.usageBaseline, {
+        modelUsage: msg.modelUsage,
+        usage: msg.usage,
+        totalCostUsd: msg.total_cost_usd,
+      });
+      if (advanced) {
+        // Snapshot turn baseline once so a held mid-turn result and the settling result share one delta origin.
+        streamState.emittedResultUsage = streamState.sawResult;
+        if (session) session.usageState = advanced.nextState;
+        const { turnDelta, turnDeltaCostUsd, sessionTotals } = advanced;
+        if (turnDelta.window_tokens && session) {
+          session.lastContextWindow = turnDelta.window_tokens;
+        }
+        const usedTokens = resultContextTokens(msg.usage, streamState);
+        if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;
+        const windowTokens = turnDelta.window_tokens || session?.lastContextWindow || 0;
+        const threshold = resolveSessionCompactionThreshold(session, windowTokens);
+        if (usedTokens !== null) {
+          emit(makeRpcNotification("context/updated", {
+            threadId,
+            used_tokens: usedTokens,
+            window_tokens: windowTokens,
+            ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
+            ...(sessionTotals.cost_micros !== undefined ? { cost_micros: sessionTotals.cost_micros } : {}),
+          }));
+        }
+        emit(makeRpcNotification("usage/updated", {
           threadId,
-          used_tokens: usedTokens,
-          window_tokens: windowTokens,
+          turnId,
+          responseId: `${threadId}:${turnId}`,
+          usage: turnDelta,
+          ...(usedTokens !== null ? { used_tokens: usedTokens } : {}),
+          ...(windowTokens > 0 ? { window_tokens: windowTokens } : {}),
           ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
-          ...(totals.cost_micros !== undefined ? { cost_micros: totals.cost_micros } : {}),
+          totalCostUsd: turnDeltaCostUsd,
         }));
       }
-      emit(makeRpcNotification("usage/updated", {
-        threadId,
-        turnId,
-        responseId: `${threadId}:${turnId}`,
-        usage: totals,
-        ...(usedTokens !== null ? { used_tokens: usedTokens } : {}),
-        ...(windowTokens > 0 ? { window_tokens: windowTokens } : {}),
-        ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
-        totalCostUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : null,
-      }));
     }
     return;
   }
