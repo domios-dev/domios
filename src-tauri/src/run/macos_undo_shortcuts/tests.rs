@@ -8,7 +8,10 @@ fn non_editable_webkit_focus_receives_the_event_and_editable_focus_uses_the_menu
         non_editable_webview(Some(false), has_text_input_context),
         Some(false)
     );
-    assert_eq!(non_editable_webview(Some(true), has_text_input_context), None);
+    assert_eq!(
+        non_editable_webview(Some(true), has_text_input_context),
+        None
+    );
     assert_eq!(non_editable_webview(None, has_text_input_context), None);
 }
 
