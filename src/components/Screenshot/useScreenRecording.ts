@@ -38,7 +38,8 @@ export function useScreenRecording(deps: ScreenRecordingHostDeps): void {
     if (!effect || !api || !capture) return;
     const { resolveDestination, activateTargetTab, onPermissionRequired } = latest.current;
     const notify = (message: string) => {
-      const tabId = resolveDestination(event.type === "toggle" ? event.tabId : null);
+      const requested = event.type === "toggle" ? event.tabId : event.type === "native" ? event.update.tabId : null;
+      const tabId = resolveDestination(requested);
       if (tabId) notifyComposer({ tabId, message });
     };
     const fail = (error: unknown) => {

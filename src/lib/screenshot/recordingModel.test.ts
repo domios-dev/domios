@@ -49,7 +49,7 @@ test("cancelling the selection or discarding the recording attaches nothing", ()
   for (const events of [[toggle, cancel], [toggle, started, cancel]]) {
     const result = run(events);
     assert.equal(result.state.phase, "cancelled");
-    assert.equal(result.effects.at(-1), null);
+    assert.equal(result.effects[result.effects.length - 1], null);
   }
 });
 
