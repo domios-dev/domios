@@ -252,11 +252,7 @@ fn disabled_plugin_disables_crons_and_reenabling_restores_them() {
     let bundle = root.path().join(plugin_id);
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("prompt.md"), "run review\n").unwrap();
-    std::fs::write(
-        bundle.join("grants.yaml"),
-        "permissions:\n  schedules: true\n",
-    )
-    .unwrap();
+    grants::save_grant(&bundle, "schedules", true).unwrap();
     std::fs::write(
         bundle.join("config.yaml"),
         "review_on: true\nreview_freq: weekly\n",

@@ -73,11 +73,7 @@ fn disabled_plugin_contributes_no_hint_and_reenabling_restores_it() {
     let plugin_id = "demo-hint-toggle-test";
     let dir = root.path().join(plugin_id);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("grants.yaml"),
-        "permissions:\n  signal_hints: true\n",
-    )
-    .unwrap();
+    codeterm_plugin::js_runtime::grants::save_grant(&dir, "signal_hints", true).unwrap();
     std::fs::write(dir.join("config.yaml"), "on: true\ntext: active-hint\n").unwrap();
     std::fs::write(
         dir.join("plugin.json"),
