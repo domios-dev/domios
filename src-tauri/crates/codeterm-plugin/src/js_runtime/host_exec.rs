@@ -96,6 +96,10 @@ struct ExecOpts {
     bin: String,
     #[serde(default)]
     args: Vec<String>,
+    /// Folder the process starts in; it must be readable by the plugin. Not for detached ones.
+    #[serde(default)]
+    #[ts(optional)]
+    cwd: Option<String>,
     #[serde(default)]
     env: HashMap<String, String>,
     #[serde(default)]
@@ -186,6 +190,14 @@ fn run_with_host_env_for_job(
     if let Err(error) = validate_detached_log(&opts, sandbox) {
         return err(&error);
     }
+    if let Some(cwd) = opts.cwd.as_deref() {
+        if opts.detach {
+            return err("exec cwd is not supported for a detached process");
+        }
+        if !sandbox.can_read(cwd) {
+            return err(&format!("exec cwd denied: {cwd} is outside plugin read roots"));
+        }
+    }
     if let Some(conversation) = opts.conversation.as_deref() {
         return run_conversation(&opts, conversation, sandbox.extra_bin_dirs());
     }
@@ -203,6 +215,9 @@ fn run_with_host_env_for_job(
         Err(error) => return err(&error),
     };
     apply_search_path(&mut command, &resolved, &opts.env, sandbox.extra_bin_dirs());
+    if let Some(cwd) = &opts.cwd {
+        command.current_dir(cwd);
+    }
     let mut child = match child::Owned::spawn(
         command
             .args(&opts.args)
@@ -295,6 +310,9 @@ fn run_conversation(
         Err(error) => return err(&error),
     };
     apply_search_path(&mut command, &resolved, &opts.env, extra_bin_dirs);
+    if let Some(cwd) = &opts.cwd {
+        command.current_dir(cwd);
+    }
     let mut child = match child::Owned::spawn(
         command
             .args(&opts.args)

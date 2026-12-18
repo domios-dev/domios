@@ -326,7 +326,7 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
   const raw = Object.prototype.hasOwnProperty.call(servers, name) ? servers[name] : refuse(`${name} is no longer in this file.`);
   if (entryRevision(raw) !== request.revision) refuse("This server's settings changed since you saw them. Refresh the list.");
   const fields = dialect.read(raw);
-  const base = fields.cwd || place.cwd;
+  const base = !fields.cwd ? place.cwd : /^([a-z]:)?[\\/]/i.test(fields.cwd) ? fields.cwd : joinPath(place.cwd, fields.cwd);
   // A shared project file arrives with a clone: nothing in it runs, or reads a variable, unseen.
   if (source.scope === "project" && !request.confirmed) {
     return { ok: true, op: "confirm", command: asWritten(fields), folder: base, variables: variablesOf(fields) };
@@ -348,6 +348,8 @@ function* runOnce(io: HostIo, dialect: McpDialect, place: McpPlace, request: Mcp
     bin: local(command),
     args: args.map(local),
     env,
+    // A project's server is written to start in the project; a user's one only if it says where.
+    ...(source.scope !== "user" || fields.cwd ? { cwd: base } : {}),
     conversation: [{ stdin: `${INITIALIZE}\n`, awaitResponseIds: [1] }],
     timeoutMs: CHECK_TIMEOUT_MS,
   });

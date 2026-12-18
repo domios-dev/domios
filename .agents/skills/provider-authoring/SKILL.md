@@ -124,6 +124,8 @@ Values of variables and headers never leave the module, a write needs the revisi
 the preview, and the lock is a sidecar file (the host's `lockFile` creates and locks the
 path it is given). The host supplies `cwd` and the account's `configHome`. A provider
 without the export declares nothing and the dialog offers no settings management.
+`host.exec` takes an optional `cwd`: the plugin must be able to read that folder, and
+a detached process refuses it.
 
 Runtime agent rows may carry `agent_parent_thread_id` beside `agent_id`, `agent_ordinal`, `agent_state`, `agent_description`, `agent_model` and `agent_reasoning_effort` in `toolInput`. Emit the parent marker only for provider-authenticated spawn/activity receivers. The host records those children under the current root binding and permits descendant `readHistory` requests with an exact `call.target.threadId`, never child sends, rebinds, notifications or response side effects. Ordinary references to another thread grant no inspection authority.
 

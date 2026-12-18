@@ -330,6 +330,7 @@ note = """
   assert.deepEqual([asked.variables, asked.folder], [["TOKEN"], "/work/app"]);
   ok(box.call(claudeMcpDialect, { ...run, confirmed: true }), "check");
   assert.equal(box.execs.length, 1);
+  assert.equal(box.execs[0].cwd, "/work/app", "a project server starts in the project");
 }
 
 console.log("mcpConfig: ok");
