@@ -336,10 +336,11 @@ fn run_conversation(
     }));
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     child.add_reader(std::thread::spawn(move || {
-        let mut text = String::new();
+        let mut bytes = Vec::new();
         let mut reader = BufReader::new(stderr_pipe);
-        let _ = reader.read_to_string(&mut text);
-        let _ = err_tx.send(text);
+        let _ = reader.read_to_end(&mut bytes);
+        // A localised console's error text is not UTF-8; losing all of it would hide the reason.
+        let _ = err_tx.send(String::from_utf8_lossy(&bytes).into_owned());
     }));
 
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).max(1));
