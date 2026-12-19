@@ -27,8 +27,7 @@ test("touch release without scrollend keeps momentum ownership", () => {
 
 test("layout compensation never writes through an owned gesture, including spacer exhaustion", () => {
   for (const base of [20000, 500, 100, 0]) {
-    const next = chatSpacerAfterLayout({ base, drift: 0, shift: 300, absorb: true,
-      viewportHeight: 800, scrollTop: 3000 });
+    const next = chatSpacerAfterLayout({ base, drift: 0, shift: 300, absorb: true });
     assert.equal(next.scrollBy, 0, `base=${base}`);
     assert.equal(next.drift, -300);
     assert.equal(chatSpacerFold(base, next.drift).scrollBy, 300);
@@ -57,12 +56,12 @@ test("fallback ownership spans the tail rubber-band bounce until stationary fram
   assert.equal(isChatUserScrolling(gesture), false);
 });
 
-test("a top-edge fold clamps once and cannot retain a second correction", () => {
-  const fold = chatSpacerFold(0, 286);
+test("a top-edge fold retains the drift it cannot pair with a scroll write", () => {
+  const fold = chatSpacerFold(0, 286, 117);
   const top = chatScrollWriteTarget({ scrollTop: 117, scrollHeight: 5000, clientHeight: 800 }, 117 + fold.scrollBy, false);
   assert.equal(top, 0);
-  assert.equal(fold.drift, 0);
-  assert.equal(chatSpacerFold(0, fold.drift).scrollBy, 0);
+  assert.equal(fold.drift, 169);
+  assert.equal(chatSpacerFold(0, fold.drift, 0).scrollBy, 0);
   assert.equal(chatSpacerHeight(100, -300), 0);
   assert.equal(chatSpacerTranslation(100, -300), -200);
 });

@@ -67,18 +67,18 @@ test("ordinary drift needs no row translation", () => {
 });
 
 test("a layout pass absorbs an owned shift while the spacer has room", () => {
-  assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: 0, shift: 300, absorb: true, viewportHeight: 800, scrollTop: 30000 }), { drift: -300, scrollBy: 0 });
+  assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: 0, shift: 300, absorb: true }), { drift: -300, scrollBy: 0 });
 });
 
 test("a layout pass leaves a shift it does not own to the idle writer", () => {
-  assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: -100, shift: 300, absorb: false, viewportHeight: 800, scrollTop: 30000 }), { drift: -100, scrollBy: 0 });
+  assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: -100, shift: 300, absorb: false }), { drift: -100, scrollBy: 0 });
 });
 
 test("a shift larger than the spacer stays held until the gesture ends", () => {
   // Spacer holds 2822px; a fling mounts rows 3600px taller than estimated.
   const base = 18960;
   const drift = 2822 - base;
-  const next = chatSpacerAfterLayout({ base, drift, shift: 3600, absorb: true, viewportHeight: 844, scrollTop: 3000 });
+  const next = chatSpacerAfterLayout({ base, drift, shift: 3600, absorb: true });
   assert.equal(next.drift, drift - 3600);
   // Content above the anchor grows by the shift plus the restored spacer; the scroll follows it exactly.
   assert.equal(next.scrollBy, 0);
@@ -86,27 +86,29 @@ test("a shift larger than the spacer stays held until the gesture ends", () => {
 });
 
 test("an idle layout pass preserves drift until the gesture-end fold owns the write", () => {
-  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 400, shift: 0, absorb: false, viewportHeight: 800, scrollTop: 900 }), { drift: 400, scrollBy: 0 });
+  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 400, shift: 0, absorb: false }), { drift: 400, scrollBy: 0 });
 });
 
-test("range start 0 never leaves positive spacer drift inside the visible top", () => {
-  // At scrollTop 0 (or within the top sentinel prefix), the top spacer above row 0 is exactly 0.
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 3530, scrollTop: 0, prefix: 83 }), 0);
-  assert.equal(chatSpacerHeight(0, chatSpacerDriftForViewport({ base: 0, drift: 3530, scrollTop: 0, prefix: 83 })), 0);
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 348, scrollTop: 83, prefix: 83 }), 0);
+test("an upward touch only drains as much top spacer as the reader moves", () => {
+  const prefix = 103;
+  const beforeTop = 409;
+  const nextTop = 370;
+  const beforeSpacer = 464.19;
+  const nextSpacer = chatSpacerDriftForViewport({ base: 0, drift: beforeSpacer,
+    scrollTop: nextTop, prefix, upwardTravel: beforeTop - nextTop });
+  assert.equal(nextSpacer, 425.19);
+  assert.equal(prefix + nextSpacer - nextTop, prefix + beforeSpacer - beforeTop);
 
-  // Above prefix, positive drift drains with scrollTop so row 0 stays flush at the visible top without blank frames.
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 3530, scrollTop: 500, prefix: 83 }), 417);
-  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 0, shift: -286, absorb: true, viewportHeight: 844, scrollTop: 117 }),
-    { drift: 117, scrollBy: 0 });
-  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 169, shift: 0, absorb: true, viewportHeight: 844, scrollTop: 0 }),
-    { drift: 0, scrollBy: 0 });
+  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 200, scrollTop: 0, prefix, upwardTravel: 200 }), 0);
+  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 200, scrollTop: 0, prefix, upwardTravel: 0 }), 200);
+  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: -500, scrollTop: 0, prefix, upwardTravel: 200 }), -500);
+  assert.equal(chatSpacerDriftForViewport({ base: 1200, drift: 200, scrollTop: 0, prefix, upwardTravel: 200 }), 200);
+});
 
-  // Off-screen positive drift above scrollTop, negative drift, and mid-list base > 0 stay intact (no mid-scroll jump).
-  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 169, shift: 0, absorb: true, viewportHeight: 844, scrollTop: 400 }),
-    { drift: 169, scrollBy: 0 });
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: -500, scrollTop: 0, prefix: 83 }), -500);
-  assert.equal(chatSpacerDriftForViewport({ base: 1200, drift: 3530, scrollTop: 0, prefix: 83 }), 3530);
+test("layout absorbs the whole collapse before any motion can spend drift", () => {
+  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 0, shift: -286, absorb: true }), { drift: 286, scrollBy: 0 });
+  assert.deepEqual(chatSpacerFold(0, 286, 117), { drift: 169, scrollBy: -117 });
+  assert.deepEqual(chatSpacerFold(0, 169, 0), { drift: 169, scrollBy: 0 });
 });
 
 test("the shift anchor is the first row reaching into the viewport", () => {
@@ -152,7 +154,7 @@ test("anchors below a partial leading row whose top stays put while it shrinks",
   const matched = matchChatShiftAnchor(anchors, [leading, { ...visible, top: 480 }]);
   assert.deepEqual(matched, { index: 1, shift: -40 });
   const { drift } = chatSpacerAfterLayout({ base: 100, drift: 0, shift: matched!.shift,
-    absorb: true, viewportHeight: 300, scrollTop: 460 });
+    absorb: true });
   assert.equal(480 + drift - 460, visible.top - 460);
 });
 
@@ -162,25 +164,26 @@ test("keeps the intersecting row as the anchor when it fills the whole viewport"
   assert.deepEqual(chatShiftAnchorsForViewport([tall, below], [800, 100], 460, 300), [tall]);
 });
 
-test("mounting above during a user scroll holds the previous top spacer until layout measures the new rows", () => {
+test("a user scroll holds the previous top spacer until layout measures the new rows", () => {
   // Base drops by 1200px while mounting unmeasured rows above; holding previousSpacer prevents a transient scrollHeight shrink.
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false, mountingAbove: true }), 1200);
-  // Outside an owned scroll, when pinned, or when unmounting above, the spacer follows base + drift directly.
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: false, pinned: false, mountingAbove: true }), 0);
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: true, mountingAbove: true }), 0);
-  assert.equal(chatRenderTopSpacer({ base: 1600, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false, mountingAbove: false }), 1600);
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false }), 1200);
+  // Outside an owned scroll or when pinned, the spacer follows base + drift directly.
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: false, pinned: false }), 0);
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: true }), 0);
+  assert.equal(chatRenderTopSpacer({ base: 78, drift: 0, previousSpacer: 374, userScrolling: true, pinned: false }), 374);
+  assert.equal(chatRenderTopSpacer({ base: 1600, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false }), 1600);
 });
 
 test("chatSpacerAfterLayout computes exact drift from a held currentOffset without intermediate shrink", () => {
   // Previous spacer was held at 1200px while base dropped from 1200 to 0 and newly mounted rows added 400px (+400 shift).
   // Exact compensating drift is 1200 - 400 - 0 = +800px (spacer shrinks directly from 1200 to 800, total height stays 1200).
   assert.deepEqual(
-    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 400, absorb: true, viewportHeight: 600, scrollTop: 1500, currentOffset: 1200 }),
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 400, absorb: true, currentOffset: 1200 }),
     { drift: 800, scrollBy: 0 },
   );
   // Same when newly mounted rows are taller than estimated (2400px added, base dropped from 1200 to 0 -> drift = -1200).
   assert.deepEqual(
-    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 2400, absorb: true, viewportHeight: 600, scrollTop: 1500, currentOffset: 1200 }),
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 2400, absorb: true, currentOffset: 1200 }),
     { drift: -1200, scrollBy: 0 },
   );
 });

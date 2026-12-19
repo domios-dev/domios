@@ -81,7 +81,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const driftRef = useRef(0);
   const renderedSpacerRef = useRef(0);
   const renderedTranslationRef = useRef(0);
-  const lastBaseRef = useRef(0);
+  const lastViewportScrollTopRef = useRef<number | null>(null);
   const measuredPrefixRef = useRef<number | null>(null);
   const shiftAnchorsRef = useRef<readonly ChatShiftAnchor[]>([]);
   const applyingHeightsRef = useRef(false);
@@ -92,7 +92,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     driftRef.current = 0;
     renderedSpacerRef.current = 0;
     renderedTranslationRef.current = 0;
-    lastBaseRef.current = 0;
+    lastViewportScrollTopRef.current = null;
     measuredPrefixRef.current = null;
     shiftAnchorsRef.current = [];
     velocityRef.current = null;
@@ -224,7 +224,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     if (translateRows(rowsRef.current, translationPx) || resized) layoutEpochRef.current += 1;
     renderedSpacerRef.current = heightPx;
     renderedTranslationRef.current = translationPx;
-    lastBaseRef.current = base;
   }, []);
 
   // Runs after every layout change of the mounted rows, before paint, so a shift above the view never reaches the screen.
@@ -266,9 +265,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         drift: driftRef.current,
         shift: match?.shift ?? 0,
         absorb: match != null,
-        viewportHeight: el.clientHeight,
-        scrollTop: el.scrollTop,
-        prefix,
         currentOffset: match != null ? currentOffset : undefined,
       });
       driftRef.current = next.drift;
@@ -279,22 +275,24 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
 
   const foldDrift = useCallback(() => {
     const spacer = topSpacerRef.current;
-    const fold = chatSpacerFold(live.current.range.top, driftRef.current);
+    const fold = chatSpacerFold(live.current.range.top, driftRef.current, scrollRef.current?.scrollTop);
     if (DEV_BUILD && fold.scrollBy !== 0) chatTraceEdge(keyRef.current, "fold", [fold.scrollBy]);
     driftRef.current = fold.drift;
     shiftAnchorsRef.current = [];
     measuredPrefixRef.current = null;
+    lastViewportScrollTopRef.current = null;
     velocityRef.current = null;
-    writeSpacerLayout(spacer, live.current.range.top, 0);
+    writeSpacerLayout(spacer, live.current.range.top, fold.drift);
     return fold.scrollBy;
-  }, [writeSpacerLayout]);
+  }, [scrollRef, writeSpacerLayout]);
 
-  const clampTopSpacerDrift = useCallback((el: HTMLElement, spacer: HTMLElement, base: number, prefix: number) => {
+  const clampTopSpacerDrift = useCallback((el: HTMLElement, spacer: HTMLElement, base: number, prefix: number, upwardTravel: number) => {
     const clampedDrift = chatSpacerDriftForViewport({
       base,
       drift: driftRef.current,
       scrollTop: el.scrollTop,
       prefix,
+      upwardTravel,
     });
     const driftClamped = clampedDrift !== driftRef.current;
     if (driftClamped) {
@@ -304,11 +302,16 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     return driftClamped;
   }, [writeSpacerLayout]);
 
-  const readViewport = useCallback((captureAnchor = true, skipShiftAnchor = false, flush = false) => {
+  const readViewport = useCallback((captureAnchor = true, skipShiftAnchor = false, flush = false, nativeScroll = false) => {
     const el = scrollRef.current;
     const spacer = topSpacerRef.current;
     if (!el || !spacer || el.clientHeight === 0) return;
     const current = live.current;
+    const scrollTop = Math.max(0, el.scrollTop);
+    const owned = userScrollingRef?.current ?? false;
+    const previousTop = lastViewportScrollTopRef.current ?? scrollTop;
+    const upwardTravel = nativeScroll && owned ? Math.max(0, previousTop - scrollTop) : 0;
+    if (nativeScroll || !owned) lastViewportScrollTopRef.current = scrollTop;
     // A pinned tail with zero drift derives its mounted slice purely from geometry and clientHeight,
     // avoiding forced spacer/row layout reads on every streamed chunk or scroll-to-bottom write.
     if (followTailRef.current && driftRef.current === 0) {
@@ -350,7 +353,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       absorbShift(false);
     }
     measuredPrefixRef.current = prefix;
-    const driftClamped = clampTopSpacerDrift(el, spacer, current.range.top, prefix);
+    const driftClamped = clampTopSpacerDrift(el, spacer, current.range.top, prefix, upwardTravel);
     const captured = !skipShiftAnchor || driftClamped ? captureShiftAnchor() : null;
     const base = current.range.top;
     const origin = prefix + chatSpacerHeight(base, driftRef.current) - base;
@@ -402,6 +405,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     velocityRef.current = null;
     shiftAnchorsRef.current = [];
     measuredPrefixRef.current = null;
+    lastViewportScrollTopRef.current = null;
     const height = el?.clientHeight || viewport.current.height;
     viewport.current = { top: 0, height };
     writeSpacerLayout(spacer, 0, 0);
@@ -425,6 +429,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     velocityRef.current = null;
     shiftAnchorsRef.current = [];
     measuredPrefixRef.current = null;
+    lastViewportScrollTopRef.current = null;
     const height = el?.clientHeight || viewport.current.height;
     const current = live.current;
     const total = current.transcript.geometry.offset(current.transcript.geometry.count);
@@ -466,7 +471,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       frame = window.requestAnimationFrame(() => {
         frame = null;
         targetRef.current = null;
-        readViewport(true, false, false);
+        readViewport(true, false, false, !programmatic);
       });
     };
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -553,7 +558,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     previousSpacer: renderedSpacerRef.current,
     userScrolling: userScrollingRef?.current ?? false,
     pinned: followTailRef.current,
-    mountingAbove: range.top < lastBaseRef.current,
   });
 
   return { range, topSpacer, topSpacerRef, rowsRef, foldDrift, prepareMessage,

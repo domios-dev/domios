@@ -114,6 +114,31 @@ afterEach(() => {
 });
 
 describe("useMountedChatWindow spacer drift", () => {
+  it("holds the shared row when a top-spacer correction exceeds an upward touch frame", async () => {
+    heights.set("m0", 500);
+    userScrolling.current = false;
+    await act(async () => root.render(<Harness prefixHeight={103} />));
+    followTailRef.current = false;
+    await scrollTo(409);
+    const leading = mountedRows().find(row => row.dataset.chatWindowRow === "m0")!;
+    const anchor = mountedRows().find(row => row.dataset.chatWindowRow === "m1")!;
+    const before = anchor.getBoundingClientRect().top;
+    expect(api.range.top).toBe(0);
+    expect(before).toBe(194);
+
+    userScrolling.current = true;
+    writes = 0;
+    heights.set("m0", 36);
+    resize(leading);
+    expect(Number.parseFloat(spacer().style.height)).toBe(464);
+    expect(anchor.getBoundingClientRect().top).toBe(before);
+
+    await scrollTo(370);
+    expect(Number.parseFloat(spacer().style.height)).toBe(425);
+    expect(anchor.getBoundingClientRect().top).toBe(before);
+    expect(writes).toBe(0);
+  });
+
   it("compensates a shrinking prefix before a scroll frame can replace the visible anchor", async () => {
     userScrolling.current = false;
     await act(async () => root.render(<Harness prefixHeight={656} />));
