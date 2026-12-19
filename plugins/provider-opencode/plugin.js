@@ -4587,7 +4587,7 @@ function without(data, path) {
 
 // plugins/provider-shared/mcpConfig.ts
 var CHECK_TIMEOUT_MS = 1e4;
-var MAX_FILE = 4 * 1024 * 1024;
+var MAX_FILE = 1024 * 1024;
 function stringsOf(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
@@ -4605,7 +4605,7 @@ function revisionOf(text2) {
 }
 var entryRevision = (raw) => revisionOf(JSON.stringify(raw));
 function serversRevision(dialect, source, text2, place) {
-  return revisionOf(JSON.stringify(dialect.open(source, text2, place).servers));
+  return revisionOf(JSON.stringify([place.cwd, source.scope, source.path, dialect.open(source, text2, place).servers]));
 }
 function entryOf(dialect, source, name, raw) {
   const fields2 = dialect.read(raw);
@@ -4653,7 +4653,7 @@ function planChange(dialect, source, text2, change, place) {
   } else {
     if (!previous) refuse(`${name} is no longer in this file.`);
     if (change.kind === "enable") {
-      if (!dialect.toggle) refuse("This harness cannot turn a server off in its settings file.");
+      if (!dialect.toggle) refuse(dialect.toggleStatus?.hint ?? "This harness cannot turn a server off in its settings file.");
       next2 = dialect.write({ ...dialect.read(previous), enabled: change.enabled }, previous);
     }
   }
@@ -4679,23 +4679,40 @@ function* writablePath(io, source) {
 function* listServers(io, dialect, place) {
   const files = [];
   const servers = [];
+  const status = dialect.toggleStatus;
+  const statusPath = status?.path(place);
+  let toggleNote = status?.hint;
+  let statusText;
+  let isEnabled;
+  if (status && statusPath) {
+    try {
+      statusText = yield* readText(io, statusPath);
+      isEnabled = status.read(statusText, place);
+    } catch (error) {
+      toggleNote = `Saved toggle status is unavailable. ${messageOf(error)} ${status.hint}`;
+    }
+  }
   const sources = yield* dialect.sources(place);
   for (const source of sources) {
     const file = { ...source, exists: false };
     files.push(file);
     try {
-      const text2 = yield* readText(io, source.path);
+      const text2 = source.path === statusPath && statusText !== void 0 ? statusText : yield* readText(io, source.path);
       file.exists = text2 !== null;
       const document = dialect.open(source, text2, place);
       file.error = document.readOnly;
       for (const [name, raw] of Object.entries(document.servers)) {
-        if (isRecord2(raw)) servers.push({ ...entryOf(dialect, source, name, raw), ...document.readOnly ? { readOnly: true } : {} });
+        if (!isRecord2(raw)) continue;
+        const entry = entryOf(dialect, source, name, raw);
+        if (isEnabled) entry.enabled = isEnabled(name);
+        if (document.readOnly) entry.readOnly = true;
+        servers.push(entry);
       }
     } catch (error) {
       file.error = messageOf(error);
     }
   }
-  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, envHint: dialect.envHint };
+  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, ...toggleNote ? { toggleNote } : {}, envHint: dialect.envHint };
 }
 function messageOf(error) {
   if (error instanceof Refusal) return error.message;
@@ -4706,12 +4723,22 @@ function* sourceFor(dialect, place, scope) {
   const source = (yield* dialect.sources(place)).find((item) => item.scope === scope);
   return source ?? refuse("This harness has no settings file for that scope.");
 }
+function checkWriteSize(text2) {
+  let bytes2 = 0;
+  for (const character of text2) {
+    const code = character.codePointAt(0);
+    bytes2 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    if (bytes2 > MAX_FILE) refuse("This edit would make the settings file larger than 1 MiB. Nothing changed.");
+  }
+}
 function* edit(io, dialect, place, request2) {
   const change = request2.change ?? refuse("There is no change to make.");
+  if (change.kind === "enable" && !dialect.toggle && dialect.toggleStatus) refuse(dialect.toggleStatus.hint);
   const source = yield* sourceFor(dialect, place, change.scope);
   if (request2.op === "plan") {
     const text2 = yield* readText(io, source.path);
     const plan = planChange(dialect, source, text2, change, place);
+    checkWriteSize(plan.text);
     const revision = serversRevision(dialect, source, text2, place);
     return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...plan.note ? { note: plan.note } : {} };
   }
@@ -4723,6 +4750,8 @@ function* edit(io, dialect, place, request2) {
       refuse("The file's MCP servers changed since you saw this. Review the change again.");
     }
     const plan = planChange(dialect, source, text2, change, place);
+    if (plan.text === text2) return { ok: true, op: "apply", path: source.path };
+    checkWriteSize(plan.text);
     const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
     if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
     if (!(yield* io.fs.writeFileAtomic(path, plan.text))) refuse(`${path} could not be written. Nothing changed.`);
@@ -4822,14 +4851,15 @@ function* checkAddress(io, url, headers, hidden) {
 function* runMcpConfig(host2, dialect, request2) {
   try {
     const home = host2.homeDir() ?? refuse("The home folder is unavailable.");
+    if (!request2.cwd) refuse("This tab has no working folder.");
+    const cwd = dialect.resolveCwd ? yield* dialect.resolveCwd(host2.io, request2.cwd) : request2.cwd;
     const place = {
-      cwd: request2.cwd,
+      cwd,
       home,
       configHome: request2.configHome,
       windows: host2.platform() === "windows",
       env: (name) => host2.envGet(name)
     };
-    if (!place.cwd) refuse("This tab has no working folder.");
     if (request2.op === "list") return yield* listServers(host2.io, dialect, place);
     if (request2.op === "check") return yield* runOnce(host2.io, dialect, place, request2);
     if (request2.op === "plan" || request2.op === "apply") return yield* edit(host2.io, dialect, place, request2);
