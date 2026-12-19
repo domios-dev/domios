@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTranscriptState, reduceTranscript, projectTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { createTranscriptState, expandTranscriptGap, reduceTranscript, projectTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { applyDeliveryStatus, deliveryProjectionSends, deliveryState, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
 import { normalizeChatSendStatusTab, type ChatSendStatus } from "./chatSendStatus";
 import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries } from "./chatDeliveryProjection";
@@ -10,6 +10,129 @@ import { conversationEntries } from "./chatPagingModel";
 const memory = () => createDeliveryProjectionMemory("session");
 const send: DeliverySend = { id: "local", correlationId: "token", content: "opaque", sentAtMs: 1_800_000_000_000 };
 const entry = (msg: NormalizedChatMessage): EnrichedChatEntry => ({ msg, item: { kind: "message", message: msg }, origin: undefined });
+
+test("switched provider routes keep their history slots through tail attach, paging, replay and reload", () => {
+  const authority = { sourceSessionId: "codex-thread", sessionBindingNonce: "codex-bind" };
+  const archive = "visit:claude-visit:claude-thread";
+  const arch = (id: string) => `provider-session:${archive}:${id}`;
+  const at = (second: number) => String(send.sentAtMs + second * 1000);
+  const row = (id: string, second: number, seq: number): NormalizedChatMessage =>
+    ({ id, type: "assistant", content: id, timestamp: at(second), seq });
+  const route = (id: string, second: number, seq: number): NormalizedChatMessage => ({
+    ...row(id, second, seq), type: "user", inboundKind: "tab",
+    content: `<domios from="tab" tab="peer">${id}</domios>`,
+  });
+  const receipt = (id: string, message: NormalizedChatMessage, second: number, source: NonNullable<DeliverySend["matchedRow"]>["source"]): DeliverySend => ({
+    id, correlationId: id, content: message.content, sentAtMs: Number(at(second)), restored: true,
+    matchedRow: { source, ordinal: 1 },
+    status: { tab_id: "tab", send_id: id, correlationId: id, state: "delivered", sequence: 1,
+      ledger_id: "ledger", retained_from: 1, error: null,
+      system_send: { content: message.content, sent_at_ms: Number(at(second)) } },
+  });
+  const oldRecord = { kind: "jsonl" as const, incarnation: "claude-file", record_start: 20, record_row: 0 };
+  const old = { ...route(arch("old-input"), 10, 0), sourceRecord: oldRecord };
+  const oldReply = row(arch("old-reply"), 15, 1);
+  const oldTail = row(arch("old-tail"), 18, 2);
+  const gap: NormalizedChatMessage = {
+    id: arch("gap"), type: "system", content: "",
+    timelineMarker: { kind: "history_gap", source: "provider_session", session_id: archive, before_offset: 100 },
+  };
+  const boundary: NormalizedChatMessage = { id: "handoff", type: "system", content: "", seq: 3, systemSubtype: "provider_handoff" };
+  const first = row("codex-first", 25, 1);
+  const earlyRoute = route("earlier-codex-route", 32, 7);
+  const tiedRoute = route("another-codex-route", 32, 9);
+  const olderReply = row("codex-older-reply", 35, 3);
+  const tail = row("codex-tail", 40, 4);
+  const provider = { ...route("provider-late-route", 45, 5),
+    sourceRecord: { kind: "jsonl" as const, incarnation: "codex-file", record_start: 210, record_row: 0 } };
+  const reply = row("codex-reply", 50, 6);
+  const host = { ...provider, id: "late-receipt", seq: 8, timestamp: at(60), runtimeSourceItemId: provider.id, sourceRecord: undefined };
+  const oldReceipt = receipt("claude-receipt", old, 8, { source_session_id: "claude-thread", record: oldRecord });
+  const newReceipt = receipt("late-receipt", provider, 38, { source_session_id: authority.sourceSessionId,
+    record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: provider.id } });
+  const hosted = createDeliveryProjectionMemory("switched");
+  const snapshot = (rows: NormalizedChatMessage[], start: number, end: number) =>
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: { start, end }, rows }).state;
+  const withArchive = (state: ReturnType<typeof snapshot>, rows: NormalizedChatMessage[]) =>
+    reduceTranscript(state, { kind: "snapshot", authority, range: null, placement: "oldest", rows }).state;
+  const view = (state: ReturnType<typeof snapshot>, sends: DeliverySend[], mem: typeof hosted) => {
+    const projected = deliveryProjectionSends(sends);
+    const result = projectTranscript(state, projected, "source");
+    const entries = stableDeliveryEntries(result.rows.map(entry), projected, result.echoes, mem, result.outside);
+    return { ids: entries.map(({ msg }) => msg.id), outside: [...result.outside],
+      times: entries.filter(({ msg }) => msg.inboundKind === "tab").map(({ msg }) => msg.timestamp) };
+  };
+
+  const attached = withArchive(snapshot([tail], 100, 200), [{ ...gap, seq: 0 }, oldTail, boundary]);
+  const delta = { kind: "delta" as const, authority, range: null, rows: [provider, reply, earlyRoute, host, tiedRoute] };
+  const live = reduceTranscript(attached, delta).state;
+  const tailOnly = view(live, [oldReceipt, newReceipt], hosted);
+  assert.deepEqual(tailOnly.ids, [gap.id, oldTail.id, boundary.id, tail.id, host.id, reply.id]);
+  assert.deepEqual(tailOnly.outside, [oldReceipt.id]);
+
+  const older = reduceTranscript(live, {
+    kind: "backfill", authority, range: { start: 0, end: 100 }, rows: [first, olderReply],
+  }).state;
+  const paged = expandTranscriptGap(older, gap.id, [old, oldReply]).state;
+  const full = { ids: [oldReceipt.id, oldReply.id, oldTail.id, boundary.id, first.id, tiedRoute.id, earlyRoute.id,
+    olderReply.id, tail.id, host.id, reply.id], outside: [], times: [at(10), at(32), at(32), at(45)] };
+  assert.deepEqual(view(paged, [oldReceipt, newReceipt], hosted), full);
+  const replay = { ...delta, rows: [{ ...provider, timestamp: at(70), sourceRecord: undefined }, reply, earlyRoute, host, tiedRoute] };
+  assert.deepEqual(view(reduceTranscript(paged, replay).state, [newReceipt, oldReceipt], hosted), full);
+
+  const reloaded = withArchive(snapshot([first, earlyRoute, tiedRoute, olderReply, tail, provider, reply], 0, 300),
+    [old, oldReply, oldTail, boundary]);
+  assert.deepEqual(view(reloaded, [newReceipt, oldReceipt], memory()), full);
+});
+
+test("a routed host twin cannot bring an unloaded provider row into the tail", () => {
+  const authority = { sourceSessionId: "codex-thread", sessionBindingNonce: "binding" };
+  const at = (second: number) => String(send.sentAtMs + second * 1000);
+  const provider: NormalizedChatMessage = {
+    id: "provider", type: "user", inboundKind: "tab", content: "opaque", timestamp: at(32), seq: 2,
+  };
+  const host = { ...provider, id: "host", runtimeSourceItemId: provider.id, timestamp: at(60), seq: 4 };
+  const before: NormalizedChatMessage = { id: "before", type: "assistant", content: "", timestamp: at(30), seq: 1 };
+  const tail: NormalizedChatMessage = { id: "tail", type: "assistant", content: "", timestamp: at(40), seq: 3 };
+  const snapshot = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 100, end: 200 }, rows: [tail],
+  }).state;
+  const live = reduceTranscript(snapshot, { kind: "delta", authority, range: null, rows: [provider, host] }).state;
+  const ids = (state: typeof live, sends: Parameters<typeof projectTranscript>[1] = []) =>
+    projectTranscript(state, sends, "source").rows.map(row => row.id);
+  assert.deepEqual(ids(live), [tail.id]);
+  assert.deepEqual(ids(live, [{ ...send, hostSendId: host.id, delivered: false }]), [host.id, tail.id]);
+
+  const paged = reduceTranscript(live, {
+    kind: "backfill", authority, range: { start: 0, end: 100 }, rows: [before, provider],
+  }).state;
+  assert.deepEqual(ids(paged), [before.id, host.id, tail.id]);
+
+  for (const delivery of ["held", "written"] as const) {
+    const projectionMemory = memory();
+    const accepted: DeliverySend = {
+      id: host.id, correlationId: host.id, content: host.content, sentAtMs: Number(at(32)),
+      status: { tab_id: "tab", send_id: host.id, correlationId: host.id, state: delivery, sequence: 1,
+        ledger_id: "ledger", retained_from: 1, error: null,
+        system_send: { content: host.content, sent_at_ms: Number(at(32)) } },
+    };
+    const render = (transcript: typeof live, receipt: DeliverySend) => {
+      const sends = deliveryProjectionSends([receipt]);
+      const projection = projectTranscript(transcript, sends, "source");
+      const entries = stableDeliveryEntries(projection.rows.map(entry), sends, projection.echoes, projectionMemory, projection.outside);
+      return { ids: entries.map(({ msg }) => msg.id), projection };
+    };
+    assert(render(snapshot, accepted).ids.includes(host.id));
+    assert(projectionMemory.pending.has(host.id));
+
+    const delivered: DeliverySend = { ...accepted, status: { ...accepted.status!, state: "delivered", sequence: 2 } };
+    const filtered = render(live, delivered);
+    assert.deepEqual(filtered.ids, [tail.id]);
+    assert.equal(filtered.projection.echoes.get(host.id)?.timestampMs, Number(at(32)));
+    assert(filtered.projection.outside.has(host.id));
+    assert.deepEqual(render(paged, delivered).ids, [before.id, host.id, tail.id]);
+  }
+});
 
 test("a queued send stays after the running output through turn end, while steering uses send time", () => {
   const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
@@ -104,7 +227,7 @@ test("an unlocated claim of an earlier session stays above a later session's row
   assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([claimed])).rows.map(item => item.id), ["old-work", "local", "new-work"]);
 });
 
-test("a routed send held for a tool boundary stays under the agent's newer output until it is delivered", () => {
+test("a routed receipt without a matched row uses its durable time after a hold and on reload", () => {
   const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
     rows: [{ id: "output", type: "assistant", content: "still working", timestamp: String(send.sentAtMs + 5000) }] }).state;
   const state = memory();
@@ -116,12 +239,13 @@ test("a routed send held for a tool boundary stays under the agent's newer outpu
     assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([held], null, queued)).rows.map(row => row.id), ["output", "local"]);
   }
   const delivered: DeliverySend = { ...held, status: { ...held.status!, state: "delivered", sequence: 2 } };
-  assert(!queuedDeliveryIds([delivered], true, state, send.sentAtMs + 8000).has(send.id));
-  // Delivered after the output it waited under: it stays below that output instead of jumping back to send time.
-  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set(), state.deliveredAt)).rows.map(row => row.id),
-    ["output", "local"]);
-  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set())).rows.map(row => row.id),
-    ["local", "output"], "without the delivery time it would sit at its send time");
+  for (const [projectionMemory, observedAt] of [[state, send.sentAtMs + 8000], [memory(), send.sentAtMs + 60_000]] as const) {
+    const queued = queuedDeliveryIds([delivered], true, projectionMemory, observedAt);
+    assert(!queued.has(send.id));
+    const projection = projectTranscript(transcript, deliveryProjectionSends([delivered], null, queued, projectionMemory.deliveredAt));
+    assert.deepEqual(projection.rows.map(row => row.id), ["local", "output"]);
+    assert.equal(projection.rows[0].timestamp, String(send.sentAtMs));
+  }
 });
 
 test("exact mid-turn image evidence releases tail placement while the agent keeps working", () => {

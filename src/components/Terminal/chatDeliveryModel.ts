@@ -318,7 +318,9 @@ function claimsRowRecord(send: DeliverySend, row: NormalizedChatMessage): boolea
 /** The host keys the user row it writes for a send by the ledger's send id, whatever that row's text says. */
 function hostWroteRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
   const hostSendId = send.status?.send_id;
-  return hostSendId != null && row.id === hostSendId && row.inheritedFromSessionId == null;
+  return hostSendId != null && row.inheritedFromSessionId == null && (row.id === hostSendId
+    || (send.status?.system_send != null && row.archivedSourceItemId === hostSendId
+      && (send.matchedRow == null || row.sourceSessionId === send.matchedRow.source.source_session_id)));
 }
 
 function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
@@ -328,7 +330,7 @@ function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
 
 /** A claim links by echo only to its session's rows whose record identity cannot contradict it. */
 function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  return (!send.matchedRow || outsideClaimedRecordSpace(row, send.matchedRow)) && deliveryState(send) !== "failed"
+  return row.archivedSourceItemId == null && (!send.matchedRow || outsideClaimedRecordSpace(row, send.matchedRow)) && deliveryState(send) !== "failed"
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
 }
 
@@ -413,6 +415,7 @@ export function deliveryProjectionSends(
       return {
         ...send,
         hostSendId: send.status?.send_id,
+        routed: send.status?.system_send != null,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
@@ -422,8 +425,9 @@ export function deliveryProjectionSends(
         echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        // A send that waited at the tail flows from where it was delivered or retried, not from an earlier send time.
-        flowAtMs: Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
+        // Routed receipts need the same fallback time in every window.
+        flowAtMs: send.status?.system_send?.sent_at_ms
+          ?? Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
         // A voice note waits at the tail only while this window is still preparing it.
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
