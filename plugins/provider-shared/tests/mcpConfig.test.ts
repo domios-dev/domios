@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { MASK, maskArgs, maskUrl, planChange, runMcpConfig, type McpConfigRequest, type McpConfigResult, type McpDialect, type McpHost, type McpPlace } from "../mcpConfig";
+import { MASK, jsonDocument, maskArgs, maskUrl, planChange, runMcpConfig, type McpConfigRequest, type McpConfigResult, type McpDialect, type McpHost, type McpPlace } from "../mcpConfig";
 import { restoreArgs } from "../mcpSecrets";
 import { readToml, replaceTomlTable } from "../tomlDocument";
 import { claudeConfigFile, claudeMcpDialect } from "../../provider-claude/src/mcpConfig";
@@ -14,14 +14,21 @@ function machine(files: Record<string, string>, ran: unknown = { code: 1, stdout
   const writes: string[] = [];
   const locks: string[] = [];
   const execs: Array<Record<string, unknown>> = [];
+  const aliases: Record<string, string> = {};
   let refuseWrite = false;
+  let afterRead: ((path: string) => void) | undefined;
   // eslint-disable-next-line require-yield
   const port = <A extends unknown[], R>(answer: (...args: A) => R) => function* (...args: A): HostIoSteps<R> { return answer(...args); };
   const io = {
     fs: {
       fileExists: port((path: string) => path in files),
-      fileSize: port((path: string) => files[path]?.length ?? null),
-      readFile: port((path: string) => files[path] ?? null),
+      fileSize: port((path: string) => files[path] === undefined ? null : Buffer.byteLength(files[path])),
+      readFile: port((path: string) => {
+        const text = files[path] ?? null;
+        afterRead?.(path);
+        return text;
+      }),
+      canonicalPath: port((path: string) => aliases[path] ?? path),
       isSymlink: port(() => false),
       // As the real host does: the locked file is created when absent.
       lockFile: port((path: string) => { files[path] ??= ""; locks.push(path); return path; }),
@@ -44,7 +51,11 @@ function machine(files: Record<string, string>, ran: unknown = { code: 1, stdout
   const host: McpHost = { io, homeDir: () => "/home/ann", envGet: () => null, platform: () => "linux" };
   const call = (dialect: McpDialect, request: Partial<McpConfigRequest> & Pick<McpConfigRequest, "op">): McpConfigResult =>
     run(runMcpConfig(host, dialect, { cwd: "/work/app", ...request }));
-  return { files, writes, locks, execs, call, io, run, failWrites: () => { refuseWrite = true; } };
+  return {
+    files, writes, locks, execs, call, io, run, aliases,
+    failWrites: () => { refuseWrite = true; },
+    afterRead: (hook: (path: string) => void) => { afterRead = hook; },
+  };
 }
 
 function ok<K extends "list" | "plan" | "apply" | "check" | "confirm">(result: McpConfigResult, op: K): Extract<McpConfigResult, { op: K }> {
@@ -185,15 +196,21 @@ note = """
   assert.equal(box.writes.length, 1);
 }
 
-// Claude Code rewrites its file while it runs; only a change to the servers themselves is stale.
+// A legacy preview cannot authorize a write to Claude's own file.
 {
   const config = "/home/ann/.claude.json";
   const box = machine({ [config]: '{"numStartups":1,"mcpServers":{}}' });
   const add = { kind: "put", scope: "user", name: "a", create: true, command: "a" } as const;
-  const plan = ok(box.call(claudeMcpDialect, { op: "plan", change: add }), "plan");
-  box.files[config] = '{"numStartups":2,"mcpServers":{}}';
-  ok(box.call(claudeMcpDialect, { op: "apply", change: add, revision: plan.revision }), "apply");
-  assert.equal(JSON.parse(box.files[config]).numStartups, 2);
+  const legacy: McpDialect = { ...claudeMcpDialect, open: (_source, text) => jsonDocument(text, ["mcpServers"]) };
+  const plan = ok(box.call(legacy, { op: "plan", change: add }), "plan");
+  assert.match(refused(box.call(claudeMcpDialect, { op: "plan", change: add })), /Claude manages this account file/);
+  const concurrent = '{"numStartups":2,"mcpServers":{}}';
+  box.afterRead((path) => {
+    if (path === config) box.files[config] = concurrent;
+  });
+  assert.match(refused(box.call(claudeMcpDialect, { op: "apply", change: add, revision: plan.revision })), /Claude manages this account file/);
+  assert.equal(box.files[config], concurrent);
+  assert.deepEqual(box.writes, []);
 }
 
 {
@@ -216,105 +233,38 @@ note = """
 {
   const config = "/home/ann/.claude.json";
   const project = "/work/app/.mcp.json";
-  const before = { numStartups: 3, projects: { "/work/app": { history: [1], mcpServers: { db: { type: "stdio", command: "db", args: ["--password", "hunter2"] } } } } };
+  const before = { numStartups: 3, projects: { "/work/app": {
+    disabledMcpServers: ["db", "web"], mcpServers: { db: { type: "stdio", command: "db", args: ["--password", "hunter2"] } },
+  } } };
   const box = machine({ [config]: JSON.stringify(before, null, 2) });
-  const listed = ok(box.call(claudeMcpDialect, { op: "list" }), "list");
-  assert.equal(listed.toggle, true);
-  assert.deepEqual(listed.servers.map((s) => [s.name, s.scope, s.args]), [["db", "local", ["--password", MASK]]]);
+  box.aliases["/work/alias"] = "/work/app";
+  const alias = (request: Parameters<typeof box.call>[1]) => box.call(claudeMcpDialect, { ...request, cwd: "/work/alias" });
+  const listed = ok(alias({ op: "list" }), "list");
+  assert.equal(listed.toggle, false);
+  assert.deepEqual(listed.servers.map((s) => [s.name, s.scope, s.args, s.enabled, s.readOnly]), [["db", "local", ["--password", MASK], false, true]]);
   assert.deepEqual(listed.files.map((f) => [f.scope, f.path, f.exists]), [["user", config, true], ["local", config, true], ["project", project, false]]);
 
   const change = { kind: "put", scope: "local", name: "db", create: false, command: "db2", args: ["--password", MASK] } as const;
-  const plan = ok(box.call(claudeMcpDialect, { op: "plan", change: { ...change, args: [...change.args] } }), "plan");
-  ok(box.call(claudeMcpDialect, { op: "apply", change: { ...change, args: [...change.args] }, revision: plan.revision }), "apply");
-  const after = JSON.parse(box.files[config]);
-  assert.deepEqual(after.projects["/work/app"].mcpServers.db.args, ["--password", "hunter2"], "an untouched hidden value is kept");
-  assert.equal(after.numStartups, 3);
-  assert.deepEqual(after.projects["/work/app"].history, [1]);
+  assert.match(refused(alias({ op: "plan", change: { ...change, args: [...change.args] } })), /Claude manages this account file/);
 
   const add = { kind: "put", scope: "project", name: "web", create: true, url: "https://web.dev/mcp", headers: [{ name: "Authorization", value: "Bearer ${T}" }] } as const;
-  const addPlan = ok(box.call(claudeMcpDialect, { op: "plan", change: { ...add, headers: [...add.headers] } }), "plan");
+  const addPlan = ok(alias({ op: "plan", change: { ...add, headers: [...add.headers] } }), "plan");
+  assert.equal(addPlan.path, project);
   assert.equal(addPlan.before, null);
   assert.ok(addPlan.after!.includes("Bearer ${T}"), "a reference stays readable");
   const literal = ok(box.call(claudeMcpDialect, { op: "plan", change: { ...add, headers: [{ name: "Authorization", value: "Bearer abc123" }] } }), "plan");
   assert.ok(literal.after!.includes(MASK) && !literal.after!.includes("abc123"), "a literal token is hidden");
+  assert.match(refused(box.call(claudeMcpDialect, { cwd: "/work/other", op: "apply", change: { ...add, headers: [...add.headers] }, revision: addPlan.revision })), /changed since/);
   ok(box.call(claudeMcpDialect, { op: "apply", change: { ...add, headers: [...add.headers] }, revision: addPlan.revision }), "apply");
   assert.equal(JSON.parse(box.files[project]).mcpServers.web.type, "http", "a file that did not exist is created");
   assert.ok(!box.locks.includes(project) && !box.locks.includes(config), "the settings file itself is never locked");
 
+  assert.equal(ok(alias({ op: "list" }), "list").servers.find((entry) => entry.name === "web")?.enabled, false);
+  assert.match(refused(alias({ op: "plan", change: { kind: "enable", scope: "project", name: "web", enabled: false } })), /live Claude SDK session/);
+  assert.deepEqual(JSON.parse(box.files[config]), before);
   const broken = machine({ [project]: "{ // note\n}" });
   assert.match(ok(broken.call(claudeMcpDialect, { op: "list" }), "list").files[2].error!, /not plain JSON/);
   assert.match(refused(broken.call(claudeMcpDialect, { op: "plan", change: { kind: "put", scope: "project", name: "x", create: true, command: "x" } })), /not plain JSON/);
-}
-
-{
-  const configHome = "/accounts/work";
-  const config = `${configHome}/.claude.json`;
-  const project = "/work/app/.mcp.json";
-  const projectText = '{"mcpServers":{"web":{"type":"http","url":"https://web.dev/mcp"}}}';
-  const before = {
-    numStartups: 1,
-    mcpServers: { user: { command: "user", env: { TOKEN: KEY } } },
-    projects: {
-      "/work/app": { disabledMcpServers: ["other"], mcpServers: { local: { command: "local" } } },
-      "/work/elsewhere": { disabledMcpServers: ["web"] },
-    },
-  };
-  const box = machine({ [config]: JSON.stringify(before), [project]: projectText });
-  const call = (request: Parameters<typeof box.call>[1]) => box.call(claudeMcpDialect, { ...request, configHome });
-  const entries = () => ok(call({ op: "list" }), "list").servers.map(({ name, enabled }) => [name, enabled]);
-  assert.deepEqual(entries(), [["user", true], ["local", true], ["web", true]]);
-  for (const [scope, name] of [["user", "user"], ["local", "local"], ["project", "web"]] as const) {
-    const change = { kind: "enable", scope, name, enabled: false } as const;
-    const plan = ok(call({ op: "plan", change }), "plan");
-    assert.equal(plan.path, config);
-    assert.deepEqual(JSON.parse(plan.before!), { [name]: { enabled: true } });
-    assert.deepEqual(JSON.parse(plan.after!), { [name]: { enabled: false } });
-    assert.ok(!JSON.stringify(plan).includes(KEY));
-    ok(call({ op: "apply", change, revision: plan.revision }), "apply");
-    assert.match(refused(call({ op: "apply", change, revision: plan.revision })), /changed since/);
-  }
-  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", false]]);
-  assert.deepEqual(box.writes, [config, config, config]);
-  assert.equal(box.files[project], projectText);
-  assert.deepEqual(JSON.parse(box.files[config]), {
-    ...before,
-    projects: {
-      ...before.projects,
-      "/work/app": { ...before.projects["/work/app"], disabledMcpServers: ["other", "user", "local", "web"] },
-    },
-  });
-
-  const repair = { kind: "put", scope: "user", name: "user", create: false, command: "repaired", env: [{ name: "TOKEN", value: null }] } as const;
-  const repairChange = { ...repair, env: [...repair.env] };
-  const repairPlan = ok(call({ op: "plan", change: repairChange }), "plan");
-  ok(call({ op: "apply", change: repairChange, revision: repairPlan.revision }), "apply");
-  assert.deepEqual(JSON.parse(box.files[config]).mcpServers.user, { type: "stdio", command: "repaired", args: [], env: { TOKEN: KEY } });
-  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", false]]);
-
-  const change = { kind: "enable", scope: "project", name: "web", enabled: true } as const;
-  const plan = ok(call({ op: "plan", change }), "plan");
-  box.files[project] = projectText.replace("web.dev", "repaired.dev");
-  assert.match(refused(call({ op: "apply", change, revision: plan.revision })), /changed since/);
-  const reviewed = ok(call({ op: "plan", change }), "plan");
-  box.files[config] = box.files[config].replace('"numStartups":1', '"numStartups":2');
-  ok(call({ op: "apply", change, revision: reviewed.revision }), "apply");
-  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", true]]);
-  assert.equal(JSON.parse(box.files[config]).numStartups, 2);
-  assert.deepEqual(JSON.parse(box.files[config]).projects["/work/app"].disabledMcpServers, ["other", "user", "local"]);
-  assert.equal(box.files[project], projectText.replace("web.dev", "repaired.dev"));
-}
-
-{
-  const project = "/work/app/.mcp.json";
-  const projectText = '{"mcpServers":{"web":{"command":"web"}}}';
-  const box = machine({ [project]: projectText });
-  const change = { kind: "enable", scope: "project", name: "web", enabled: false } as const;
-  const plan = ok(box.call(claudeMcpDialect, { op: "plan", change }), "plan");
-  assert.equal(box.files[plan.path], undefined);
-  box.failWrites();
-  assert.match(refused(box.call(claudeMcpDialect, { op: "apply", change, revision: plan.revision })), /Nothing changed/);
-  assert.equal(box.files[plan.path], undefined);
-  assert.equal(box.files[project], projectText);
 }
 
 {
@@ -328,19 +278,42 @@ note = """
 
 {
   const place: McpPlace = { cwd: "/w", home: "/home/ann", windows: false, env: () => null };
-  const user = { scope: "user", path: "/home/ann/.claude.json" } as const;
+  const project = { scope: "project", path: "/w/.mcp.json" } as const;
   const head = '{\n  "big": 12345678901234567890,\n  "order": {"10": 1, "2": [1, 2]},\n  "mcpServers": {\n    "keep": {"command": "k", "args": ["a", "b"]},\n    "old": {\n      "command": "o"\n    }';
   const tail = '\n  },\n  "after": 1.50\n}\n';
-  const change = (change: Parameters<typeof planChange>[3], text = head + tail) => planChange(claudeMcpDialect, user, text, change, place).text;
+  const change = (change: Parameters<typeof planChange>[3], text = head + tail) => planChange(claudeMcpDialect, project, text, change, place).text;
 
-  const added = change({ kind: "put", scope: "user", name: "new", create: true, command: "n" });
+  const added = change({ kind: "put", scope: "project", name: "new", create: true, command: "n" });
   assert.ok(added.startsWith(`${head},\n    "new": {`) && added.endsWith(`\n    }${tail}`), "adding touches nothing else");
-  assert.equal(change({ kind: "remove", scope: "user", name: "new" }, added), head + tail, "removing it restores the bytes");
-  const edited = change({ kind: "put", scope: "user", name: "old", create: false, command: "o2" });
+  assert.equal(change({ kind: "remove", scope: "project", name: "new" }, added), head + tail, "removing it restores the bytes");
+  const edited = change({ kind: "put", scope: "project", name: "old", create: false, command: "o2" });
   assert.ok(edited.startsWith(head.slice(0, head.indexOf('"old": '))) && edited.endsWith(tail));
-  const emptied = change({ kind: "remove", scope: "user", name: "old" }, change({ kind: "remove", scope: "user", name: "keep" }));
+  const emptied = change({ kind: "remove", scope: "project", name: "old" }, change({ kind: "remove", scope: "project", name: "keep" }));
   assert.equal(emptied, head.slice(0, head.indexOf('"mcpServers": {') + 15) + tail.slice(tail.indexOf("}")));
-  assert.deepEqual(JSON.parse(change({ kind: "put", scope: "user", name: "n", create: true, command: "n" }, '{"a":1}')), { a: 1, mcpServers: { n: { type: "stdio", command: "n", args: [] } } });
+  assert.deepEqual(JSON.parse(change({ kind: "put", scope: "project", name: "n", create: true, command: "n" }, '{"a":1}')), { a: 1, mcpServers: { n: { type: "stdio", command: "n", args: [] } } });
+}
+
+{
+  const project = "/work/app/.mcp.json";
+  const text = '{"mcpServers":{"s":{"type":"stdio","command":"old","args":[]}}}';
+  const profile = "/home/ann/.claude.json";
+  const box = machine({ [project]: text, [profile]: " ".repeat(1024 * 1024 + 1) });
+  const listed = ok(box.call(claudeMcpDialect, { op: "list" }), "list");
+  assert.match(listed.toggleNote!, /Saved toggle status is unavailable.*too large/);
+  assert.equal(listed.servers[0].name, "s");
+  const same = { kind: "put", scope: "project", name: "s", create: false, command: "old" } as const;
+  const samePlan = ok(box.call(claudeMcpDialect, { op: "plan", change: same }), "plan");
+  ok(box.call(claudeMcpDialect, { op: "apply", change: same, revision: samePlan.revision }), "apply");
+  assert.deepEqual(box.writes, []);
+
+  const repair = { ...same, command: "repaired-command" };
+  const reviewed = ok(box.call(claudeMcpDialect, { op: "plan", change: repair }), "plan");
+  const almostFull = text.slice(0, -1) + ',"metadata":"' + "é".repeat((1024 * 1024 - text.length - 16) / 2) + '"}';
+  assert.ok(Buffer.byteLength(almostFull) <= 1024 * 1024);
+  box.files[project] = almostFull;
+  assert.match(refused(box.call(claudeMcpDialect, { op: "apply", change: repair, revision: reviewed.revision })), /larger than 1 MiB/);
+  assert.equal(box.files[project], almostFull);
+  assert.deepEqual(box.writes, []);
 }
 
 // ── OpenCode ──────────────────────────────────────────────────────────────

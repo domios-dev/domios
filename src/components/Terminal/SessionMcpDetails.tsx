@@ -139,6 +139,9 @@ export function SessionMcpDetails({
         </p>
       ))}
 
+      {config.list?.toggleNote && (
+        <p className="text-[var(--ct-muted-fg)]">{config.list.toggleNote}</p>
+      )}
       {config.list?.files.filter((file) => file.error).map((file) => (
         <p key={`${file.scope}:${file.path}`} role="alert" className="text-[11px] text-[var(--ct-err)] break-words [overflow-wrap:anywhere]">
           {file.path}: {file.error}

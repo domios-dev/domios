@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn parity_claude_mcp_config_lists_and_previews_project_toggle() {
+fn parity_claude_mcp_config_lists_toggle_state_and_previews_project_repair() {
     if require_plugins().is_none() {
         return;
     }
@@ -12,7 +12,8 @@ fn parity_claude_mcp_config_lists_and_previews_project_toggle() {
     let home = root.path().join("account");
     std::fs::create_dir(&cwd).unwrap();
     std::fs::create_dir(&home).unwrap();
-    let key = cwd.to_string_lossy().replace('\\', "/");
+    let canonical = std::fs::canonicalize(&cwd).unwrap();
+    let key = codeterm_paths::strip_verbatim_prefix(&canonical.to_string_lossy()).replace('\\', "/");
     let config = home.join(".claude.json");
     std::fs::write(
         &config,
@@ -29,21 +30,26 @@ fn parity_claude_mcp_config_lists_and_previews_project_toggle() {
         .mcp_config(&json!({ "op": "list", "cwd": cwd, "configHome": home }))
         .unwrap()
         .unwrap();
-    assert_eq!(listed["toggle"], true, "{listed}");
+    assert_eq!(listed["toggle"], false, "{listed}");
     assert_eq!(listed["servers"][0]["name"], "fixture", "{listed}");
     assert_eq!(listed["servers"][0]["enabled"], false, "{listed}");
 
     let preview = js
         .mcp_config(&json!({
             "op": "plan", "cwd": cwd, "configHome": home,
-            "change": { "kind": "enable", "scope": "project", "name": "fixture", "enabled": true }
+            "change": {
+                "kind": "put", "scope": "project", "name": "fixture", "create": false,
+                "command": "repaired"
+            }
         }))
         .unwrap()
         .unwrap();
     assert_eq!(preview["ok"], true, "{preview}");
-    assert_eq!(preview["path"], format!("{}/.claude.json", home.display()));
     let after: serde_json::Value = serde_json::from_str(preview["after"].as_str().unwrap()).unwrap();
-    assert_eq!(after, json!({ "fixture": { "enabled": true } }));
+    assert_eq!(
+        after,
+        json!({ "fixture": { "type": "stdio", "command": "repaired", "args": [] } })
+    );
 }
 
 #[test]

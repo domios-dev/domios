@@ -13,7 +13,7 @@ import { sameValue, tableAt, without, type TomlTable } from "./tomlDocument";
 export { isRecord, MASK, maskArgs, maskRaw, maskUrl, refuse, safeOutput, type Raw } from "./mcpSecrets";
 
 const CHECK_TIMEOUT_MS = 10_000;
-const MAX_FILE = 4 * 1024 * 1024;
+const MAX_FILE = 1024 * 1024;
 
 export type McpScope = "user" | "local" | "project";
 
@@ -53,20 +53,15 @@ export interface McpPlace {
   env(name: string): string | null;
 }
 
-interface McpToggleState {
-  isEnabled(name: string): boolean;
-  replace(name: string, enabled: boolean): string;
-}
-
-interface McpToggleFile {
-  path(place: McpPlace): string;
-  open(text: string | null, place: McpPlace): McpToggleState;
-  note: string;
-}
-
 export interface McpDialect {
-  /** Whether the definition supports toggling, or where separate toggle state lives. */
-  toggle: boolean | McpToggleFile;
+  /** Whether a server can be turned off in the file itself. */
+  toggle: boolean;
+  toggleStatus?: {
+    path(place: McpPlace): string;
+    read(text: string | null, place: McpPlace): (name: string) => boolean;
+    hint: string;
+  };
+  resolveCwd?(io: HostIo, cwd: string): HostIoSteps<string>;
   /** How to refer to an environment variable instead of typing a value. */
   envHint: string;
   sources(place: McpPlace): HostIoSteps<McpSource[]>;
@@ -103,7 +98,7 @@ export interface McpEntry {
 export interface McpFile { scope: McpScope; path: string; exists: boolean; error?: string }
 
 export type McpConfigResult =
-  | { ok: true; op: "list"; files: McpFile[]; servers: McpEntry[]; toggle: boolean; envHint: string }
+  | { ok: true; op: "list"; files: McpFile[]; servers: McpEntry[]; toggle: boolean; toggleNote?: string; envHint: string }
   | { ok: true; op: "plan"; path: string; before: string | null; after: string | null; revision: string; note?: string }
   | { ok: true; op: "apply"; path: string }
   | { ok: true; op: "check"; answered: boolean; summary: string; output: string }
@@ -158,7 +153,7 @@ const entryRevision = (raw: Raw) => revisionOf(JSON.stringify(raw));
 
 /** Covers the server entries only: a harness rewrites the rest of its file while it runs. */
 function serversRevision(dialect: McpDialect, source: McpSource, text: string | null, place: McpPlace): string {
-  return revisionOf(JSON.stringify(dialect.open(source, text, place).servers));
+  return revisionOf(JSON.stringify([place.cwd, source.scope, source.path, dialect.open(source, text, place).servers]));
 }
 
 function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw): McpEntry {
@@ -209,7 +204,7 @@ export function planChange(dialect: McpDialect, source: McpSource, text: string 
   } else {
     if (!previous) refuse(`${name} is no longer in this file.`);
     if (change.kind === "enable") {
-      if (dialect.toggle !== true) refuse("This harness cannot turn a server off in this settings file.");
+      if (!dialect.toggle) refuse(dialect.toggleStatus?.hint ?? "This harness cannot turn a server off in its settings file.");
       next = dialect.write({ ...dialect.read(previous!), enabled: change.enabled }, previous);
     }
   }
@@ -239,16 +234,17 @@ function* writablePath(io: HostIo, source: McpSource): HostIoSteps<string> {
 function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoSteps<McpConfigResult> {
   const files: McpFile[] = [];
   const servers: McpEntry[] = [];
-  const toggleFile = typeof dialect.toggle === "object" ? dialect.toggle : undefined;
-  const togglePath = toggleFile?.path(place);
-  let toggleText: string | null | undefined;
-  let toggleState: McpToggleState | undefined;
-  if (togglePath && toggleFile) {
+  const status = dialect.toggleStatus;
+  const statusPath = status?.path(place);
+  let toggleNote = status?.hint;
+  let statusText: string | null | undefined;
+  let isEnabled: ((name: string) => boolean) | undefined;
+  if (status && statusPath) {
     try {
-      toggleText = yield* readText(io, togglePath);
-      toggleState = toggleFile.open(toggleText, place);
-    } catch {
-      // The definitions can still be repaired even if their separate toggle state cannot be read.
+      statusText = yield* readText(io, statusPath);
+      isEnabled = status.read(statusText, place);
+    } catch (error) {
+      toggleNote = `Saved toggle status is unavailable. ${messageOf(error)} ${status.hint}`;
     }
   }
   // QuickJS miscompiles `yield*` in a for-of head ("stack underflow"), so read the list first.
@@ -257,14 +253,14 @@ function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoS
     const file: McpFile = { ...source, exists: false };
     files.push(file);
     try {
-      const text = source.path === togglePath && toggleText !== undefined ? toggleText : yield* readText(io, source.path);
+      const text = source.path === statusPath && statusText !== undefined ? statusText : yield* readText(io, source.path);
       file.exists = text !== null;
       const document = dialect.open(source, text, place);
       file.error = document.readOnly;
       for (const [name, raw] of Object.entries(document.servers)) {
         if (!isRecord(raw)) continue;
         const entry = entryOf(dialect, source, name, raw);
-        if (toggleState) entry.enabled = toggleState.isEnabled(name);
+        if (isEnabled) entry.enabled = isEnabled(name);
         if (document.readOnly) entry.readOnly = true;
         servers.push(entry);
       }
@@ -272,7 +268,7 @@ function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoS
       file.error = messageOf(error);
     }
   }
-  return { ok: true, op: "list", files, servers, toggle: dialect.toggle === true || toggleState !== undefined, envHint: dialect.envHint };
+  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, ...(toggleNote ? { toggleNote } : {}), envHint: dialect.envHint };
 }
 
 function messageOf(error: unknown): string {
@@ -287,58 +283,41 @@ function* sourceFor(dialect: McpDialect, place: McpPlace, scope: McpScope | unde
   return source ?? refuse("This harness has no settings file for that scope.");
 }
 
+function checkWriteSize(text: string): void {
+  let bytes = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes > MAX_FILE) refuse("This edit would make the settings file larger than 1 MiB. Nothing changed.");
+  }
+}
+
 function* edit(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
   const change = request.change ?? refuse("There is no change to make.");
+  if (change.kind === "enable" && !dialect.toggle && dialect.toggleStatus) refuse(dialect.toggleStatus.hint);
   const source = yield* sourceFor(dialect, place, change.scope);
-  const toggleFile = change.kind === "enable" && typeof dialect.toggle === "object" ? dialect.toggle : undefined;
-  const target: McpSource = toggleFile ? { scope: "user", path: toggleFile.path(place) } : source;
-  function* prepare(path: string): HostIoSteps<{
-    revision: string;
-    plan(): ReturnType<typeof planChange>;
-  }> {
-    const text = yield* readText(io, path);
-    if (!toggleFile || change.kind !== "enable") {
-      return {
-        revision: serversRevision(dialect, source, text, place),
-        plan: () => planChange(dialect, source, text, change, place),
-      };
-    }
-    const definitions = source.path === target.path ? text : yield* readText(io, source.path);
-    const document = dialect.open(source, definitions, place);
-    if (document.readOnly) refuse(document.readOnly);
-    const raw = Object.prototype.hasOwnProperty.call(document.servers, change.name) && document.servers[change.name];
-    if (!isRecord(raw)) refuse(`${change.name} is no longer in this file.`);
-    const state = toggleFile.open(text, place);
-    const current = state.isEnabled(change.name);
-    const show = (enabled: boolean) => JSON.stringify({ [change.name]: { enabled } }, null, 2);
-    return {
-      revision: revisionOf(JSON.stringify([target.path, source.scope, change.name, raw, current])),
-      plan: () => ({
-        text: state.replace(change.name, change.enabled),
-        before: show(current),
-        after: show(change.enabled),
-        note: toggleFile.note,
-      }),
-    };
-  }
   if (request.op === "plan") {
-    const { revision, plan } = yield* prepare(target.path);
-    const { before, after, note } = plan();
-    return { ok: true, op: "plan", path: target.path, before, after, revision, ...(note ? { note } : {}) };
+    const text = yield* readText(io, source.path);
+    const plan = planChange(dialect, source, text, change, place);
+    checkWriteSize(plan.text);
+    const revision = serversRevision(dialect, source, text, place);
+    return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...(plan.note ? { note: plan.note } : {}) };
   }
-  const path = yield* writablePath(io, target);
+  const path = yield* writablePath(io, source);
   // The host's lock opens and locks the file it is given, so it never gets the settings file itself.
   const lock = joinPath(place.home, ".domios", "mcp-config.lock");
   return yield* ioFileTransaction(io.fs, [lock], function* (): HostIoSteps<McpConfigResult> {
-    const { revision, plan } = yield* prepare(path);
-    if (revision !== request.revision) {
+    const text = yield* readText(io, path);
+    if (serversRevision(dialect, source, text, place) !== request.revision) {
       refuse("The file's MCP servers changed since you saw this. Review the change again.");
     }
-    const { text } = plan();
+    const plan = planChange(dialect, source, text, change, place);
+    if (plan.text === text) return { ok: true, op: "apply", path: source.path };
+    checkWriteSize(plan.text);
     const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
     if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
-    if (!(yield* io.fs.writeFileAtomic(path, text))) refuse(`${path} could not be written. Nothing changed.`);
-    return { ok: true, op: "apply", path: target.path };
+    if (!(yield* io.fs.writeFileAtomic(path, plan.text))) refuse(`${path} could not be written. Nothing changed.`);
+    return { ok: true, op: "apply", path: source.path };
   });
 }
 
@@ -462,14 +441,15 @@ function* checkAddress(io: HostIo, url: string, headers: Record<string, string>,
 export function* runMcpConfig(host: McpHost, dialect: McpDialect, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
   try {
     const home = host.homeDir() ?? refuse("The home folder is unavailable.");
+    if (!request.cwd) refuse("This tab has no working folder.");
+    const cwd = dialect.resolveCwd ? yield* dialect.resolveCwd(host.io, request.cwd) : request.cwd;
     const place: McpPlace = {
-      cwd: request.cwd,
+      cwd,
       home,
       configHome: request.configHome,
       windows: host.platform() === "windows",
       env: (name) => host.envGet(name),
     };
-    if (!place.cwd) refuse("This tab has no working folder.");
     if (request.op === "list") return yield* listServers(host.io, dialect, place);
     if (request.op === "check") return yield* runOnce(host.io, dialect, place, request);
     if (request.op === "plan" || request.op === "apply") return yield* edit(host.io, dialect, place, request);
@@ -497,18 +477,16 @@ export function jsonDocument(text: string | null, key: string[], options: { comm
     servers,
     ...(strict ? {} : { readOnly: "This file has comments, so its servers are listed but not edited here. Edit it by hand." }),
     show: (name, raw) => JSON.stringify({ [name]: raw }, null, 2),
-    replace: (name, raw) => replaceJsonValue(base, root, key, name, raw),
+    replace(name, raw) {
+      const out = editJsonMember(base, key, name, raw);
+      const path = [...key, name];
+      const next = parseObject(out) as TomlTable | undefined;
+      if (!next || !sameValue(without(next, path), without(root as TomlTable, path)) || !sameValue(tableAt(next, path), raw ?? undefined)) {
+        refuse("This file cannot be rewritten safely. Edit it by hand.");
+      }
+      return out;
+    },
   };
-}
-
-export function replaceJsonValue(text: string, root: Raw, key: string[], name: string, value: object | null): string {
-  const out = editJsonMember(text, key, name, value);
-  const path = [...key, name];
-  const next = parseObject(out) as TomlTable | undefined;
-  if (!next || !sameValue(without(next, path), without(root as TomlTable, path)) || !sameValue(tableAt(next, path), value ?? undefined)) {
-    refuse("This file cannot be rewritten safely. Edit it by hand.");
-  }
-  return out;
 }
 
 /** Comments and trailing commas taken out, with strings left alone. */
