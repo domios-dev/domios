@@ -822,6 +822,11 @@ fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
         dedup_key: Some("resp-old-1".into()),
         workspace_id: None,
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     };
     let old_tab_created = KpiEventInput {
         plan_id: None,
@@ -837,6 +842,11 @@ fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
         dedup_key: None,
         workspace_id: Some("ws-1".into()),
         tab_kind: Some(TabCreatedKind::Agent),
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        duration_ms: None,
     };
 
     ledger
@@ -876,6 +886,4 @@ fn prune_unread_events_deletes_only_old_unattributed_coordination_rows() {
             .len(),
         1
     );
-
-    cleanup(&db);
 }

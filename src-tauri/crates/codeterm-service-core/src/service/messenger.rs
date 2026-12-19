@@ -439,11 +439,10 @@ impl Messenger {
                 );
             }
         }
-        if records_send
-            && result
-                .as_ref()
-                .is_ok_and(|(delivery, _)| delivery.is_written())
-        {
+        let written = result
+            .as_ref()
+            .is_ok_and(|(delivery, _)| delivery.is_written());
+        if records_send && written {
             svc.record_kpi_delivery(to_tab, kind, body.len());
         }
         result
