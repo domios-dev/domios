@@ -84,14 +84,6 @@ export function chatAnchorShift(anchor: ChatShiftAnchor | null, measured: ChatSh
   return anchor == null || measured == null ? 0 : shiftTop(measured) - shiftTop(anchor);
 }
 
-export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: readonly ChatShiftAnchor[]) {
-  for (const anchor of anchors) {
-    const index = rows.findIndex(row => row.id === anchor.id);
-    if (index >= 0) return { index, shift: chatAnchorShift(anchor, rows[index]) };
-  }
-  return null;
-}
-
 /** Rows above the shift anchor whose measured height differs from the last height their resize notification recorded.
  *  A notification can arrive a frame late (a resize observer loop defers it); taking a new anchor before it lands would
  *  fold the growth into the baseline and the shift would never be absorbed. */
@@ -108,13 +100,4 @@ export function unrecordedRowsAbove(rows: readonly ChatShiftAnchor[], heights: r
 /** The first row that still reaches into the viewport; content above it is what may shift the view. */
 export function chatShiftAnchorAt(rows: readonly ChatShiftAnchor[], heights: readonly number[], scrollTop: number): ChatShiftAnchor | null {
   return rows[chatVisibleAnchorIndex(rows.map((row, index) => ({ ...row, height: heights[index] })), scrollTop)] ?? null;
-}
-
-export function chatShiftAnchorsForViewport(
-  rows: readonly ChatShiftAnchor[], heights: readonly number[], scrollTop: number, viewportHeight: number,
-): ChatShiftAnchor[] {
-  const startsInView = rows.filter(row => row.top >= scrollTop && row.top < scrollTop + viewportHeight);
-  const intersecting = chatShiftAnchorAt(rows, heights, scrollTop);
-  if (intersecting && startsInView[0] !== intersecting) startsInView.push(intersecting);
-  return startsInView;
 }
