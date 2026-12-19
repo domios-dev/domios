@@ -13,7 +13,7 @@ import { sameValue, tableAt, without, type TomlTable } from "./tomlDocument";
 export { isRecord, MASK, maskArgs, maskRaw, maskUrl, refuse, safeOutput, type Raw } from "./mcpSecrets";
 
 const CHECK_TIMEOUT_MS = 10_000;
-const MAX_FILE = 4 * 1024 * 1024;
+const MAX_FILE = 1024 * 1024;
 
 export type McpScope = "user" | "local" | "project";
 
@@ -56,6 +56,12 @@ export interface McpPlace {
 export interface McpDialect {
   /** Whether a server can be turned off in the file itself. */
   toggle: boolean;
+  toggleStatus?: {
+    path(place: McpPlace): string;
+    read(text: string | null, place: McpPlace): (name: string) => boolean;
+    hint: string;
+  };
+  resolveCwd?(io: HostIo, cwd: string): HostIoSteps<string>;
   /** How to refer to an environment variable instead of typing a value. */
   envHint: string;
   sources(place: McpPlace): HostIoSteps<McpSource[]>;
@@ -92,7 +98,7 @@ export interface McpEntry {
 export interface McpFile { scope: McpScope; path: string; exists: boolean; error?: string }
 
 export type McpConfigResult =
-  | { ok: true; op: "list"; files: McpFile[]; servers: McpEntry[]; toggle: boolean; envHint: string }
+  | { ok: true; op: "list"; files: McpFile[]; servers: McpEntry[]; toggle: boolean; toggleNote?: string; envHint: string }
   | { ok: true; op: "plan"; path: string; before: string | null; after: string | null; revision: string; note?: string }
   | { ok: true; op: "apply"; path: string }
   | { ok: true; op: "check"; answered: boolean; summary: string; output: string }
@@ -147,7 +153,7 @@ const entryRevision = (raw: Raw) => revisionOf(JSON.stringify(raw));
 
 /** Covers the server entries only: a harness rewrites the rest of its file while it runs. */
 function serversRevision(dialect: McpDialect, source: McpSource, text: string | null, place: McpPlace): string {
-  return revisionOf(JSON.stringify(dialect.open(source, text, place).servers));
+  return revisionOf(JSON.stringify([place.cwd, source.scope, source.path, dialect.open(source, text, place).servers]));
 }
 
 function entryOf(dialect: McpDialect, source: McpSource, name: string, raw: Raw): McpEntry {
@@ -198,7 +204,7 @@ export function planChange(dialect: McpDialect, source: McpSource, text: string 
   } else {
     if (!previous) refuse(`${name} is no longer in this file.`);
     if (change.kind === "enable") {
-      if (!dialect.toggle) refuse("This harness cannot turn a server off in its settings file.");
+      if (!dialect.toggle) refuse(dialect.toggleStatus?.hint ?? "This harness cannot turn a server off in its settings file.");
       next = dialect.write({ ...dialect.read(previous!), enabled: change.enabled }, previous);
     }
   }
@@ -228,24 +234,41 @@ function* writablePath(io: HostIo, source: McpSource): HostIoSteps<string> {
 function* listServers(io: HostIo, dialect: McpDialect, place: McpPlace): HostIoSteps<McpConfigResult> {
   const files: McpFile[] = [];
   const servers: McpEntry[] = [];
+  const status = dialect.toggleStatus;
+  const statusPath = status?.path(place);
+  let toggleNote = status?.hint;
+  let statusText: string | null | undefined;
+  let isEnabled: ((name: string) => boolean) | undefined;
+  if (status && statusPath) {
+    try {
+      statusText = yield* readText(io, statusPath);
+      isEnabled = status.read(statusText, place);
+    } catch (error) {
+      toggleNote = `Saved toggle status is unavailable. ${messageOf(error)} ${status.hint}`;
+    }
+  }
   // QuickJS miscompiles `yield*` in a for-of head ("stack underflow"), so read the list first.
   const sources = yield* dialect.sources(place);
   for (const source of sources) {
     const file: McpFile = { ...source, exists: false };
     files.push(file);
     try {
-      const text = yield* readText(io, source.path);
+      const text = source.path === statusPath && statusText !== undefined ? statusText : yield* readText(io, source.path);
       file.exists = text !== null;
       const document = dialect.open(source, text, place);
       file.error = document.readOnly;
       for (const [name, raw] of Object.entries(document.servers)) {
-        if (isRecord(raw)) servers.push({ ...entryOf(dialect, source, name, raw), ...(document.readOnly ? { readOnly: true } : {}) });
+        if (!isRecord(raw)) continue;
+        const entry = entryOf(dialect, source, name, raw);
+        if (isEnabled) entry.enabled = isEnabled(name);
+        if (document.readOnly) entry.readOnly = true;
+        servers.push(entry);
       }
     } catch (error) {
       file.error = messageOf(error);
     }
   }
-  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, envHint: dialect.envHint };
+  return { ok: true, op: "list", files, servers, toggle: dialect.toggle, ...(toggleNote ? { toggleNote } : {}), envHint: dialect.envHint };
 }
 
 function messageOf(error: unknown): string {
@@ -260,12 +283,23 @@ function* sourceFor(dialect: McpDialect, place: McpPlace, scope: McpScope | unde
   return source ?? refuse("This harness has no settings file for that scope.");
 }
 
+function checkWriteSize(text: string): void {
+  let bytes = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes > MAX_FILE) refuse("This edit would make the settings file larger than 1 MiB. Nothing changed.");
+  }
+}
+
 function* edit(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
   const change = request.change ?? refuse("There is no change to make.");
+  if (change.kind === "enable" && !dialect.toggle && dialect.toggleStatus) refuse(dialect.toggleStatus.hint);
   const source = yield* sourceFor(dialect, place, change.scope);
   if (request.op === "plan") {
     const text = yield* readText(io, source.path);
     const plan = planChange(dialect, source, text, change, place);
+    checkWriteSize(plan.text);
     const revision = serversRevision(dialect, source, text, place);
     return { ok: true, op: "plan", path: source.path, before: plan.before, after: plan.after, revision, ...(plan.note ? { note: plan.note } : {}) };
   }
@@ -278,6 +312,8 @@ function* edit(io: HostIo, dialect: McpDialect, place: McpPlace, request: McpCon
       refuse("The file's MCP servers changed since you saw this. Review the change again.");
     }
     const plan = planChange(dialect, source, text, change, place);
+    if (plan.text === text) return { ok: true, op: "apply", path: source.path };
+    checkWriteSize(plan.text);
     const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
     if (folder && !(yield* io.fs.makeDirs(folder))) refuse(`${folder} could not be created. Nothing changed.`);
     if (!(yield* io.fs.writeFileAtomic(path, plan.text))) refuse(`${path} could not be written. Nothing changed.`);
@@ -405,14 +441,15 @@ function* checkAddress(io: HostIo, url: string, headers: Record<string, string>,
 export function* runMcpConfig(host: McpHost, dialect: McpDialect, request: McpConfigRequest): HostIoSteps<McpConfigResult> {
   try {
     const home = host.homeDir() ?? refuse("The home folder is unavailable.");
+    if (!request.cwd) refuse("This tab has no working folder.");
+    const cwd = dialect.resolveCwd ? yield* dialect.resolveCwd(host.io, request.cwd) : request.cwd;
     const place: McpPlace = {
-      cwd: request.cwd,
+      cwd,
       home,
       configHome: request.configHome,
       windows: host.platform() === "windows",
       env: (name) => host.envGet(name),
     };
-    if (!place.cwd) refuse("This tab has no working folder.");
     if (request.op === "list") return yield* listServers(host.io, dialect, place);
     if (request.op === "check") return yield* runOnce(host.io, dialect, place, request);
     if (request.op === "plan" || request.op === "apply") return yield* edit(host.io, dialect, place, request);
@@ -460,7 +497,7 @@ function plainJson(text: string): string {
     .replace(new RegExp(`(${string})|,(?=\\s*[}\\]])`, "g"), (_, kept?: string) => kept ?? "");
 }
 
-function parseObject(text: string): Raw | undefined {
+export function parseObject(text: string): Raw | undefined {
   try {
     const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
     return isRecord(parsed) ? parsed : undefined;

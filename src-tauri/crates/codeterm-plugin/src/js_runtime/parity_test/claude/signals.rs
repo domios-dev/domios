@@ -2,6 +2,57 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn parity_claude_mcp_config_lists_toggle_state_and_previews_project_repair() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let js = load_js("claude");
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("workspace");
+    let home = root.path().join("account");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let canonical = std::fs::canonicalize(&cwd).unwrap();
+    let key = codeterm_paths::strip_verbatim_prefix(&canonical.to_string_lossy()).replace('\\', "/");
+    let config = home.join(".claude.json");
+    std::fs::write(
+        &config,
+        json!({ "projects": { (key): { "disabledMcpServers": ["fixture"] } } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        cwd.join(".mcp.json"),
+        r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#,
+    )
+    .unwrap();
+
+    let listed = js
+        .mcp_config(&json!({ "op": "list", "cwd": cwd, "configHome": home }))
+        .unwrap()
+        .unwrap();
+    assert_eq!(listed["toggle"], false, "{listed}");
+    assert_eq!(listed["servers"][0]["name"], "fixture", "{listed}");
+    assert_eq!(listed["servers"][0]["enabled"], false, "{listed}");
+
+    let preview = js
+        .mcp_config(&json!({
+            "op": "plan", "cwd": cwd, "configHome": home,
+            "change": {
+                "kind": "put", "scope": "project", "name": "fixture", "create": false,
+                "command": "repaired"
+            }
+        }))
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview["ok"], true, "{preview}");
+    let after: serde_json::Value = serde_json::from_str(preview["after"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        after,
+        json!({ "fixture": { "type": "stdio", "command": "repaired", "args": [] } })
+    );
+}
+
+#[test]
 fn parity_claude_auth_probe_and_status() {
     if require_plugins().is_none() {
         return;

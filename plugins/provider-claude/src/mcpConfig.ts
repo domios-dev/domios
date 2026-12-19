@@ -3,7 +3,7 @@
 
 import type { HostIoSteps } from "@codeterm/plugin-sdk";
 import {
-  isRecord, joinPath, jsonDocument, stringMap, stringsOf,
+  isRecord, joinPath, jsonDocument, parseObject, refuse, stringMap, stringsOf,
   type McpDialect, type McpFields, type McpPlace, type McpSource, type Raw,
 } from "../../provider-shared/mcpConfig";
 import { claudeProjectKey } from "./preTrust";
@@ -18,23 +18,38 @@ export function claudeConfigFile(place: McpPlace): string {
   return joinPath(own ?? (place.env("CLAUDE_CONFIG_DIR") || place.home), ".claude.json");
 }
 
-function projectKey(text: string | null, place: McpPlace): string {
+function projectKey(root: Raw | undefined, place: McpPlace): string {
   const wanted = claudeProjectKey(place.cwd, place.windows);
   const same = (key: string) => place.windows
     ? slashes(key).toLowerCase() === slashes(wanted).toLowerCase()
     : slashes(key) === slashes(wanted);
-  try {
-    const projects: unknown = (JSON.parse(text ?? "{}") as Raw).projects;
-    return (isRecord(projects) ? Object.keys(projects).find(same) : undefined) ?? wanted;
-  } catch {
-    return wanted;
-  }
+  const projects = root?.projects;
+  return (isRecord(projects) ? Object.keys(projects).find(same) : undefined) ?? wanted;
 }
 
 export const claudeMcpDialect: McpDialect = {
-  // Claude Code has no off switch in these files; the live session turns a server off instead.
   toggle: false,
+  toggleStatus: {
+    path: claudeConfigFile,
+    hint: "Enable or disable servers in a live Claude SDK session or from Claude’s /mcp menu.",
+    read(text, place) {
+      const base = text?.trim() ? text : "{}\n";
+      const root = parseObject(base) ?? refuse("The settings file is not plain JSON. Edit it by hand.");
+      const key = projectKey(root, place);
+      const project = isRecord(root.projects) && Object.prototype.hasOwnProperty.call(root.projects, key)
+        ? root.projects[key]
+        : undefined;
+      const stored = isRecord(project) ? project.disabledMcpServers : undefined;
+      if (stored !== undefined && !Array.isArray(stored)) refuse("The settings file has an invalid disabled server list. Edit it by hand.");
+      const disabled: unknown[] = stored ?? [];
+      return (name) => !disabled.includes(name);
+    },
+  },
   envHint: "Write ${NAME} to use an environment variable.",
+
+  *resolveCwd(io, cwd) {
+    return (yield* io.fs.canonicalPath(cwd)) ?? refuse("This tab's working folder could not be resolved.");
+  },
 
   // eslint-disable-next-line require-yield
   *sources(place): HostIoSteps<McpSource[]> {
@@ -47,7 +62,12 @@ export const claudeMcpDialect: McpDialect = {
   },
 
   open(source, text, place) {
-    return jsonDocument(text, source.scope === "local" ? ["projects", projectKey(text, place), "mcpServers"] : ["mcpServers"]);
+    const key = source.scope === "local" ? ["projects", projectKey(parseObject(text ?? ""), place), "mcpServers"] : ["mcpServers"];
+    const document = jsonDocument(text, key);
+    if (source.scope !== "project") {
+      document.readOnly = "Claude manages this account file. Use Claude Code to change user or local server definitions.";
+    }
+    return document;
   },
 
   read(raw): McpFields {

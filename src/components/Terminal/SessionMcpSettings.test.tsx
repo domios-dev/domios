@@ -71,18 +71,22 @@ const list = (servers: McpEntry[], toggle = true) => ({
 
 it("shows why a server failed, retries it, and writes a change only after it is reviewed", async () => {
   let refuse: string | null = null;
+  let enabled = true;
+  let disabledInSession = false;
   const view = await dialog((command, request) => {
     if (command === "agent_runtime_mcp") {
       return {
         supported: true, available: true, canReload: true,
         binding: { tabId: "tab", threadId: "root", bindingNonce: "n", epoch: 1, accountId: "default", generation: 1 },
-        servers: [{ name: "dfhack", status: "failed", transport: "stdio", error: "connection closed: initialize response", canReconnect: false, canToggle: false }],
+        servers: [{ name: "dfhack", status: disabledInSession ? "disabled" : "failed", transport: "stdio", error: "connection closed: initialize response", canReconnect: false, canToggle: false }],
       };
     }
-    if (request.op === "list") return list([entry()]);
+    if (request.op === "list") return list([entry({ enabled })]);
     if (request.op === "check") return { ok: true, op: "check", answered: false, summary: "It stopped with exit code 1 before answering.", output: "ModuleNotFoundError: dfhack" };
     if (refuse) return { ok: false, error: refuse };
-    if (request.op === "plan") return { ok: true, op: "plan", path: "/home/ann/.codex/config.toml", before: "command = \"python\"", after: "enabled = false", revision: "r1" };
+    if (request.op === "plan") return { ok: true, op: "plan", path: "/home/ann/.codex/config.toml", before: "command = \"python\"", after: `enabled = ${request.change?.enabled}`, revision: "r1" };
+    enabled = request.change?.enabled === true;
+    disabledInSession = true;
     return { ok: true, op: "apply", path: "/home/ann/.codex/config.toml" };
   });
   try {
@@ -114,6 +118,10 @@ it("shows why a server failed, retries it, and writes a change only after it is 
     expect([applied.revision, applied.change]).toEqual(["r1", { kind: "enable", scope: "user", name: "dfhack", enabled: false }]);
     expect(view.ops().slice(-3)).toEqual(["apply", "list", "reload"]);
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
+
+    await view.press("Enable dfhack");
+    await view.press("Save");
+    expect(view.byLabel("Disable dfhack")).toBeDefined();
   } finally {
     await view.close();
   }
