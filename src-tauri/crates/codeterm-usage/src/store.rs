@@ -30,6 +30,8 @@ pub enum UsageFailureKind {
     /// needs. Distinct from FetchError: nothing upstream is wrong, the plugin
     /// simply cannot reach what it declared, and only the user can fix that.
     CapabilityDenied,
+    /// The provider's plugin did not load, so nothing here can read its usage.
+    PluginUnavailable,
     SourceUnavailable,
     Internal,
     ParseError,
@@ -44,6 +46,7 @@ impl UsageFailureKind {
             Self::Timeout => "TIMEOUT",
             Self::FetchError => "FETCH_ERROR",
             Self::CapabilityDenied => "CAPABILITY_DENIED",
+            Self::PluginUnavailable => "PLUGIN_UNAVAILABLE",
             Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
             Self::Internal => "INTERNAL",
             Self::ParseError => "PARSE_ERROR",

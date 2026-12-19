@@ -220,6 +220,7 @@
           "content": "",
           "toolKind": "generic",
           "toolName": "wait",
+          "toolTitle": "Wait for agents",
           "toolId": "call_90ICrpbuqsWj4Q3wJB3q10HO",
           "toolInput": {
             "type": "collabAgentToolCall",
@@ -304,6 +305,7 @@
           "content": "",
           "toolKind": "generic",
           "toolName": "wait",
+          "toolTitle": "Wait for agents",
           "toolId": "call_90ICrpbuqsWj4Q3wJB3q10HO",
           "toolInput": {
             "type": "collabAgentToolCall",

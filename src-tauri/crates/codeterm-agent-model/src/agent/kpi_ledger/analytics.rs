@@ -124,6 +124,7 @@ impl KpiLedger {
         row_limit: usize,
         splits: &[UnitSplit],
     ) -> Result<LedgerAggregates, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let coverage = read_coverage(&conn)?;
         if bounds.is_empty() {

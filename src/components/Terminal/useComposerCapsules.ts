@@ -146,11 +146,29 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     }
   }, [commit, textareaRef]);
 
-  /** True when the paste became capsules; files and images stay with the attachment paste path. */
-  const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>): boolean => {
-    const data = event.clipboardData;
-    if (!data || data.files?.length || Array.from(data.items ?? []).some((item) => item.kind === "file")) return false;
-    const text = data.getData(DOMIOS_TEXT_MIME) || data.getData("text/plain");
+  const attachTextAsFile = useCallback(async (
+    prose: string,
+    replacementWithToken: (token: string) => string,
+    snapshotDisplay: string,
+  ): Promise<boolean> => {
+    const el = textareaRef.current;
+    if (!el || !prose.trim()) return false;
+    const lines = countLines(prose);
+    try {
+      const path = await storeBlob(new Blob([prose], { type: "text/plain" }), `message-${Date.now()}.txt`);
+      if (!path.trim() || !el.isConnected || textareaRef.current !== el || el.value !== snapshotDisplay) return false;
+      const added = addCapsule(registryRef.current, { kind: "text", path, lines }, el.value);
+      commit(added.registry);
+      replaceTextareaRange(el, 0, el.value.length, replacementWithToken(capsuleToken(added.capsule.label)), true);
+      return true;
+    } catch (error) {
+      onErrorRef.current(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }, [commit, textareaRef]);
+
+  /** True when the pasted text became capsules. */
+  const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>, text: string): boolean => {
     if (!text) return false;
     const el = event.currentTarget;
     const absorbed = absorbAttachmentTags(text, registryRef.current);
@@ -218,6 +236,12 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     replaceTextareaRange(el, live.start, spaced ? live.end + 1 : live.end, "");
   }, [textareaRef]);
 
+  /** Points an image capsule at its marked copy, unless the capsule changed while the copy was made. */
+  const replacePath = useCallback((label: string, from: string, to: string) => {
+    const capsule = registryRef.current[label];
+    if (capsule?.path === from) commit({ ...registryRef.current, [label]: { ...capsule, path: to } });
+  }, [commit]);
+
   /** Draft text with capsules as tags: what history and the stash keep, independent of this registry. */
   const toPortable = useCallback((text: string) => serializeCapsuleDraft(text, registryRef.current), []);
 
@@ -227,5 +251,5 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     return absorbed.text;
   }, [commit]);
 
-  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, toPortable, fromPortable, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
+  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, attachTextAsFile, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, replacePath, toPortable, fromPortable, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
 }

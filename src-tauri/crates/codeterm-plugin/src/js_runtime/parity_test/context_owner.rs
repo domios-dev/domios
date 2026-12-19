@@ -317,6 +317,7 @@ fn assert_pty_descriptor_unchanged(source: &str, provider: &dyn AgentProvider) {
     let decoded: crate::provider::ProviderDescriptor =
         serde_json::from_value(wire).expect("descriptor round-trip");
     if let Some(accounts) = descriptor.accounts.as_mut() {
+        accounts.account_settings.clear();
         accounts.onboarding_flag = None;
         accounts.process_registry_directory = None;
     }

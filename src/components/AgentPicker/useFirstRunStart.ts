@@ -1,13 +1,17 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { recordProductEvent } from "../../lib/productAnalytics";
 import { invoke, listen } from "../../lib/bridge";
+import type { AgentRuntimeStateEvent } from "../../lib/agentRuntimeState";
 import type { MultiplexerState, TabBootStageEvent } from "../../lib/types";
 import { firstRunGeneralTarget } from "./firstRunNavigation";
 import { installAndWait, ProviderInstallError } from "../../lib/firstRunInstall";
 import { missingInstallerPrerequisites } from "../../lib/providerCli";
+import { authoredCause } from "../../lib/describeError";
 import { firstRunTransition } from "../../lib/firstRunFlow";
 import type { FirstRunConsentDecision } from "../../lib/claudeOnboardingFlow";
 import type { TabRef } from "./pickerNavigation";
+
+const START_FAILED = authoredCause("The agent could not start. Try again.");
 
 interface PendingStart {
   stop?: () => void;
@@ -38,7 +42,7 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
     setError(null);
     setFailedInstallProviderId(null);
     setFailedInstallPrerequisites([]);
-    setProgress(install ? "Installing harness…" : "Starting General agent…");
+    setProgress(install ? "Installing…" : "Starting General agent…");
     let target: TabRef | null = null;
     const stages = new Map<string, TabBootStageEvent>();
     const fail = (reason: string, prerequisites: Array<{ binary: string; hint: string }> = []) => {
@@ -57,18 +61,31 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
       if (event.stage === "agent_ready" || event.stage === "spawn_failed") {
         setProgress(event.stage === "agent_ready" ? "Ready" : null);
         transition(event.stage === "agent_ready" ? "ready" : "failure");
-        setError(event.stage === "agent_ready" ? null : event.reason || "Failed to start General agent");
+        setError(event.stage === "agent_ready" ? null : event.reason || START_FAILED);
         if (event.stage === "agent_ready") void recordProductEvent({ event_type: "onboarding_completed", event_properties: {} });
         current.stop?.();
         clearTimeout(current.deadline);
         attempt.current = null;
       }
     };
+    const expectReady = () => {
+      clearTimeout(current.deadline);
+      current.deadline = setTimeout(() => fail(authoredCause("The agent did not answer within 5 minutes. Try again.")), 300_000);
+    };
     try {
-      current.stop = await listen<TabBootStageEvent>("tab-boot-stage", ({ payload }) => {
+      const stopStages = await listen<TabBootStageEvent>("tab-boot-stage", ({ payload }) => {
         stages.set(payload.tab_id, payload);
         settle(payload);
       });
+      current.stop = stopStages;
+      const stopNotes = await listen<AgentRuntimeStateEvent>("agent-runtime-state", ({ payload }) => {
+        const note = payload.state?.startupNote;
+        if (!note || attempt.current !== current || payload.tab_id !== target?.tabId) return;
+        // A download reports its progress, so it is never mistaken for a start that hangs.
+        setProgress(note);
+        expectReady();
+      });
+      current.stop = () => { stopStages(); stopNotes(); };
       if (attempt.current !== current) { current.stop(); return; }
       if (install) {
         await installAndWait(providerId, current.controller.signal);
@@ -77,7 +94,7 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
         transition("installed");
         setProgress("Starting General agent…");
       }
-      current.deadline = setTimeout(() => fail("Timed out waiting for the General agent to become ready."), 300_000);
+      expectReady();
       await invoke("complete_general_agent_first_run", {
         providerId,
         ...(consent ? { consent } : {}),
@@ -85,7 +102,7 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
       const state = await invoke<MultiplexerState>("mux_get_state");
       if (attempt.current !== current) return;
       target = firstRunGeneralTarget(state);
-      if (!target) throw new Error("General agent tab is unavailable");
+      if (!target) throw new Error(authoredCause("The General tab did not open. Try again."));
       const tab = state.tabs[target.tabId];
       const event = stages.get(target.tabId);
       if (event) settle(event);
@@ -96,7 +113,7 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
         ? missingInstallerPrerequisites(failure.status).map(({ binary, hint }) => ({ binary, hint }))
         : [];
       fail(
-        failure instanceof Error ? failure.message : typeof failure === "string" ? failure : "Failed to start General agent",
+        failure instanceof Error ? failure.message : typeof failure === "string" ? failure : START_FAILED,
         prerequisites,
       );
     }

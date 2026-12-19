@@ -671,6 +671,7 @@ export function NewSessionPicker({
               {choice.mode === "single" ? (
                 <><OrchestrationRoleRow
                   label="Agent"
+                  harnessDefault
                   modelControls={location === "local" && !selectedProvider?.agent_runtime?.launchProfiles}
                   providers={visibleProviders}
                   providerId={choice.providerId}

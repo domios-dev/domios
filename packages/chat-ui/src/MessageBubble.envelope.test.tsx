@@ -105,11 +105,11 @@ test("restored user caption starts at the top of its bubble after a restart noti
     await act(async () => root.render(<LocalArtifactScope tabId="restored-tab">
       {rows.map((row) => <MessageBubble key={row.msg.id} message={row.msg} origin={row.origin} />)}
     </LocalArtifactScope>));
-    expect(host.querySelector('[role="status"]')).not.toBeNull();
+    expect(host.querySelector('[role="status"]')).toBeNull();
     const bubble = host.querySelector('[role="group"][aria-label="User message"]')!;
     const chip = bubble.querySelector<HTMLButtonElement>('button[aria-label="Open image image.png"]')!;
     expect(chip).not.toBeNull();
-    expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab");
+    expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab", undefined, expect.any(AbortSignal));
     expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
     await act(async () => chip.focus());
     const preview = document.querySelector('[role="region"][aria-label="Preview image.png"]');
@@ -211,11 +211,18 @@ for (const pasted of [false, true]) {
       } }], new WeakMap());
       return <MessageBubble message={rows[0].msg} origin={rows[0].origin} />;
     };
+    const callbacks: ResizeObserverCallback[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: ResizeObserverCallback) { callbacks.push(cb); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
     try {
       await act(async () => root.render(render()));
       const bubble = host.querySelector<HTMLElement>('[role="group"][aria-label="User message"]')!;
       Object.defineProperties(bubble, { scrollHeight: { value: 5910 }, clientHeight: { value: 320 } });
-      await act(async () => root.render(render("\n")));
+      await act(async () => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
       const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Open full screen: Message content"]')!;
       expect(opener).toBeTruthy();
       expect(bubble.contains(opener)).toBe(false);
@@ -232,6 +239,7 @@ for (const pasted of [false, true]) {
       expect(document.activeElement).toBe(opener);
       expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     } finally {
+      vi.unstubAllGlobals();
       await act(async () => root.unmount());
       host.remove();
     }

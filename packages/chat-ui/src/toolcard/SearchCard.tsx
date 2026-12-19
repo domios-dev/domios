@@ -1,5 +1,6 @@
 import type { ToolEvent } from "@codeterm/chat-core";
 import { ToolOutputContent } from "../ToolOutputContent";
+import { LinkifiedText } from "../MarkdownLink";
 import { CardFacts } from "../CompactCard";
 import { ToolCardFrame } from "./ToolCardFrame";
 import { searchModel } from "./searchModel";
@@ -13,7 +14,7 @@ export function SearchCard({ event, expanded, onToggle }: { event: ToolEvent; ex
 
 export function SearchDetail({ event }: { event: ToolEvent }) {
   return <>
-    <div className="break-all font-mono text-xs" style={{ color: "var(--ct-fg)" }}>{event.detail || event.summary}</div>
+    <div className="break-all font-mono text-xs" style={{ color: "var(--ct-fg)" }}><LinkifiedText text={event.detail || event.summary} /></div>
     {event.status === "pending" ? <div data-testid="toolcard-spinner" style={{ color: "var(--ct-muted-fg)" }}>Searching…</div> : event.result && <div data-testid="toolcard-result"><ToolOutputContent text={event.result} maxHeight="12rem" /></div>}
   </>;
 }

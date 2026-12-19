@@ -84,9 +84,32 @@ pub(super) fn classify_holder(
     }
 }
 
-pub(super) fn foreign_notice(holders: &[Holder]) -> String {
+pub(super) enum HolderScan<C, F> {
+    Clear(C),
+    Foreign(F),
+}
+
+/// Only a fresh scan proves release; `wait` returns false once its failure deadline has passed.
+pub(super) fn await_foreign_release<C, F>(
+    mut scan: impl FnMut() -> Result<HolderScan<C, F>, String>,
+    mut wait: impl FnMut(&F) -> bool,
+    refusal: impl FnOnce(&F) -> String,
+) -> Result<C, String> {
+    loop {
+        match scan()? {
+            HolderScan::Clear(clear) => return Ok(clear),
+            HolderScan::Foreign(foreign) => {
+                if !wait(&foreign) {
+                    return Err(refusal(&foreign));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn foreign_notice<'a>(holders: impl IntoIterator<Item = &'a Holder>) -> String {
     let names = holders
-        .iter()
+        .into_iter()
         .map(|holder| format!("{} (PID {})", holder.name, holder.pid))
         .collect::<Vec<_>>()
         .join("; ");

@@ -239,7 +239,7 @@ pub async fn resolve_notification(
 pub async fn answer_notification(
     AxumState(state): AxumState<AppState>,
     caller: Option<Extension<crate::auth::CallerIdentity>>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<AnswerNotifBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
@@ -259,6 +259,16 @@ pub async fn answer_notification(
             StatusCode::FORBIDDEN,
             "Daemon questions require the local owner".into(),
         ));
+    }
+    if !owner {
+        let (tab, asked) = state.svc.notification_answer_target(&id, &body.label);
+        crate::auth::authorize_prompt_answer(
+            &state,
+            &headers,
+            tab.as_deref().unwrap_or_default(),
+            asked,
+        )
+        .await?;
     }
     blocking_answer(move || {
         let started = std::time::Instant::now();

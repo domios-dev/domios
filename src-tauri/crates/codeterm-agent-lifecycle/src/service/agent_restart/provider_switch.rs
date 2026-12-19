@@ -185,6 +185,7 @@ impl ProviderSwitchExt for ServiceContext {
                 .cloned()
                 .ok_or("provider_switch_not_found: tab not found")?
         };
+        let sends = self.hold_sends_for_provider_switch(&tab.id)?;
         if !operations::admitted_source_matches(&tab) {
             return Err("provider_switch_superseded: admitted source authority changed".into());
         }
@@ -297,7 +298,8 @@ impl ProviderSwitchExt for ServiceContext {
             selected_model.as_deref(),
         )
         .map_err(|error| error.to_string())?;
-        let resolved = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+        let resolved = crate::service::spawn::resolve_launch_model_with_notice(
+            crate::service::is_owner_chat(&tab),
             &self.configuration(),
             &self.agent_registry,
             target,
@@ -662,6 +664,7 @@ impl ProviderSwitchExt for ServiceContext {
             self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
             return Err(format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"));
         }
+        sends.handoff_accepted(target, &session_id);
         self.schedule_session_persist_debounced();
         self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
         Ok(ProviderSwitchOutcome {
@@ -677,9 +680,11 @@ impl ProviderSwitchExt for ServiceContext {
     }
 
     fn retire_provider_switch_input(&self, tab: &str) -> Result<(), String> {
-        self.end_held_user_sends_for_fresh_restart(tab)?;
+        self.end_sends_queued_before_provider_switch(tab)?;
         self.discard_pending_delivery(tab)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        self.note_provider_switch_source_retired(tab);
+        Ok(())
     }
 
     fn archive_provider_switch_source(&self, tab_id: &str, source: &Tab) -> Result<(), String> {

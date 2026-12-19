@@ -60,6 +60,7 @@ mod command_port_impl;
 pub mod context_feed;
 pub mod cron;
 
+pub mod data_dir_writes;
 pub mod delivery_error;
 pub mod diagnostics;
 pub mod general_agent;
@@ -79,8 +80,10 @@ pub mod lane_removal;
 pub mod lane_settle;
 pub mod lane_stats;
 pub mod launch_artifacts;
+pub(crate) mod launch_authority;
 pub mod launch_delivery;
 pub mod plugin_schedule;
+pub mod message_limit;
 mod pty_memory;
 mod shared_history;
 pub mod unit_hint;
@@ -245,7 +248,10 @@ pub mod startup_lease;
 pub mod startup_nudge;
 pub mod status_reconciliation;
 pub mod stop_execution;
-pub use stop_execution::stop_agent_turn as stop_execution_stop_agent_turn;
+pub use stop_execution::{
+    stop_agent_turn as stop_execution_stop_agent_turn,
+    stop_agent_turn_typed as stop_execution_stop_agent_turn_typed, StopTabError,
+};
 mod tab_status_events;
 pub(crate) mod tab_stop;
 pub mod turn_resume;
@@ -260,6 +266,7 @@ pub use blocking::run as blocking_run;
 pub mod browser_runtime;
 pub mod launch_credentials;
 mod machine_identity;
+pub mod prompt_authority;
 pub mod restored_launch;
 pub mod role_sync;
 pub mod store;
@@ -275,12 +282,13 @@ pub mod tab_adopt;
 pub mod tab_budget;
 pub mod tab_chat;
 pub(crate) mod tab_conditions;
+pub use tab_conditions::is_owner_chat;
 pub mod tab_credentials;
 pub mod tab_lifecycle;
 pub mod tab_repair;
 pub(crate) mod tab_session_binding;
 pub mod tab_sleep;
-pub use tab_sleep::{TabSleepError, TabSleepOutcome};
+pub use tab_sleep::{TabSleepBusy, TabSleepBusyReason, TabSleepError, TabSleepOutcome};
 pub mod tab_transport;
 pub mod tab_transport_chat;
 pub mod task_lane_guard;
@@ -852,6 +860,9 @@ impl ServiceContext {
             let _ = manager.kill(id);
         }
         drop(manager);
+        for id in pty_ids {
+            self.chat_send_ledger.mark_pty_process_ended(id, None, None);
+        }
         self.retire_pty_memory(&generations);
     }
 

@@ -68,6 +68,7 @@ import { LockBadge } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabLock } from "../billing/useTabLock";
 import { lockedDimClass } from "../billing/freeLimitModel";
+import { requestTabPrewarm, TAB_PREWARM_HOVER_DWELL_MS } from "../../hooks/terminal/tabPrewarmIntent";
 
 interface TabItemProps {
   tab: Tab;
@@ -255,7 +256,7 @@ const DETACHED_FOCUS: FocusedTabSource = { subscribe: () => () => {}, read: () =
 function useFocusedTabSource(): FocusedTabSource {
   const store = useContext(MuxStateStoreContext);
   return useMemo(() => store
-    ? { subscribe: store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
+    ? { subscribe: store.subscribeFocusedTab ?? store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
     : DETACHED_FOCUS, [store]);
 }
 
@@ -381,6 +382,26 @@ function TabItemInner({
   const tabTouchText = pickUiFontScaleValue(uiFontScale, ["text-[13px]", "text-[14px]", "text-[15px]", "text-base"]);
 
   const [closePhase, setClosePhase] = useState<0 | 1 | 2>(0);
+  const prewarmHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearPrewarmHover = () => {
+    if (prewarmHoverTimer.current !== null) {
+      clearTimeout(prewarmHoverTimer.current);
+      prewarmHoverTimer.current = null;
+    }
+  };
+  useEffect(() => clearPrewarmHover, []);
+  useEffect(() => {
+    if (isActive) clearPrewarmHover();
+  }, [isActive]);
+  const canPrewarmIntent = !isActive && !readOnly && !observedMachine?.cached;
+  const schedulePrewarmHover = () => {
+    if (!canPrewarmIntent) return;
+    clearPrewarmHover();
+    prewarmHoverTimer.current = setTimeout(() => {
+      prewarmHoverTimer.current = null;
+      requestTabPrewarm(tab.id);
+    }, TAB_PREWARM_HOVER_DWELL_MS);
+  };
   useEffect(() => {
     if (isClosing && closePhase === 0) {
       setClosePhase(1); // Phase 1: visual exit
@@ -592,6 +613,9 @@ function TabItemInner({
         aria-description={isGeneralAgent ? "General Agent" : undefined}
         aria-current={isActive ? "page" : undefined}
         onClick={activate}
+        onPointerEnter={schedulePrewarmHover}
+        onPointerLeave={clearPrewarmHover}
+        onFocus={() => { if (canPrewarmIntent) requestTabPrewarm(tab.id); }}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}
       >
       <div className={`sidebar-tab-body flex-1 min-w-0 ${touchMode ? "gap-x-2.5" : "gap-x-2"}`}>

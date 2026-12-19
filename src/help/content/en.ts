@@ -587,6 +587,8 @@ export const enHelpContent: HelpLocaleContent = {
             { label: "Zoom out", source: { kind: "config", key: "zoom_out" } },
             { label: "Reset zoom", source: { kind: "config", key: "zoom_reset" } },
             { label: "Settings", source: { kind: "config", key: "open_settings" } },
+            { label: "Dictation", source: { kind: "config", key: "dictation" } },
+            { label: "Screenshot", source: { kind: "config", key: "screenshot" } },
             { label: "Toggle sidebar", source: { kind: "app", id: "toggle_sidebar" } },
           ],
         },

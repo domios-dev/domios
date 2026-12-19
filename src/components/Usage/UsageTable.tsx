@@ -92,6 +92,7 @@ const FAILURE_LABELS: Record<string, string> = {
   TIMEOUT: "timeout",
   FETCH_ERROR: "fetch failed",
   CAPABILITY_DENIED: "plugin confined",
+  PLUGIN_UNAVAILABLE: "plugin not loaded",
   SOURCE_UNAVAILABLE: "no source",
   INTERNAL: "internal",
   PARSE_ERROR: "unreadable",
@@ -101,9 +102,17 @@ const FAILURE_LABELS: Record<string, string> = {
 };
 
 export const CAPABILITY_DENIED_KIND = "CAPABILITY_DENIED";
+export const PLUGIN_UNAVAILABLE_KIND = "PLUGIN_UNAVAILABLE";
+export const SOURCE_UNAVAILABLE_KIND = "SOURCE_UNAVAILABLE";
 
 export function usageFailureKind(row: UsageSnapshot): string {
   return (row.failure_reason || "").split(":", 1)[0].trim();
+}
+
+export function usageFailureDetail(row: UsageSnapshot): string {
+  const reason = row.failure_reason || "";
+  const separator = reason.indexOf(":");
+  return separator < 0 ? "" : reason.slice(separator + 1).trim();
 }
 
 export function usageFailureLabel(row: UsageSnapshot): string {

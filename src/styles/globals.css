@@ -2,6 +2,7 @@
 @layer theme, base, components, utilities;
 @import "./tokens.css";
 @import "../../packages/chat-ui/src/blocks/firstRunChoice.css";
+@import "../../packages/chat-ui/src/motion/motionSprites.css";
 @import "./primitives.css";
 @import "./syntax-highlight.css";
 @import "tailwindcss" source(none);
@@ -430,9 +431,9 @@ body {
     transform: translateX(-100%);
     visibility: hidden;
     pointer-events: none;
-    will-change: transform;
   }
   .ct-sidebar-drawer[data-sliding] {
+    will-change: transform;
     transition: transform 300ms var(--ct-ease-liquid-settle), visibility 0s linear 300ms;
   }
   .ct-sidebar-drawer.is-open {
@@ -1189,7 +1190,7 @@ button {
   z-index: 9999;
 }
 
-/* Screen vignette — darker edges like a CRT tube */
+/* Screen vignette — darker edges like a CRT tube (static to avoid continuous full-viewport repaints) */
 .crt-mode::after {
   content: "";
   position: fixed;
@@ -1197,16 +1198,6 @@ button {
   box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.3);
   pointer-events: none;
   z-index: 9998;
-  animation: crt-flicker 4s ease-in-out infinite;
-}
-
-/* Subtle brightness flicker — simulates CRT power fluctuation */
-@keyframes crt-flicker {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.97; }
-  52% { opacity: 1; }
-  65% { opacity: 0.98; }
-  67% { opacity: 1; }
 }
 
 /* Terminal canvas glow (xterm renders to canvas, so we glow the container) */

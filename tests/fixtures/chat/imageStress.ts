@@ -26,10 +26,14 @@ export const stressStart = JSON.parse(readFileSync(path.resolve(import.meta.dirn
   kind: "snapshot"; messages: NormalizedChatMessage[]; source_session_id: string; session_binding_nonce: string;
   start_offset: number; offset: number; offset_kind: "bytes"; text: string; pending: boolean;
 };
-export const stressBackfill = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "image-stress-backfill.json"), "utf8")) as {
+type StressBackfill = {
   messages: NormalizedChatMessage[]; text: string; start_offset: number; end_offset: number; offset_kind: "bytes";
-  source_session_id: string; session_binding_nonce: string;
+  source_session_id: string; session_binding_nonce: string; older_lost: boolean;
 };
+const withOlderLost = (page: Omit<StressBackfill, "older_lost"> & { older_lost?: boolean }): StressBackfill => ({
+  older_lost: false, ...page,
+});
+export const stressBackfill = withOlderLost(JSON.parse(readFileSync(path.resolve(import.meta.dirname, "image-stress-backfill.json"), "utf8")));
 export const stressPages = (JSON.parse(readFileSync(path.resolve(import.meta.dirname, "image-stress-pages.json"), "utf8")) as {
-  pages: Array<{ response: typeof stressBackfill }>;
-}).pages.map(page => page.response);
+  pages: Array<{ response: Omit<StressBackfill, "older_lost"> & { older_lost?: boolean } }>;
+}).pages.map(page => withOlderLost(page.response));

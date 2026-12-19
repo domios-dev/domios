@@ -382,7 +382,34 @@ pub fn blocked_message(reason: BlockReason) -> String {
         BlockReason::PlanLimitLocked => {
             "plan_limit_locked: this machine is outside your plan's machine limit".to_string()
         }
-        other => format!("Mesh link blocked: {other:?}"),
+        BlockReason::AccountPending => {
+            "The account is still being checked. Try again in a moment.".to_string()
+        }
+        BlockReason::NotSignedIn => {
+            "The other machine is not signed in. Sign in there.".to_string()
+        }
+        BlockReason::OtherAccount => {
+            "The other machine uses another account. Sign in to the same account on both."
+                .to_string()
+        }
+        BlockReason::NoProvenance | BlockReason::KeyMismatch => {
+            "The other machine could not prove its identity. Pair the two machines again."
+                .to_string()
+        }
+        BlockReason::Revoked => {
+            "The other machine was removed from the account. Sign in there again.".to_string()
+        }
+        BlockReason::LocalMembershipExpired => {
+            "This machine's account check is out of date. Check the internet connection."
+                .to_string()
+        }
+        BlockReason::PeerMembershipMissing | BlockReason::PeerMembershipExpired => {
+            "The other machine's account check is out of date. Check its internet connection."
+                .to_string()
+        }
+        BlockReason::PeerUnavailable => {
+            "The other machine does not answer. Check that Domios runs there.".to_string()
+        }
     }
 }
 

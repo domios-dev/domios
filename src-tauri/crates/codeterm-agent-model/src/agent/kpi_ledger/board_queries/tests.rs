@@ -57,10 +57,33 @@ fn board_queries_group_tokens_and_bound_the_range() {
 fn board_queries_use_covering_indexes() {
     let root = tempfile::tempdir().unwrap();
     let ledger = KpiLedger::open(root.path()).unwrap();
+    let mut dropped = Vec::new();
+    while let Some(name) = ledger.drop_next_dead_index().unwrap() {
+        dropped.push(name);
+    }
+    assert_eq!(dropped, KpiLedger::DEAD_INDEXES);
+    assert_eq!(ledger.drop_next_dead_index().unwrap(), None);
+
+    // Reopening at user_version 7 must never recreate the dropped indexes.
+    drop(ledger);
+    let ledger = KpiLedger::open(root.path()).unwrap();
     let conn = ledger.conn.lock();
+    for removed in KpiLedger::DEAD_INDEXES {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                rusqlite::params![removed],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            count, 0,
+            "redundant index {removed} should remain dropped at user_version 7"
+        );
+    }
     for (sql, expected) in [
         ("SELECT SUM(input_tokens) FROM kpi_events WHERE plan_id = 'p' AND kind != 'tab_created'", "idx_kpi_plan_totals"),
-        ("SELECT provider, model, SUM(input_tokens) FROM kpi_events WHERE kind = 'token_usage' GROUP BY provider, model", "idx_kpi_model_totals"),
+        ("SELECT provider, model, turns FROM kpi_provider_model_totals WHERE turns > 0", "kpi_provider_model_totals"),
         ("SELECT ts / 86400, plan_id, provider, model, SUM(input_tokens) FROM kpi_events WHERE kind = 'token_usage' AND ts / 86400 >= 1 AND ts / 86400 <= 2 AND ts >= 86400 AND ts < 259200 GROUP BY ts / 86400, plan_id, provider, model", "idx_kpi_token_days"),
         ("SELECT SUM(output_tokens) FROM kpi_events WHERE tab_id = 'tab-a' AND kind = 'token_usage'", "idx_kpi_tab_output_tokens"),
     ] {

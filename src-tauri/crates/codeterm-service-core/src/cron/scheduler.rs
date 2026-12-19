@@ -3,7 +3,7 @@
 //! Time comes exclusively from the store's injected Clock, never from
 //! SystemTime directly — that's what makes cron time-travel testable.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -164,6 +164,7 @@ fn tick_with(
     due.sort_by_key(|(slot, _, _)| slot.due_at);
 
     let mut refused = HashSet::new();
+    let mut deferred = HashMap::new();
     for (occurrence, decision, spec) in due {
         let outcome = match decision {
             FireDecision::Missed => record_scheduled_fire(
@@ -177,6 +178,9 @@ fn tick_with(
         };
         match outcome {
             FireStart::Recorded => {}
+            FireStart::Deferred => {
+                deferred.insert(spec.job_id, occurrence);
+            }
             FireStart::Missed => on_missed(),
             FireStart::Refused => {
                 if scheduler_unavailable(cron_state) {
@@ -197,7 +201,8 @@ fn tick_with(
             let slot = job.occurrence()?;
             match slot.decision(now, job.oneshot, store.job_has_active_run(job)) {
                 FireDecision::WaitUntil(at) => Some(at.saturating_sub(now)),
-                _ => (!refused.contains(&job.id)).then_some(100),
+                _ => (!refused.contains(&job.id) && deferred.get(&job.id) != Some(&slot))
+                    .then_some(100),
             }
         })
         .min()
@@ -219,6 +224,7 @@ fn scheduler_unavailable(cron_state: &CronState) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FireStart {
     Recorded,
+    Deferred,
     Missed,
     Refused,
     Fenced,
@@ -245,8 +251,8 @@ fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> 
         return FireStart::Refused;
     };
     let now = cron_state.lock().now_ms();
-    match policy.prepare_cron(service, &job, now) {
-        Ok(Some(launch)) => fire_job_with_spawn(
+    settle_prepared_cron(&job.id, policy.prepare_cron(service, &job, now), |launch| {
+        fire_job_with_spawn(
             cron_state,
             service,
             &role_launch_spec(spec, launch),
@@ -255,10 +261,20 @@ fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> 
                     .spawn_tab(spec)
                     .map_err(crate::service::provider_accounts::refusal::readable)
             },
-        ),
-        Ok(None) => FireStart::Recorded,
+        )
+    })
+}
+
+fn settle_prepared_cron<T>(
+    job_id: &str,
+    prepared: Result<Option<T>, String>,
+    spawn: impl FnOnce(T) -> FireStart,
+) -> FireStart {
+    match prepared {
+        Ok(Some(launch)) => spawn(launch),
+        Ok(None) => FireStart::Deferred,
         Err(error) => {
-            log::debug!("[cron] prepare {}: {error}", job.id);
+            log::debug!("[cron] prepare {job_id}: {error}");
             FireStart::Refused
         }
     }
@@ -648,6 +664,10 @@ mod process_split_contract;
 #[cfg(test)]
 #[path = "scheduler/load_tests.rs"]
 mod load_tests;
+
+#[cfg(test)]
+#[path = "scheduler/deferred_tests.rs"]
+mod deferred_tests;
 
 #[cfg(test)]
 mod tests {

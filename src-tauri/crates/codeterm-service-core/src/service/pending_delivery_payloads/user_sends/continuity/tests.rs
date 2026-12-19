@@ -342,7 +342,7 @@ fn fresh_settlement_never_classifies_claimed_written_or_uncertain_input_as_zero_
         handoff_session: Some("session".into()),
         ..queued
     });
-    let ended = settle_fresh_launch(&mut index, &["possible-write".into()]);
+    let ended = settle_fresh_launch(&mut index, &["possible-write".into()], None);
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].send_id, "state-0");
     assert_eq!(index.records.len(), 5);

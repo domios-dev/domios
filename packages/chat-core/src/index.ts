@@ -152,15 +152,18 @@ export {
 export {
   TRANSCRIPT_RETENTION_LIMIT,
   createTranscriptState,
+  parseItemCountingCursor,
   projectTranscript,
   reduceTranscript,
   expandTranscriptGap,
+  SOURCE_END,
   transcriptBackfillCursor,
   transcriptCommittedEnd,
   transcriptOffsetKind,
   transcriptRowCount,
   transcriptRows,
   transcriptSourceRows,
+  type ItemCountingCursor,
   type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptBatchKind,
@@ -172,10 +175,14 @@ export {
   type TranscriptSegment,
   type TranscriptState,
 } from "./transcript";
+export { releaseReadHistory, transcriptHole, trimReadingHistory, type TranscriptHole } from "./transcriptReading";
 export { attachToolResults, isRenderableChatMessage } from "./toolResults";
 export { countAddedLines, countRemovedLines, countAdded, countRemoved, type EditPair } from "./toolNormalize";
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
+export { proposedPlan, type ProposedPlan } from "./planCalls";
 export { aggregateCommandBatch } from "./commandBatches";
+export { askedQuestionLine, askedQuestions, sentAnswerText, type AskedQuestion } from "./questionCalls";
+export { planProgress, planSteps, type PlanStep } from "./planSteps";
 export {
   agentActionStream,
   materializeToolEvent,
@@ -212,7 +219,7 @@ export {
   type UnwrappedShellCommand,
 } from "./shellComposition";
 export { type AgentActivityTree, type AgentMessageEdge, type AgentNode } from "./agentActivity";
-export { stabilizeTimelineItems } from "./timelineStability";
+export { keepShownRowIds, stabilizeTimelineItems } from "./timelineStability";
 export { buildToolPreview, type ToolPreview } from "./toolPreview";
 export {
   isSessionResetMessage,
@@ -331,3 +338,4 @@ export {
   type ComposeAppAreaQuestionInput,
   type ParsedAppAreaQuestion,
 } from "./appAreaQuestion";
+export { foldCompactionRows } from "./compactionFold";

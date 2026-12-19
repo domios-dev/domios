@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CircleAlert, Info, RotateCw, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, Info, TriangleAlert, X } from "lucide-react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { DEV_BUILD } from "../../../lib/devBuild";
 import { Button } from "../../shared/Button";
 import { FloatingTooltip } from "../../shared/FloatingTooltip";
@@ -56,10 +57,10 @@ function RecoveryIndicator({ title, detail, details, severity, primary, secondar
   }, [title, facts]);
 
   const tooltip = [title, detail, facts].filter(Boolean).join("\n\n");
-  const Icon = busy ? RotateCw : severity === "red" ? CircleAlert : severity === "yellow" ? TriangleAlert : Info;
+  const Icon = severity === "red" ? CircleAlert : severity === "yellow" ? TriangleAlert : Info;
   const icon = (
     <span className="ct-recovery__icon" data-severity={busy ? "grey" : severity} data-testid="recovery-status-icon">
-      <Icon size={13} strokeWidth={2} className={busy ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
+      {busy ? <MotionSpinner size={13} /> : <Icon size={13} strokeWidth={2} aria-hidden="true" />}
     </span>
   );
   const button = (action: RecoveryAction, variant: "accent" | "ghost") => (

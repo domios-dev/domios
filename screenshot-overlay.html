@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Domios Screenshot</title>
+    <!-- Lean standalone entry for native screenshot overlays: no boot cover, no splash, transparent until painted. -->
+    <script>
+      (function () {
+        try {
+          var vars = JSON.parse(localStorage.getItem("codeterm-theme-css-v1") || "null");
+          if (!vars || typeof vars !== "object") return;
+          var root = document.documentElement;
+          Object.keys(vars).forEach(function (key) {
+            if (key.indexOf("--ct-") === 0 && typeof vars[key] === "string") root.style.setProperty(key, vars[key]);
+          });
+        } catch (_) {
+          /* theme vars are best effort */
+        }
+      })();
+    </script>
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/screenshotOverlayMain.tsx"></script>
+  </body>
+</html>

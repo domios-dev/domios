@@ -1027,7 +1027,7 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
       await h2.unmount();
     }
 
-    // Mounted inactive: initial active and inactive arrivals are invalidated and never shown on entry.
+    // Mounted inactive: does not fetch while inactive, ignores background turns, and invalidates stale hint on entry.
     const inactiveServer = { current: { tab_id: "tab-inact", turn_key: "t-inact-1", text: "Mounted inactive" } as PromptSuggestionPayload | null };
     const h3 = await mountHook({
       tabId: "tab-inact",
@@ -1038,11 +1038,16 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
     }, inactiveServer);
     try {
       expect(h3.current.offered).toBeNull();
-      expect(h3.dismissCalls).toEqual([{ tabId: "tab-inact", turnKey: "t-inact-1" }]);
-      await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-2", text: "Arrived while inactive" });
-      expect(h3.dismissCalls[h3.dismissCalls.length - 1]).toEqual({ tabId: "tab-inact", turnKey: "t-inact-2" });
+      expect(h3.dismissCalls).toEqual([]);
+      // A turn that starts and ends while inactive must not open offering on later activation.
+      await h3.update({ blockers: { ...unblocked(), isActive: false, agentBusy: true } });
+      await h3.update({ blockers: { ...unblocked(), isActive: false, agentBusy: false } });
       await h3.update({ blockers: unblocked() });
       expect(h3.current.offered).toBeNull();
+      expect(h3.dismissCalls).toEqual([{ tabId: "tab-inact", turnKey: "t-inact-1" }]);
+      await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-2", text: "Arrived before active turn" });
+      expect(h3.current.offered).toBeNull();
+      expect(h3.dismissCalls[h3.dismissCalls.length - 1]).toEqual({ tabId: "tab-inact", turnKey: "t-inact-2" });
       await h3.update({ blockers: { ...unblocked(), agentBusy: true } });
       await h3.update({ blockers: unblocked() });
       await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-3", text: "New active turn" });

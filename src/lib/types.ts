@@ -6,7 +6,7 @@ export type { PromptSection } from "../../gen/PromptSection";
 export type { AutoConfirmedPrompt } from "../../gen/AutoConfirmedPrompt";
 export interface PromptElicitationField {
   name: string;
-  type: "string" | "number" | "integer" | "boolean";
+  type: "string" | "number" | "integer" | "boolean" | "array";
   title?: string;
   description?: string;
   required?: boolean;
@@ -17,6 +17,8 @@ export interface PromptElicitationField {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  minItems?: number;
+  maxItems?: number;
   default?: unknown;
 }
 
@@ -31,12 +33,23 @@ export interface PromptQuestionItem {
   question: string;
   options: readonly PromptQuestionOption[];
   multiSelect?: boolean;
+  /** False when the asking tool accepts only the listed options. */
+  allowCustom?: boolean;
+  /** The answer is masked while typed and never repeated in the chat, a notification or a log. */
+  secret?: boolean;
 }
 
 export type PromptElicitation =
   | { mode: "form"; message: string; fields: readonly PromptElicitationField[]; required?: readonly string[] }
   | { mode: "url"; message: string; url: string; host: string }
-  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[] };
+  /** `canSkip`: the agent goes on when the person declines to answer. */
+  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[]; canSkip?: boolean; document?: PromptDocument };
+
+/** What the question is about, such as a finished plan: read first, then answered. */
+export interface PromptDocument {
+  title: string;
+  markdown: string;
+}
 
 export type PendingPrompt = import("../../gen/PendingPrompt").PendingPrompt & {
   file_diffs?: readonly import("@codeterm/chat-core").FileDiff[];
@@ -55,9 +68,12 @@ export type NotificationConfig = Omit<import("../../gen/NotificationConfig").Not
 type NamedAgentLevelChoice = Pick<import("../../gen/AgentLevelChoice").AgentLevelChoice, "level" | "bell" | "desktop" | "sound">;
 export type AgentLevelChoice = NamedAgentLevelChoice & Record<string, NamedAgentLevelChoice[keyof NamedAgentLevelChoice]>;
 export type { PushChannelConfig } from "../../gen/PushChannelConfig";
-export type { KeybindingsConfig } from "../../gen/KeybindingsConfig";
+export type KeybindingsConfig = import("../../gen/KeybindingsConfig").KeybindingsConfig & {
+  dictation?: string;
+  screenshot?: string;
+};
 export type { SocketConfig as SocketConfigSettings } from "../../gen/SocketConfig";
-export type { AgentConfig } from "../../gen/AgentConfig";
+export type AgentConfig = import("../../gen/AgentConfig").AgentConfig & { lower_agent_child_priority?: boolean };
 export type { GeneralAgentConfig } from "../../gen/GeneralAgentConfig";
 export type { IntegrationsConfig } from "../../gen/IntegrationsConfig";
 export type { SecretsConfig } from "../../gen/SecretsConfig";
@@ -73,7 +89,7 @@ export type { UiConfig } from "./configWireFallbacks";
 export type { ReplacedModelDefault } from "../../gen/ReplacedModelDefault";
 export type { ModelDefaultsConfig } from "../../gen/ModelDefaultsConfig";
 export type ApiConfig = import("../../gen/ApiConfig").ApiConfig & { token: string | null; peerId?: string };
-export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "api" | "notifications"> & { api: ApiConfig; notifications: NotificationConfig };
+export type AppConfig = Omit<import("../../gen/AppConfig").AppConfig, "agent" | "api" | "notifications" | "keybindings"> & { agent: AgentConfig; api: ApiConfig; notifications: NotificationConfig; keybindings: KeybindingsConfig };
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../packages/plugin-sdk/src/agentRuntime";
 import type { RemoteChannelAvailabilityMap } from "./remoteTabTransportState";
 import type {ProviderSignals} from "./providerSignals";
@@ -318,7 +334,7 @@ export type SettingField = import("../../gen/SettingField").SettingField;
 
 export type ProviderAvailability = import("../../gen/ProviderAvailability").ProviderAvailability;
 
-export type ModelCatalogueCapability = Pick<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability, "authority" | "liveDiscoveryRequired"> & Partial<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability>;
+export type ModelCatalogueCapability = Pick<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability, "authority" | "liveDiscoveryRequired"> & Partial<import("../../gen/ModelCatalogueCapability").ModelCatalogueCapability> & { harnessDefault?: boolean };
 
 export type ModelSwitchMode = import("../../gen/ModelSwitchMode").ModelSwitchMode;
 
@@ -333,8 +349,8 @@ export type FirstRunOnboardingCapability = {
 };
 
 type WireProviderDescriptor = import("../../gen/ProviderDescriptor").ProviderDescriptor;
-type ProviderRuntimeView = Partial<Omit<import("../../gen/AgentRuntimeCapability").AgentRuntimeCapability, "launchProfiles" | "runtimeModes" | "serviceTiers" | "goals" | "threadHistory">> & { launchProfiles?: Readonly<Record<string, import("../../packages/plugin-sdk/src/agentRuntime").RuntimeLaunchProfile>>; runtimeModes?: readonly import("../../gen/RuntimeModeDescriptor").RuntimeModeDescriptor[]; serviceTiers?: readonly import("../../gen/RuntimeServiceTier").RuntimeServiceTier[]; goals?: { actions: readonly string[] }; threadHistory?: { actions: readonly import("../../gen/RuntimeThreadHistoryAction").RuntimeThreadHistoryAction[] } };
-export type ProviderDescriptor = Pick<WireProviderDescriptor, "schema_version" | "id" | "display_name" | "transport" | "system_prompt_delivery" | "settings_schema" | "notifications_schema" | "supports_lazy_skills" | "has_hooks"> & Partial<Omit<WireProviderDescriptor, "agent_runtime" | "cli_status" | "available_models" | "model_catalogue" | "cli_login" | "neighbor_concierge" | "cli_binary" | "install_command" | "badge" | "update_command" | "compact_command" | "integration_trust_grant"> > & { availability_checking?: boolean; available_models: ModelInfo[]; model_catalogue?: ModelCatalogueCapability; agent_runtime?: ProviderRuntimeView; cli_status?: import("./providerCli").ProviderCliStatus; neighbor_concierge?: Omit<import("../../gen/NeighborConciergeCapability").NeighborConciergeCapability, "machine_access" | "enforced_machine_access"> & { machine_access: readonly string[]; enforced_machine_access: readonly string[] }; cli_login?: Omit<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput"> & Partial<Pick<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput">> | null; first_run_onboarding?: FirstRunOnboardingCapability | null; cli_binary?: WireProviderDescriptor["cli_binary"] | null; install_command?: WireProviderDescriptor["install_command"] | null; badge?: WireProviderDescriptor["badge"] | null; update_command?: WireProviderDescriptor["update_command"] | null; compact_command?: WireProviderDescriptor["compact_command"] | null; integration_trust_grant?: WireProviderDescriptor["integration_trust_grant"] | null };
+type ProviderRuntimeView = Partial<Omit<import("../../gen/AgentRuntimeCapability").AgentRuntimeCapability, "launchProfiles" | "runtimeModes" | "serviceTiers" | "goals" | "threadHistory">> & { launchProfiles?: Readonly<Record<string, import("../../packages/plugin-sdk/src/agentRuntime").RuntimeLaunchProfile>>; runtimeModes?: readonly import("../../gen/RuntimeModeDescriptor").RuntimeModeDescriptor[]; serviceTiers?: readonly import("../../gen/RuntimeServiceTier").RuntimeServiceTier[]; goals?: { actions: readonly string[] }; threadHistory?: { actions: readonly import("../../gen/RuntimeThreadHistoryAction").RuntimeThreadHistoryAction[] }; maxMessageBytes?: number };
+export type ProviderDescriptor = Pick<WireProviderDescriptor, "schema_version" | "id" | "display_name" | "transport" | "system_prompt_delivery" | "settings_schema" | "notifications_schema" | "supports_lazy_skills" | "has_hooks"> & Partial<Omit<WireProviderDescriptor, "agent_runtime" | "cli_status" | "available_models" | "model_catalogue" | "cli_login" | "neighbor_concierge" | "cli_binary" | "install_command" | "badge" | "update_command" | "compact_command" | "integration_trust_grant"> > & { availability_checking?: boolean; available_models: ModelInfo[]; model_catalogue?: ModelCatalogueCapability; agent_runtime?: ProviderRuntimeView; max_message_bytes?: number; cli_status?: import("./providerCli").ProviderCliStatus; neighbor_concierge?: Omit<import("../../gen/NeighborConciergeCapability").NeighborConciergeCapability, "machine_access" | "enforced_machine_access"> & { machine_access: readonly string[]; enforced_machine_access: readonly string[] }; cli_login?: Omit<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput"> & Partial<Pick<import("../../gen/CliLoginCapability").CliLoginCapability, "codeInput">> | null; first_run_onboarding?: FirstRunOnboardingCapability | null; cli_binary?: WireProviderDescriptor["cli_binary"] | null; install_command?: WireProviderDescriptor["install_command"] | null; badge?: WireProviderDescriptor["badge"] | null; update_command?: WireProviderDescriptor["update_command"] | null; compact_command?: WireProviderDescriptor["compact_command"] | null; integration_trust_grant?: WireProviderDescriptor["integration_trust_grant"] | null };
 
 export type ModelCatalogueChanged = import("../../gen/ModelCatalogueChanged").ModelCatalogueChanged;
 

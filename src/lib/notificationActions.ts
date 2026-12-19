@@ -1,9 +1,11 @@
+import { openMarkdownLink } from "@codeterm/chat-ui/MarkdownLink";
 import type { NotificationAction, NotificationPromptIdentity } from "./types";
 import { openNeighbor, openNeighborPage, type NeighborFocus } from "../components/Neighbors/neighborFocus";
 
 function adoptPromptIdentity(raw: unknown): NotificationPromptIdentity | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const candidate = raw as { kind?: unknown; options?: unknown };
+  const candidate = raw as { kind?: unknown; options?: unknown; request_id?: unknown };
+  const requestId = typeof candidate.request_id === "string" ? candidate.request_id : null;
   const kinds = ["provider", "directory_trust", "structured", "permission", "automatic_permission", "manual_update"];
   if (!kinds.includes(String(candidate.kind)) || !Array.isArray(candidate.options)) return null;
   const options = candidate.options.flatMap((option) => {
@@ -13,8 +15,13 @@ function adoptPromptIdentity(raw: unknown): NotificationPromptIdentity | null {
       ? [{ label: value.label, value: value.value }]
       : [];
   });
-  if (options.length !== candidate.options.length || options.length < 2) return null;
-  return { kind: candidate.kind as NotificationPromptIdentity["kind"], options };
+  // A question names its request; its choices travel on the actions, not in the identity.
+  if (options.length !== candidate.options.length || (!requestId && options.length < 2)) return null;
+  return {
+    kind: candidate.kind as NotificationPromptIdentity["kind"],
+    options,
+    ...(requestId ? { request_id: requestId } : {}),
+  };
 }
 
 /** Adopt only user-facing actions; legacy command actions are dropped. */
@@ -57,12 +64,15 @@ export function isCloudTopUpAction(action: NotificationAction): boolean {
 
 export async function runNotificationAction(action: NotificationAction): Promise<void> {
   if (action.type === "url" && action.value) {
-    if (action.value === "domios://cloud/top-up" || action.value === "domios://cloud/machines") {
+    const tabId = /^domios:\/\/tab\/([A-Za-z0-9_-]+)$/.exec(action.value)?.[1];
+    if (tabId) {
+      window.dispatchEvent(new CustomEvent("codeterm:focus-tab", { detail: { tabId } }));
+    } else if (action.value === "domios://cloud/top-up" || action.value === "domios://cloud/machines") {
       window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
         detail: { panel: "mesh", meshTab: "inventory", cloudTopUp: action.value === "domios://cloud/top-up" },
       }));
     } else if (!handleNeighborLink(action.value)) {
-      window.open(action.value, "_blank");
+      await openMarkdownLink(action.value).catch(() => {});
     }
   }
 }

@@ -8,6 +8,7 @@ import { DeferredPresence } from "../shared/DeferredPresence";
 import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
 import { useCurrentTabUiMode } from "../../hooks/useCurrentTabUiMode";
 import { getClientTabUiMode, resolveInitialTabUiMode } from "../../lib/clientTabUiMode";
+import { tabSessionBound } from "../../lib/tabFailure";
 import { hasExitedChatRecipient } from "../../lib/tabActivity";
 import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
@@ -249,8 +250,9 @@ export function TabContent({
     />
   );
 
+  const frozenChatWakeFailure = chatOwnsStartup && Boolean(tab.frozen) && tabSessionBound(tab) && restore.phase === "failed";
   const sessionStatusVisible = !remoteChat.state && !dockedFailure && !loadRefused && isVisible
-    && (sleepingTranscript || restoreInline || hasCachedTranscript)
+    && (sleepingTranscript || restoreInline || hasCachedTranscript || frozenChatWakeFailure)
     && (restoreActivityVisible(tab, wake, restore, bodyPainted) || wake.pending || (hasCachedTranscript && !bodyPainted));
   const showSessionFailure = sessionStatusVisible && restore.phase === "failed";
   const headerRestore = sessionStatusVisible && restore.phase !== "failed"
@@ -281,7 +283,7 @@ export function TabContent({
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>
           <div ref={bodyRef} className="min-h-0 flex-1" inert={showRestore || undefined} aria-hidden={showRestore || undefined}>{body}</div>
           {!chatOwnsStartup && <DeferredPresence present={showRestore && isVisible} className="absolute inset-0 z-20">{restorePanel}</DeferredPresence>}
-          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
+          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} tab={tab} workspaceId={workspaceId} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
           <RecoveryDock fallback />
         </div>
         </RecoveryScope>

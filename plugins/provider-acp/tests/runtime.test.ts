@@ -120,6 +120,8 @@ assert.equal(declaration.capabilities.agentRuntime.launchProfiles["gemini-cli"],
 // dsh pins workspace-write + ask into each session and offers no permission control over ACP, so it
 // asks only to escalate past that sandbox. Re-read its permission model when this package moves.
 assert.equal(declaration.capabilities.agentRuntime.launchProfiles["deepseek-harness"].askScope,"outsideWorkspace");
+assert.equal(declaration.capabilities.agentRuntime.launchProfiles.antigravity.maxMessageBytes,180000);
+assert.equal(declaration.capabilities.agentRuntime.launchProfiles["deepseek-harness"].maxMessageBytes,undefined);
 for (const [,profile] of Object.entries(declaration.capabilities.agentRuntime.launchProfiles)) {
   assert.equal((profile as {clientCapabilities?:unknown}).clientCapabilities,undefined);
 }
@@ -207,7 +209,7 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
   if (name === "batch-byte-limit.json" || name === "batch-event-limit.json") {
     const rows=new Map<string,ChatMsg>();
     for (const event of events) foldRow(rows,event);
-    assert.equal(rows.size,1);
+    assert.equal(rows.size,name === "batch-event-limit.json" ? 2 : 1);
     const content=[...rows.values()][0].content;
     assert.ok(content.endsWith("healthy"),"post-limit continuation has the visible row offset");
     if (name === "batch-byte-limit.json") {
@@ -217,7 +219,7 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
     } else {
       assert.equal(maxReductionEvents,1024);
       assert.equal(content,"z".repeat(1022)+"healthy");
-      assert.ok(events.some(event=>event.kind === "notice" && event.message.includes("runtime reduction event limit")));
+      assert.equal([...rows.values()][1].systemSubtype,"runtime_warning","the person reads that text is missing");
     }
   }
   if (name.startsWith("long-stream-") || (name.startsWith("oversize-") || name.startsWith("large-"))) {

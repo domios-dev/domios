@@ -97,3 +97,41 @@ fn idle_only_policy_still_requires_agents_to_be_idle() {
         assert!(svc.require_update_ready(None, false).is_ok());
     }
 }
+
+#[test]
+fn idle_only_policy_refuses_update_while_background_work_runs() {
+    let (mut mux, agent) = MultiplexerState::new();
+    mux.link_pty(&agent, "agent-pty".into());
+    {
+        let tab = mux.get_tab_mut(&agent).unwrap();
+        tab.agent_type = Some("test-agent".into());
+        tab.agent_session_id = Some("sess-1".into());
+        tab.session_binding_nonce = Some("nonce-1".into());
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Idle,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.provider_signals
+            .background
+            .running
+            .insert("bxsazcja0".into(), "sleep 30 && echo BG_SLEEP_DONE2".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let err = svc.require_update_ready(None, true).unwrap_err();
+    assert!(err.contains("Background work is running"), "{err}");
+    assert!(svc.require_update_ready(None, false).is_ok());
+
+    svc.mux
+        .write()
+        .get_tab_mut(&agent)
+        .unwrap()
+        .provider_signals
+        .background
+        .running
+        .clear();
+    assert!(svc.require_update_ready(None, true).is_ok());
+}

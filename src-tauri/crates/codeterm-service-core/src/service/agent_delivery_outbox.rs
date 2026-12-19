@@ -231,6 +231,13 @@ impl ServiceContext {
         }
         loop {
             let generation = owner.state_generation(tab_id);
+            // The release of the switch hold is a state change, which starts this worker again.
+            if self.provider_switch_holds_sends(tab_id) {
+                if owner.block_after_refusal(tab_id, generation) {
+                    break;
+                }
+                continue;
+            }
             let record = match owner.pending_head(tab_id) {
                 Ok(Some(record)) => record,
                 Ok(None) => break,

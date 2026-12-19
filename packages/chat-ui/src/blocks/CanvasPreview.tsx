@@ -62,9 +62,13 @@ export function CanvasPreview({ canvas, view, fullscreenRequest = 0, notice, onO
       <div ref={previewRef} role="button" tabIndex={0} aria-label={`Open canvas ${title}, ${count}`} aria-haspopup="dialog"
         className="relative w-full cursor-zoom-in overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
         style={{ height: CANVAS_INLINE_HEIGHT, border: "1px solid var(--ct-border)", borderRadius: 8, boxSizing: "border-box", ...DOTTED_GROUND }}
-        onClick={() => { setOpen(true); onOpen?.(); }}
+        onClick={(event) => {
+          if ((event.target as Element | null)?.closest?.("a[href]")) return;
+          setOpen(true);
+          onOpen?.();
+        }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(true); onOpen?.(); } }}>
-        {fit.scale > 0 && <div aria-hidden data-canvas-preview-layer="" style={{ position: "absolute", left: 0, top: 0, transformOrigin: "0 0", transform: `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})`, pointerEvents: "none" }}>
+        {fit.scale > 0 && <div aria-hidden data-canvas-preview-layer="" className="[&_a]:pointer-events-auto [&_a]:cursor-pointer" style={{ position: "absolute", left: 0, top: 0, transformOrigin: "0 0", transform: `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})`, pointerEvents: "none" }}>
           {viewBounds
             ? <div data-canvas-view-clip="" style={{ position: "absolute", left: viewBounds.x, top: viewBounds.y, width: viewBounds.width, height: viewBounds.height, overflow: "hidden" }}>
               <div style={{ position: "absolute", left: -viewBounds.x, top: -viewBounds.y }}>{items}</div>

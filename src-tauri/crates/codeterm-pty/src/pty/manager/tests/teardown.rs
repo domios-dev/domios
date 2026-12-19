@@ -65,6 +65,7 @@ fn teardown_kills_and_reaps_without_waiting_for_a_guarded_writer_or_holding_the_
     let killed = Arc::new(AtomicBool::new(false));
     let session = Arc::new(PtySession {
         generation: 1,
+        agent_started: false,
         pair: StdMutex::new(None),
         size: StdMutex::new((80, 24)),
         reader: StdMutex::new(None),

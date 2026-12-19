@@ -5,11 +5,37 @@ import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT, measureComposerAutosize } fro
 import { COMPOSER_PANEL_HEIGHT_SHARE, resolveComposerLayout, type ComposerLayout } from "./composerLayoutModel";
 import { useComposerHeight } from "./useComposerHeight";
 
+interface CachedPanelBounds {
+  panel: HTMLElement;
+  width: number;
+  height: number;
+}
+
+function resolvePanel(shell: HTMLElement | null): HTMLElement | null {
+  return shell?.closest<HTMLElement>('[data-testid="terminal-tab"], [data-testid="tab-session-chat"]') ?? shell?.ownerDocument.documentElement ?? null;
+}
+
+function entryBounds(entry: ResizeObserverEntry): { width: number; height: number } | null {
+  const box = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+  const width = box?.inlineSize ?? entry.contentRect?.width ?? 0;
+  const height = box?.blockSize ?? entry.contentRect?.height ?? 0;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
 export function useComposerLayout(input: string, textareaRef: RefObject<HTMLTextAreaElement | null>, shellRef: RefObject<HTMLDivElement | null>, gate: CompositionGate, inputVisible = true, expanded = false, active = true) {
   const { keyboardOpen } = useKeyboardInset();
   const [layout, setLayout] = useState<ComposerLayout>({ mode: "docked", editorPx: COMPOSER_MIN_HEIGHT, scrolls: false });
   const previous = useRef(layout);
+  const panelBoundsRef = useRef<CachedPanelBounds | null>(null);
   useComposerHeight(shellRef);
+  const readPanelBounds = useCallback((panel: HTMLElement) => {
+    const cached = panelBoundsRef.current;
+    if (cached && cached.panel === panel && cached.width > 0 && cached.height > 0) return cached;
+    const rect = panel.getBoundingClientRect();
+    const next: CachedPanelBounds = { panel, width: rect.width, height: rect.height };
+    panelBoundsRef.current = next.width > 0 && next.height > 0 ? next : null;
+    return next;
+  }, []);
   const measure = useCallback(() => {
     const textarea = textareaRef.current;
     const shell = shellRef.current;
@@ -22,9 +48,9 @@ export function useComposerLayout(input: string, textareaRef: RefObject<HTMLText
       return;
     }
     if (textarea.style.maxHeight !== "") textarea.style.maxHeight = "";
-    const panel = shell.closest<HTMLElement>('[data-testid="terminal-tab"], [data-testid="tab-session-chat"]') ?? shell.ownerDocument.documentElement;
+    const panel = resolvePanel(shell);
     if (!panel) return;
-    const bounds = panel.getBoundingClientRect();
+    const bounds = readPanelBounds(panel);
     const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
     const panelHeightPx = Math.min(bounds.height || viewportHeight, viewportHeight);
     const maxPx = Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, panelHeightPx * COMPOSER_PANEL_HEIGHT_SHARE));
@@ -42,19 +68,46 @@ export function useComposerLayout(input: string, textareaRef: RefObject<HTMLText
       previous.current = next;
       setLayout(next);
     }
-  }, [gate, keyboardOpen, shellRef, textareaRef, expanded]);
+  }, [gate, keyboardOpen, readPanelBounds, shellRef, textareaRef, expanded]);
+  useLayoutEffect(() => {
+    panelBoundsRef.current = null;
+  }, [active, expanded, inputVisible, keyboardOpen]);
   useLayoutEffect(() => { if (active) measure(); }, [active, input, measure, inputVisible]);
   useLayoutEffect(() => {
     if (!active) return;
     const shell = shellRef.current;
     const textarea = textareaRef.current;
-    const panel = shell?.closest<HTMLElement>('[data-testid="terminal-tab"], [data-testid="tab-session-chat"]') ?? shell?.ownerDocument.documentElement;
-    if (!panel || !textarea || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    observer.observe(textarea);
-    window.visualViewport?.addEventListener("resize", measure);
-    return () => { observer.disconnect(); window.visualViewport?.removeEventListener("resize", measure); };
+    const panel = resolvePanel(shell);
+    if (!panel || !textarea || !shell) return;
+    const refreshAndMeasure = () => {
+      panelBoundsRef.current = null;
+      measure();
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+      let panelUpdated = false;
+      for (const entry of entries) {
+        if (entry.target === panel) {
+          const next = entryBounds(entry);
+          panelBoundsRef.current = next ? { panel, ...next } : null;
+          panelUpdated = true;
+        } else if (entry.target === shell && !panelUpdated) {
+          panelBoundsRef.current = null;
+        }
+      }
+      measure();
+    });
+    observer?.observe(panel);
+    observer?.observe(textarea);
+    observer?.observe(shell);
+    window.visualViewport?.addEventListener("resize", refreshAndMeasure);
+    window.addEventListener("resize", refreshAndMeasure);
+    window.addEventListener("orientationchange", refreshAndMeasure);
+    return () => {
+      observer?.disconnect();
+      window.visualViewport?.removeEventListener("resize", refreshAndMeasure);
+      window.removeEventListener("resize", refreshAndMeasure);
+      window.removeEventListener("orientationchange", refreshAndMeasure);
+    };
   }, [active, measure, shellRef, textareaRef, inputVisible]);
   return { layout, measure };
 }

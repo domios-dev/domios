@@ -70,6 +70,10 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit_message: Option<RuntimeLimitMessage>,
+    /// Agent versions that read a prompt sent during a turn inside that turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mid_turn_prompt: Option<RuntimeMidTurnPrompt>,
     /// The agent's own session mode that approves every action, applied to full-access launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -78,6 +82,10 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask_scope: Option<RuntimeAskScope>,
+    /// Maximum UTF-8 byte length accepted in a single prompt message; absent means undeclared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -93,6 +101,33 @@ pub struct RuntimeLimitMessage {
 pub enum RuntimeLimitReset {
     Duration,
     Time,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeMidTurnPrompt {
+    /// The first release, as the agent reports itself at initialize, that behaves this way.
+    pub min_version: String,
+    /// Dotted `_meta` path whose presence on a usage update marks the end of one model reply.
+    pub reply_boundary: String,
+}
+
+impl RuntimeMidTurnPrompt {
+    pub fn valid(&self) -> bool {
+        let version = self.min_version.split('.').collect::<Vec<_>>();
+        let path = self.reply_boundary.split('.').collect::<Vec<_>>();
+        version.len() == 3
+            && version.iter().all(|part| {
+                (1..=6).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+            })
+            && (1..=4).contains(&path.len())
+            && path.iter().all(|part| {
+                (1..=64).contains(&part.len())
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            })
+    }
 }
 
 impl RuntimeLimitMessage {
@@ -213,6 +248,10 @@ pub struct RuntimeSdkHost {
     /// SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
     #[serde(default, skip_serializing_if = "is_false")]
     pub native_prompt_suggestions: bool,
+    /// SDK runtime reports the prompt cache lifetime of every request, so an idle chat can be
+    /// compacted before that cache expires.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prompt_cache_lifetime: bool,
     /// SDK runtime exposes live session-scoped MCP server status, reconnect and toggle controls.
     #[serde(default, skip_serializing_if = "is_false")]
     pub live_mcp_controls: bool,
@@ -290,6 +329,14 @@ pub struct AgentRuntimeCapability {
     pub login: Option<RuntimeLoginCapability>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turn_scoped_requests: Vec<String>,
+    /// Error codes a turn-scoped submit returns only before its prompt reaches the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(type = "Array<number>")]
+    pub unwritten_refusal_codes: Vec<i64>,
+    /// Maximum UTF-8 byte length accepted in a single prompt message; overridden by a launch profile's own limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
     pub request_methods: BTreeMap<String, Vec<String>>,
     pub notification_methods: Vec<String>,
 }
@@ -400,6 +447,9 @@ pub struct RuntimeClientBridges {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeInterruptCapability {
     pub before_first_turn: bool,
+    /// The runtime starts turns no host request owns, and reports the end of each one.
+    #[serde(default)]
+    pub agent_started_turns: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -462,6 +512,14 @@ impl AgentRuntimeCapability {
             }
         }
         entries
+    }
+
+    pub fn effective_max_message_bytes(&self, profile: Option<&str>) -> Option<usize> {
+        profile
+            .and_then(|name| self.launch_profiles.as_ref()?.get(name))
+            .and_then(|entry| entry.max_message_bytes)
+            .or(self.max_message_bytes)
+            .filter(|&limit| limit > 0)
     }
 }
 

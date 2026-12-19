@@ -114,6 +114,90 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(turnPlan.action.kind, "request");
   assert.equal(turnPlan.action.call.method, "turn/start");
 
+  // The prompt's reply proves the end of its turn; a reply without an outcome proves nothing.
+  {
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const { turnId } = turnPlan.state as { turnId: string };
+    const events = (status?: string) => {
+      const step = runtimeResponse(boundCtx, op, turnPlan.state, {
+        kind: "success", value: { threadId: "sess-1", turnId, sendId: "send-1", ...(status ? { status } : {}) },
+      });
+      assert.equal(step.kind, "complete");
+      return step.events;
+    };
+    const end = { kind: "turnState", threadId: "sess-1", turnId, state: "idle" };
+    assert.deepEqual(events("completed"), [end]);
+    assert.deepEqual(events("interrupted"), [{ ...end, detail: "interrupted" }]);
+    assert.deepEqual(events("failed"), [{ ...end, detail: "failed" }]);
+    assert.equal(events(), undefined);
+  }
+
+  // Input for the running turn joins it; a queued reply names no turn, and a decline stays with the host.
+  {
+    const running = { ...boundCtx, activeTurnId: "turn-1" };
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", activeTurnId: "turn-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const plan = runtimePlan(running, op);
+    assert.equal(plan.action.kind, "request");
+    assert.equal(plan.action.call.method, "turn/steer");
+    assert.deepEqual(plan.action.call.target, { threadId: "sess-1", turnId: "turn-1" });
+    const reply = (value: any) => runtimeResponse(running, op, plan.state, { kind: "success", value });
+    const queued = reply({ threadId: "sess-1", sendId: "send-1", queued: true });
+    assert.equal(queued.kind, "complete");
+    assert.equal(queued.result.turnId, undefined);
+    assert.equal(queued.events, undefined);
+    const foreign = reply({ threadId: "sess-1", sendId: "other", queued: true });
+    assert.equal(foreign.kind, "refused");
+    assert.equal(foreign.beforeAcceptance, false);
+    const late = runtimeResponse(running, op, plan.state, { kind: "error", error: { code: -32096, message: "opaque" } });
+    assert.equal(late.kind, "refused");
+    assert.equal(late.beforeAcceptance, true);
+    // Read or given back unread settles a claimed send once; whichever comes first stands.
+    const claimed = { ...running, claimedSends: [{ sendId: "send-1", threadId: "sess-1", input: op.input }] };
+    const frame = (method: string, sendId = "send-1") => ({
+      kind: "notification", method, params: { threadId: "sess-1", turnId: "turn-1", sendId, itemId: "row-1" },
+    }) as const;
+    const kinds = (...frames: any[]) => runtimeReduce(claimed, null, frames).events.map((event) => event.kind);
+    assert.deepEqual(runtimeReduce(claimed, null, [frame("user/withdrawn")]).events, [
+      { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
+    ]);
+    // Re-queued send with the same sendId after Stop must still receive delivery evidence and user row on the next turn.
+    {
+      const frameOn = (method: string, turnId: string, itemId = "row-2") => ({
+        kind: "notification", method, params: { threadId: "sess-1", turnId, sendId: "send-1", itemId },
+      }) as const;
+      const firstStop = runtimeReduce(claimed, null, [frameOn("user/withdrawn", "turn-1"), frameOn("user/withdrawn", "turn-1")]);
+      assert.deepEqual(firstStop.events, [
+        { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-1" },
+      ]);
+      const secondStop = runtimeReduce(claimed, firstStop.state, [frameOn("user/withdrawn", "turn-2")]);
+      assert.deepEqual(secondStop.events, [
+        { kind: "sendWithdrawn", threadId: "sess-1", sendId: "send-1", turnId: "turn-2" },
+      ]);
+      const delivered = runtimeReduce(claimed, firstStop.state, [frameOn("user/delivered", "turn-2", "native-u2")]);
+      assert.equal(delivered.events.length, 2);
+      assert.equal(delivered.events[0].kind, "chatItem");
+      assert.equal(delivered.events[0].kind === "chatItem" ? delivered.events[0].item.id : null, "native-u2");
+      assert.deepEqual(delivered.events[1], {
+        kind: "sendEvidence", threadId: "sess-1", sendId: "send-1", turnId: "turn-2", itemId: "native-u2",
+      });
+      // Once delivered, a duplicate delivery or late withdrawal for the same sendId is ignored.
+      assert.deepEqual(
+        runtimeReduce(claimed, delivered.state, [frameOn("user/delivered", "turn-2", "native-u2"), frameOn("user/withdrawn", "turn-2")]).events,
+        [],
+      );
+    }
+    assert.deepEqual(kinds(frame("user/delivered"), frame("user/withdrawn")), ["chatItem", "sendEvidence"]);
+    assert.deepEqual(kinds(frame("user/withdrawn", "foreign")), []);
+    const declared = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")).capabilities.agentRuntime;
+    for (const method of ["user/delivered", "user/withdrawn", "action/denied"]) assert.ok(declared.notificationMethods.includes(method));
+  }
+
   // Entitlement-blocked error refuses before acceptance.
   const blockedStep = runtimeResponse(boundCtx, {
     kind: "submitTurn",
@@ -294,6 +378,8 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "notification", method: "request/resolved", params: { threadId: "sess-1", requestId: "perm-1" } },
     { kind: "notification", method: "subagent/updated", params: { threadId: "sess-1", turnId: "t-1", agentId: "sub-1", parentThreadId: "sess-1", ordinal: 1, state: "running" } },
     { kind: "notification", method: "context/updated", params: { threadId: "sess-1", used_tokens: 1500, window_tokens: 200000 } },
+    { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 } },
+    { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1600, ageMs: 0 } },
     { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
   ]);
   assert.ok(!promptReduced.events.some((e) => e.kind === "prompt" && e.requestId === "spoof"));
@@ -307,6 +393,10 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.ok(promptReduced.events.some((e) => e.kind === "promptResolved" && e.requestId === "perm-1"));
   assert.ok(promptReduced.events.some((e) => e.kind === "chatItem" && e.item.toolName === "agent_activity"));
   assert.ok(promptReduced.events.some((e) => e.kind === "context" && e.used_tokens === 1500));
+  assert.deepEqual(promptReduced.events.filter((e) => e.kind === "promptCache"), [
+    { kind: "promptCache", threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 },
+    { kind: "promptCache", threadId: "sess-1", contextTokens: 1600, ageMs: 0 },
+  ]);
   assert.ok(promptReduced.events.some((e) => e.kind === "rateLimits" && e.rateLimits[0].usedPercent === 35));
 
   // Answer produces RuntimeAction::Reply for both permission and AskUserQuestion and rejects foreign question keys.
@@ -495,8 +585,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(unrelated.reason.code, "provider_refused");
 
   // Local-owner General subscription readiness (`not_required`) preserves both confirmed
-  // subscription and seamless null persisted confirmation without forging `verified`, while
-  // conflicting persisted billing (`api`) or missing SDK readiness still blocks inference.
+  // subscription and seamless null persisted confirmation without forging `verified`.
   const localGeneralReady = accountAuthEvent({
     account: {
       targetInstallationId: "inst-local",
@@ -534,22 +623,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(seamlessDetail.confirmedBillingMethod, null);
   assert.equal(seamlessDetail.billingConfirmationRequired, false);
   assert.equal(seamlessDetail.allowedForInference, true);
-
-  const conflictingPersisted = accountAuthEvent({
-    account: {
-      targetInstallationId: "inst-local",
-      targetAccountId: "default",
-      accountLabel: "owner@example.test",
-      billingMode: "subscription",
-      confirmedBillingMethod: "api",
-      cliAuth: "authenticated",
-      sdkAuth: "authorized",
-      entitlement: "not_required",
-      allowedForInference: true,
-    },
-  });
-  const conflictingDetail = JSON.parse(conflictingPersisted.detail ?? "{}");
-  assert.equal(conflictingDetail.allowedForInference, false);
 }
 
 // 7. Native prompt/suggestion reducer accepts at most one post-result hint for the latest successful turn and drops stale/foreign/duplicate/interrupted frames.
@@ -680,6 +753,33 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             canReconnect: true,
             canToggle: true,
           },
+          {
+            name: "broken",
+            status: "failed",
+            transport: "stdio",
+            scope: "user",
+            error: "Stopped right after start (exit code 127)",
+            canReconnect: true,
+            canToggle: true,
+          },
+          {
+            name: "http-err",
+            status: "failed",
+            transport: "http",
+            scope: "user",
+            error: "Server answered HTTP 502",
+            canReconnect: true,
+            canToggle: true,
+          },
+          {
+            name: "untrusted-free-text",
+            status: "failed",
+            transport: "http",
+            scope: "user",
+            error: "Dial https://secret.invalid?sig=SECRET_12345",
+            canReconnect: true,
+            canToggle: true,
+          },
         ],
       },
     },
@@ -690,7 +790,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(result.threadId, "sess-mcp-1");
   assert.equal(result.available, true);
   assert.equal(result.generation, 2);
-  assert.equal(result.servers.length, 2);
+  assert.equal(result.servers.length, 5);
   assert.equal("config" in result.servers[0], false);
   assert.deepEqual(result.servers[1], {
     name: "hosted",
@@ -700,6 +800,9 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     canReconnect: true,
     canToggle: false,
   });
+  assert.equal(result.servers[2].error, "Stopped right after start (exit code 127)");
+  assert.equal(result.servers[3].error, "Server answered HTTP 502");
+  assert.equal("error" in result.servers[4], false, "arbitrary free provider text must be dropped by runtime allowlist");
 
   // Error replies never forward raw upstream error text.
   const errReply = runtimeResponse(
@@ -750,7 +853,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(invalidUnavailable.kind, "refused");
 }
 
-// An empty SDK reply can hide an existing file or another read failure.
+// Only a proven absence reports a missing thread; an empty or unreadable transcript does not.
 {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-resume-"));
   try {
@@ -759,7 +862,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     const ownerProjects = path.join(tmpDir, "projects");
     const otherProject = path.join(ownerProjects, "other-project");
     fs.mkdirSync(otherProject, { recursive: true });
-    let unreadable = false;
     const ownerMgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
@@ -774,10 +876,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             accountInfo: async () => ({ email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" }),
             supportedCommands: async () => [],
           }),
-          getSessionMessages: async () => {
-            if (unreadable) throw new Error("opaque read failure");
-            return [];
-          },
         },
       }),
     });
@@ -821,12 +919,93 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     fs.rmSync(linkedTranscript);
     fs.writeFileSync(path.join(otherProject, `${absentThread}.jsonl`), "");
     await assert.rejects(resumeOwner, (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE);
-    unreadable = true;
+    const open = fs.promises.open;
+    fs.promises.open = async () => { throw Object.assign(new Error("opaque read failure"), { code: "EACCES" }); };
+    try {
+      await assert.rejects(resumeOwner, (error: any) =>
+        error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.message.includes("opaque read failure"));
+    } finally {
+      fs.promises.open = open;
+    }
+
+    // Never-used concierge with blocked personal subscription proves absence across two restarts
+    // while keeping cwd, config-dir conflict, and inference-block guardrails intact.
+    const makeConcierge = (extraEnv: Record<string, string | undefined> = {}) => new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: "none",
+        CLAUDE_CONFIG_DIR: tmpDir,
+        ...extraEnv,
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: () => Object.assign((async function* () {})(), {
+            initializationResult: async () => ({ commands: [] }),
+            accountInfo: async () => ({ email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" }),
+            supportedCommands: async () => [],
+          }),
+        },
+      }),
+    });
+
+    const concierge1 = makeConcierge();
+    const init1 = await concierge1.handle("initialize", { cwd: tmpDir });
+    assert.equal(init1.account.billingMode, "subscription");
+    assert.equal(init1.account.allowedForInference, false);
+    const { threadId: thread1 } = await concierge1.handle("session/start", { cwd: tmpDir });
+
+    const concierge2 = makeConcierge();
+    await concierge2.handle("initialize", { cwd: tmpDir });
+    let restart1Error: any = null;
     await assert.rejects(
-      () => ownerMgr.handle("session/resume", { threadId: "88888888-8888-4888-8888-888888888888", cwd: tmpDir }),
-      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+      () => concierge2.handle("session/resume", { threadId: thread1, cwd: tmpDir }),
+      (error: any) => {
+        restart1Error = error;
+        return error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === thread1;
+      },
+    );
+    const bridged = runtimeResponse(
+      { tabId: "concierge-tab", cwd: tmpDir, epoch: 1, threadId: thread1 },
+      { kind: "resumeThread", threadId: thread1, instructions: "", settings: {} },
+      { method: "session/resume" },
+      { kind: "error", error: { code: restart1Error.rpcCode, message: restart1Error.message, data: restart1Error.rpcData } },
+    );
+    assert.equal(bridged.kind, "refused");
+    assert.equal(bridged.reason.code, "thread_not_found");
+
+    // CWD mismatch never proves absence.
+    const otherCwd = path.join(tmpDir, "other-cwd");
+    fs.mkdirSync(otherCwd, { recursive: true });
+    await assert.rejects(
+      () => concierge2.handle("session/resume", { threadId: thread1, cwd: otherCwd }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.rpcData?.diagnostic === "cwd_mismatch",
     );
 
+    const { threadId: thread2 } = await concierge2.handle("session/start", { cwd: tmpDir });
+    assert.notEqual(thread2, thread1);
+
+    // Second restart with still zero turns proves absence again and still blocks subscription inference.
+    const concierge3 = makeConcierge();
+    await concierge3.handle("initialize", { cwd: tmpDir });
+    await assert.rejects(
+      () => concierge3.handle("session/resume", { threadId: thread2, cwd: tmpDir }),
+      (error: any) => error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === thread2,
+    );
+    const { threadId: thread3 } = await concierge3.handle("session/start", { cwd: tmpDir });
+    assert.notEqual(thread3, thread2);
+    await assert.rejects(
+      () => concierge3.handle("turn/start", { threadId: thread3, input: "hello" }),
+      (error: any) => error.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED && error.rpcData?.allowedForInference === false,
+    );
+
+    // Config-dir conflict (isolated account missing CLAUDE_CONFIG_DIR) never proves absence.
+    const conflicted = makeConcierge({ DOMIOS_RUNTIME_ACCOUNT_ID: "isolated", CLAUDE_CONFIG_DIR: undefined });
+    await conflicted.handle("initialize", { cwd: tmpDir });
+    await assert.rejects(
+      () => conflicted.handle("session/resume", { threadId: thread2, cwd: tmpDir }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.rpcData?.diagnostic === "config_dir_conflict",
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

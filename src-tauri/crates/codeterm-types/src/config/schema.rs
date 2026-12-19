@@ -543,6 +543,8 @@ pub struct KeybindingsConfig {
     pub zoom_out: String,
     pub zoom_reset: String,
     pub open_settings: String,
+    pub dictation: String,
+    pub screenshot: String,
 }
 
 impl Default for KeybindingsConfig {
@@ -561,6 +563,11 @@ impl Default for KeybindingsConfig {
             zoom_out: "Ctrl+-".to_string(),
             zoom_reset: "Ctrl+0".to_string(),
             open_settings: "Ctrl+,".to_string(),
+            dictation: "Ctrl+Shift+Space".to_string(),
+            #[cfg(target_os = "macos")]
+            screenshot: "Option+4".to_string(),
+            #[cfg(not(target_os = "macos"))]
+            screenshot: "Alt+4".to_string(),
         }
     }
 }
@@ -591,6 +598,11 @@ pub struct AgentConfig {
     /// Per-capability switch for native SDK next-prompt suggestions in the shared composer (on by default).
     #[serde(default = "default_true")]
     pub native_prompt_suggestions: bool,
+    /// Compact a long idle chat shortly before its reported prompt cache expires (off by default).
+    pub compact_idle_chats: bool,
+    /// Run agent-started processes below normal priority so Domios and user terminals stay responsive (on by default).
+    #[serde(default = "default_true")]
+    pub lower_agent_child_priority: bool,
 }
 
 impl Default for AgentConfig {
@@ -603,6 +615,8 @@ impl Default for AgentConfig {
             continue_after_restart: true,
             sandbox_ceiling: None,
             native_prompt_suggestions: true,
+            compact_idle_chats: false,
+            lower_agent_child_priority: true,
         }
     }
 }

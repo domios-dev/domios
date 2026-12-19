@@ -19,6 +19,7 @@ pub(crate) fn reveal_main(app: &codeterm_client_shell::app_runtime::AppHandle) {
     let shown = reveal_with(
         window.is_visible().map_err(|error| error.to_string()),
         || {
+            crate::webview_visibility::restore_before_show(&window);
             window
                 .show()
                 .and_then(|()| window.unminimize())

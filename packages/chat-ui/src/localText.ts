@@ -25,11 +25,12 @@ export function useLocalTextPreviewState(path: string | undefined): { text?: str
   useEffect(() => {
     if (!path) return;
     let current = true;
-    loadLocalArtifact(path, "document", tabId).then(
+    const controller = new AbortController();
+    loadLocalArtifact(path, "document", tabId, undefined, controller.signal).then(
       (file) => { if (current) setState({ path, text: textPreviewSnippet(file.data) }); },
       () => { if (current) setState({ path, failed: true }); },
     );
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [path, tabId]);
   return path !== undefined && state?.path === path ? state : {};
 }

@@ -15,6 +15,8 @@ interface Props {
   headerTestId?: string;
   statusTestId?: string;
   statusLabel?: string;
+  statusSlot?: ReactNode;
+  primaryContent?: ReactNode;
   testId: string;
   title: string;
   summary: string;
@@ -43,7 +45,7 @@ export function inboundActivityEvent(message: ChatMessage, summary: string, stat
   };
 }
 
-export function InboundActivityCard({ message, testId, title, summary, subtitle, presentationSummary, chips = [], status = "success", visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
+export function InboundActivityCard({ message, testId, title, summary, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
   const host = useChatBlockHost();
   const event = { ...inboundActivityEvent(message, summary, status), detail: technicalCommand };
   const text = decodeCliMessageText(message.content).trim();
@@ -62,6 +64,8 @@ export function InboundActivityCard({ message, testId, title, summary, subtitle,
       headerTestId={headerTestId}
       statusTestId={statusTestId}
       statusLabel={statusLabel}
+      statusSlot={statusSlot}
+      primaryContent={primaryContent}
       testId={testId}
       event={event}
       expanded={expanded}

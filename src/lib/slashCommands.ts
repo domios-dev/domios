@@ -20,9 +20,14 @@ export const CLAUDE_SLASH_COMMANDS: SlashCommandSuggestion[] = [
 ];
 
 export function filterSlashCommands(prefix: string, commands: SlashCommandSuggestion[] = CLAUDE_SLASH_COMMANDS): SlashCommandSuggestion[] {
-  if (!prefix.startsWith("/")) return [];
   const needle = prefix.toLowerCase();
-  return commands.filter((c) =>
-    c.name.toLowerCase().startsWith(needle),
-  );
+  const matches = (needle: string) => commands.filter((c) => c.name.toLowerCase().startsWith(needle));
+  if (prefix.startsWith("$")) return matches(needle);
+  // "/" finds everything; names that are written with "$" follow the commands.
+  return prefix.startsWith("/") ? [...matches(needle), ...matches(`$${needle.slice(1)}`)] : [];
+}
+
+/** A provider writes a name with its own sign when it is not a "/" command. */
+export function commandSuggestions(commands: readonly { name: string; description: string; argumentHint?: string }[]): SlashCommandSuggestion[] {
+  return commands.map(({ name, description, argumentHint }) => ({ name: name.startsWith("$") ? name : `/${name}`, description, argumentHint }));
 }

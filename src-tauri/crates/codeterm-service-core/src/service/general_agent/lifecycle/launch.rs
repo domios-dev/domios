@@ -68,7 +68,7 @@ pub(super) fn start(
         )
     });
     let use_resume = session_id.is_some();
-    let model_resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+    let model_resolution = crate::service::spawn::resolve_personal_chat_model_with_notice(
         &svc.configuration(),
         &svc.agent_registry,
         provider_name,
@@ -211,13 +211,18 @@ pub(super) fn start(
     };
     let pty_id = {
         let gate = pty.lock().spawn_gate();
-        match crate::pty::manager::build_session(
+        let priority = crate::pty::manager::PtyPriorityPolicy::agent(
+            svc.configuration().agent.lower_agent_child_priority,
+        );
+        match crate::pty::manager::build_session_with_profile_and_priority(
             gate,
             None,
             Some(general_cwd.clone()),
             cols,
             rows,
             env_vars,
+            None,
+            priority,
         ) {
             Ok(built) => pty.lock().register_session(None, built).0,
             Err(e) => {

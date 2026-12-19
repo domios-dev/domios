@@ -91,6 +91,14 @@ describe("collapseRuntimeFailureRows", () => {
     expect(afterEchoStrip[0]!.msg.repeatCount).toBeUndefined();
   });
 
+  it("shows one failure once when a recovery note lands between its two copies", () => {
+    const failure = (id: string) => row({ id, type: "status", systemSubtype: "turn_stop_reason", content: "opaque failure" });
+    const recovery = row({ id: "recovery", type: "system", systemSubtype: "recovery_stopped", content: "Automatic recovery stopped: opaque failure." });
+    const collapsed = collapseRuntimeFailureRows([failure("f1"), recovery, failure("f2")]);
+    expect(collapsed.map((entry) => entry.msg.id)).toEqual(["recovery", "f2"]);
+    expect(collapsed[1]!.msg.collapsedSourceIds).toEqual(["f1", "f2"]);
+  });
+
   it("never hides a different second failure reason", () => {
     const rows = [
       row({ id: "f1", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused", timestamp: "2026-12-09T10:00:01.000Z" }),

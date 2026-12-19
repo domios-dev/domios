@@ -20,6 +20,12 @@ impl Completions {
             .iter()
             .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
     }
+    pub fn has_thread(&self, thread: &str) -> bool {
+        self.turns
+            .iter()
+            .any(|(known_thread, _)| known_thread == thread)
+            || self.transcript_count(thread).is_some_and(|count| count > 0)
+    }
     pub fn latest_is(&self, thread: &str, turn: &str) -> bool {
         self.turns
             .back()
@@ -28,22 +34,20 @@ impl Completions {
     pub fn sequence(&self) -> u64 {
         self.sequence
     }
+    /// Several observers report one turn end; only the first of them advances the sequence.
     pub fn record(&mut self, thread: &str, turn: &str) {
-        self.sequence = self.sequence.saturating_add(1);
         if let Some((tracked, turns)) = &mut self.transcript_turns {
             if tracked == thread && turns.len() < 128 {
                 turns.insert(turn.into());
             }
         }
-        if !self
-            .turns
-            .iter()
-            .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
-        {
-            self.turns.push_back((thread.into(), turn.into()));
-            if self.turns.len() > 128 {
-                self.turns.pop_front();
-            }
+        if self.contains(thread, turn) {
+            return;
+        }
+        self.sequence = self.sequence.saturating_add(1);
+        self.turns.push_back((thread.into(), turn.into()));
+        if self.turns.len() > 128 {
+            self.turns.pop_front();
         }
     }
     pub fn permits_receipt(
@@ -79,6 +83,16 @@ mod tests {
         assert!(!completions.permits_receipt("thread", "old", None, None, 0));
         assert!(!completions.permits_receipt("thread", "old", Some("goal-next"), None, 0));
         assert!(completions.permits_receipt("thread", "goal-next", Some("goal-next"), None, 0));
+    }
+    #[test]
+    fn a_repeated_report_of_one_turn_end_does_not_block_the_next_receipt() {
+        let mut completions = Completions::default();
+        completions.record("thread", "old");
+        let before = completions.sequence();
+        completions.record("thread", "old");
+        assert!(completions.permits_receipt("thread", "new", None, None, before));
+        completions.record("thread", "other");
+        assert!(!completions.permits_receipt("thread", "new", None, None, before));
     }
     #[test]
     fn bounded_completion_history_retains_the_receipt_barrier_after_eviction() {

@@ -38,10 +38,10 @@ import { defaultSpawnProviderId, getAgentDescriptor } from "../../lib/agentDescr
 import {atomicSpawnPreset} from "../../lib/remoteExecution";
 import { TitleLevel } from "../../lib/types";
 import { adoptStoredActions } from "../../lib/notificationActions";
+import { adoptNotificationPayload } from "../../lib/notificationPayload";
 import type {
   MultiplexerState,
   Notification,
-  NotificationAnswer,
   TabStatus,
   AtomicSpawn,
   OrchestrationPairInput,
@@ -59,6 +59,7 @@ import { MultiplexerActionsContext, MuxStateStoreContext, PairedWorkspaceInvento
 import { createMuxStateStore } from "./selectorStore";
 import { createRefreshCoalescer } from "./refreshCoalescer";
 import { isMuxStatusDelta, statusDeltaAction, type MuxStatusDelta } from "./statusDelta";
+import { cachedLineageValue } from "./stateRevisions";
 import { mountNotificationHistory } from "./notificationHistory";
 import { onResync } from "../../lib/resync";
 import { EVENT_STREAM_READY, eventStreamVersion } from "../../lib/eventStreamReady";
@@ -103,7 +104,12 @@ export function webBootHasSyncCache(): boolean {
 export function MultiplexerProvider({ children, pairedCacheAccount }: { children: ReactNode; pairedCacheAccount?: string | false | null }) {
   const [state, dispatch] = useReducer(reducer, null, buildInitialState);
   useNotificationRetention(state.notifications, dispatch);
-  useContextCompactionObserver(state.tabs, state.tabStatuses, state.generation > HYDRATED_GENERATION);
+  useContextCompactionObserver(
+    state.tabs,
+    state.tabStatuses,
+    state.generation > HYDRATED_GENERATION,
+    state,
+  );
   const upsertToast = useCallback(
     (toast: Omit<Notification, "timestamp" | "read">) => {
       dispatch({
@@ -378,9 +384,12 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   const pairedInventoryRef = useRef(pairedInventory);
   pairedInventoryRef.current = pairedInventory;
 
-  useSurfaceAppSync(tabs, reconciledRef.current);
+  useSurfaceAppSync(tabs, reconciledRef.current, state);
   // Live telemetry leaves the controller signature unchanged, so a streaming snapshot never re-reads remote tabs.
-  const remoteControllers = useMemo(() => remoteControllerSignature(state.tabs), [state.tabs]);
+  const remoteControllers = useMemo(
+    () => cachedLineageValue(state, "remoteControllers", "remoteControllers", () => remoteControllerSignature(state.tabs)),
+    [state],
+  );
   const remoteControllersRef = useRef(remoteControllers);
   useEffect(() => {
     if (remoteControllersRef.current === remoteControllers) return;
@@ -417,35 +426,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         severity: "Info" });
     }).then(unlisten => unlisteners.push(unlisten));
 
-    listen<{
-      id: string;
-      tab_id: string | null;
-      workspace_id: string | null;
-      title: string;
-      body: string | null;
-      severity: "Info" | "Warning" | "Error";
-      level?: "verbose" | "action_needed" | "failure";
-      actions?: unknown;
-      answer?: NotificationAnswer;
-      sticky?: boolean;
-    }>("notification-created", (event) => {
-      dispatch({
-        type: "ADD_NOTIFICATION",
-        notification: {
-          id: event.payload.id,
-          tab_id: event.payload.tab_id,
-          workspace_id: event.payload.workspace_id,
-          title: event.payload.title,
-          body: event.payload.body,
-          severity: event.payload.severity,
-          level: event.payload.level,
-          timestamp: Date.now(),
-          read: false,
-          actions: adoptStoredActions(event.payload.actions),
-          answer: event.payload.answer,
-          sticky: event.payload.sticky,
-        },
-      });
+    listen<unknown>("notification-created", (event) => {
+      const notification = adoptNotificationPayload(event.payload);
+      if (notification) {
+        dispatch({ type: "ADD_NOTIFICATION", notification });
+      }
     }).then((unlisten) => unlisteners.push(unlisten));
 
     listen<{ id: string; title: string; body: string }>("notification-updated", (event) => {

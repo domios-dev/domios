@@ -2,7 +2,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Loader } from "../shared/Loader";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { useCallback, useEffect } from "react";
-import { Boxes, ChevronRight, FolderTree, Server, Eye, Sparkles, Timer, Users, Waypoints } from "lucide-react";
+import { Boxes, ChevronRight, Cpu, FolderTree, Server, Eye, Sparkles, Timer, Users, Waypoints } from "lucide-react";
 import type { AppConfig, OrchestrationConfig, ProviderConfig } from "../../lib/types";
 import type { HelpSectionId } from "../../help/types";
 import { daemonAuthToken, daemonHttpBase } from "../../lib/webApi";
@@ -88,6 +88,11 @@ export function AgentsOverview({
 
       <OrchestrationGroup config={config} onUpdate={onUpdate} />
 
+      <AgentChildPriorityCard
+        checked={config.agent?.lower_agent_child_priority !== false}
+        onChange={(v) => onUpdate("agent", { lower_agent_child_priority: v })}
+      />
+
       {nativeSuggestionProviders.length > 0 && (
         <NativePromptSuggestionsCard
           globalEnabled={config.prompt_suggestions_enabled !== false}
@@ -97,6 +102,13 @@ export function AgentsOverview({
           onEnableGlobal={onUpdateFullConfig
             ? () => onUpdateFullConfig({ ...config, prompt_suggestions_enabled: true })
             : undefined}
+        />
+      )}
+
+      {providers.some((p) => p.agent_runtime?.sdkRuntime?.promptCacheLifetime === true) && (
+        <IdleCompactionCard
+          checked={config.agent?.compact_idle_chats === true}
+          onChange={(v) => onUpdate("agent", { compact_idle_chats: v })}
         />
       )}
 
@@ -260,6 +272,15 @@ export function AgentProviderScreen({
           })}
         />
       )}
+      {provider.agent_runtime?.sdkRuntime?.promptCacheLifetime === true && (
+        <IdleCompactionCard
+          checked={fullConfig.agent?.compact_idle_chats === true}
+          onChange={(v) => onUpdateFullConfig({
+            ...fullConfig,
+            agent: { ...fullConfig.agent, compact_idle_chats: v },
+          })}
+        />
+      )}
       {supportsPresets && (
         remoteTarget ? (
           <SettingsCard
@@ -371,6 +392,54 @@ function NativePromptSuggestionsCard({
             Turn on
           </button>
         ) : undefined}
+      />
+    </div>
+  );
+}
+
+function IdleCompactionCard({ checked, onChange }: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div data-testid="settings-idle-compaction">
+      <SettingsCard
+        icon={<Timer size={16} />}
+        title="Compact long idle chats"
+        description="When a chat with a large context sits idle for almost an hour, Domios compacts it just before its prompt cache expires. Your next message then uses less of your plan limit, but the agent continues from a summary."
+        headerRight={(
+          <LiquidToggle
+            aria-label="Compact long idle chats"
+            data-testid="settings-toggle"
+            data-settings-toggle="compact-long-idle-chats"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        )}
+      />
+    </div>
+  );
+}
+
+function AgentChildPriorityCard({ checked, onChange }: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div data-testid="settings-agent-child-priority">
+      <SettingsCard
+        icon={<Cpu size={16} />}
+        title="Give Domios priority over programs started by agents"
+        description="Runs agent processes and the builds or tools they start below normal scheduling priority so Domios and your own terminals stay responsive under load. Programs can still raise their own priority when needed."
+        headerRight={(
+          <LiquidToggle
+            aria-label="Give Domios priority over programs started by agents"
+            data-testid="settings-toggle"
+            data-settings-toggle="give-domios-priority-over-agent-programs"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        )}
       />
     </div>
   );

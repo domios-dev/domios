@@ -21,6 +21,7 @@ pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
         error,
         DeliveryError::TabBusyRefused { detail, .. }
             if detail.starts_with(REJECTED_BEFORE_WRITE)
+                || detail.starts_with(crate::service::message_limit::PAYLOAD_TOO_LARGE_PREFIX)
                 || detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE)
                 || detail == super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
     )
@@ -65,7 +66,7 @@ pub(super) fn send_selected(
     send_id: &str,
     session: &Arc<Session>,
     context: &RuntimeContext,
-    _permit: tokio::sync::SemaphorePermit<'_>,
+    _permit: &tokio::sync::SemaphorePermit<'_>,
 ) -> Result<(), DeliveryError> {
     send_inner(svc, tab, input, Some(send_id), Some((session, context)))
 }
@@ -307,6 +308,14 @@ pub(crate) async fn submit_loaded(
             ),
         });
     }
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && super::clear::is_command(&input.text)
+    {
+        return Err(before_write(
+            tab,
+            RuntimeFailure::Refused(super::clear::EXTRA_INPUT.into()),
+        ));
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {
@@ -402,31 +411,42 @@ pub(crate) async fn submit_loaded(
             RuntimeFailure::Refused("Runtime input or outstanding claim limit".into()),
         ));
     }
+    if let Some(limit) = svc.tab_max_message_bytes(tab) {
+        if input.text.len() > limit {
+            return Err(DeliveryError::TabBusyRefused {
+                tab: tab.into(),
+                detail: crate::service::message_limit::format_message_limit_error(
+                    input.text.len(),
+                    limit,
+                    crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+                ),
+            });
+        }
+    }
     if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
         let mut maps = session.maps.lock();
+        // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
+        let digest_head = maps.routed_input(&pending.send_id, &thread);
         maps.sync_active_turn(&context);
-        // A digest head already recorded its own row, which is not the digest it travels in.
-        if maps.routed_input(&pending.send_id, &thread).is_none() {
+        if let Some(row) = digest_head {
+            maps.remember_routed_row(&pending.send_id, &thread, row)
+                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+        } else {
             maps.remember_routed_input(&pending.send_id, &thread, frame)
                 .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
         }
     }
     let origin = classified.work_origin();
-    let auth_guard = super::login::verify_send_auth_authority(
-        svc,
-        session,
-        process,
-        &context,
-        origin.is_owner(),
-    )
-    .await
-    .map_err(|reason| match reason {
-        RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
-            tab: tab.into(),
-            detail,
-        },
-        other => before_write(tab, other),
-    })?;
+    let auth_guard =
+        super::login::verify_send_auth_authority(svc, session, process, &context, origin)
+            .await
+            .map_err(|reason| match reason {
+                RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
+                    tab: tab.into(),
+                    detail,
+                },
+                other => before_write(tab, other),
+            })?;
     if !svc.chat_send_ledger.bind_rpc_send(
         &pending.send_id,
         SendLiveBinding {
@@ -476,8 +496,12 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let asynchronous_input =
-                joins_turn && super::turn_requests::completes_with_events(session);
+            use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
+            let reply_meaning = super::turn_requests::joined::reply_meaning(session);
+            let open_until_evidence = joins_turn && !reply_meaning.is_delivered();
+            let queued_by_agent = joins_turn && reply_meaning == RuntimeMidTurnReply::Queued;
+            let asynchronous_input = open_until_evidence
+                || joins_turn && super::turn_requests::completes_with_events(session);
             let joined_turn = turn_id
                 .clone()
                 .filter(|_| joins_turn && !asynchronous_input);
@@ -492,7 +516,7 @@ pub(crate) async fn submit_loaded(
                     turn_id.clone(),
                 );
             }
-            if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
+            let opened_turn = if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
                 if current.epoch == context.epoch
                     && session.completions.lock().permits_receipt(
@@ -503,13 +527,42 @@ pub(crate) async fn submit_loaded(
                         before_completion,
                     )
                 {
-                    current.active_turn_id = Some(turn);
+                    current.active_turn_id = Some(turn.clone());
+                    (!joins_turn).then_some(turn)
+                } else {
+                    None
                 }
+            } else {
+                None
+            };
+            if let Some(turn) = opened_turn {
+                session.maps.lock().remember_turn_opener(
+                    context.epoch,
+                    &thread,
+                    &turn,
+                    &pending.send_id,
+                );
             }
-            if let Some(status) = svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id) {
+            let status = if open_until_evidence {
+                svc.chat_send_ledger
+                    .mark_rpc_queued_by_agent(&pending.send_id)
+            } else {
+                svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id)
+            };
+            if let Some(status) = status {
                 svc.ui.emit(
                     "chat-send-status",
                     serde_json::to_value(status).unwrap_or_default(),
+                );
+            }
+            if let Some(turn) = submitted_turn.filter(|_| queued_by_agent) {
+                super::turn_requests::joined::await_evidence(
+                    svc,
+                    session,
+                    process,
+                    &context,
+                    &pending.send_id,
+                    turn,
                 );
             }
             if let Some(turn) = joined_turn {
@@ -573,7 +626,8 @@ pub(crate) async fn submit_loaded(
                     Err(RuntimeFailure::WrittenAwaitingEvidence) => {
                         "Input was written; waiting for the agent to confirm receipt".into()
                     }
-                    other => format!("Runtime handoff uncertain: {other:?}"),
+                    Err(failure) => format!("The agent may not have received the input: {failure}"),
+                    Ok(_) => "The agent did not confirm that it received the input".into(),
                 },
             })
         }
@@ -769,10 +823,7 @@ pub(crate) fn launch_with_context(
     result
 }
 
-pub fn snapshot(
-    svc: &ServiceContext,
-    tab: &str,
-) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+fn loaded_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
     let started = std::time::Instant::now();
     let cached = engine::for_tab(tab).filter(|session| {
         (session
@@ -783,6 +834,7 @@ pub fn snapshot(
     });
     let ensured = match cached {
         Some(session) => Ok(session),
+        None if engine::person_stopped(tab) => Err(RuntimeFailure::StoppedByPerson),
         None => crate::async_runtime::block_on(engine::ensure(svc, tab)),
     };
     log::debug!(
@@ -790,9 +842,16 @@ pub fn snapshot(
         started.elapsed().as_millis(),
         ensured.is_ok()
     );
-    let session = ensured
+    ensured
         .or_else(|error| engine::login_pending_session(svc, tab, error))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+pub fn snapshot(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+    let session = loaded_session(svc, tab)?;
     let reading = std::time::Instant::now();
     let items = session.cache.lock().snapshot();
     log::debug!(
@@ -803,86 +862,8 @@ pub fn snapshot(
     Ok((session, items))
 }
 
-/// What a tab's chat shows on attach, and the binding those rows belong to.
-pub struct AttachedTranscript {
-    pub messages: Vec<crate::agent::chat_types::ChatMsg>,
-    pub thread_id: Option<String>,
-    pub binding_nonce: Option<String>,
-}
-
-/// Reading history never needs a live runtime: when this tab's runtime cannot
-/// load, the rows come from what this host kept for the tab's bound session.
-pub fn attach_transcript(svc: &ServiceContext, tab: &str) -> Result<AttachedTranscript, String> {
-    match snapshot(svc, tab) {
-        Ok((session, messages)) => {
-            let context = session.context.lock().clone();
-            Ok(AttachedTranscript {
-                messages,
-                thread_id: context.thread_id,
-                binding_nonce: Some(context.binding_nonce),
-            })
-        }
-        Err(error) => kept_transcript(svc, tab).ok_or(error),
-    }
-}
-
-fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript> {
-    let (provider, thread, nonce) = {
-        let mux = svc.mux.read();
-        let target = mux.get_tab(tab)?;
-        (
-            target.agent_type.clone()?,
-            target
-                .agent_session_id
-                .clone()
-                .filter(|thread| !thread.is_empty())?,
-            target.session_binding_nonce.clone(),
-        )
-    };
-    let cached = engine::for_tab(tab)
-        .filter(|session| {
-            session.provider == provider
-                && session.context.lock().thread_id.as_deref() == Some(thread.as_str())
-        })
-        .map(|session| session.cache.lock().snapshot())
-        .filter(|rows| !rows.is_empty());
-    let messages = match cached {
-        Some(rows) => rows,
-        None => {
-            let capability = svc
-                .agent_registry
-                .with_provider(&provider, |adapter| adapter.agent_runtime())
-                .flatten()?;
-            match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(Some(rows)) => rows,
-                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
-                    Ok(Some(rows)) => rows,
-                    Ok(None) => return None,
-                    Err(error) => {
-                        log::warn!(
-                            "[chat-attach] tab={tab} fallback transcript unreadable: {error}"
-                        );
-                        return None;
-                    }
-                },
-                Err(error) => {
-                    log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
-                    return None;
-                }
-            }
-        }
-    };
-    let current = svc.mux.read().get_tab(tab).is_some_and(|target| {
-        target.agent_type.as_deref() == Some(provider.as_str())
-            && target.agent_session_id.as_deref() == Some(thread.as_str())
-            && target.session_binding_nonce == nonce
-    });
-    current.then_some(AttachedTranscript {
-        messages,
-        thread_id: Some(thread),
-        binding_nonce: nonce,
-    })
-}
+mod pages;
+pub use pages::{transcript_page, TranscriptPage};
 
 #[cfg(test)]
 mod tests;

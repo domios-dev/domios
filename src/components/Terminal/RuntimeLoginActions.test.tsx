@@ -3,8 +3,10 @@ import {createRoot} from "react-dom/client";
 import {expect,it,vi} from "vitest";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import {RuntimeLoginActions} from "./RuntimeLoginActions";
+import {RecoveryDock, RecoveryScope} from "./recovery/RecoveryScope";
+import {takeNeighborFocus} from "../Neighbors/neighborFocus";
 import {mergeRemoteRuntimeLoginReply} from "../../lib/cloudBootstrap/model";
-import {runtimeStateFromSnapshot} from "../../lib/agentRuntimeState";
+import {runtimeAuthBlockedSummary, runtimeStateFromSnapshot} from "../../lib/agentRuntimeState";
 import type {AgentRuntimeState} from "../../lib/agentRuntimeState";
 const bridge=vi.hoisted(()=>({invoke:vi.fn(),openUrl:vi.fn()}));
 vi.mock("../../lib/bridge",()=>({invoke:bridge.invoke}));
@@ -465,7 +467,7 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
   }
 });
 
-it("skips redundant sign-in when CLI is authenticated and surfaces honest recovery controls with collapsed technical details", async () => {
+it("skips redundant sign-in when CLI is authenticated and surfaces plain recovery controls without raw state", async () => {
   bridge.invoke.mockReset();
   bridge.invoke.mockResolvedValueOnce({ ok: true });
   bridge.invoke.mockRejectedValueOnce(new Error("Cannot recheck access while a turn is active; wait for it to finish and try again."));
@@ -507,38 +509,28 @@ it("skips redundant sign-in when CLI is authenticated and surfaces honest recove
     },
   };
   try {
-    // Non-General tab: offers Account settings + Recheck access (no misleading Switch provider or Agent settings).
+    // Non-General tab: offers Account settings + Check again (no misleading Switch provider or Agent settings).
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
     const nonGeneralButtons = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
-    expect(nonGeneralButtons).toEqual(["Account settings", "Recheck access"]);
+    expect(nonGeneralButtons).toEqual(["Account settings", "Check again"]);
 
-    // General Agent tab: offers Account settings, Agent settings (for confirmed handoff), and Recheck access.
+    // General Agent tab: offers Account settings, Agent settings (for confirmed handoff), and Check again.
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" isGeneralAgent state={state} />));
-    const status = host.querySelector('[role="status"][aria-label="Claude Code authorization status"]');
+    const status = host.querySelector('[role="status"][aria-label="Claude Code account"]');
     expect(status).not.toBeNull();
     expect(status!.textContent).not.toContain("untrusted.invalid");
     expect(status!.textContent).not.toContain("Switch provider");
 
-    // Technical metadata lives under a collapsed <details>, not dumped inline in the main summary.
-    const details = status!.querySelector("details");
-    expect(details).not.toBeNull();
-    expect(details!.open).toBe(false);
-    expect(details!.textContent).toContain("inst-local-1");
-    expect(details!.textContent).toContain("CLI: authenticated");
-    expect(details!.textContent).toContain("SDK: missing");
-    expect(details!.textContent).toContain("Entitlement: blocked_unverified");
-    const visibleClone = status!.cloneNode(true) as HTMLElement;
-    visibleClone.querySelector("details")?.remove();
-    expect(visibleClone.textContent).toContain("owner@example.test");
-    expect(visibleClone.textContent).toContain("Billing: Subscription");
-    expect(visibleClone.textContent).not.toContain("inst-local-1");
-    expect(visibleClone.textContent).not.toContain("blocked_unverified");
+    expect(status!.textContent).toContain("owner@example.test");
+    for (const raw of ["inst-local-1", "blocked_unverified", "authenticated", "missing", "SDK", "CLI"]) {
+      expect(status!.textContent).not.toContain(raw);
+    }
 
     const buttons = Array.from(host.querySelectorAll("button"));
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       "Account settings",
       "Agent settings",
-      "Recheck access",
+      "Check again",
     ]);
     expect(bridge.invoke).not.toHaveBeenCalled();
 
@@ -635,7 +627,7 @@ it("offers explicit owner billing confirmation without reauthentication when aut
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
     const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.trim() === "Confirm Console",
+      b.textContent?.trim() === "Use API key",
     );
     expect(confirmBtn).toBeTruthy();
     await act(async () => { confirmBtn!.click(); });
@@ -652,5 +644,200 @@ it("offers explicit owner billing confirmation without reauthentication when aut
     });
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("continues with another account only after one click on the account it names", async () => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ access: "ready" });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loaded", epoch: 5, auth: "signedIn", loginProviderName: "Claude Code",
+    loginBinding: { tabId: "owned", providerId: "claude", account: "default", sessionId: "s", nonce: "n", epoch: 5 },
+    authAuthority: { billingMode: "subscription", accountLabel: "b@example.test", cliAuth: "authenticated", sdkAuth: "authorized",
+      entitlement: "not_required", skipLogin: true, allowedForInference: true },
+    accountInUse: { change: { from: "a@example.test", to: "b@example.test", id: "opaque-id" } },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    expect(host.textContent).toContain("a@example.test");
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    const go = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Continue with b@example.test");
+    await act(async () => { go!.click(); });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login", { tabId: "owned",
+      request: expect.objectContaining({ action: "accept_account", account: "opaque-id", ownerConfirmed: true, binding: state.loginBinding }) });
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={{ ...state, accountInUse: { change: null } }} />));
+    expect(host.innerHTML).toBe("");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("portals every authenticated authority branch through RecoveryDock with working actions and non-duplicate composer copy", async () => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ ok: true });
+  const openedPanels: string[] = [];
+  const onOpenPanel = (event: Event) => {
+    const panel = (event as CustomEvent<{ panel?: string }>).detail?.panel;
+    if (panel) openedPanels.push(panel);
+  };
+  window.addEventListener("codeterm:open-panel", onOpenPanel);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const friendshipId = "b".repeat(64);
+  const baseBinding = { tabId: "owned", providerId: "fixture", account: "default", nonce: "n-dock", epoch: 1 };
+
+  const renderDock = async (props: { state: AgentRuntimeState; neighborFriendshipId?: string; providerDisplayName?: string }) => {
+    await act(async () => root.render(
+      <RecoveryScope>
+        <RuntimeLoginActions
+          variant="dock"
+          tabId="owned"
+          providerId="fixture"
+          state={props.state}
+          neighborFriendshipId={props.neighborFriendshipId}
+          providerDisplayName={props.providerDisplayName}
+        />
+        <RecoveryDock />
+      </RecoveryScope>,
+    ));
+  };
+
+  try {
+    // 1. Concierge personal subscription block
+    const conciergeState: AgentRuntimeState = {
+      state: "loaded",
+      epoch: 1,
+      auth: "signedIn",
+      loginProviderName: "Fixture Harness",
+      loginBinding: baseBinding,
+      authAuthority: {
+        billingMode: "subscription",
+        cliAuth: "authenticated",
+        sdkAuth: "missing",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+        allowedForInference: false,
+      },
+    };
+    await renderDock({ state: conciergeState, neighborFriendshipId: friendshipId, providerDisplayName: "Declared Harness" });
+    const dock = host.querySelector(".ct-recovery[data-active]");
+    expect(dock).not.toBeNull();
+    const conciergeCard = dock?.querySelector('[data-testid="chat-auth-blocked"]');
+    expect(conciergeCard).not.toBeNull();
+    expect(conciergeCard?.textContent).toContain("This concierge can't answer with your personal Declared Harness subscription");
+    expect(conciergeCard?.textContent).toContain("Choose an API key or another agent for it.");
+    const changeAgentBtn = Array.from(conciergeCard!.querySelectorAll("button")).find(b => b.textContent?.trim() === "Change agent");
+    const settingsBtn = Array.from(conciergeCard!.querySelectorAll("button")).find(b => b.textContent?.trim() === "Account settings");
+    await act(async () => { changeAgentBtn!.click(); });
+    expect(takeNeighborFocus()).toEqual({ id: friendshipId, section: "concierge" });
+    await act(async () => { settingsBtn!.click(); });
+    expect(openedPanels).toEqual(["neighbors", "settings:accounts:fixture"]);
+
+    // 2. Account switched
+    const switchedState: AgentRuntimeState = {
+      state: "loaded",
+      epoch: 2,
+      auth: "signedIn",
+      loginProviderName: "Fixture Harness",
+      loginBinding: { ...baseBinding, epoch: 2 },
+      authAuthority: {
+        billingMode: "subscription",
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "not_required",
+        skipLogin: true,
+        allowedForInference: true,
+      },
+      accountInUse: { change: { from: "a@example.test", to: "b@example.test", id: "acct-b" } },
+    };
+    await renderDock({ state: switchedState });
+    const switchedCard = host.querySelector('.ct-recovery[data-active] [data-testid="chat-auth-blocked"]');
+    expect(switchedCard?.textContent).toContain("This tab used a@example.test");
+    const continueBtn = Array.from(switchedCard!.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue with b@example.test");
+    await act(async () => { continueBtn!.click(); });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({ action: "accept_account", account: "acct-b", ownerConfirmed: true }),
+    });
+
+    // 3. Billing confirmation required (both choices directly actionable)
+    const confirmState: AgentRuntimeState = {
+      state: "loaded",
+      epoch: 3,
+      auth: "signedIn",
+      loginProviderName: "Fixture Harness",
+      loginBinding: { ...baseBinding, epoch: 3 },
+      authAuthority: {
+        billingMode: "api",
+        billingConfirmationRequired: true,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+      },
+    };
+    await renderDock({ state: confirmState });
+    const confirmCard = host.querySelector('.ct-recovery[data-active] [data-testid="chat-auth-blocked"]');
+    const confirmBtns = Array.from(confirmCard!.querySelectorAll("button"));
+    expect(confirmBtns.map(b => b.textContent?.trim())).toEqual(["Use API key", "Use subscription"]);
+    await act(async () => { confirmBtns[0].click(); });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({ action: "confirm_billing", account: "console", ownerConfirmed: true }),
+    });
+    await act(async () => { confirmBtns[1].click(); });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({ action: "confirm_billing", account: "subscription", ownerConfirmed: true }),
+    });
+
+    // 4. Billing changed
+    const changedBillingState: AgentRuntimeState = {
+      state: "loaded",
+      epoch: 4,
+      auth: "signedIn",
+      loginProviderName: "Fixture Harness",
+      loginBinding: { ...baseBinding, epoch: 4 },
+      authAuthority: {
+        billingMode: "api",
+        confirmedBillingMethod: "subscription",
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+        allowedForInference: false,
+      },
+    };
+    await renderDock({ state: changedBillingState });
+    const changedCard = host.querySelector('.ct-recovery[data-active] [data-testid="chat-auth-blocked"]');
+    expect(changedCard?.textContent).toContain("You chose Subscription, but this computer now uses API key");
+    const useApiBtn = Array.from(changedCard!.querySelectorAll("button")).find(b => b.textContent?.trim() === "Use API key");
+    await act(async () => { useApiBtn!.click(); });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({ action: "confirm_billing", account: "console", ownerConfirmed: true }),
+    });
+
+    // 5. Composer reason never repeats card title or detail across any branch.
+    for (const sample of [
+      runtimeAuthBlockedSummary(conciergeState, { isConcierge: true, providerName: "Declared Harness" }),
+      runtimeAuthBlockedSummary(switchedState),
+      runtimeAuthBlockedSummary(confirmState),
+      runtimeAuthBlockedSummary(changedBillingState),
+      runtimeAuthBlockedSummary(conciergeState),
+    ]) {
+      expect(sample).not.toBeNull();
+      expect(sample!.composerReason).not.toBe(sample!.title);
+      expect(sample!.composerReason).not.toBe(sample!.detail);
+      expect(sample!.detail).not.toContain(sample!.composerReason);
+    }
+  } finally {
+    window.removeEventListener("codeterm:open-panel", onOpenPanel);
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

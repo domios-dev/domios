@@ -5,11 +5,13 @@ import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { loadHtmlFile } from "./htmlFileLoader";
+import { MotionSpinner } from "./motion/MotionSpinner";
 
 export const HTML_PREVIEW_MIN_HEIGHT = 80;
 export const HTML_PREVIEW_MAX_HEIGHT = 720;
 export const HTML_PREVIEW_LENGTH_LIMIT = 200_000;
 export const HTML_PREVIEW_MESSAGE_SOURCE = "ct-html-preview";
+export const HTML_PREVIEW_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 const HTML_PREVIEW_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const HTML_TAILWIND_RUNTIME = typeof __CODETERM_HTML_TAILWIND_RUNTIME__ === "string"
   ? __CODETERM_HTML_TAILWIND_RUNTIME__
@@ -27,16 +29,34 @@ const HTML_PREVIEW_CSP = [
   "frame-src 'none'",
 ].join("; ");
 
-const HEIGHT_REPORTER = `<script>(function(){
+function isDesktopHost(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function buildHeightReporter(isDesktop: boolean): string {
+  return `<script>(function(){
+var isDesktop=${isDesktop ? "true" : "false"};
 var post=function(){var d=document;var b=d.body;var r=d.documentElement;var h=Math.max(r?r.scrollHeight:0,b?b.scrollHeight:0,b?Math.ceil(b.getBoundingClientRect().height):0);if(h>0){parent.postMessage({source:${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)},height:h},'*')}};
+var localFileExt=/\\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
+var safeExternal=function(raw){var v=(raw||'').trim();if(!v)return null;if(/^(?:https?:\\/\\/[^\\s]+|mailto:[^\\s]+|tel:[^\\s]+)$/i.test(v))return v;if(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(?::\\d{1,5})?(?:[/?#][^\\s]*)?$/i.test(v)&&(v.toLowerCase().indexOf('www.')===0||v.indexOf('/')!==-1||!localFileExt.test(v)))return 'https://'+v;return null};
+var prepLink=function(a){var raw=(a.getAttribute('href')||'').trim();if(!raw)return null;if(raw.charAt(0)==='#'){a.removeAttribute('target');return '#'}var next=safeExternal(raw);if(!next)return null;if(next!==raw)a.setAttribute('href',next);if(/^(?:mailto|tel):/i.test(next)&&!isDesktop){a.removeAttribute('target');}else{a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');}return next};
+var blockUnsafe=function(event){if(event.type==='auxclick'&&event.button!==1)return;var t=event.target;var a=t&&t.closest?t.closest('a[href]'):null;if(!a)return;if(!prepLink(a)){event.preventDefault();event.stopPropagation()}};
+var openExternal=function(event){if(event.defaultPrevented)return;if(event.type==='click'&&event.button!==0)return;if(event.type==='auxclick'&&event.button!==1)return;var t=event.target;var a=t&&t.closest?t.closest('a[href]'):null;if(!a)return;var next=prepLink(a);if(!next||next==='#')return;if(/^(?:mailto|tel):/i.test(next)&&!isDesktop)return;if(event.type==='click'){var sel=window.getSelection&&window.getSelection();if(sel&&!sel.isCollapsed&&sel.toString().length>0){event.preventDefault();return}}if(event.isTrusted){event.preventDefault();window.open(next,'_blank','noopener,noreferrer')}};
+document.addEventListener('click',blockUnsafe,true);
+document.addEventListener('auxclick',blockUnsafe,true);
+window.addEventListener('click',openExternal,false);
+window.addEventListener('auxclick',openExternal,false);
+var scanLinks=function(){var all=document.querySelectorAll('a[href]');for(var i=0;i<all.length;i+=1)prepLink(all[i])};
 document.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();parent.postMessage({source:'ct-html-preview',action:'close'},'*')}});
 window.addEventListener('message',function(event){var d=event.data;if(event.source===parent&&d&&d.source==='ct-html-preview'&&typeof d.zoom==='number'&&d.zoom>0&&d.zoom<=1){document.documentElement.style.zoom=d.zoom===1?'':String(d.zoom)}});
-window.addEventListener('load',post);
-document.addEventListener('DOMContentLoaded',post);
+window.addEventListener('load',function(){scanLinks();post()});
+document.addEventListener('DOMContentLoaded',function(){scanLinks();post()});
 if(window.ResizeObserver){var ro=new ResizeObserver(post);if(document.documentElement)ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}
+scanLinks();
 post();
 if(window.requestAnimationFrame){requestAnimationFrame(post)}
 })();<\/script>`;
+}
 
 export type HtmlPreviewDocumentAttrs = {
   htmlClass?: string;
@@ -68,6 +88,10 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
   let removed = 0;
   const safeEmbeddedMedia = /^(?:data:(?:image\/(?!svg\+xml)|audio\/|video\/)|blob:)/i;
   const safeCssFragment = /^#[A-Za-z0-9_.:-]+$/;
+  const safeAnchorHref = /^(?:https?:\/\/[^\s]+|mailto:[^\s]+|tel:[^\s]+)$/i;
+  const bareAnchorDomain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i;
+  const localFileExt = /\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
+  const safeAnchorFragment = /^#[A-Za-z0-9_.:-]*$/;
   const styleTargets: Array<
     | { kind: "style"; node: Element }
     | { kind: "attr"; element: Element; name: string; value: string }
@@ -84,9 +108,32 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
     styleTargets.push({ kind: "style", node: style });
   });
   parsed.querySelectorAll("*").forEach((element) => {
+    let safeExternalHref: string | null = null;
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
-      if (name.startsWith("on") || ["href", "xlink:href", "srcdoc", "srcset", "action", "formaction", "ping", "target", "download"].includes(name)) {
+      if (name === "href") {
+        if (element.tagName === "A") {
+          const val = attribute.value.trim();
+          if (safeAnchorFragment.test(val)) {
+            element.setAttribute("href", val);
+            return;
+          }
+          if (safeAnchorHref.test(val)) {
+            safeExternalHref = val;
+            element.setAttribute("href", val);
+            return;
+          }
+          if (bareAnchorDomain.test(val) && (val.toLowerCase().startsWith("www.") || val.includes("/") || !localFileExt.test(val))) {
+            safeExternalHref = `https://${val}`;
+            element.setAttribute("href", safeExternalHref);
+            return;
+          }
+        }
+        element.removeAttribute(attribute.name);
+        removed += 1;
+        return;
+      }
+      if (name.startsWith("on") || ["xlink:href", "srcdoc", "srcset", "action", "formaction", "ping", "target", "download"].includes(name)) {
         element.removeAttribute(attribute.name);
         removed += 1;
         return;
@@ -100,6 +147,10 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
         styleTargets.push({ kind: "attr", element, name: attribute.name, value: attribute.value });
       }
     });
+    if (safeExternalHref && !/^(?:mailto|tel):/i.test(safeExternalHref)) {
+      element.setAttribute("target", "_blank");
+      element.setAttribute("rel", "noopener noreferrer");
+    }
   });
   // Anonymous callbacks keep `sanitizeLocalHtml.toString()` free of bundler `__name` helpers inside `CODETERM_HTML_RUNTIME`.
   styleTargets.forEach((entry) => {
@@ -202,6 +253,7 @@ export function buildHtmlPreviewDocument(
   theme: ThemeVars,
   tailwindRuntime = HTML_TAILWIND_RUNTIME,
   attrs?: HtmlPreviewDocumentAttrs,
+  isDesktop = isDesktopHost(),
 ): string {
   const htmlClass = attrs?.htmlClass ? ` class="${escapeHtmlAttr(attrs.htmlClass)}"` : "";
   const bodyClass = attrs?.bodyClass ? ` class="${escapeHtmlAttr(attrs.bodyClass)}"` : "";
@@ -217,7 +269,7 @@ a{color:${theme.accent}}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,${theme.bg} 75%,${theme.fg})}
-</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${HEIGHT_REPORTER}</body></html>`;
+</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${buildHeightReporter(isDesktop)}</body></html>`;
 }
 
 function PreviewFrame({
@@ -260,7 +312,7 @@ function PreviewFrame({
   );
 }
 
-/** The one ds-html sandbox: scripts only, an opaque origin, and the CSP carried by `doc`. */
+/** The one ds-html sandbox: opaque origin, CSP in `doc`, and popup-capable external links. */
 export function SandboxedHtmlFrame({ ref, doc, title, testId, className, style }: {
   ref?: React.Ref<HTMLIFrameElement>;
   doc: string;
@@ -269,7 +321,7 @@ export function SandboxedHtmlFrame({ ref, doc, title, testId, className, style }
   className?: string;
   style?: React.CSSProperties;
 }) {
-  return <iframe ref={ref} title={title} data-testid={testId} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={doc} className={className} style={style} />;
+  return <iframe ref={ref} title={title} data-testid={testId} sandbox={HTML_PREVIEW_SANDBOX} referrerPolicy="no-referrer" srcDoc={doc} className={className} style={style} />;
 }
 
 type HtmlPreviewProps = ({ text: string; filePath?: never } | { filePath: string; text?: never }) & {
@@ -309,13 +361,17 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     [sourceText],
   );
 
+  const reading = useRef<AbortController | null>(null);
   const reloadFile = useCallback(async () => {
     if (!filePath) return;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
     setFileSource({ status: "loading", source: "", error: "" });
     try {
-      const source = await loadHtmlFile(filePath, tabId);
+      const source = await loadHtmlFile(filePath, tabId, undefined, controller.signal);
       if (requestGeneration.current === generation) {
         setFileSource({ status: "ready", source, error: "" });
       }
@@ -333,7 +389,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
       return;
     }
     void reloadFile();
-    return () => { requestGeneration.current += 1; };
+    return () => { requestGeneration.current += 1; reading.current?.abort(); };
   }, [filePath, reloadFile]);
 
   const copySource = useCallback(async (event: React.MouseEvent) => {
@@ -375,7 +431,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
           style={{ color: "var(--ct-muted-fg)" }}
           title={filePath}
         >
-          <RefreshCw size={12} className={fileSource.status === "loading" ? "animate-spin" : ""} />
+          {fileSource.status === "loading" ? <MotionSpinner size={12} /> : <RefreshCw size={12} />}
           <span>Reload</span>
         </button>
       )}

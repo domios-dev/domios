@@ -1,6 +1,6 @@
 import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse, isClaudeLoginScreen } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
-import { readIntegrationSettings } from "./integrationSettings";
+import { dropBackup, keepFirstBackup, readIntegrationSettings, replaceSettings, untilUnchanged } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
 import { ioValue, type HostIoSteps } from "@codeterm/plugin-sdk";
@@ -10,6 +10,7 @@ import { buildClaudeLaunchCommand, buildClaudeLaunchSpec, claudeShellProgram, ho
 
 import { writeClaudeLaunchPrompt } from "./launchPrompt";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { unansweredTurnReplies } from "../sdk-host/transcriptRecords.mjs";
 import { shouldParseClaudeRecord } from "./recordPrefix";
 import { checkClaudeUpdate } from "./update";
 import { claudeTrustRecord } from "./preTrust";
@@ -35,9 +36,10 @@ import { ClaudeEntry, aiTitleFromEntry, ClaudeToolUseResult, claudeSessionFilePa
 import { discoverAnthropicModels, manifestModels } from "./models";
 
 import { claudeFileDiffs } from "./fileDiffs";
-import { inspectUserContentArrayForInterruption, parseTurnInterruptedText, turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
+import { interruptionIn, isQueuedTaskNotification, isTaskNotification, taskNotificationLabel } from "../sdk-host/cliNotices.mjs";
+import { turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
 import { isModelCommandEcho, modelCommandEchoBlock, modelSwitchBlock, parseModelCommandStdout } from "./modelCommand";
-import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources, xmlTagBody } from "./subagents";
+import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources } from "./subagents";
 import { canonicalToolFields, toolDescription } from "./toolFields";
 import { classifyClaudeTabState, TabStateSnapshot, TabStateClassification } from "./classify";
 import { buildClaudePromptResponse, claudeOnboardingPrompt, claudeOnboardingNotNowStep, parseClaudeLetteredPrompt, parseClaudeNumberedPrompt, parseClaudeWizardPrompt } from "./prompts";
@@ -76,18 +78,6 @@ const NOISE_FRAGMENTS = [
   "Monthly spend limit",
   "hold Space",
 ];
-
-function taskNotificationStatus(content: string): string | null {
-  const trimmed = content.trim();
-  const start = trimmed.indexOf("<task-notification>");
-  const end = trimmed.indexOf("</task-notification>", start);
-  if (start < 0 || end < 0) {
-    return null;
-  }
-  const block = trimmed.slice(start, end + "</task-notification>".length);
-  const status = xmlTagBody(block, "status");
-  return status ? `Task ${status}` : "Task notification";
-}
 
 function isCompactSummaryRow(entry: ClaudeEntry, content: string): boolean {
   if (entry.isCompactSummary === true) return true;
@@ -623,8 +613,8 @@ const plugin = {
       || "~/.claude/settings.json");
     if (!path) return { ok: false, error: "could not expand settingsPath" };
 
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
-    const existed = (yield* ioValue<boolean>({ op: "fileExists", path: path }));
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
+    const existed =(yield* ioValue<boolean>({ op: "fileExists", path: path }));
     const originalValue = existed ? (yield* host.io.fs.readFile(path)) : null;
     if (existed && typeof originalValue !== "string") {
       return { ok: false, error: "could not read existing settings JSON at " + path };
@@ -707,21 +697,23 @@ const plugin = {
       }
     }
 
-    if (!(yield* host.io.fs.writeFile(path + ".codeterm-backup", original))
-      || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
-      return { ok: false, error: "could not write recoverable backup for " + path };
+    const backup = yield* keepFirstBackup(path, existed ? original : null);
+    if (!backup) return { ok: false, error: "could not write recoverable backup for " + path };
+    const written = yield* replaceSettings(path, existed ? original : null, json);
+    if (written === "changed") {
+      if (backup === "fresh" && !(yield* dropBackup(path))) return { ok: false, error: "could not renew the backup for " + path };
+      return written;
     }
-    const ok = (yield* host.io.fs.writeJson(path, json));
-    if (ok) {
+    if (written) {
       if (options.repair === true && preservedUnclassified > 0) {
         host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);
       }
       host.log("info", "[claude-plugin] hooks installed at " + path);
       return { ok: true };
     }
-    return { ok: false, error: "writeJson failed for " + path };
+    return { ok: false, error: "could not write " + path };
 
-    });
+    }));
   },
 
   *uninstallIntegration(): HostIoSteps<unknown> {
@@ -732,7 +724,7 @@ const plugin = {
     const preflight = yield* readIntegrationSettings(path);
     if (!preflight.ok) return preflight;
     if (preflight.settings.hooks === undefined) return { ok: true };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
     const current = yield* readIntegrationSettings(path);
     if (!current.ok) return current;
     const json = current.settings;
@@ -747,14 +739,15 @@ const plugin = {
       }));
     }
     if (!changed) return { ok: true };
-    const ok = (yield* host.io.fs.writeJson(path, json));
-    if (ok) {
+    const written = yield* replaceSettings(path, current.original, json);
+    if (written === "changed") return written;
+    if (written) {
       host.log("info", "[claude-plugin] hooks removed from " + path);
       return { ok: true };
     }
-    return { ok: false, error: "writeJson failed for " + path };
+    return { ok: false, error: "could not write " + path };
 
-    });
+    }));
   },
 
   *restoreIntegration(): HostIoSteps<unknown> {
@@ -772,7 +765,7 @@ const plugin = {
     if (wasAbsent) return !(yield* ioValue<boolean>({ op: "fileExists", path: path })) || (yield* host.io.fs.removeFile(path))
       ? { ok: true }
       : { ok: false, error: "restore failed for " + path };
-    return (yield* host.io.fs.writeFile(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
+    return (yield* host.io.fs.writeFileAtomic(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
 
     });
   },
@@ -852,6 +845,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
   };
   let hadInvalid = false;
   let previousRow = -1;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const {row, value: v} of sessionRecords<ClaudeEntry>(chunk, line => shouldParseClaudeRecord(line, true))) {
     stampRows(previousRow);
     previousRow = row;
@@ -873,6 +867,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
       continue;
     }
     if (isImageDisplayMetadata(v)) continue;
+    if (isUnansweredTurnReply(v)) { emitObservations(); continue; }
     const t = v && v.type;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
@@ -942,9 +937,10 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
       if (!msg) continue;
       const content = msg.content;
       if (typeof content === "string") {
-        const agentNotice = t === "user" ? (yield* subAgentNotificationBlock(content, v)) : null;
-        const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
-        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const notification = t === "user" && isTaskNotification(v, content);
+        const agentNotice = notification ? (yield* subAgentNotificationBlock(content, v)) : null;
+        const taskStatus = notification && !agentNotice ? taskNotificationLabel(content) : null;
+        const interrupted = t === "user" && !notification ? interruptionIn(v, content).standalone : undefined;
         const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
         const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
@@ -974,7 +970,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
-        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        const arrayInterruption = t === "user" ? interruptionIn(v, content) : {};
         if (arrayInterruption.standalone) {
           role = "system";
           sourceSubtype = "turn_interrupted";
@@ -1050,10 +1046,9 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
         emitObservations();
         continue;
       }
-      const agentNotice = (yield* subAgentNotificationBlock(att.prompt, v));
-      const taskStatus = agentNotice ? null : att.commandMode === "task-notification"
-        ? taskNotificationStatus(att.prompt) ?? "Task notification"
-        : taskNotificationStatus(att.prompt);
+      const notification = isQueuedTaskNotification(att, att.prompt);
+      const agentNotice = notification ? (yield* subAgentNotificationBlock(att.prompt, v)) : null;
+      const taskStatus = notification && !agentNotice ? taskNotificationLabel(att.prompt) : null;
       if (agentNotice) {
         role = "assistant";
         blocks.push(agentNotice);
@@ -1122,6 +1117,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
 function parseSessionMessages(text: SessionRecordInput): unknown[] {
   const out: unknown[] = [];
   let hadInvalid = false;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const {value: v} of sessionRecords<ClaudeEntry>(text, line => shouldParseClaudeRecord(line, false))) {
     if (!isValidClaudeSessionMessage(v)) {
       if (!hadInvalid) {
@@ -1132,6 +1128,7 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
     }
     const msgType = (v && v.type) || "";
     if (msgType !== "user" && msgType !== "assistant") continue;
+    if (isUnansweredTurnReply(v)) continue;
     const isMeta = !!(v && v.isMeta);
     const msg = v.message;
     if (!msg) continue;
@@ -1152,7 +1149,9 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
       continue;
     }
     if (!text2 || !text2.trim()) continue;
-    if (msgType === "user" && (parseTurnInterruptedText(text2) || isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
+    const interruption = msgType === "user" ? interruptionIn(v, content) : {};
+    if (interruption.standalone || interruption.trailing) continue;
+    if (msgType === "user" && (isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

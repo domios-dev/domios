@@ -1,4 +1,5 @@
 use crate::multiplexer::types::Tab;
+use crate::service::pending_delivery_payloads::user_sends::UserSendAuthority;
 
 #[derive(serde::Deserialize)]
 pub struct ExpectedChatRecipient {
@@ -8,6 +9,15 @@ pub struct ExpectedChatRecipient {
 }
 
 impl ExpectedChatRecipient {
+    /// True when `authority` is the launch or conversation this recipient names.
+    pub(crate) fn names(&self, authority: &UserSendAuthority) -> bool {
+        self.provider_id == authority.provider_id
+            && match self.session_id.as_deref() {
+                Some(session) => authority.observed_session_id.as_deref() == Some(session),
+                None => self.binding_nonce.as_ref() == Some(&authority.binding_nonce),
+            }
+    }
+
     pub(crate) fn matches(&self, tab: &Tab) -> bool {
         if !matches!(tab.backing, crate::multiplexer::types::TabBacking::Pty) {
             return false;

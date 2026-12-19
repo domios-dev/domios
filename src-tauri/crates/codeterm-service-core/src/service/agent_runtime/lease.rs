@@ -8,6 +8,13 @@ pub(crate) struct Lease {
 
 impl Lease {
     pub(crate) fn configure(command: &mut tokio::process::Command) -> io::Result<Self> {
+        Self::configure_with_priority(command, false)
+    }
+
+    pub(crate) fn configure_with_priority(
+        command: &mut tokio::process::Command,
+        lower_priority: bool,
+    ) -> io::Result<Self> {
         let mut pipe = [0; 2];
         #[cfg(target_os = "linux")]
         let opened = unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) };
@@ -77,6 +84,9 @@ impl Lease {
                 // short-lived blocking-pool threads. The guardian above retires the group on owner death.
                 if libc::getppid() != owner {
                     return Err(io::Error::from_raw_os_error(libc::ECHILD));
+                }
+                if lower_priority {
+                    crate::process_util::lower_current_process_for_agent();
                 }
                 Ok(())
             });

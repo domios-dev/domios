@@ -9,11 +9,13 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 import { usePersistedRowUiState } from "../chatRowUiState";
 import { useChatBlockHost, type ChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, ChatCardMenu, copyPlainText } from "../ChatCardMenu";
+import { hasLinkifiableUrl, LinkifiedText } from "../MarkdownLink";
 import type { ToolKindVisual } from "./toolKindVisual";
 import { toolEventVisual, toolOutcomeVisual, toolVisualForOutcome } from "./toolVisualModel";
 import { effectiveToolStatus, intentionalStopKind, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { rawToolPayload } from "./toolParsing";
 import { AttachmentStrip } from "../AttachmentStrip";
+import { MotionSpinner } from "../motion/MotionSpinner";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
 interface ToolCardFrameProps {
@@ -23,6 +25,8 @@ interface ToolCardFrameProps {
   headerTestId?: string;
   statusTestId?: string;
   statusLabel?: string;
+  /** Custom status node rendered in place of the default outcome icon (e.g. pending delivery state on an inbound card). */
+  statusSlot?: ReactNode;
   minHeight?: number;
   testId?: string;
   event: ToolEvent;
@@ -87,7 +91,7 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, expandable = true }: ToolCardFrameProps) {
+export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
@@ -120,8 +124,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         ? "running"
         : status;
   const statusIcon = <span data-testid={statusTestId} role="status" className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center" aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
-    <StatusGlyph aria-hidden="true" size={status === "pending" ? 12 : 14} className={status === "pending" ? "motion-safe:animate-spin motion-reduce:hidden" : undefined} />
-    {status === "pending" && <span aria-hidden="true" className="hidden motion-reduce:inline">…</span>}
+    {status === "pending"
+      ? <MotionSpinner size={12} />
+      : <StatusGlyph aria-hidden="true" size={14} />}
   </span>;
   const quiet = !error && !open && variant !== "codeterm";
   const label = title === undefined ? visual.label : title;
@@ -139,6 +144,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const resolvedSummary = summary === "" || duplicateSummary
     ? null
     : rawSummary || (label ? null : "Tool activity");
+  const linkedSummary = typeof resolvedSummary === "string" && hasLinkifiableUrl(resolvedSummary);
   const cardDisclosureLabel = communication && disclosureToggleLabel
     ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
     : open ? "Collapse card" : "Expand card";
@@ -164,7 +170,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       style={{ minHeight, "--ct-card-tone": error || quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
       <div data-testid={headerTestId} className={`ct-card__header flex min-w-0 items-center gap-2.5 px-3 py-2 text-left text-xs${inlineRow ? " ct-command-inline__head" : ""}`}
-        onClick={compact && canExpand ? (event) => {
+        onClick={canExpand ? (event) => {
           if (event.target instanceof Element && !event.target.closest('button, a, input, select, textarea, [role="button"]')) onToggle();
         } : undefined}>
         <button
@@ -175,7 +181,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           aria-controls={canExpand ? detailsId : undefined}
           disabled={!canExpand}
           onClick={onToggle}
-          className={`flex min-w-0 flex-1 overflow-hidden gap-2 text-left ${subtitle ? "items-start" : "items-center"}`}
+          className={`flex min-w-0 ${linkedSummary ? "shrink-0" : "flex-1"} overflow-hidden gap-2 text-left ${subtitle ? "items-start" : "items-center"}`}
         >
           <span className="ct-card__icon" style={{ color: iconColor, ...(subtitle ? { height: 20, alignSelf: "flex-start" as const } : {}) }}>
             <Glyph aria-hidden="true" size={14} strokeWidth={2} style={{ color: iconColor }} />
@@ -187,14 +193,27 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
               : "ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden font-mono text-[12.5px]"}>
             {label && <span className={inlineCommand ? "sr-only" : `${communication ? "min-w-0 max-w-full shrink" : "max-w-[60%] shrink-0"} truncate ${quietOperation ? "font-medium" : "font-semibold"}`} style={{ color: communication || quietOperation ? "var(--ct-fg)" : visual.color }}>{label}</span>}
             {subtitle && <span className="max-w-full truncate text-[10.5px] font-normal leading-[14px]" style={{ color: "color-mix(in srgb, var(--ct-muted-fg) 72%, transparent)" }}>{subtitle}</span>}
-            <span className={resolvedSummary === null ? "hidden" : "ct-tool-subject min-w-0 max-w-full truncate"} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
-            {metric ?? chips}
-            <ToolOutcomeFacts event={event} />
-            {!expanded && (live
-              ? <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />
-              : tail)}
+            {!linkedSummary && (
+              <>
+                <span className={resolvedSummary === null ? "hidden" : "ct-tool-subject min-w-0 max-w-full truncate"} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
+                {metric ?? chips}
+                <ToolOutcomeFacts event={event} />
+                {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+              </>
+            )}
           </span>
         </button>
+        {linkedSummary && (
+          <span className="ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden font-mono text-[12.5px]">
+            <span className="ct-tool-subject min-w-0 max-w-full truncate" data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>
+              <LinkifiedText text={resolvedSummary} />
+            </span>
+            {metric ?? chips}
+            <ToolOutcomeFacts event={event} />
+            {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+          </span>
+        )}
+        {!expanded && !live && tail}
         {locations && (
           <span className="flex min-w-0 max-w-[40%] shrink items-center gap-2 overflow-hidden font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
             {locations.slice(0, 3).map((loc) => {
@@ -226,9 +245,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           <span data-testid="toolcard-no-result" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
         {action}
-        {compact && status !== "success" && statusIcon}
+        {compact && (statusSlot ?? (status !== "success" && statusIcon))}
         <span className="ct-tool-status-slot">
-        {!compact && statusIcon}
+        {!compact && (statusSlot ?? statusIcon)}
         <ChatCardMenu label={`Actions for ${labelText || "tool call"}`} items={[...readerItems, ...menuItems]} joinRow />
         </span>
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
@@ -248,7 +267,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             {images?.length ? <AttachmentStrip images={images} files={[]} captioned={false} /> : null}
             {technicalOpen && showTechnicalDetails && <><div className="mt-2 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Command</div><BoundedMessageContent collapsedHeight="12rem" as="pre"
               data-testid="message-raw-content" className="mt-2 whitespace-pre-wrap break-words font-mono text-xs"
-              style={{ color: "var(--ct-muted-fg)" }}>{event.detail || rawToolPayload(event)}</BoundedMessageContent></>}
+              style={{ color: "var(--ct-muted-fg)" }}><LinkifiedText text={event.detail || rawToolPayload(event)} /></BoundedMessageContent></>}
           </RowMenuIsolate>
         ) : null}
       </BoundedMessageContent>

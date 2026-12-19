@@ -22,6 +22,7 @@ import {
 import { nativeBridge } from "./lib/nativeBridge";
 import { neighborNotificationTarget } from "./lib/notificationActions";
 import { configureLocalPreviews } from "./lib/configureLocalPreviews";
+import { installExternalLinkHandler } from "./lib/externalLinkHandler";
 import { installScrollActivity } from "./lib/scrollActivity";
 import { installCodeTermTestChatHandle, isCodeTermFrontendTestMode } from "./components/Terminal/useChatSession";
 // Stylesheets load here, never from a component: the plain-Node unit runner
@@ -32,6 +33,7 @@ import "./components/Canvas/missionControl/missionControl.css";
 import "./components/Canvas/missionControl/missionControlBoard.css";
 import "./components/Usage/styles.css";
 import "./components/Snake/SnakeGame.css";
+import "./components/Screenshot/screenshotOverlay.css";
 
 const MissionControlPrototype = deferredComponent(async () => ({ default: (await import("./components/Canvas/missionControl/MissionControlPrototype")).MissionControlPrototype }));
 const SnakeGame = deferredComponent(async () => ({ default: (await import("./components/Snake/SnakeGame")).SnakeGame }));
@@ -63,6 +65,7 @@ installInboundReportCardHarness(isCodeTermFrontendTestMode());
 installCodeTermTestChatHandle();
 configureLocalPreviews();
 configureMarkdownLinkOpener((url) => nativeBridge.openUrl(url), (url) => neighborNotificationTarget(url) !== null);
+installExternalLinkHandler((url) => nativeBridge.openUrl(url));
 installScrollActivity();
 
 if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snakePrototype && !detachedAppId) {

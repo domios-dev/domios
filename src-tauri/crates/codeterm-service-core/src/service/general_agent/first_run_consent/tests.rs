@@ -110,6 +110,16 @@ impl AgentProvider for OnboardingFixtureProvider {
 }
 
 #[test]
+fn hooks_that_could_not_be_added_are_told_to_the_person_once() {
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let config: crate::config::ConfigState =
+        Arc::new(Mutex::new(crate::config::schema::AppConfig::default()));
+    add_consented_hooks(&fixture.service, &config, "missing-fixture", 1);
+    assert_eq!(fixture.service.notif.lock().list(false).len(), 1);
+}
+
+#[test]
 fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() {
     let binding = FirstRunConsentBinding {
         tab_id: "tab-1".into(),
@@ -118,9 +128,7 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         epoch: 7,
     };
     let required = vec![
-        "theme".to_owned(),
         "security_acknowledgement".to_owned(),
-        "directory_trust".to_owned(),
         "environment_setup".to_owned(),
     ];
     let challenge = ActiveChallenge {
@@ -134,9 +142,7 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
             epoch: 6,
             ..binding.clone()
         },
-        theme: Some("dark".into()),
         security_acknowledged: true,
-        directory_trusted: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };
@@ -167,11 +173,9 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
     )
     .is_err());
 
-    let declined_trust = FirstRunConsentDecision {
+    let declined_security = FirstRunConsentDecision {
         binding: binding.clone(),
-        theme: Some("dark".into()),
-        security_acknowledged: true,
-        directory_trusted: false,
+        security_acknowledged: false,
         environment_choice: Some("configure".into()),
         bypass_acknowledged: false,
     };
@@ -181,15 +185,13 @@ fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() 
         "tab-1",
         "/tmp/general",
         &required,
-        &declined_trust
+        &declined_security
     )
     .is_err());
 
     let accepted = FirstRunConsentDecision {
         binding,
-        theme: Some("dark".into()),
         security_acknowledged: true,
-        directory_trusted: true,
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };

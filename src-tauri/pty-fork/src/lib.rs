@@ -157,6 +157,11 @@ pub trait Child: std::fmt::Debug + ChildKiller + Downcast + Send {
     fn contains_process(&self, _process: std::os::windows::io::RawHandle) -> IoResult<bool> {
         Ok(false)
     }
+
+    #[cfg(windows)]
+    fn job_process_ids(&self) -> IoResult<Vec<u32>> {
+        Ok(Vec::new())
+    }
 }
 impl_downcast!(Child);
 

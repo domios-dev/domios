@@ -1,10 +1,8 @@
 import type { TimelineItem } from "@codeterm/chat-core";
 import {
   CHAT_WINDOW_SIZE,
-  CHAT_WINDOW_STEP,
   chatWindowRange,
   chatWindowProjection,
-  slideChatWindowOlder,
   timelineItemKey,
   chatMessageAnchor,
   resolveChatWindowAnchors,
@@ -78,22 +76,6 @@ function items(count: number, offset = 0): TimelineItem[] {
   const range = chatWindowRange(prepended, anchor);
   assert(range.end === 30 + 351, "prepend shifts the anchored range by the inserted count");
   assert(timelineItemKey(prepended[range.end - 1]) === anchor, "anchored item stays the window's last item");
-}
-
-// --- sliding older reveals older items and clamps at the front ---
-{
-  const list = items(500);
-  let anchor: string | null = null;
-  anchor = slideChatWindowOlder(list, anchor);
-  const range = chatWindowRange(list, anchor);
-  assert(range.end === 500 - CHAT_WINDOW_STEP, "one slide moves back by the step");
-  // Slide until clamped.
-  for (let i = 0; i < 10; i += 1) anchor = slideChatWindowOlder(list, anchor);
-  const clamped = chatWindowRange(list, anchor);
-  assert(clamped.start === 0, "sliding clamps at the oldest loaded item");
-  assert(clamped.end === CHAT_WINDOW_SIZE, "clamped window keeps full size");
-  const same = slideChatWindowOlder(list, anchor);
-  assert(same === anchor, "sliding at the front is a no-op");
 }
 
 // --- a vanished anchor falls back to following the tail ---

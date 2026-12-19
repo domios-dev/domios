@@ -200,7 +200,7 @@ export interface MeshDataResult extends MeshData {
   refresh: () => void;
 }
 
-export function useMeshData(refreshKey: number): MeshDataResult {
+export function useMeshData(refreshKey: number, enabled = true): MeshDataResult {
   const [data, setData] = useState<MeshData>(DEFAULT_DATA);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -346,6 +346,7 @@ export function useMeshData(refreshKey: number): MeshDataResult {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     const unlisteners: Array<() => void> = [];
     const refresh = () => {
@@ -367,7 +368,7 @@ export function useMeshData(refreshKey: number): MeshDataResult {
       active = false;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [loadAll, refreshKey]);
+  }, [loadAll, refreshKey, enabled]);
 
   return { ...data, refresh: loadAll };
 }

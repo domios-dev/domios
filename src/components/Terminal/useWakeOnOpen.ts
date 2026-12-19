@@ -65,7 +65,9 @@ export function useWakeOnOpen(tab: Tab | undefined, isVisible: boolean) {
     }
     if (!prev.sleptWhileVisible && shouldWakeOnOpen(tab, isVisible, state.requested)) requestWake(id);
     const backendAttached = tab?.backing?.kind !== "pty" || tab.pty_id != null;
-    if (backendAttached && !tab?.frozen && state.requested && !state.pending && restoreStageView(tab ?? {}, state).phase === "ready") {
+    const phase = restoreStageView(tab ?? {}, state).phase;
+    const settled = phase === "failed" || (backendAttached && !tab?.frozen && phase === "ready");
+    if (state.requested && !state.pending && !state.refusal && settled) {
       update(id, idle);
     }
   }, [id, tab, isVisible, state]);

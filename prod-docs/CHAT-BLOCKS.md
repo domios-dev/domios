@@ -328,6 +328,19 @@ Only the complete matching outer close in HTML data state commits the body;
 quoted attrs, comments, raw text and inner slash closes cannot terminate it.
 Nested ds-html containers are invalid; ds-looking elements inside HTML are inert.
 
+Files in your own pad and working directory always preview in your own chat.
+Key and sign-in files (such as `.env*`, `id_rsa*`), anything in a folder such as
+`secrets` or `credentials`, data or config files named after a secret, and paths
+through a link inside the folder need the chat to name them. A word such as
+`token` in the name of a picture, media or source file does not matter, and
+program code in a folder such as `src/password` opens too. A picture or media
+file never opens as a document, except an SVG or glTF file the chat names. A working directory that is a local drive
+root, the home folder, or a private folder of it (such as `~/.ssh`, `~/.config`),
+or is inside `.git` or Domios data, gives no such right; name the file in the
+chat instead. `<ds-compare>` images have no byte limit; `<ds-image>` accepts PNG and
+JPEG up to 150 MB and 100 megapixels, other image formats up to 10 MB. A
+refused card names the reason and offers Retry.
+
 In any chat, a referenced PNG, JPEG, GIF, WebP or SVG can render directly
 from any local agent pad. A tab-to-tab send on one host shares file cards
 from the sender's own pad with the recipient's chat in the owner's UI,
@@ -348,8 +361,9 @@ Paths belong to the machine authoring the message. A mesh tab send, delayed send
 or mesh-routed agent report transfers these files to the target tab's host
 before delivering the message, then replaces file-card path attributes with the returned
 target-local paths. A failed transfer refuses delivery; it never reads a
-same-named file on the receiving machine. A message may contain at most 32 file
-previews. Mesh transfers retain the 25 MiB attachment bound. Preview limits
+same-named file on the receiving machine. A chat message shows at
+most 32 file previews, plus 256 files in `<ds-compare>`, audio, video and 3D
+cards; a message sent to another tab carries at most 32 in all. Mesh transfers retain the 25 MiB attachment bound. Preview limits
 are 200,000 bytes for HTML, 1,000,000 bytes for documents and 10 MiB for
 GIF, WebP and SVG. PNG and JPEG previews use bounded host thumbnails.
 Notification previews require the originating tab identity.
@@ -475,4 +489,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 32 -->
+<!-- revision: 37 -->

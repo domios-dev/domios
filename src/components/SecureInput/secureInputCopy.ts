@@ -93,7 +93,16 @@ export function secureInputMeta(request: SecureInputRequestView): SecureInputMet
   return { text, warn };
 }
 
-export function secureInputAssurance(request: SecureInputRequestView): string {
+export function secureInputAssurance(
+  request: SecureInputRequestView,
+  allowAgentAccess?: boolean,
+): string {
+  if (request.consumer.type === "vault_slot" && request.allowAgentAccessToggle) {
+    const where = request.isRemote ? request.targetMachineName : "this computer";
+    return allowAgentAccess !== false
+      ? `Saved directly to Secrets without going through chat. Agents on ${where} can use it.`
+      : "Saved directly to Secrets. Protected — agents cannot use it.";
+  }
   const plugin = pluginName(request);
   if (!plugin) return "The agent never sees it.";
   const where = request.isRemote ? `${plugin} on ${request.targetMachineName}` : plugin;
@@ -105,6 +114,9 @@ export function secureInputActionLabel(request: SecureInputRequestView): "Save" 
 }
 
 export function secureInputProgressLabel(request: SecureInputRequestView): string {
+  if (request.consumer.type === "vault_slot") {
+    return "Saving… This can take up to 15 seconds.";
+  }
   return secureInputSaves(request) ? "Saving…" : "Sending…";
 }
 
@@ -123,6 +135,22 @@ function sendTarget(request: SecureInputRequestView): string {
 }
 
 export function secureInputDeliveredLabel(request: SecureInputRequestView): string {
+  if (request.consumer.type === "vault_slot") {
+    const name = request.consumer.name;
+    const where = request.isRemote ? request.targetMachineName : "this computer";
+    const dest = request.vaultDestination?.trim();
+    const inDest = dest ? ` in ${dest}` : "";
+    if (request.agentUsable === true) {
+      return `Saved as ${name}${inDest}. Agents on ${where} can use it.`;
+    }
+    if (request.agentUsable === false) {
+      const note = request.reasonDetail?.trim();
+      return note
+        ? `Saved as ${name}${inDest}. Protected — agents cannot use it. ${note}`
+        : `Saved as ${name}${inDest}. Protected — agents cannot use it.`;
+    }
+    return `Saved to Secrets as ${name}${inDest}.`;
+  }
   if (secureInputSaves(request)) {
     const vault = savedVaultName(request);
     return vault ? `Saved to Secrets as ${vault}.` : "Saved to Secrets.";
@@ -130,7 +158,14 @@ export function secureInputDeliveredLabel(request: SecureInputRequestView): stri
   return `Sent to ${sendTarget(request)}.`;
 }
 
-export const SECURE_INPUT_REFUSED = "You refused this request.";
+export function secureInputRefusedLabel(request: SecureInputRequestView): string {
+  if (request.refusalCode === "owner_refused") return "You refused this request.";
+  if (request.refusalCode === "requester_cancelled") return "The agent cancelled this request.";
+  const outcome = secureInputSaves(request) ? "Not saved." : "Not sent.";
+  const reason = request.reasonDetail?.trim() || "No reason was given";
+  return `${outcome} ${/[.!?…]$/.test(reason) ? reason : `${reason}.`}`;
+}
+
 export const SECURE_INPUT_EXPIRED = "This request expired. The agent can ask again.";
 export const SECURE_INPUT_UNCERTAIN =
   "Not sure it arrived. Ask the agent for a new request; don't resend.";

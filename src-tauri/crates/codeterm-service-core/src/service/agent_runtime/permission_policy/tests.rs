@@ -115,6 +115,22 @@ fn interactive_tabs_always_ask() {
 }
 
 #[test]
+fn a_host_mode_that_asks_is_not_answered_by_the_full_access_launch() {
+    let live = |settings: serde_json::Value| {
+        asks_in_live_mode(&serde_json::from_value::<RuntimeSettings>(settings).unwrap())
+    };
+    for mode in ["approval-required", "auto-accept-edits", "auto", "plan"] {
+        assert!(live(serde_json::json!({ "mode": mode })), "{mode}");
+    }
+    assert!(!live(serde_json::json!({"mode": "full-access"})));
+    assert!(!live(serde_json::json!({})));
+    assert!(!live(serde_json::json!({"mode": "opaque-mode"})));
+    assert!(!live(serde_json::json!({
+        "mode": "plan", "modes": [{"id": "plan", "name": "Plan"}]
+    })));
+}
+
+#[test]
 fn declared_values_absent_from_the_prompt_are_never_chosen() {
     let (permission, mut prompt) = request(Write, ALL);
     prompt.options.retain(|option| option.value != "o2");
@@ -188,8 +204,44 @@ const NATIVE: AccessFacts<'static> = AccessFacts {
     native_mode: Some("opaque-approve-all"),
     native_advertised: Some(true),
     selected_mode: None,
+    runtime_mode: None,
     choice: None,
 };
+
+#[test]
+fn a_chosen_host_runtime_mode_alone_decides_over_the_launch_and_an_older_choice() {
+    use HostApprovalChoice::{AllowAll, Ask};
+    for host_approvals in [false, true] {
+        for recorded in [false, true] {
+            for choice in [None, Some(AllowAll), Some(Ask)] {
+                for (mode, full) in [
+                    ("approval-required", false),
+                    ("auto-accept-edits", false),
+                    ("auto", false),
+                    ("plan", false),
+                    ("full-access", true),
+                ] {
+                    let facts = AccessFacts {
+                        recorded,
+                        host_approvals,
+                        runtime_mode: Some(mode),
+                        choice,
+                        ..Default::default()
+                    };
+                    assert_eq!(full_access_in_effect(facts), full, "{facts:?}");
+                    assert_eq!(
+                        full_access_in_effect(AccessFacts {
+                            grant_bound: true,
+                            ..facts
+                        }),
+                        recorded,
+                        "a granted tab keeps its grant: {facts:?}"
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn a_chosen_approve_all_mode_answers_questions_the_agent_still_asks_on_an_interactive_tab() {

@@ -84,13 +84,52 @@ pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>
     let Some(thread) = context.thread_id.as_deref() else {
         return false;
     };
-    let row = {
+    let (row, cursor) = {
         let mut cache = session.cache.lock();
         let Some(row) = marker_row(cache.rows(), &marker, at) else {
             return false;
         };
-        cache.reconcile_live(row, at)
+        let row = cache.reconcile_live(row, at);
+        let cursor = cache.items_cursor_for(&row);
+        (row, cursor)
     };
+    publish(svc, session, &context, thread, row, &cursor);
+    true
+}
+
+/// Rewrites a row the chat already holds, so the change is also there after a reload.
+pub(super) fn update(
+    svc: &ServiceContext,
+    session: &Session,
+    id: &str,
+    change: impl FnOnce(&mut ChatMsg),
+) -> bool {
+    let context = session.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return false;
+    };
+    let (row, cursor) = {
+        let mut cache = session.cache.lock();
+        let Some(mut row) = cache.rows().find(|row| row.id == id).cloned() else {
+            return false;
+        };
+        change(&mut row);
+        let row = cache.reconcile_live(row, chrono::Utc::now().timestamp_millis().max(0) as u64);
+        let cursor = cache.items_cursor_for(&row);
+        (row, cursor)
+    };
+    publish(svc, session, &context, thread, row, &cursor);
+    true
+}
+
+fn publish(
+    svc: &ServiceContext,
+    session: &Session,
+    context: &codeterm_plugin::agent_runtime::RuntimeContext,
+    thread: &str,
+    row: ChatMsg,
+    cursor: &str,
+) {
     events::fold(
         &mut session.maps.lock(),
         context.epoch,
@@ -103,11 +142,10 @@ pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>
         svc.ui.as_ref(),
         &context.tab_id,
         &[row],
-        None,
+        Some(cursor),
         Some(thread),
         Some(&context.binding_nonce),
     );
-    true
 }
 
 /// Alias resolution (short alias -> concrete model id) is the same model, not a switch.

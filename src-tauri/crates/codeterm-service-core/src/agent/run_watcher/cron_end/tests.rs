@@ -159,7 +159,13 @@ fn assert_retired_with_report(
         "{text}"
     );
     assert!(text.contains(&run.run_id), "{text}");
-    assert!(text.contains(&format!("{status:?}")), "{text}");
+    assert!(
+        text.contains(&format!(
+            "completed with status {}",
+            format!("{status:?}").to_lowercase()
+        )),
+        "{text}"
+    );
     assert!(text.contains(summary), "{text}");
     drop(deliveries);
     drop(store);

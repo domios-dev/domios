@@ -18,7 +18,7 @@ function clickButton(host: HTMLElement, label: string) {
 }
 
 describe("ClaudeFirstRunConsent", () => {
-  it("omits irrelevant bypass warning, pauses on declined trust, retries, and forwards exact host-bound consent decision", async () => {
+  it("omits irrelevant bypass warning, pauses on a declined notice, retries, and forwards exact host-bound consent decision", async () => {
     const onComplete = vi.fn();
     const onCancel = vi.fn();
     const host = document.createElement("div");
@@ -37,9 +37,7 @@ describe("ClaudeFirstRunConsent", () => {
             providerName="Claude Code"
             binding={binding}
             requiredSteps={[
-              "theme",
               "security_acknowledgement",
-              "directory_trust",
               "environment_setup",
             ]}
             providerPresent={true}
@@ -49,25 +47,19 @@ describe("ClaudeFirstRunConsent", () => {
         );
       });
 
-      await act(async () => clickButton(host, "Dark"));
-      await act(async () => clickButton(host, "I understand"));
-      expect(host.textContent).toContain(binding.workspaceCwd);
-      await act(async () => clickButton(host, "No, do not trust"));
-
+      await act(async () => clickButton(host, "Not now"));
       expect(onComplete).not.toHaveBeenCalled();
-      expect(host.textContent).toContain("Consent declined");
 
-      await act(async () => clickButton(host, "Retry setup"));
-      await act(async () => clickButton(host, "Yes, trust this directory"));
-      await act(async () => clickButton(host, "Configure environment"));
+      await act(async () => clickButton(host, "Ask me again"));
+      await act(async () => clickButton(host, "Continue"));
+      expect(host.textContent).not.toContain("${");
+      await act(async () => clickButton(host, "Add the hooks"));
 
       // Completes directly without showing an irrelevant bypass warning step.
       expect(onComplete).toHaveBeenCalledTimes(1);
       expect(onComplete.mock.calls[0][0]).toEqual({
         binding,
-        theme: "dark",
         securityAcknowledged: true,
-        directoryTrusted: true,
         environmentChoice: "configure",
         bypassAcknowledged: false,
       });
@@ -87,19 +79,19 @@ describe("ClaudeFirstRunConsent", () => {
     const state = createClaudeOnboardingState({
       binding,
       providerPresent: true,
-      requiredSteps: ["directory_trust"],
+      requiredSteps: ["security_acknowledgement"],
     });
     const staleWorkspace = applyOnboardingDecision(state, {
       binding: { ...binding, workspaceCwd: "/other/dir" },
-      step: "directory_trust",
-      selectedOptionId: "trust",
+      step: "security_acknowledgement",
+      selectedOptionId: "accept",
       presentedOptions: [
-        { id: "trust", label: "Yes" },
+        { id: "accept", label: "Yes" },
         { id: "decline", label: "No" },
       ],
     });
     expect(staleWorkspace.ok).toBe(false);
     expect(staleWorkspace.persistedConsent).toBe(false);
-    expect(staleWorkspace.state.directoryTrusted).toBeNull();
+    expect(staleWorkspace.state.securityAcknowledged).toBe(false);
   });
 });

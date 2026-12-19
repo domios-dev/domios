@@ -1,9 +1,12 @@
 import { agentActivityOf, buildAgentTree, isAgentActivityMessage, type AgentActivityTree, type AgentNode } from "./agentActivity";
 import { groupCommandBatches } from "./commandBatches";
+import { isStoredOpenCall } from "./merge";
 import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
 import { parseUnifiedDiff } from "./unifiedDiff";
+import { planLabel } from "./planSteps";
+import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
@@ -39,7 +42,7 @@ export interface ToolEvent {
   result?: string;
   error?: boolean;
   callSourceId?: string;
-  pairing?: "exact" | "unavailable";
+  pairing?: "exact" | "unavailable" | "paired";
   exitCode?: number;
   durationMs?: number;
   interrupted?: boolean;
@@ -102,6 +105,7 @@ function eventStatus(message: NormalizedChatMessage, phase: ToolEvent["phase"]):
   if (message.toolStatus === "running") return "pending";
   if (message.toolStatus === "abandoned" || message.toolStatus === "interrupted") return "interrupted";
   if (message.toolStatus === "failed" || hasNonzeroExit(message)) return "error";
+  if (isStoredOpenCall(message)) return "unresolved";
   if (message.toolStatus === "completed") return "success";
   if (message.toolError === true) return "error";
   if (message.toolInterrupted === true) return "interrupted";
@@ -194,7 +198,8 @@ function settledToolStatus(
 }
 
 function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
-  const resultText = firstNonEmpty(result.result, result.summary);
+  const repeatsOutcome = result.pairing === "paired" && Boolean(call.result);
+  const resultText = repeatsOutcome ? undefined : firstNonEmpty(result.result, result.summary);
   const fileDiffs = result.fileDiffs ?? call.fileDiffs;
   const locations = result.locations ?? call.locations;
   const richResult = result.richResult ?? call.richResult;
@@ -245,6 +250,8 @@ function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
 /** The label a stream may roll to: the source's description, else the command an assignment runs, else the call-derived title. */
 export function toolStreamLabel(event: ToolEvent): string | undefined {
   if (event.description) return event.description;
+  const asked = askedQuestionLabel(event) ?? planLabel(event);
+  if (asked) return asked;
   if (event.kind === "command") {
     const { command, argv } = toolCommand(event);
     const assigned = assignedCommand(command, argv);
@@ -404,12 +411,85 @@ function groupToolStreams(
   });
 }
 
+interface ToolReduceCacheEntry {
+  messages: readonly NormalizedChatMessage[];
+  cwd: string | null | undefined;
+  liveTools: boolean;
+  pendingPromptToolIds: ReadonlySet<string> | undefined;
+  result: TimelineItem[];
+}
+
+// Keyed weakly by the slice's leading row so closed tabs and evicted slices are GC'd automatically.
+const toolReduceCache = new WeakMap<NormalizedChatMessage, ToolReduceCacheEntry>();
+
+function isPlainAssistantMessage(message: NormalizedChatMessage): boolean {
+  return message.type === "assistant"
+    && !isContextCompaction(message)
+    && !isAgentActivityMessage(message)
+    && !isInternalOrchestrationTool(message.toolName)
+    && message.toolId == null
+    && message.toolName == null
+    && message.toolFlowId == null
+    && message.subtype == null
+    && message.payload == null
+    && materializeToolEvent(message) === null;
+}
+
+function tryReduceTailAssistant(
+  messages: readonly NormalizedChatMessage[],
+  cwd: string | null | undefined,
+  liveTools: boolean,
+  pendingPromptToolIds: ReadonlySet<string> | undefined,
+): TimelineItem[] | null {
+  const len = messages.length;
+  if (len < 2) return null;
+  const nextTail = messages[len - 1];
+  if (!isPlainAssistantMessage(nextTail)) return null;
+  const entry = toolReduceCache.get(messages[0]);
+  if (
+    !entry
+    || entry.messages.length !== len
+    || entry.cwd !== cwd
+    || entry.liveTools !== liveTools
+    || entry.pendingPromptToolIds !== pendingPromptToolIds
+  ) {
+    return null;
+  }
+  const prevTail = entry.messages[len - 1];
+  if (prevTail.id !== nextTail.id || !isPlainAssistantMessage(prevTail)) return null;
+  const lastItem = entry.result[entry.result.length - 1];
+  if (!lastItem || lastItem.kind !== "message" || lastItem.message !== prevTail) return null;
+  for (let i = len - 2; i >= 1; i--) {
+    if (entry.messages[i] !== messages[i]) return null;
+  }
+  const nextResult = entry.result.slice();
+  nextResult[nextResult.length - 1] = { kind: "message", message: nextTail };
+  entry.messages = messages;
+  entry.result = nextResult;
+  return nextResult;
+}
+
+function rememberToolReduce(
+  messages: readonly NormalizedChatMessage[],
+  cwd: string | null | undefined,
+  liveTools: boolean,
+  pendingPromptToolIds: ReadonlySet<string> | undefined,
+  result: TimelineItem[],
+): TimelineItem[] {
+  if (messages.length >= 2) {
+    toolReduceCache.set(messages[0], { messages, cwd, liveTools, pendingPromptToolIds, result });
+  }
+  return result;
+}
+
 export function reduceToolEvents(
   messages: NormalizedChatMessage[],
   cwd?: string | null,
   liveTools = false,
   pendingPromptToolIds?: ReadonlySet<string>,
 ): TimelineItem[] {
+  const fast = tryReduceTailAssistant(messages, cwd, liveTools, pendingPromptToolIds);
+  if (fast) return fast;
   const items: TimelineItem[] = [];
   const calls = new Map<string, { item: number; event: ToolEvent }>();
   const sourceCalls = new Map<string, Array<{ item: number; event: ToolEvent }>>();
@@ -623,8 +703,14 @@ export function reduceToolEvents(
       items[index] = { kind: "tool", event: { ...item.event, status: "unresolved" } };
     }
   }
-  return groupToolRuns(
-    groupEditRuns(groupCommandBatches(groupToolStreams(items, openFlows, boundaryFlows, thoughtKeys, cwd, liveTools)), liveTools),
-    pendingPromptToolIds ? { pendingPromptToolIds } : undefined,
+  return rememberToolReduce(
+    messages,
+    cwd,
+    liveTools,
+    pendingPromptToolIds,
+    groupToolRuns(
+      groupEditRuns(groupCommandBatches(groupToolStreams(items, openFlows, boundaryFlows, thoughtKeys, cwd, liveTools)), liveTools),
+      pendingPromptToolIds ? { pendingPromptToolIds } : undefined,
+    ),
   );
 }

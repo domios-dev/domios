@@ -241,6 +241,38 @@ fn excluded_console_host_between_parent_and_child_does_not_split_the_tree() {
 }
 
 #[test]
+fn a_shell_that_only_launches_a_tool_server_is_not_a_background_command() {
+    let server = [
+        proc_entry(100, 1, 1, &["harness", "acp"], Some("/repo")),
+        proc_entry(
+            600,
+            100,
+            10,
+            &["cmd.exe", "/d", "/s", "/c", "npx -y opaque-mcp --stdio"],
+            Some("/repo"),
+        ),
+        proc_entry(601, 600, 11, &["conhost.exe", "0x4"], Some("/repo")),
+        proc_entry(
+            602,
+            600,
+            12,
+            &["node", "npx-cli.js", "-y", "opaque-mcp"],
+            Some("/repo"),
+        ),
+        proc_entry(603, 602, 13, &["node", "server.js"], Some("/repo")),
+    ];
+    assert!(select_background_processes(100, &server, &[], &[], None, "/repo").is_empty());
+
+    let mut mixed = server.to_vec();
+    mixed.push(proc_entry(604, 600, 14, &["cargo", "test"], Some("/repo")));
+    assert_eq!(
+        select_background_processes(100, &mixed, &[], &[], None, "/repo").len(),
+        1,
+        "a shell that also runs a command stays visible"
+    );
+}
+
+#[test]
 fn standalone_orphaned_compiler_daemon_stays_visible_when_root_exited() {
     let observed = vec![
         proc_entry(100, 1, 1, &["harness", "acp"], Some("/repo")),

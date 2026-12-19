@@ -15,37 +15,54 @@ export class SseCapacityError extends Error {
   constructor(public bytes: number) { super(`SSE capacity exceeded (${bytes} bytes)`); }
 }
 
+const sharedEncoder = new TextEncoder();
+
 function guardJsonStructure(value: string, bytes: number, work?: SseWork): void {
-  let depth = 0, tokens = 0;
-  const structural = /["{}\[\],:]/g;
+  const len = value.length;
   if (work) work.structurePasses++;
-  while (true) {
-    const start = structural.lastIndex;
-    const match = structural.exec(value);
-    if (work) work.structureCodeUnits += (match ? match.index + 1 : value.length) - start;
-    if (!match) break;
-    const character = match[0];
-    if (character === '"') {
-      let from = structural.lastIndex;
+  else if (len <= MAX_JSON_DEPTH) return;
+  let depth = 0, tokens = 0, i = 0;
+  while (i < len) {
+    const ch = value.charCodeAt(i);
+    if (ch === 34) {
+      let from = i + 1;
       while (true) {
         const quote = value.indexOf('"', from);
-        if (work) work.structureCodeUnits += (quote < 0 ? value.length : quote + 1) - from;
-        if (quote < 0) return;
-        let slash = quote - 1;
-        while (slash >= 0 && value.charCodeAt(slash) === 92) {
-          if (work) work.structureCodeUnits++;
-          slash--;
+        if (quote < 0) {
+          if (work) work.structureCodeUnits += len - i;
+          return;
         }
-        from = quote + 1;
-        if ((quote - slash) % 2 === 1) break;
+        if (value.charCodeAt(quote - 1) === 92) {
+          let slash = quote - 1;
+          while (slash >= 0 && value.charCodeAt(slash) === 92) {
+            if (work) work.structureCodeUnits++;
+            slash--;
+          }
+          if ((quote - slash) % 2 === 0) {
+            from = quote + 1;
+            continue;
+          }
+        }
+        if (work) work.structureCodeUnits += quote + 1 - i;
+        i = quote + 1;
+        break;
       }
-      structural.lastIndex = from;
       continue;
     }
-    tokens++;
-    if (character === "{" || character === "[") depth++;
-    else if (character === "}" || character === "]") depth--;
-    if (depth > MAX_JSON_DEPTH || tokens > MAX_JSON_STRUCTURAL_TOKENS) throw new SseCapacityError(bytes);
+    if (work) work.structureCodeUnits++;
+    if (ch === 123 || ch === 91) {
+      tokens++;
+      depth++;
+      if (depth > MAX_JSON_DEPTH || tokens > MAX_JSON_STRUCTURAL_TOKENS) throw new SseCapacityError(bytes);
+    } else if (ch === 125 || ch === 93) {
+      tokens++;
+      depth--;
+      if (tokens > MAX_JSON_STRUCTURAL_TOKENS) throw new SseCapacityError(bytes);
+    } else if (ch === 44 || ch === 58) {
+      tokens++;
+      if (tokens > MAX_JSON_STRUCTURAL_TOKENS) throw new SseCapacityError(bytes);
+    }
+    i++;
   }
 }
 
@@ -88,7 +105,8 @@ export class SseAccumulator {
         const frame = this.decoder.decode(b.subarray(0, bytes));
         if (this.work) this.work.decodedBytes += bytes;
         this.bytes = 0;
-        await deliver(frame, bytes);
+        const pending = deliver(frame, bytes);
+        if (pending !== undefined) await pending;
       } else {
         const suffix = n >= 3 && b[n - 3] === 13 && b[n - 2] === 10 && b[n - 1] === 13 ? 3
           : n >= 2 && ((b[n - 2] === 13 && b[n - 1] === 10) || (b[n - 2] === 10 && b[n - 1] === 13)) ? 2
@@ -104,23 +122,36 @@ export class SseAccumulator {
 }
 
 export function parseSseFrame(frame: string, wireBytes?: number, work?: SseWork): SseMessage | null {
-  const bytes = wireBytes ?? new TextEncoder().encode(frame).length;
+  const bytes = wireBytes ?? sharedEncoder.encode(frame).length;
   if (work && wireBytes === undefined) work.encodedBytes += bytes;
   if (bytes > MAX_SSE_FRAME_BYTES) throw new SseCapacityError(bytes);
+  if (frame.indexOf("\n") < 0 && frame.indexOf("\r") < 0) {
+    if (frame.length === 0 || frame.charCodeAt(0) === 58) return null;
+    if (frame.startsWith("data:")) {
+      const payload = frame.charCodeAt(5) === 32 ? frame.slice(6) : frame.slice(5);
+      guardJsonStructure(payload, bytes, work);
+      return { event: "message", data: payload };
+    }
+    if (frame === "data") {
+      guardJsonStructure("", bytes, work);
+      return { event: "message", data: "" };
+    }
+    return null;
+  }
   const data: string[] = [];
   let event = "message";
   let id: string | undefined;
   for (const line of frame.split(/\r?\n/)) {
-    if (line.startsWith(":")) continue;
+    if (line.length === 0 || line.charCodeAt(0) === 58) continue;
     const colon = line.indexOf(":");
     const field = colon < 0 ? line : line.slice(0, colon);
-    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    const value = colon < 0 ? "" : line.slice(line.charCodeAt(colon + 1) === 32 ? colon + 2 : colon + 1);
     if (field === "data") data.push(value);
-    if (field === "event") event = value;
-    if (field === "id" && !value.includes("\0")) id = value;
+    else if (field === "event") event = value;
+    else if (field === "id" && !value.includes("\0")) id = value;
   }
   if (!data.length) return null;
-  const payload = data.join("\n");
+  const payload = data.length === 1 ? data[0]! : data.join("\n");
   guardJsonStructure(payload, bytes, work);
   return { event, data: payload, ...(id === undefined ? {} : { id }) };
 }

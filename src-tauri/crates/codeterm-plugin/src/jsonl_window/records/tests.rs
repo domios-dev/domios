@@ -136,6 +136,43 @@ fn invalid_source_limits_formats_and_placeholders_are_refused() {
 }
 
 #[test]
+fn oversized_containers_keep_their_shape_with_long_strings_cut() {
+    const BUDGET: usize = 1024 * 1024;
+    let mut descriptor = source(json!({}));
+    descriptor.oversized.keep = vec![vec!["message".into()], vec!["uuid".into()]];
+    let parse = |record: Value| {
+        let input = record.to_string() + "\n";
+        parse_records_with_limit(input.as_bytes(), 0, &descriptor, None, BUDGET as u64)
+    };
+
+    let parsed = parse(json!({
+        "message": {"content": [
+            {"type": "text", "text": "look at this \u{e9}"},
+            {"type": "image", "source": {"media_type": "image/png", "data": "iVBORw0K".repeat(300_000)}},
+            {"type": "text", "text": "two words ".repeat(120_000)},
+        ]},
+        "uuid": "after-the-message",
+    }));
+    let record = &parsed.records[0];
+    assert!(record.oversized && parsed.projection_error.is_none());
+    assert!(record.value.to_string().len() <= BUDGET);
+    assert_eq!(record.value["uuid"], "after-the-message");
+    let content = &record.value["message"]["content"];
+    assert_eq!(content[0]["text"], "look at this \u{e9}");
+    assert_eq!(content[1]["source"]["media_type"], "image/png");
+    assert!(content[1]["source"]["data"].as_str().unwrap().len() < 1024);
+    let long = content[2]["text"].as_str().unwrap();
+    assert!(long.len() > 200_000 && long.ends_with("[truncated]"));
+    assert_eq!(
+        record.ordered_value.as_ref().unwrap().to_value(),
+        record.value
+    );
+
+    let parsed = parse(json!({"message": {"content": vec![7; 600_000]}, "uuid": "no-room"}));
+    assert_eq!(parsed.records[0].value, json!({"uuid": "no-room"}));
+}
+
+#[test]
 fn unbounded_oversized_metadata_fails_before_plugin_projection() {
     let mut descriptor = source(json!({}));
     descriptor.max_record_bytes = Some(10);

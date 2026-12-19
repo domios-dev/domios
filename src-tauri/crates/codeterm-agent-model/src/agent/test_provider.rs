@@ -72,6 +72,7 @@ pub struct MockProvider {
     initial_prompt_resume: bool,
     structured_prompt_launch_log: Option<Arc<Mutex<Vec<AgentLaunchParams>>>>,
     paste_limit_bytes: Option<usize>,
+    max_message_bytes: Option<usize>,
     additional_writable_dir_flag: Option<String>,
     sandboxed_linux_launch: Option<codeterm_plugin::provider::SandboxedLinuxLaunchCapability>,
     launch_permissions: Option<codeterm_plugin::provider::LaunchPermissionCapability>,
@@ -154,6 +155,7 @@ impl MockProvider {
             initial_prompt_resume: false,
             structured_prompt_launch_log: None,
             paste_limit_bytes: None,
+            max_message_bytes: None,
             additional_writable_dir_flag: None,
             sandboxed_linux_launch: None,
             launch_permissions: None,
@@ -215,6 +217,11 @@ impl MockProvider {
 
     pub fn with_paste_limit_bytes(mut self, limit: usize) -> Self {
         self.paste_limit_bytes = Some(limit);
+        self
+    }
+
+    pub fn with_max_message_bytes(mut self, limit: usize) -> Self {
+        self.max_message_bytes = Some(limit);
         self
     }
 
@@ -566,6 +573,10 @@ impl AgentProvider for MockProvider {
 
     fn paste_limit_bytes(&self) -> Option<usize> {
         self.paste_limit_bytes
+    }
+
+    fn max_message_bytes(&self) -> Option<usize> {
+        self.max_message_bytes
     }
 
     fn id(&self) -> &str {

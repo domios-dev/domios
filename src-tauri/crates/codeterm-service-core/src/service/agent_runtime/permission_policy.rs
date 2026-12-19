@@ -1,6 +1,6 @@
 use super::client_bridge::gate::{self, Access, Decision, Kind, SessionGrants};
 use super::engine::{self, Session};
-use super::model::RuntimeFailure;
+use super::model::{RuntimeFailure, RuntimeMode};
 use crate::multiplexer::types::HostApprovalChoice;
 use crate::service::{MuxEmitCause, ServiceContext};
 use codeterm_plugin::agent_runtime::{
@@ -13,6 +13,7 @@ use std::{sync::Arc, time::Duration};
 const PERMIT_DEADLINE: Duration = Duration::from_secs(30);
 pub(super) const HOST_APPROVALS_KEY: &str = "hostApprovals";
 pub(super) const SESSION_MODE_KEY: &str = "sessionMode";
+const FULL_ACCESS_MODE: &str = "full-access";
 
 /// What the full-access decision reads; plain inputs keep the rule testable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub(super) struct AccessFacts<'a> {
     /// `None` before the tab has a session to report the modes it offers.
     pub native_advertised: Option<bool>,
     pub selected_mode: Option<&'a str>,
+    /// The owner's host runtime mode; set only for agents that declare such modes.
+    pub runtime_mode: Option<&'a str>,
     pub choice: Option<HostApprovalChoice>,
 }
 
@@ -32,8 +35,16 @@ pub(super) struct AccessFacts<'a> {
 /// Reads only what the owner or the launch policy decided. The agent's live mode is deliberately
 /// absent: an agent can still ask in its approve-all mode, and it must not lift its own Ask by
 /// changing mode. An unset choice is full access, the same default every launch has.
+///
+/// A chosen host runtime mode is the single switch: neither the launch nor an older choice outranks it.
 pub(super) fn full_access_in_effect(facts: AccessFacts<'_>) -> bool {
-    if facts.grant_bound || !facts.host_approvals {
+    if facts.grant_bound {
+        return facts.recorded;
+    }
+    if let Some(mode) = facts.runtime_mode {
+        return mode == FULL_ACCESS_MODE;
+    }
+    if !facts.host_approvals {
         return facts.recorded;
     }
     if let (Some(native), Some(selected)) = (facts.native_mode, facts.selected_mode) {
@@ -84,6 +95,30 @@ pub(super) fn declares_host_approvals(svc: &ServiceContext, provider: &str) -> b
         .unwrap_or(false)
 }
 
+fn declares_runtime_mode(svc: &ServiceContext, provider: &str, mode: &str) -> bool {
+    svc.agent_registry
+        .with_provider(provider, |provider| {
+            provider.agent_runtime().is_some_and(|runtime| {
+                runtime
+                    .runtime_modes
+                    .iter()
+                    .any(|declared| declared.id == mode)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// The host runtime mode the owner chose for this tab; confinement keeps its own mode.
+pub(super) fn chosen_runtime_mode(svc: &ServiceContext, tab_id: &str) -> Option<String> {
+    let policy = tab_policy(svc, tab_id)?;
+    if policy.sandboxed || policy.grant_bound {
+        return None;
+    }
+    policy
+        .runtime_mode
+        .filter(|mode| declares_runtime_mode(svc, &policy.provider, mode))
+}
+
 struct TabPolicy {
     provider: String,
     profile: Option<String>,
@@ -91,6 +126,7 @@ struct TabPolicy {
     sandboxed: bool,
     grant_bound: bool,
     selected_mode: Option<String>,
+    runtime_mode: Option<String>,
     choice: Option<HostApprovalChoice>,
 }
 
@@ -109,6 +145,7 @@ fn tab_policy(svc: &ServiceContext, tab_id: &str) -> Option<TabPolicy> {
         sandboxed: tab.restorable_launch.execution_sandbox.is_some(),
         grant_bound: tab.neighbor_authority.is_some(),
         selected_mode: tab.restorable_launch.selected_session_mode.clone(),
+        runtime_mode: tab.restorable_launch.structured_runtime_mode.clone(),
         choice: tab.restorable_launch.host_approval_choice,
     })
 }
@@ -133,6 +170,10 @@ fn resolve(
         native_mode: native.as_deref(),
         native_advertised: native_advertised(native.as_deref(), settings),
         selected_mode: policy.selected_mode.as_deref(),
+        runtime_mode: policy
+            .runtime_mode
+            .as_deref()
+            .filter(|mode| declares_runtime_mode(svc, &policy.provider, mode)),
         choice: policy.choice,
     })
 }
@@ -207,8 +248,10 @@ impl ServiceContext {
             .profile
             .as_deref()
             .and_then(|profile| declared_full_access_mode(self, &policy.provider, profile));
-        if native.is_some()
-            && native_advertised(native.as_deref(), settings.as_ref()) != Some(false)
+        let host_modes = declares_runtime_mode(self, &policy.provider, FULL_ACCESS_MODE);
+        if host_modes
+            || native.is_some()
+                && native_advertised(native.as_deref(), settings.as_ref()) != Some(false)
         {
             return Err("This agent's own mode is its permission switch".into());
         }
@@ -256,6 +299,18 @@ impl ServiceContext {
         }
         Ok(result)
     }
+}
+
+/// A host runtime mode the owner just chose reaches every projection and the requests already waiting.
+pub(super) fn follow_chosen_runtime_mode(svc: &ServiceContext, tab_id: &str) {
+    if chosen_runtime_mode(svc, tab_id).is_none() {
+        return;
+    }
+    if let Err(error) = svc.record_host_policy(tab_id, |_| ()) {
+        log::warn!("[runtime-permission] tab={tab_id} chosen mode was not recorded: {error}");
+        return;
+    }
+    super::prompt_answers::settle_after_policy_change(svc, tab_id);
 }
 
 /// The owner's chosen mode survives restore; the agent's load resets it to its own default.
@@ -323,6 +378,17 @@ pub(super) fn decide(
     })
 }
 
+/// A tab launched with full access and since switched to a host mode that asks must ask: the shown
+/// mode is the promise. Modes an agent declares itself are judged by [`full_access_in_effect`].
+fn asks_in_live_mode(settings: &RuntimeSettings) -> bool {
+    settings.offered_modes().is_empty()
+        && settings
+            .mode
+            .as_ref()
+            .and_then(|mode| serde_json::from_value::<RuntimeMode>(mode.as_str().into()).ok())
+            .is_some_and(|mode| mode != RuntimeMode::FullAccess)
+}
+
 /// Answers an agent permission request from the tab's launch policy; false leaves it to the user.
 pub(super) fn answer(
     svc: &ServiceContext,
@@ -338,6 +404,9 @@ pub(super) fn answer(
     let Ok(access) = gate::access(svc, &context) else {
         return false;
     };
+    if matches!(access, Access::Full) && asks_in_live_mode(&context.settings) {
+        return false;
+    }
     let Some(value) = decide(access, permission, prompt) else {
         return false;
     };

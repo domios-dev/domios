@@ -1,4 +1,5 @@
 use super::*;
+use crate::lock_hold::TimedMutex;
 use crate::service::agent_runtime::model::{ItemCache, RuntimeState};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -10,38 +11,40 @@ fn session() -> (Session, u64) {
     let mut state = RuntimeState::unloaded(Some(THREAD.into()));
     let epoch = state.begin();
     let session = Session {
-        account: Mutex::new("default".into()),
+        account: TimedMutex::new("session.account", "default".into()),
         invocation: Mutex::new(None),
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider: "fixture".into(),
         adapter: Mutex::new(None),
-        context: Mutex::new(RuntimeContext {
-            restricted_cli: None,
-            host_owned: Default::default(),
-            epoch,
-            tab_id: "tab".into(),
-            binding_nonce: "nonce".into(),
-            thread_id: Some(THREAD.into()),
-            ..Default::default()
-        }),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch,
+                tab_id: "tab".into(),
+                binding_nonce: "nonce".into(),
+                thread_id: Some(THREAD.into()),
+                ..Default::default()
+            },
+        ),
         controls_confirmation: Mutex::new(None),
         control_changes: tokio::sync::watch::channel(()).0,
         reverted_thread: Mutex::new(None),
         completions: Mutex::new(Default::default()),
-        state: Mutex::new(state),
+        state: TimedMutex::new("session.state", state),
         cache: Mutex::new(ItemCache::default()),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
-        login: Mutex::new(Default::default()),
+        login: TimedMutex::new("session.login", Default::default()),
         credential_stamp: Mutex::new(None),
         thread_loaded: std::sync::atomic::AtomicBool::new(false),
         stream_progress: tokio::sync::watch::channel(0).0,
         turn_requests: Mutex::new(HashMap::new()),
         hook_state: Mutex::new(Value::Null),
         maps: Mutex::new(Default::default()),
-        provider_operation_failures: std::sync::atomic::AtomicU32::new(0),
-        bookkeeping_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+        bookkeeping: Default::default(),
         transcript_io: Default::default(),
         prompts: Mutex::new(HashMap::new()),
         prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
@@ -51,6 +54,7 @@ fn session() -> (Session, u64) {
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        older_history: Default::default(),
         pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
     };
@@ -603,6 +607,132 @@ async fn failed_history_checkpoint_retries_same_page_without_clearing_landed_row
 }
 
 #[tokio::test]
+async fn older_pages_pass_through_to_their_reader_without_staying_in_memory() {
+    let page_of = |prefix: &str, next: &str| {
+        let ids: Vec<String> = (0..200).map(|n| format!("{prefix}{n}")).collect();
+        page(
+            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+            Some(next),
+        )
+    };
+    let (session, epoch) = session();
+    let mut replay = replay_for(&session, epoch);
+    let mut port = FakePort::with(vec![
+        (None, page_of("new", "2")),
+        (Some("2"), page_of("middle", "3")),
+        (Some("3"), Err(RuntimeFailure::Deadline)),
+    ]);
+    replay.first(&session, &mut port).await.unwrap();
+    make_ready(&session, epoch);
+    replay.rest(&session, &mut port).await.unwrap();
+    assert_eq!(port.reads.len(), 2);
+    assert!(replay.leaves_older());
+    assert!(session
+        .cache
+        .lock()
+        .finish_backfill(replay.generation, HistoryBackfill::Complete));
+
+    let older = &session.older_history;
+    older.keep(&session, &replay);
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 400);
+    session.cache.lock().reconcile_live(row("live", "now"), 1);
+    let in_memory = rows(&session);
+    assert_eq!(
+        older.read(&session, &mut port, anchor).await.err(),
+        Some(RuntimeFailure::Deadline)
+    );
+
+    let mut port = FakePort::with(vec![
+        (
+            Some("3"),
+            Ok(RuntimeResult::HistoryPage {
+                thread_id: THREAD.into(),
+                items: vec![row("c", ""), row("d", ""), row("live", "older copy")],
+                next_cursor: Some("4".into()),
+                open_items: vec![OpenItem {
+                    turn_id: "running".into(),
+                    item: row("open", "running"),
+                }],
+                questions: Some(Vec::new()),
+                order: Some(HistoryOrder::Desc),
+            }),
+        ),
+        (Some("4"), page(&["a", "b"], None)),
+    ]);
+    let seen = |page: &older::OlderPage| -> Vec<(String, i64)> {
+        page.messages
+            .iter()
+            .map(|row| (row.id.clone(), row.seq))
+            .collect()
+    };
+    let second = older.read(&session, &mut port, anchor).await.unwrap();
+    let first = older.read(&session, &mut port, second.start).await.unwrap();
+    assert_eq!((second.start, first.start), (anchor - 2, 0));
+    let shown: Vec<_> = [seen(&first), seen(&second), in_memory.clone()].concat();
+    assert_eq!(
+        shown[..5]
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "d", "middle0"]
+    );
+    assert!(shown.windows(2).all(|pair| pair[0].1 < pair[1].1));
+
+    assert_eq!(rows(&session), in_memory, "no page stays in memory");
+    assert!(port.questions.is_empty() && port.states.is_empty());
+    assert_eq!(session.context.lock().active_turn_id, None);
+
+    let again = older.read(&session, &mut port, second.start).await.unwrap();
+    assert_eq!(seen(&again), seen(&first), "a dropped page reads again");
+    let asked = port.reads.len();
+    assert_eq!(
+        older.read(&session, &mut port, anchor - 777).await.err(),
+        Some(RuntimeFailure::Superseded),
+        "a place from before a restart never gets rows from another one"
+    );
+    assert_eq!(port.reads.len(), asked);
+
+    session.cache.lock().begin_backfill();
+    assert!(!older.available(&session), "a new replay counts anew");
+}
+
+#[tokio::test]
+async fn a_revert_to_an_older_turn_continues_from_that_page() {
+    let (session, epoch) = session();
+    let mut replay = replay_for(&session, epoch);
+    let mut port = FakePort::with(vec![
+        (None, page(&["new"], Some("2"))),
+        (Some("2"), page(&["c", "d"], Some("3"))),
+        (Some("3"), page(&["a", "b"], None)),
+    ]);
+    replay.first(&session, &mut port).await.unwrap();
+    make_ready(&session, epoch);
+    replay.startup_limit = None;
+    session
+        .cache
+        .lock()
+        .finish_backfill(replay.generation, HistoryBackfill::Complete);
+    let older = &session.older_history;
+    older.keep(&session, &replay);
+
+    let anchor = older.first_offset(&session).unwrap();
+    assert_eq!(anchor, older::LOADED_ROWS_START - 1);
+    let page = older.read(&session, &mut port, anchor).await.unwrap();
+    older.become_newest(&session, page);
+    assert_eq!(ids(&session), ["c", "d"]);
+    let reverted_anchor = older.first_offset(&session).unwrap();
+    assert_eq!(reverted_anchor, older::LOADED_ROWS_START - 2);
+    let page = older
+        .read(&session, &mut port, reverted_anchor)
+        .await
+        .unwrap();
+    assert_eq!(page.messages[0].id, "a");
+    assert_eq!(page.start, 0);
+    assert!(page.messages[1].seq < rows(&session)[0].1);
+}
+
+#[tokio::test]
 async fn failed_checkpoint_refuses_a_new_binding_epoch_without_changing_cache() {
     let (session, epoch) = session();
     let replay = replay_for(&session, epoch);
@@ -731,4 +861,66 @@ async fn history_concurrency_admits_only_two_restored_tabs_until_a_permit_releas
         drop(pending.await.unwrap());
     }
     assert_eq!(budget.available_permits(), HISTORY_CONCURRENCY);
+}
+
+#[tokio::test]
+async fn replay_records_restored_row_ordinal_only_when_history_has_rows() {
+    let (empty_session, epoch) = session();
+    let mut replay = replay_for(&empty_session, epoch);
+    let mut empty_port = FakePort::with(vec![(None, page(&[], None))]);
+    replay.first(&empty_session, &mut empty_port).await.unwrap();
+    assert_eq!(empty_session.context.lock().restored_row_ordinal, None);
+
+    let (desc_session, epoch) = session();
+    let mut replay = replay_for(&desc_session, epoch);
+    let mut desc_port = FakePort::with(vec![(None, page(&["m1", "a1", "m2", "a2"], None))]);
+    replay.first(&desc_session, &mut desc_port).await.unwrap();
+    assert_eq!(desc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (asc_session, epoch) = session();
+    let mut replay = replay_for(&asc_session, epoch);
+    let mut asc_port = FakePort::with(vec![
+        (
+            None,
+            page_in(&["m1", "a1"], Some("p2"), Some(HistoryOrder::Asc)),
+        ),
+        (
+            Some("p2"),
+            page_in(&["m2", "a2"], None, Some(HistoryOrder::Asc)),
+        ),
+    ]);
+    replay.first(&asc_session, &mut asc_port).await.unwrap();
+    assert_eq!(asc_session.context.lock().restored_row_ordinal, Some(4));
+
+    let (echo_session, epoch) = session();
+    echo_session.cache.lock().reconcile_live(
+        ChatMsg {
+            id: "host-u1".into(),
+            kind: "user".into(),
+            content: "m1".into(),
+            runtime_source_item_id: Some("provider-u1".into()),
+            ..Default::default()
+        },
+        1,
+    );
+    let mut replay = replay_for(&echo_session, epoch);
+    let mut echo_port = FakePort::with(vec![(
+        None,
+        Ok(RuntimeResult::HistoryPage {
+            thread_id: THREAD.into(),
+            items: vec![ChatMsg {
+                id: "provider-u1".into(),
+                kind: "user".into(),
+                content: "m1".into(),
+                ..Default::default()
+            }],
+            next_cursor: None,
+            open_items: Vec::new(),
+            questions: None,
+            order: Some(HistoryOrder::Desc),
+        }),
+    )]);
+    replay.first(&echo_session, &mut echo_port).await.unwrap();
+    assert_eq!(replay.rows, 0);
+    assert_eq!(echo_session.context.lock().restored_row_ordinal, Some(1));
 }

@@ -12,6 +12,8 @@ pub(crate) struct CompactionState {
     restoring: usize,
     requests: HashSet<String>,
     request_epoch: Option<u64>,
+    last_request_typed: Option<(u64, bool)>,
+    pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
 
 impl CompactionState {
@@ -30,6 +32,12 @@ impl CompactionState {
         }
         self.requests.insert(id.into());
         Ok(())
+    }
+    pub(crate) fn note_request_typed(&mut self, epoch: u64, typed: bool) {
+        self.last_request_typed = Some((epoch, typed));
+    }
+    pub(crate) fn is_untyped_request(&self, epoch: u64) -> bool {
+        self.last_request_typed == Some((epoch, false))
     }
     pub(crate) fn observed(&self, epoch: u64) -> bool {
         self.epoch == Some(epoch) && !self.completed.is_empty()

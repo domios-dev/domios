@@ -161,4 +161,17 @@ describe("page event subscription ownership", () => {
     }
     expect(f.connect).toHaveBeenCalledTimes(3);
   });
+  it("replays placement-stream-ready to a late raw subscriber joining an open stream", () => {
+    const f = fixture();
+    const jobs = vi.fn();
+    f.registry.subscribe("/api/events/stream", jobs);
+    const readyFrame = { event_type: "placement-stream-ready", data: { stream_id: "s-shared" } };
+    f.connect.mock.calls[0][1]("message", readyFrame);
+    f.connect.mock.calls[0][2]?.onReady?.();
+
+    const raw = vi.fn();
+    f.registry.subscribe("/api/events/stream", raw, { raw: true });
+    expect(f.connect).toHaveBeenCalledTimes(1);
+    expect(raw).toHaveBeenCalledExactlyOnceWith("message", readyFrame);
+  });
 });

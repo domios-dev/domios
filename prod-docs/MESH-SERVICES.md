@@ -68,6 +68,26 @@ The services table lists local services with health badges. The service drawer s
 
 The add-service wizard handles manual daemon registration. Smart-Add inspects running processes and offers heuristic field-mapping suggestions to pre-fill name / health-mode / process-label / port — the user reviews and edits before saving.
 
+## Machine load
+
+`domios machine-load [--json] [--mesh PEER]` reads how loaded a machine is; agents may read their own machine and any Full or Read-only paired peer. REST: `GET /api/machine-load`.
+
+```json
+{"state":"ok","cpu_percent":12.3,"cpu_window_ms":30000,"cpus":16,"memory_available_bytes":0,"memory_total_bytes":0,"disk_free_bytes":0,"disk_total_bytes":0}
+```
+
+The answer holds numbers only, never processes or paths; a value the platform could not measure is `null`. The disk is the one holding the Domios data directory. Answers are cached for 5 seconds and nothing samples in the background.
+
+| `state` | Starts | Clears |
+|---------|--------|--------|
+| `low_memory` | available below 10% of memory, at most 3 GiB | 1.5 times that level |
+| `low_disk` | free below 10% of the disk, at most 15 GiB | 1.5 times that level |
+| `overloaded` | CPU at 90% or more for 3 minutes | CPU below 70% for 30 seconds |
+
+When several apply, the first in this table is reported. `cpu_percent` averages the `cpu_window_ms` before the answer. `overloaded` needs reads at most 90 seconds apart, which an open Domios window provides; a single read of an unwatched machine measures one second of CPU and cannot report it, so judge `cpu_percent` yourself.
+
+The window shows one warning next to the selected machine with the cause and number, and removes it when the state clears. Cloud machines are not watched, because a read would keep them awake.
+
 ## REST surface for peer management
 
 `/api/mesh/peers/*` ships both body-style and path-style endpoints. The path-style ones are aliases — they wrap the same handler with `request_id` / `instance_id` lifted from the URL — and exist so mesh tab UI components and curl scripts don't have to hand-build the body shape.
@@ -77,4 +97,4 @@ The add-service wizard handles manual daemon registration. Smart-Add inspects ru
 
 All four respond `503` when `mesh.enabled=false` (see top of doc).
 
-<!-- revision: 12 -->
+<!-- revision: 13 -->

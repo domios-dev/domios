@@ -14,7 +14,10 @@ function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
 }
 
 export function captureChatContentAnchor(el: HTMLElement): ChatContentAnchor | null {
-  return captureChatAnchor(renderedRows(el), el.scrollTop);
+  const rows = renderedRows(el);
+  const anchor = captureChatAnchor(rows, el.scrollTop);
+  const below = anchor?.id === rows[0]?.id ? captureChatAnchor(rows.slice(1), el.scrollTop) : null;
+  return anchor && below ? { ...anchor, below } : anchor;
 }
 
 export function chatScrollTopForAnchor(el: HTMLElement, anchor: ChatContentAnchor): number | null {

@@ -4,7 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { ioTestContext } from "../../provider-shared/tests/hostIo";
 import { plain, recordInput } from "../../provider-shared/tests/recordHookFixture";
-import { parseTurnInterruptedText } from "../src/turnInterrupted";
+import { parseTurnInterruptedText } from "../sdk-host/cliNotices.mjs";
 
 assert.deepEqual(parseTurnInterruptedText("[Request interrupted by user]"), {});
 assert.deepEqual(parseTurnInterruptedText("  [Request interrupted by user for tool use]  "), { reason: "tool use" });

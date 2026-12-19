@@ -30,7 +30,7 @@ vi.mock("sigma", () => ({ default: class {
   setCustomBBox() {} getCustomBBox() { return null; } getBBox() { return { x: [0, 1], y: [0, 1] }; }
   viewportToFramedGraph({ x, y }: { x: number; y: number }) { return { x: x / 400, y: y / 400 }; }
   graphToViewport() { return { x: 10, y: 10 }; }
-  getCamera() { return { ratio: 1, on() {}, off() {}, animate: fakes.animate, zoomIn: fakes.zoomIn, zoomOut: fakes.zoomOut }; }
+  getCamera() { return { ratio: 1, on() {}, off() {}, animate: fakes.animate, zoomIn: fakes.zoomIn, zoomOut: fakes.zoomOut, getState: () => ({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }), setState() {} }; }
   getDimensions() { return { width: 600, height: 400 }; }
   viewportToGraph({ x, y }: { x: number; y: number }) { return { x, y }; }
 } }));

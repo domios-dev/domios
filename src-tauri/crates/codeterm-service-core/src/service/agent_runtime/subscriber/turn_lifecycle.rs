@@ -77,7 +77,8 @@ pub(super) fn prepare(
 ) -> bool {
     if let RuntimeEvent::ItemUpdated { thread_id, item } = event {
         reconcile_finished_item(session, thread_id, item);
-        return true;
+        // Providers forget finished tools, so only the host can tell a late start from a new one.
+        return !session.cache.lock().reopens(item);
     }
     let RuntimeEvent::TurnUpdated {
         thread_id,
@@ -118,6 +119,12 @@ pub(super) fn prepare(
             }
         }
     } else if root {
+        // A reply or a history read may report an end that its own event already reported.
+        if turn_id.as_deref().is_some_and(|turn| {
+            current != Some(turn) && session.completions.lock().contains(thread_id, turn)
+        }) {
+            return false;
+        }
         let include_unscoped =
             super::super::model::accepts_turn_transition(current, turn_id.as_deref(), state);
         settle_tools(
@@ -154,9 +161,16 @@ pub(super) fn should_settle_tool(
     turn: Option<&str>,
     include_unscoped: bool,
 ) -> bool {
+    let backgrounded = row
+        .tool_input
+        .as_ref()
+        .and_then(|input| input.get("background_is_backgrounded"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
     row.tool_status.as_deref() == Some("running")
         && match (turn, row.tool_flow_id.as_deref()) {
             (None, _) => true,
+            (Some(_), _) if backgrounded => false,
             (Some(ended), Some(flow)) => flow == ended,
             (Some(_), None) => include_unscoped,
         }
@@ -184,14 +198,16 @@ pub(super) fn settle_tools(
                 row.tool_status = Some(status.into());
                 row.tool_interrupted = Some(true);
                 row.tool_completed_at_ms = Some(at);
-                cache.reconcile_live(row, at)
+                let item = cache.reconcile_live(row, at);
+                let cursor = cache.items_cursor_for(&item);
+                (item, cursor)
             })
             .collect::<Vec<_>>()
     };
     if rows.is_empty() {
         return;
     }
-    for item in &rows {
+    for (item, _) in &rows {
         events::fold(
             &mut session.maps.lock(),
             context.epoch,
@@ -201,12 +217,14 @@ pub(super) fn settle_tools(
             },
         );
     }
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
-        svc.ui.as_ref(),
-        &context.tab_id,
-        &rows,
-        None,
-        Some(thread),
-        Some(&context.binding_nonce),
-    );
+    for (row, cursor) in rows {
+        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+            svc.ui.as_ref(),
+            &context.tab_id,
+            &[row],
+            Some(&cursor),
+            Some(thread),
+            Some(&context.binding_nonce),
+        );
+    }
 }

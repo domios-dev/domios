@@ -650,7 +650,7 @@ async function runChatSessionHookTests(): Promise<void> {
           return new Promise((resolve) => { initialAttach.resolve = resolve; });
         }
         return {
-          ...chatStartResult("sid-3", { text: "", offset: 0, pending: true }, "nonce-2"),
+          ...chatStartResult(String(args?.agentSessionId), { text: "", offset: 0, pending: true }, "nonce-2"),
           subscription_id: String(args?.subscriptionId),
         };
       }
@@ -661,20 +661,20 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("sid-2", true, "nonce-2");
     await session.render("sid-3", true, "nonce-2");
     await timers.advance(0);
-    assert(startArgs.length === 1, "T6 rotations wait for the in-flight attachment");
-    assert(stops === 0 && unlistens === 0, "T6 queued rotations do not create subscriptions");
+    assert((startArgs[0]?.signal as AbortSignal | undefined)?.aborted === true, "T6 rotation aborts the superseded in-flight attachment");
+    assert(startArgs.length === 3 && startArgs[2]?.agentSessionId === "sid-3" && unlistens === 0, "T6 aborted initial attach does not block later authorities");
+    const stopsBeforeStale = stops;
     initialAttach.resolve?.({
       ...chatStartResult("sid-1", { text: "", offset: 0, pending: true }, "nonce-1"),
       subscription_id: String(startArgs[0]?.subscriptionId),
     });
     await flush();
-    assert(Number(startArgs.length) === 2 && startArgs[1]?.agentSessionId === "sid-3", "T6 completion starts only the latest authority");
     await timers.advance(30_000);
-    assert(Number(startArgs.length) === 2, "T6 resolving a stale initial attach does not poll or reattach again");
-    assert(Number(stops) === 1 && unlistens === 0, "T6 stale completion cannot stop the active subscription");
+    assert(Number(startArgs.length) === 3, "T6 resolving a stale initial attach does not poll or reattach again");
+    assert(Number(stops) === stopsBeforeStale + 1 && unlistens === 0, "T6 stale completion discards only its own foreign subscription");
     await act(async () => session.root.unmount());
     restoreTimers();
-    console.log("PASS T6 deferred idle rotations preserve the active lease without polling");
+    console.log("PASS T6 superseded rotations abort stalled attach and preserve the active lease without polling");
   }
 
   {
@@ -707,20 +707,18 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("sid-2");
     await session.render("sid-3");
     await timers.advance(0);
-    assert(startArgs.length === 2, "T7 authority rotations do not overlap the retry request");
-    assert(
-      Number(stops) === 1 && unlistens === 0,
-      `T7 attaching rotation releases each superseded subscription (${stops}/${unlistens})`,
-    );
+    assert((startArgs[1]?.signal as AbortSignal | undefined)?.aborted === true, "T7 authority rotation aborts the superseded retry request");
+    assert(startArgs.length === 4 && startArgs[3]?.agentSessionId === "sid-3" && unlistens === 0, "T7 aborted retry does not block the latest authority");
+    const stopsBeforeStale = stops;
     retryAttach.resolve?.({
       ...chatStartResult("sid-1", { text: "", offset: 0, pending: true }),
       subscription_id: String(startArgs[1]?.subscriptionId),
     });
     await flush();
     await timers.advance(30_000);
-    assert(Number(startArgs.length) === 3 && startArgs[2]?.agentSessionId === "sid-3", "T7 retry completion starts only the latest authority");
+    assert(Number(startArgs.length) === 4, "T7 stale retry completion does not poll or reattach again");
     assert(
-      Number(stops) === 2 && unlistens === 0,
+      Number(stops) === stopsBeforeStale + 1 && unlistens === 0,
       `T7 stale completion releases its own superseded subscription (${stops}/${unlistens})`,
     );
     await act(async () => session.root.unmount());

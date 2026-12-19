@@ -36,7 +36,12 @@
           "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
           "suffix": ".",
           "reset": "duration"
-        }
+        },
+        "midTurnPrompt": {
+          "minVersion": "1.5.1",
+          "replyBoundary": "antigravity.turnUsage"
+        },
+        "maxMessageBytes": 180000
       },
       "deepseek-harness": {
         "binary": "npx",

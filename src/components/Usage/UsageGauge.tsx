@@ -35,6 +35,8 @@ interface UsageGaugeProps {
   /** Overrides the right-aligned primary value text (defaults to rounded percentage or "—"). */
   valueText?: string;
   pct: number | null;
+  /** Optional vertical tick mark on the gauge bar (0..100%), e.g. compaction point within a larger window. */
+  thresholdPct?: number | null;
   resetsAt: number | null;
   state: "neutral" | "warn" | "danger";
   markers?: GaugeMarker[];
@@ -46,6 +48,7 @@ export function UsageGauge({
   label,
   variant,
   pct,
+  thresholdPct,
   resetsAt,
   state,
   markers = [],
@@ -64,6 +67,13 @@ export function UsageGauge({
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>
+        {thresholdPct != null && thresholdPct > 0 && thresholdPct < 100 && (
+          <span
+            className="ct-usage-threshold-tick"
+            aria-hidden="true"
+            style={{ left: `${thresholdPct}%` }}
+          />
+        )}
         {(() => {
           const pinnedIdx = markers.findIndex((m) => m.posPct > 100);
           const hintIdx = pinnedIdx >= 0 ? pinnedIdx : 0;

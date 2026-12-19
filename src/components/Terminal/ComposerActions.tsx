@@ -28,6 +28,7 @@ interface Props {
   sendUnavailableReason?: string | null;
   hasText: boolean;
   children: ReactNode;
+  cardNotice?: ReactNode;
   cardHeader?: ReactNode;
   cardFooter?: ReactNode;
   inputOverlay?: ReactNode;
@@ -55,6 +56,7 @@ export function ComposerActions({
   sendUnavailableReason,
   hasText,
   children,
+  cardNotice,
   cardHeader,
   cardFooter,
   inputOverlay,
@@ -101,15 +103,16 @@ export function ComposerActions({
         onChange={(e) => {
           const files = e.target.files;
           if (!files || files.length === 0) return;
-          void (uploadFiles ?? uploads.addFiles)(Array.from(files)).finally(() => {
-            if (fileRef.current) fileRef.current.value = "";
-          });
+          const selected = Array.from(files);
+          // Clear synchronously so re-selecting the same photo after a failed or slow attempt still fires onChange.
+          e.currentTarget.value = "";
+          void (uploadFiles ?? uploads.addFiles)(selected);
         }}
       />}
       {uploads.status}
       {voiceUploads.status}
       <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
-        <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
+        <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} notice={cardNotice} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
           toolbar={compact ? <div className="ct-composer-toolbar__end">
             <ComposerToolbarStop hidden={hasText} />
             {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}

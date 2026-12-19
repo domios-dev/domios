@@ -16,8 +16,6 @@
   position: relative;
   margin-inline: max(var(--ct-chat-content-inset, 1.25rem), calc((100% - var(--ct-chat-readable-width)) / 2));
 }
-.ct-bg-chip__counts { display: inline-flex; align-items: center; gap: 8px; }
-.ct-bg-chip__pair { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .ct-bg-panel { display: flex; width: 100%; flex-direction: column; gap: 2px; }
 .ct-bg-list { display: flex; width: 100%; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .ct-bg-divider { height: 1px; margin: 4px 0; background: color-mix(in srgb, var(--ct-border) 65%, transparent); }
@@ -33,8 +31,6 @@
 .ct-bg-row__state { font-size: 11px; color: var(--ct-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ct-bg-row__state[data-state="running"] { color: color-mix(in srgb, var(--ct-accent) 78%, var(--ct-fg)); }
 .ct-bg-row__state[data-state="unconfirmed"] { color: var(--ct-warn, #d99b26); }
-.ct-bg-row__state[data-state="finished"] { color: var(--ct-ok, #4caf50); }
-.ct-bg-row__state[data-state="failed"] { color: var(--ct-err, #e5534b); }
 .ct-bg-row__stop { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ct-muted-fg); cursor: pointer; }
 .ct-bg-row__stop:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); color: var(--ct-fg); }
 .ct-bg-row__stop:disabled { cursor: default; opacity: 0.45; }

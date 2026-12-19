@@ -8,6 +8,7 @@ import type { PluginNameResolver } from "../codeterm/pluginAction";
 import { actionVisual, toolOutcomeVisual } from "./toolVisualModel";
 import { toolKindVisual, type ToolKindVisual } from "./toolKindVisual";
 import { effectiveToolStatus } from "./ToolOutcomeFacts";
+import { MotionSpinner } from "../motion/MotionSpinner";
 
 export const COMMAND_TREE_CAP = 3;
 
@@ -128,13 +129,16 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
                   aria-label={statusOutcome.label}
                   className="ml-auto flex shrink-0 items-center"
                 >
-                  <StatusIcon
-                    aria-hidden="true"
-                    size={11}
-                    className={branch.status === "pending" ? "shrink-0 motion-safe:animate-spin motion-reduce:hidden" : "shrink-0"}
-                    style={{ color: branch.status === "pending" ? "var(--ct-muted-fg)" : statusOutcome.color }}
-                  />
-                  {branch.status === "pending" && <span aria-hidden="true" className="hidden motion-reduce:inline">…</span>}
+                  {branch.status === "pending" ? (
+                    <MotionSpinner size={11} style={{ color: "var(--ct-muted-fg)" }} />
+                  ) : (
+                    <StatusIcon
+                      aria-hidden="true"
+                      size={11}
+                      className="shrink-0"
+                      style={{ color: statusOutcome.color }}
+                    />
+                  )}
                 </span>
               )}
             </button>

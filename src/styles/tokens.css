@@ -207,6 +207,7 @@ body {
   /* Unprefixed only: LightningCSS 1.33 keeps just the -webkit- copy when both are
      written with !important, which let the unprefixed blur win. It adds the prefix itself. */
   backdrop-filter: none !important;
+  will-change: auto !important;
 }
 
 /* Suspend live backdrop-filter readbacks while dragging the window frame. */

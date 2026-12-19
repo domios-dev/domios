@@ -478,6 +478,7 @@ pub trait ChatBackendProvider: Send + Sync {
             supports_permission_auto_confirm: false,
             supports_watcher: self.watcher_capable(),
             paste_limit_bytes: None,
+            max_message_bytes: None,
             trust: ProviderTrust::Unknown,
             transport: ProviderTransport::ChatBackend,
             behavior_config: BehaviorConfig::PresetsAndSystemPrompt,

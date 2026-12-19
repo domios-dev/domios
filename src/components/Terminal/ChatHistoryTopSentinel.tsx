@@ -11,6 +11,10 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
+import { chatScrollKeyDirection } from "./chatScrollGesture";
+
+/** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
+const WHEEL_GESTURE_GAP_MS = 150;
 
 export type ChatHistoryLoadSource = "sentinel" | "manual";
 
@@ -20,12 +24,27 @@ export interface ChatHistoryTopSentinelProps {
   railsVisible: boolean;
   hasMore: boolean;
   loading: boolean;
-  paused: boolean;
   stalled: boolean;
+  /** The last step ended at its limit or failed; the reader decides whether to look further. */
+  resting?: boolean;
+  /** The reader paged all the way back to the first message. */
+  beginning?: boolean;
+  /** The reader paged back to the oldest message still kept; earlier ones are gone. */
+  olderLost?: boolean;
   olderMessageLabel: string;
+  progressLabel?: string;
   sessionKey: string;
-  onLoadOlder: (source?: ChatHistoryLoadSource) => void;
+  userScrollingRef?: RefObject<boolean>;
+  /** The reader scrolled up by hand, which also asks a resting history to go on. */
+  onReadUp?: () => void;
+  /** Answers false when there was nothing to start. */
+  onLoadOlder: (source: ChatHistoryLoadSource) => boolean | void;
   createObserver?: HistorySentinelObserverFactory;
+}
+
+function entryBlockSize(entry: ResizeObserverEntry): number {
+  const box = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+  return box?.blockSize ?? entry.contentRect?.height ?? 0;
 }
 
 function useChatHistorySentinel({
@@ -34,21 +53,42 @@ function useChatHistorySentinel({
   mounted,
   sessionKey,
   config,
+  userScrollingRef,
+  onReadUp,
   onLoad,
   createObserver,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>;
+}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "onReadUp" | "createObserver"> & {
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
-  sessionKey: string;
   config: ChatHistorySentinelConfig;
-  onLoad: () => void;
-  createObserver?: HistorySentinelObserverFactory;
+  onLoad: () => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
+  /** A gesture began since the history came to rest; the momentum of an earlier one asks for nothing. */
+  const newGestureRef = useRef(false);
+  const wheelAtRef = useRef(-Infinity);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const latestOnLoad = useLatestCallback(onLoad, []);
+  const latestOnReadUp = useLatestCallback(() => onReadUp?.(), []);
+  const [cannotScroll, setCannotScroll] = useState(false);
+  const [shortIdle, setShortIdle] = useState(false);
+  const shortRef = useRef(false);
+  const lastContentRef = useRef(-1);
+  const prevStateRef = useRef({ loading: config.loading, active: config.active });
+
+  const tryFillShort = useLatestCallback(() => {
+    const current = latestConfigRef.current;
+    if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled) return;
+    const started = latestOnLoad() !== false;
+    setShortIdle(!started);
+  }, []);
+
+  const handleSentinelLoad = useLatestCallback(() => {
+    const started = latestOnLoad() !== false;
+    if (shortRef.current) setShortIdle(!started);
+    return started;
+  }, []);
 
   useEffect(() => {
     if (!mounted) return;
@@ -58,22 +98,112 @@ function useChatHistorySentinel({
       root: scrollRef.current,
       target,
       config: latestConfigRef.current,
-      onLoad: latestOnLoad,
+      onLoad: handleSentinelLoad,
       createObserver,
     });
     controllerRef.current = controller;
-    return () => {
-      controller.dispose();
-      if (controllerRef.current === controller) controllerRef.current = null;
+    const scroller = scrollRef.current;
+    let top = scroller?.scrollTop ?? 0;
+    const onScroll = () => {
+      const up = scroller!.scrollTop < top;
+      top = scroller!.scrollTop;
+      if (up && userScrollingRef?.current) readUp();
+      controller.ask();
     };
-  }, [createObserver, latestOnLoad, mounted, scrollRef, sentinelRef, sessionKey]);
+    const readUp = () => { if (newGestureRef.current) latestOnReadUp(); };
+    const onPointer = () => { newGestureRef.current = true; };
+    // At the very top nothing scrolls any more, so the wheel and the keys speak for the reader.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      if (event.timeStamp - wheelAtRef.current > WHEEL_GESTURE_GAP_MS) newGestureRef.current = true;
+      wheelAtRef.current = event.timeStamp;
+      if (event.deltaY < 0 && scroller!.scrollTop <= 0) readUp();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target !== scroller || chatScrollKeyDirection(event.code, event.shiftKey) >= 0) return;
+      if (!event.repeat) newGestureRef.current = true;
+      readUp();
+    };
+    scroller?.addEventListener("pointerdown", onPointer, { passive: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    scroller?.addEventListener("wheel", onWheel, { passive: true });
+    scroller?.addEventListener("keydown", onKey);
+    return () => {
+      scroller?.removeEventListener("pointerdown", onPointer);
+      scroller?.removeEventListener("scroll", onScroll);
+      scroller?.removeEventListener("wheel", onWheel);
+      scroller?.removeEventListener("keydown", onKey);
+      controller.dispose();
+      controllerRef.current = null;
+    };
+  }, [createObserver, handleSentinelLoad, latestOnReadUp, mounted, scrollRef, sentinelRef, sessionKey, userScrollingRef]);
+
+  // Derived short-viewport tracking: watches scroller & content sizes using ResizeObserver entry sizes only,
+  // doing zero work on streamed updates while the chat can scroll.
+  useEffect(() => {
+    shortRef.current = false;
+    lastContentRef.current = -1;
+    setCannotScroll(false);
+    setShortIdle(false);
+    if (!mounted) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const content = scroller.children.length === 1 ? scroller.firstElementChild : null;
+    let viewportHeight = scroller.clientHeight;
+    let contentHeight = viewportHeight > 0 ? scroller.scrollHeight : 0;
+    const syncShort = (nextViewport: number, nextContent: number) => {
+      const nextShort = nextViewport > 0 && nextContent <= nextViewport + 1;
+      const wasShort = shortRef.current;
+      const contentChanged = nextContent !== lastContentRef.current;
+      lastContentRef.current = nextContent;
+      shortRef.current = nextShort;
+      if (!nextShort) {
+        if (wasShort) {
+          setCannotScroll(false);
+          setShortIdle(false);
+        }
+        return;
+      }
+      if (!wasShort) setCannotScroll(true);
+      if (!wasShort || contentChanged) tryFillShort();
+    };
+    if (viewportHeight > 0) syncShort(viewportHeight, contentHeight);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      let updated = false;
+      for (const entry of entries) {
+        if (entry.target === scroller) {
+          viewportHeight = entry.contentRect?.height ?? entryBlockSize(entry);
+          updated = true;
+        } else if (content && entry.target === content) {
+          contentHeight = entryBlockSize(entry);
+          updated = true;
+        }
+      }
+      if (!updated) return;
+      if (!content && viewportHeight > 0) contentHeight = scroller.scrollHeight;
+      syncShort(viewportHeight, contentHeight);
+    });
+    observer.observe(scroller);
+    if (content) observer.observe(content);
+    return () => observer.disconnect();
+  }, [mounted, scrollRef, sessionKey, tryFillShort]);
 
   const { active, hasMore, loading, paused, focusSuspended, stalled } = config;
+  useLayoutEffect(() => {
+    if (paused) newGestureRef.current = false;
+  }, [paused]);
   useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { loading, active };
+    if (loading) setShortIdle(false);
     controllerRef.current?.update({ active, hasMore, loading, paused, focusSuspended, stalled });
-  }, [active, hasMore, loading, paused, focusSuspended, stalled]);
+    if (shortRef.current && ((prev.loading && !loading) || (!prev.active && active))) {
+      tryFillShort();
+    }
+  }, [active, hasMore, loading, paused, focusSuspended, stalled, tryFillShort]);
 
-  return controllerRef;
+  return { controllerRef, showShortButton: cannotScroll && shortIdle && !loading };
 }
 
 export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
@@ -82,10 +212,15 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   railsVisible,
   hasMore,
   loading,
-  paused,
   stalled,
+  resting = false,
+  beginning = false,
+  olderLost = false,
   olderMessageLabel,
+  progressLabel = "Loading earlier messages",
   sessionKey,
+  userScrollingRef,
+  onReadUp,
   onLoadOlder,
   createObserver,
 }: ChatHistoryTopSentinelProps) {
@@ -98,20 +233,21 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     active: active && railsVisible,
     hasMore,
     loading,
-    paused,
+    paused: resting,
     focusSuspended: buttonFocused,
     stalled,
   };
   const sentinelConfigRef = useRef(sentinelConfig);
   sentinelConfigRef.current = sentinelConfig;
-  const handleAutoLoad = useLatestCallback(() => onLoadOlder("sentinel"), [onLoadOlder]);
-  const controllerRef = useChatHistorySentinel({
+  const { controllerRef, showShortButton } = useChatHistorySentinel({
+    userScrollingRef,
+    onReadUp,
     scrollRef,
     sentinelRef,
     mounted: showHistoryRail,
     sessionKey,
     config: sentinelConfig,
-    onLoad: handleAutoLoad,
+    onLoad: () => onLoadOlder("sentinel"),
     createObserver,
   });
 
@@ -129,6 +265,13 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     target.focus({ preventScroll: true });
   }, [scrollRef, showHistoryRail]);
 
+  if (railsVisible && !hasMore && (beginning || olderLost)) {
+    return (
+      <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
+        {olderLost ? "Older messages are no longer available" : "Beginning of the conversation"}
+      </p>
+    );
+  }
   if (!showHistoryRail && !stalled) return null;
 
   const focusedLoading = loading && buttonFocused;
@@ -143,7 +286,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             data-testid="chat-history-sentinel"
             className="pointer-events-none absolute inset-0"
           />
-          <div className="sr-only focus-within:not-sr-only">
+          <div className={resting || showShortButton ? "relative" : "sr-only focus-within:not-sr-only"}>
             <Button
               variant="ghost"
               size="sm"
@@ -162,9 +305,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
                 controllerRef.current?.update({ ...sentinelConfigRef.current, focusSuspended: false });
               }}
               onClick={() => {
-                if (loading) return;
-                controllerRef.current?.notifyManualLoad();
-                onLoadOlder("manual");
+                if (!loading) onLoadOlder("manual");
               }}
             >
               {focusedLoading && (
@@ -185,8 +326,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             >
               <BusyState
                 inline
-                hideLabel
-                label="Loading earlier messages"
+                label={progressLabel}
                 phase="work"
                 dotSize="small"
                 data-testid="chat-history-loading"

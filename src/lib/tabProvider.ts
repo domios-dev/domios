@@ -76,3 +76,14 @@ export function runtimeAgentLabel(tab: Tab): string | null {
   const state = tab.agent_runtime_state;
   return state?.agentName ? [state.agentName, state.binaryVersion].filter(Boolean).join(" · ") : null;
 }
+
+/** Provider or runtime name for user-facing notices, without any runtime version suffix. */
+export function tabProviderPlainName(
+  tab: Tab | null | undefined,
+  provider?: ResolvedTabProvider | null,
+): string {
+  const runtimeName = tab?.agent_runtime_state?.agentName?.trim();
+  if (runtimeName) return runtimeName;
+  const label = (provider ?? resolveTabProvider(tab))?.displayName?.trim();
+  return label ? label.split(" · ")[0].trim() || "The agent" : "The agent";
+}

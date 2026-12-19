@@ -96,3 +96,35 @@ const repeatedFailures = chatWindowRows([
   { msg: { id: "f2", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
 ] as { msg: NormalizedChatMessage }[]);
 assert.deepEqual(repeatedFailures.map(({ msg }) => [msg.id, msg.repeatCount]), [["f2", 2]]);
+
+const retry = { id: "retry", type: "system", systemSubtype: "provider_retry", content: "trying again" } satisfies NormalizedChatMessage;
+const after = (...rest: NormalizedChatMessage[]) => chatWindowRows([retry, ...rest].map((msg) => ({ msg }))).map(({ msg }) => msg.id);
+assert.deepEqual(after({ id: "waiting", type: "user", content: "next" }), ["retry", "waiting"], "a new message does not end a retry");
+assert.deepEqual(after({ id: "answer", type: "assistant", content: "done" }), ["answer"]);
+assert.deepEqual(after({ id: "failed", type: "system", systemSubtype: "api_error", content: "gave up" }), ["failed"]);
+
+const interruptedDivider = (id: string, subtype: "turn_interrupted" | "turn_aborted" = "turn_interrupted", reason?: string): NormalizedChatMessage => ({
+  id, type: "system", systemSubtype: subtype, content: "", ...(reason ? { toolInput: { reason } } : {}),
+});
+const duplicateDividers = chatWindowRows([
+  { msg: { id: "ans-1", type: "assistant", content: "first answer" } },
+  { msg: interruptedDivider("turn-interrupted:t1") },
+  { msg: thinking("empty-between") },
+  { msg: interruptedDivider("cli-uuid-1") },
+  { msg: interruptedDivider("cli-uuid-2", "turn_aborted") },
+  { msg: { id: "u2", type: "user", content: "next question" } },
+  { msg: { id: "ans-2", type: "assistant", content: "second answer" } },
+  { msg: interruptedDivider("turn-interrupted:t2") },
+  { msg: interruptedDivider("cli-uuid-3", "turn_interrupted", "tool use") },
+  { msg: { id: "u3", type: "user", content: "third question" } },
+  { msg: interruptedDivider("cli-uuid-4", "turn_interrupted", "tool use") },
+  { msg: interruptedDivider("turn-interrupted:t3") },
+  { msg: { id: "u4", type: "user", content: "fourth question" } },
+  { msg: interruptedDivider("cli-uuid-5", "turn_interrupted", "tool use") },
+  { msg: interruptedDivider("cli-uuid-6", "turn_interrupted", "other reason") },
+]);
+assert.deepEqual(
+  duplicateDividers.map(({ msg }) => msg.id),
+  ["ans-1", "turn-interrupted:t1", "u2", "ans-2", "cli-uuid-3", "u3", "cli-uuid-4", "u4", "cli-uuid-5", "cli-uuid-6"],
+  "adjacent bare and reasoned interrupted dividers collapse to the reasoned one in either order, while separate turns and distinct reasons stay",
+);

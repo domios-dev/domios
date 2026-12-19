@@ -55,4 +55,85 @@ describe("plugin document runtime reporting", () => {
       expect(send).toHaveBeenLastCalledWith({ __ctUiState: { status: "ready", reason: undefined } }, "*");
     });
   });
+
+  it("opens trusted external anchors via window.open while honoring preventDefault, keeping #section in-frame, and blocking javascript:", async () => {
+    await fixture(async (win) => {
+      const opened: Array<[string, string | undefined, string | undefined]> = [];
+      win.open = ((url?: string | URL, target?: string, features?: string) => {
+        opened.push([String(url ?? ""), target, features]);
+        return null;
+      }) as typeof win.open;
+      win.document.getElementById("ct-root")!.innerHTML = [
+        '<a id="ext" href="https://example.com/plugin" target="_blank" rel="noopener noreferrer">External</a>',
+        '<a id="bare" href="example.com/docs">Bare</a>',
+        '<a id="mail" href="mailto:owner@example.com" target="_blank">Mail</a>',
+        '<a id="sec" href="#section-1" target="_blank">Section</a>',
+        '<a id="prevented" href="https://example.com/custom">Custom</a>',
+        '<a id="js" href="javascript:alert(1)">Bad</a>',
+      ].join("");
+      const ext = win.document.getElementById("ext")!;
+      const bare = win.document.getElementById("bare")!;
+      const mail = win.document.getElementById("mail")!;
+      const sec = win.document.getElementById("sec")!;
+      const prevented = win.document.getElementById("prevented")!;
+      const js = win.document.getElementById("js")!;
+
+      const trustedClick = (
+        el: NonNullable<ReturnType<Window["document"]["getElementById"]>>,
+        type: "click" | "auxclick" = "click",
+        button = type === "auxclick" ? 1 : 0,
+      ) => {
+        const ev = new win.MouseEvent(type, { bubbles: true, cancelable: true, button });
+        Object.defineProperty(ev, "isTrusted", { value: true });
+        el.dispatchEvent(ev);
+        return ev;
+      };
+
+      const extEv = trustedClick(ext);
+      expect(extEv.defaultPrevented).toBe(true);
+      expect(opened).toEqual([["https://example.com/plugin", "_blank", "noopener,noreferrer"]]);
+
+      opened.length = 0;
+      const midEv = trustedClick(bare, "auxclick", 1);
+      expect(midEv.defaultPrevented).toBe(true);
+      expect(bare.getAttribute("href")).toBe("https://example.com/docs");
+      expect(opened).toEqual([["https://example.com/docs", "_blank", "noopener,noreferrer"]]);
+
+      // Untrusted click never calls our bridge window.open (defaultPrevented stays false).
+      opened.length = 0;
+      const untrustedEv = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+      ext.dispatchEvent(untrustedEv);
+      expect(untrustedEv.defaultPrevented).toBe(false);
+      expect(opened.some(([, , features]) => features === "noopener,noreferrer")).toBe(false);
+
+      // Web host mailto removes target without opening a _blank tab; desktop host opens via window.open.
+      opened.length = 0;
+      const mailWebEv = trustedClick(mail);
+      expect(mailWebEv.defaultPrevented).toBe(false);
+      expect(mail.getAttribute("target")).toBeNull();
+      expect(opened.some(([, target]) => target === "_blank")).toBe(false);
+
+      opened.length = 0;
+      (win as unknown as { __ctDesktopHost?: boolean }).__ctDesktopHost = true;
+      const mailDeskEv = trustedClick(mail);
+      expect(mailDeskEv.defaultPrevented).toBe(true);
+      expect(opened).toEqual([["mailto:owner@example.com", "_blank", "noopener,noreferrer"]]);
+
+      // Plugin's own preventDefault wins.
+      opened.length = 0;
+      prevented.addEventListener("click", (ev) => ev.preventDefault());
+      const pEv = trustedClick(prevented);
+      expect(pEv.defaultPrevented).toBe(true);
+      expect(opened).toEqual([]);
+
+      const secEv = trustedClick(sec);
+      expect(secEv.defaultPrevented).toBe(false);
+      expect(sec.getAttribute("target")).toBeNull();
+
+      opened.length = 0;
+      const jsEv = trustedClick(js);
+      expect(jsEv.defaultPrevented).toBe(true);
+      expect(opened).toEqual([]);
+    });
+  });
 });

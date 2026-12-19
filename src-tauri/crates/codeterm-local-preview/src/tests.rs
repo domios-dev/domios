@@ -540,9 +540,10 @@ fn shared_context_policy_preserves_upload_and_own_pad_exceptions_and_private_roo
             html_preview::read_artifact_file(file.to_str().unwrap(), &policy, 100).unwrap(),
             b"fixture"
         );
+        let picture = html_preview::is_media_extension(&html_preview::extension(file));
         assert!(read_local_preview_file_guarded(
             file.to_str().unwrap(),
-            "document",
+            if picture { "image" } else { "document" },
             |requested, canonical| policy.authorize(requested, canonical)
         )
         .is_ok());
@@ -827,9 +828,10 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
     };
     let scoped = policy(workspace.clone());
     let read = |policy: &PreviewPolicy, file: &PathBuf| {
+        let picture = html_preview::is_media_extension(&html_preview::extension(file));
         read_local_preview_file_guarded(
             file.to_str().unwrap(),
-            "document",
+            if picture { "image" } else { "document" },
             |requested, canonical| policy.authorize(requested, canonical),
         )
     };
@@ -855,7 +857,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
     assert_eq!(
         read(&scoped, &other_image).unwrap_err(),
         "Preview path is private",
-        "document reads outside the tab's own workspace stay refused"
+        "ordinary reads outside the tab's own workspace stay refused"
     );
     assert!(
         read(&scoped, &unreferenced).is_err(),
@@ -873,6 +875,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
     }
 }
 
+mod own_files;
 mod provisioned_workspace;
 
 #[test]

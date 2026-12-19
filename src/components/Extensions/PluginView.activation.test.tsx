@@ -257,3 +257,9 @@ it("reopened views use a fresh document port and catch up without accepting old 
   await act(async () => listeners.get("surface-state-invalidated")!({payload:{plugin:"studio",surface:"board",instance:"one",tab:"tab"}}));
   expect(port.sent).toEqual([]);
 });
+
+it("keeps plugin view frames openable for external links without relaxing origin isolation", async () => {
+  await mount(<PluginView pluginId="studio" api={undefined} />);
+  const frame = host!.querySelector("iframe[data-testid='extensions-plugin-iframe']");
+  expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-popups allow-popups-to-escape-sandbox");
+});

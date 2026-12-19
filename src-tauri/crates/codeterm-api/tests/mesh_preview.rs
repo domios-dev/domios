@@ -225,12 +225,20 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
         .agent_registry
         .register_provider(Box::new(JsonlPreviewProvider));
 
+    let outside_workspace = tempfile::tempdir().unwrap();
+    let outside_root =
+        codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+            outside_workspace.path(),
+        );
     let page = root.join("mesh-page.html");
     let doc = root.join("mesh-doc.md");
     let img = root.join("mesh-img.png");
     let canvas_img = root.join("canvas-img.png");
     let canvas = root.join("board.canvas.json");
-    let unreferenced = root.join("secret-other.html");
+    let own_unreferenced = root.join("secret-other.html");
+    let env_secret = root.join(".env");
+    let secret_data = root.join("secret-other.json");
+    let unreferenced_outside = outside_root.join("other.html");
     let png_bytes = base64::prelude::BASE64_STANDARD
         .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC")
         .unwrap();
@@ -244,7 +252,10 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
         format!(r#"{{"format":"domios.canvas/2","title":"Mesh board","items":{items}}}"#),
     )
     .unwrap();
-    std::fs::write(&unreferenced, "<main>unreferenced</main>").unwrap();
+    std::fs::write(&own_unreferenced, "<main>own workspace page</main>").unwrap();
+    std::fs::write(&env_secret, "SECRET=do-not-leak\n").unwrap();
+    std::fs::write(&secret_data, r#"{"secret":"do-not-leak"}"#).unwrap();
+    std::fs::write(&unreferenced_outside, "<main>unreferenced outside</main>").unwrap();
 
     let transcript = root.join("mesh-session.jsonl");
     let message = format!(
@@ -351,22 +362,45 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
         .unwrap()
         .starts_with("data:image/jpeg;base64,"));
 
-    // Unreferenced file stays 404 even for the owner.
-    let (status, unref_resp) = request(
+    // Own workspace HTML opens for the Full owner without a chat reference (758f335c0f).
+    let got_own = relay(
         app.clone(),
         "owner-secret",
         "POST",
-        "/api/mesh/relay-to",
-        json!({
-            "target_peer_id": "target",
-            "method": "POST",
-            "path": read_path,
-            "body": {"path": unreferenced, "kind": "page"},
-        }),
+        &read_path,
+        json!({"path": own_unreferenced, "kind": "page"}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(unref_resp["status"], 404, "{unref_resp}");
+    assert_eq!(got_own["data"], "<main>own workspace page</main>");
+
+    // Unreferenced files outside the tab workspace, and secrets inside it, stay 404 even for the owner.
+    for (label, body) in [
+        (
+            "outside",
+            json!({"path": unreferenced_outside, "kind": "page"}),
+        ),
+        ("env", json!({"path": env_secret, "kind": "document"})),
+        (
+            "secret-data",
+            json!({"path": secret_data, "kind": "document"}),
+        ),
+    ] {
+        let (status, unref_resp) = request(
+            app.clone(),
+            "owner-secret",
+            "POST",
+            "/api/mesh/relay-to",
+            json!({
+                "target_peer_id": "target",
+                "method": "POST",
+                "path": read_path,
+                "body": body,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{label}: {unref_resp}");
+        assert_eq!(unref_resp["status"], 404, "{label}: {unref_resp}");
+    }
 
     // Relayed remote agent is refused with 403 on prepare and read.
     for (suffix, body) in [

@@ -322,6 +322,16 @@ fn normalize_runtime_defaults(config: &mut AppConfig) {
     // a level join the set without a migration and without the panel drifting.
     config.notifications.agent_levels =
         schema::reconcile_agent_levels(&config.notifications.agent_levels);
+    // Move the pre-release 1.24.8 test-build default screenshot hotkey to Alt+4 / Option+4;
+    // any custom binding or explicit empty ("") disabled setting stays untouched.
+    #[cfg(target_os = "macos")]
+    if config.keybindings.screenshot == "Cmd+Shift+2" {
+        config.keybindings.screenshot = "Option+4".to_string();
+    }
+    #[cfg(not(target_os = "macos"))]
+    if config.keybindings.screenshot == "Ctrl+PrintScreen" {
+        config.keybindings.screenshot = "Alt+4".to_string();
+    }
 }
 
 fn default_mesh_instance_name() -> String {

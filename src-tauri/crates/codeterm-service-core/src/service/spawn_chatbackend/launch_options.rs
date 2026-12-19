@@ -5,12 +5,14 @@ pub(super) fn apply_model(
     provider: &str,
     config: &mut serde_json::Value,
     resume: Option<&str>,
+    personal_chat: bool,
 ) -> Result<(), String> {
     let requested = config
         .get("model")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+    let resolution = crate::service::spawn::resolve_launch_model_with_notice(
+        personal_chat,
         &svc.configuration(),
         &svc.agent_registry,
         provider,

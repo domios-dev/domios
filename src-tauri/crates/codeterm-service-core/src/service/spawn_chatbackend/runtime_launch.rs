@@ -14,6 +14,7 @@ pub(crate) struct RuntimeForkScope {
     pub(crate) source_launch_profile: Option<String>,
     pub(crate) source_session_store: Option<crate::multiplexer::types::SessionStoreBinding>,
     pub(crate) source_installation_id: Option<String>,
+    pub(crate) source_conversation_account: Option<serde_json::Value>,
 }
 
 thread_local! {
@@ -76,8 +77,11 @@ pub(super) fn apply_runtime_fork_tab_state(
         scope.source_thread_id == fork.source_thread_id && scope.turn_id == fork.turn_id
     });
     tab.fork_source_session_id = Some(fork.source_thread_id.clone());
-    if let Some(store) = fork_scope.and_then(|scope| scope.source_session_store) {
-        tab.restorable_launch.session_store = Some(store);
+    if let Some(scope) = fork_scope {
+        tab.restorable_launch.conversation_account = scope.source_conversation_account;
+        if let Some(store) = scope.source_session_store {
+            tab.restorable_launch.session_store = Some(store);
+        }
     }
     tab.agent_runtime_config = Some(config.clone());
 }

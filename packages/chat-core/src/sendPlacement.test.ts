@@ -66,3 +66,161 @@ test("a claim whose session or file is not loaded keeps its send-time slot inste
     assert.deepEqual(placePendingSends(rows, [{ ...claimed, held: true }]).map(item => item.id).at(-1), "old-send");
   }
 });
+
+test("withdrawn sends queued during an assistant turn stay after that turn instead of jumping between thinking and text", () => {
+  const user = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "user", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const thinking = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "thinking", content: "reasoning", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const answer = (id: string, delta?: number): NormalizedChatMessage => ({
+    id, type: "assistant", content: id, timestamp: delta == null ? undefined : String(at + delta), sourceSessionId: "s1",
+  });
+  const interrupted = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const withdrawn = (id: string, delta: number, lastRowId: string) => ({
+    ...send(id, delta),
+    echoEligible: false,
+    afterTurn: true,
+    echoBoundary: { sourceSessionId: "s1", sessionBindingNonce: "n1", lastRowId },
+  });
+
+  const liveBeforeNext = [user("u1", 0), thinking("think-1", 100), answer("ans-1"), interrupted("int-1", 600)];
+  const queuedThree = [
+    withdrawn("m1", 200, "think-1"),
+    withdrawn("m2", 300, "think-1"),
+    withdrawn("m3", 400, "think-1"),
+  ];
+  assert.deepEqual(
+    placePendingSends(liveBeforeNext, queuedThree).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3"],
+  );
+
+  // After the next message is sent and stored JSONL gives ans-1 its completion timestamp (500 > 200..400),
+  // m1..m3 must stay after ans-1/int-1 and before u2 — never jumping between think-1 and ans-1.
+  const afterNext = [
+    user("u1", 0), thinking("think-1", 100), answer("ans-1", 500), interrupted("int-1", 600),
+    user("u2", 1000), answer("ans-2", 1500),
+  ];
+  assert.deepEqual(
+    placePendingSends(afterNext, queuedThree).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3", "u2", "ans-2"],
+  );
+
+  // Even when sent right after ans-1 was already visible with slight clock skew (sentAtMs < ans-1), echoBoundary keeps it after ans-1.
+  const skewed = [withdrawn("m-skew", 450, "ans-1")];
+  assert.deepEqual(
+    placePendingSends(afterNext, skewed).map(item => item.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-skew", "u2", "ans-2"],
+  );
+});
+
+test("an unread turn-starter stands above its own Interrupted divider and between two Stops", () => {
+  const user = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "user", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const thinking = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "thinking", content: "reasoning", timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const answer = (id: string, delta: number): NormalizedChatMessage => ({
+    id, type: "assistant", content: id, timestamp: String(at + delta), sourceSessionId: "s1",
+  });
+  const interrupted = (id: string, delta?: number): NormalizedChatMessage => ({
+    id, type: "system", systemSubtype: "turn_interrupted", content: "",
+    ...(delta == null ? {} : { timestamp: String(at + delta) }), sourceSessionId: "s1",
+  });
+  const boundary = (lastRowId: string | null) => ({ sourceSessionId: "s1", sessionBindingNonce: "n1", lastRowId });
+
+  // 1. Idle turn-starter withdrawn unread sits ABOVE its own Interrupted divider, even under clock skew or missing divider time.
+  const starter = {
+    ...send("m-start", 500),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("ans-1"),
+  };
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1", 600)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1"],
+  );
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1", 400)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1"],
+  );
+  assert.deepEqual(
+    placePendingSends([user("u1", 0), answer("ans-1", 100), interrupted("int-1"), user("u2", 1000)], [starter]).map(r => r.id),
+    ["u1", "ans-1", "m-start", "int-1", "u2"],
+  );
+  // First message in an empty chat stopped unread stands above its divider.
+  const firstEver = {
+    ...send("m-first", 100),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary(null),
+  };
+  assert.deepEqual(
+    placePendingSends([interrupted("int-1", 200)], [firstEver]).map(r => r.id),
+    ["m-first", "int-1"],
+  );
+
+  // 2. Queued behind Turn 1 -> Stop #1 (int-1) -> started Turn 2 -> Stop #2 (int-2): stands BETWEEN int-1 and int-2.
+  const promoted = {
+    ...send("m-turn2", 200),
+    echoEligible: false,
+    afterTurn: "between_interrupts" as const,
+    echoBoundary: boundary("think-1"),
+  };
+  const siblingHeld = {
+    ...send("m-still-held", 300),
+    echoEligible: false,
+    afterTurn: true as const,
+    echoBoundary: boundary("think-1"),
+  };
+  const twoStops = [
+    user("u1", 0), thinking("think-1", 100), answer("ans-1", 400),
+    interrupted("int-1", 500), interrupted("int-2", 700),
+  ];
+  assert.deepEqual(
+    placePendingSends(twoStops, [promoted]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2"],
+  );
+  assert.deepEqual(
+    placePendingSends([...twoStops, user("u2", 1000)], [promoted, siblingHeld]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2", "m-still-held", "u2"],
+  );
+
+  // 3. A third Stop before the next committed user row must keep m-turn2 above int-2 (not jump to int-3).
+  const thirdStarter = {
+    ...send("m-turn3", 800),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("int-2"),
+  };
+  const threeStops = [...twoStops, interrupted("int-3", 900)];
+  assert.deepEqual(
+    placePendingSends(threeStops, [promoted, thirdStarter]).map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m-turn2", "int-2", "m-turn3", "int-3"],
+  );
+
+  // 4. Two back-to-back stopped idle turn-starters stay above their own dividers even under clock skew on the first.
+  const firstSkewed = {
+    ...send("m-idle-1", 500),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("ans-1"),
+  };
+  const secondIdle = {
+    ...send("m-idle-2", 700),
+    echoEligible: false,
+    afterTurn: "before_interrupt" as const,
+    echoBoundary: boundary("int-1"),
+  };
+  assert.deepEqual(
+    placePendingSends(
+      [user("u1", 0), answer("ans-1", 100), interrupted("int-1", 400), interrupted("int-2", 800)],
+      [firstSkewed, secondIdle],
+    ).map(r => r.id),
+    ["u1", "ans-1", "m-idle-1", "int-1", "m-idle-2", "int-2"],
+  );
+});

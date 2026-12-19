@@ -143,8 +143,9 @@ impl WorkspaceAppsRegistry {
         self.sites.publish(&SiteKey::App(app_id.to_string()));
     }
 
-    /// Stops a closed app's own listener (Linux/macOS) right away.
+    /// Stops a closed app's own listener (Linux/macOS) and revokes its remote frame tickets right away.
     pub(in super::super) fn release_app_site(&self, app_id: &str) {
+        self.remote_frames.revoke_app(app_id);
         self.sites.release(&SiteKey::App(app_id.to_string()));
     }
 

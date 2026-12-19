@@ -93,7 +93,7 @@ fn current_api_origin(app: &codeterm_client_shell::app_runtime::AppHandle) -> Op
 }
 
 fn external_link(url: &Url, origin: Option<&str>, api_origin: Option<&str>) -> Option<Url> {
-    if !matches!(url.scheme(), "http" | "https" | "mailto")
+    if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
         || !url.username().is_empty()
         || url.password().is_some()
         || url.host_str() == Some("tauri.localhost")

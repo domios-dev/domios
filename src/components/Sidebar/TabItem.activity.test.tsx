@@ -215,9 +215,9 @@ it("keeps the sidebar idle while processes run and clears the badge on completio
     expect(item?.getAttribute("data-tab-activity")).toBe("idle");
     expect(item?.getAttribute("data-background-work")).toBe("true");
     const indicator = host.querySelector('[data-testid="tab-background-activity"]');
-    expect(indicator?.getAttribute("aria-label")).toBe("1 background process running");
-    expect(host.querySelector('[data-testid="tab-description-subtitle"]')?.textContent).toBe("Idle · 1 background process running");
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("Pulse tab status Idle, 1 background process running");
+    expect(indicator?.getAttribute("aria-label")).toBe("1 background command running");
+    expect(host.querySelector('[data-testid="tab-description-subtitle"]')?.textContent).toBe("Idle · 1 background command running");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Pulse tab status Idle, 1 background command running");
 
     const twoTasks: Tab = {
       ...base,
@@ -241,8 +241,8 @@ it("keeps the sidebar idle while processes run and clears the badge on completio
     };
     await act(async () => root.render(<TabItem tab={twoTasks} hasAgent status="Idle" index={0} isActive={false}
       onClick={() => undefined} onClose={() => undefined} canClose workspaceId="fixture" />));
-    expect(host.querySelector('[data-testid="tab-background-activity"]')?.getAttribute("aria-label")).toBe("2 background processes running");
-    expect(host.querySelector('[data-testid="tab-description-subtitle"]')?.textContent).toBe("Idle · 2 background processes running");
+    expect(host.querySelector('[data-testid="tab-background-activity"]')?.getAttribute("aria-label")).toBe("2 background commands running");
+    expect(host.querySelector('[data-testid="tab-description-subtitle"]')?.textContent).toBe("Idle · 2 background commands running");
 
     const cleared: Tab = {
       ...base,

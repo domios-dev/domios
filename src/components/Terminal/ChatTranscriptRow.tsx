@@ -7,14 +7,15 @@ import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
+import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
-import { ChatDeliveryState } from "./ChatDeliveryState";
+import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
 import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
-import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
@@ -60,7 +61,9 @@ export interface ChatTranscriptRowContext {
   revertTo: (turnId: string) => void;
   forkMode?: ForkCursorMode;
   expectedSessionId?: string | null;
+  agentName?: string;
   onContinueTurn?: () => void;
+  onSendText?: (text: string) => void;
   onRunCommand?: (command: string) => void;
 }
 
@@ -74,6 +77,10 @@ export interface ChatTranscriptRowProps {
   deliverySend?: DeliverySend;
   deliveryView?: DeliveryState;
   deliveryBehindTurn?: boolean;
+  /** The first message waiting while the agent loads a very large chat. */
+  waitsForLargeChat?: boolean;
+  /** The first message waiting while the agent is quietly stopped by the person. */
+  waitsForStoppedAgent?: boolean;
   /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
   queueHead?: ChatQueueHead;
   /** Set on the queue's last visible message: the head while folded, the newest while open. Renders the fold link under it. */
@@ -147,7 +154,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -174,6 +181,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const fork = useCallback(() => { if (canForkRow && forkCursor) forkFrom(forkCursor); }, [canForkRow, forkFrom, forkCursor]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
+  const denied = deniedAction(msg);
+  if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} onSendText={context.onSendText} /></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
@@ -181,6 +190,11 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;
+  const waitingNotice = waitsForLargeChat
+    ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
+    : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
+      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
+      : undefined;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
@@ -210,16 +224,19 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />}
+              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
+              {waitingNotice}
+              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
               </div>
             </> : undefined}
             noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />
+              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
+            noticeFooter={waitingNotice}
             item={item.kind === "tool" ? item : undefined}
             isLatestFailedToolCall={latestFailedToolCall}
             origin={originProps?.origin ?? origin}

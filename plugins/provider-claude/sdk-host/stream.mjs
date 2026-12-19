@@ -1,80 +1,47 @@
 import { makeRpcNotification, redactText } from "./protocol.mjs";
 import {
-  compareQueryFingerprints,
-  matchesReusableModel,
-  matchesReusablePermissionMode,
-} from "./controls.mjs";
-import {
-  compactionThresholdFromWindow,
   computeToolDiffs,
+  extractAutoCompactInfo,
   extractContextTokens,
   extractModelUsageTotals,
   extractToolResultText,
   isImageDisplayMetadata,
   mapRateLimitEvent,
+  promptCacheTtlMs,
+  resolveSessionCompactionThreshold,
   summarizeToolCall,
+  extractMsgSessionId,
 } from "./messages.mjs";
-
 import {
   createBackgroundTaskLedger,
   handleSdkTaskMessage,
-  hasLiveBackgroundTasks,
-  invalidateSessionBackgroundTasks,
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
+  routeIdleSdkTaskMessage,
 } from "./backgroundTasks.mjs";
+import { applyLocalCommandSettings, handleClaudeNotice, reportFailedServers, withKnownDetails } from "./claudeNotices.mjs";
+import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
+import { createMidTurnInput } from "./midTurnInput.mjs";
+import { notify } from "./liveSettings.mjs";
+import { followMode, FULL_ACCESS, grantsFullAccess } from "./planMode.mjs";
+import { userMessageUuids } from "./transcriptRecords.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function extractMsgSessionId(msg) {
-  return typeof msg?.session_id === "string" && msg.session_id.trim()
-    ? msg.session_id.trim()
-    : null;
-}
-
-// Pin root session identity strictly from guarded initial init/deferred-fork proof,
+// Pin root session identity strictly from the guarded initial init,
 // and reject any foreign-session frame before it can mutate state or consume acceptance.
-export function validateAndBindRootSession(session, msg, {
-  allowFreshInitBind = false,
-  allowDeferredForkBind = false,
-  forkSourceId = null,
-  expectedUserUuid = null,
-  onSessionUpdated = () => {},
-} = {}) {
+export function validateAndBindRootSession(session, msg, { onSessionUpdated = () => {} } = {}) {
   if (!session) return { accepted: false, threadId: "", msgSessionId: null };
   const msgSessionId = extractMsgSessionId(msg);
-
-  if (!session.identityPinned && msgSessionId && UUID_RE.test(msgSessionId)) {
-    const isSystemInit = msg?.type === "system" && msg?.subtype === "init";
-    const isOwnUserEcho = msg?.type === "user"
-      && msg?.parent_tool_use_id == null
-      && typeof msg?.uuid === "string"
-      && Boolean(expectedUserUuid)
-      && msg.uuid.trim() === expectedUserUuid
-      && !isLocalCommandEcho(msg);
-
-    if (allowFreshInitBind && isSystemInit) {
-      const changed = session.sessionId !== msgSessionId;
-      session.sessionId = msgSessionId;
-      session.identityPinned = true;
-      if (changed) onSessionUpdated();
-      return { accepted: true, threadId: session.sessionId, msgSessionId };
-    }
-
-    if (
-      allowDeferredForkBind
-      && msgSessionId !== forkSourceId
-      && (isSystemInit || isOwnUserEcho)
-    ) {
-      const changed = session.sessionId !== msgSessionId;
-      session.sessionId = msgSessionId;
-      session.identityPinned = true;
-      if (changed) onSessionUpdated();
-      return { accepted: true, threadId: session.sessionId, msgSessionId };
-    }
+  const isSystemInit = msg?.type === "system" && msg?.subtype === "init";
+  if (!session.identityPinned && isSystemInit && msgSessionId && UUID_RE.test(msgSessionId)) {
+    const changed = session.sessionId !== msgSessionId;
+    session.sessionId = msgSessionId;
+    session.identityPinned = true;
+    if (changed) onSessionUpdated();
+    return { accepted: true, threadId: session.sessionId, msgSessionId };
   }
-
   if (msgSessionId !== null && msgSessionId !== session.sessionId) {
     return { accepted: false, threadId: session.sessionId, msgSessionId };
   }
@@ -110,23 +77,42 @@ export function normalizeCommandsList(raw) {
   return out;
 }
 
-export function createTurnStreamState({ expectedUserUuid = null, sendId = "", userText = "", attachments = [] } = {}) {
+export function createTurnStreamState({
+  expectedUserUuid = null, sendId = "", userText = "", attachments = [], midTurn = createMidTurnInput(),
+  cliStarted = false,
+} = {}) {
   return {
+    cliStarted, interrupted: false,
     msgOrdinal: 0, currentMessageId: null, currentStopReason: null,
     blocksByIndex: new Map(), finalizedBlockIndices: new Set(),
     blockCursorByMsgId: new Map(), seenUuidBlockByMsgId: new Map(),
     toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
     streamedItemIds: new Set(), toolsById: new Map(),
     latestContextTokens: null, emittedResultUsage: false,
-    expectedUserUuid, sendId, userText, attachments,
+    expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
-    preResultSuggestionCount: 0, resultOutcome: null, resultError: null,
+    preResultSuggestionCount: 0, resultOutcome: null, resultError: null, errorKind: null,
+    heldErrorItems: [],
   };
+}
+
+export function flushHeldErrorItems(emit, streamState) {
+  if (!streamState?.heldErrorItems?.length) return;
+  for (const held of streamState.heldErrorItems.splice(0)) {
+    emit(held.notification);
+  }
 }
 
 function isLocalCommandEcho(msg) {
   const content = msg?.message?.content;
   return typeof content === "string" && content.startsWith("<local-command-stdout>");
+}
+
+/** Tokens in context after the turn. A local command such as /cost reports none because no model ran, which says
+ *  nothing about the context. */
+function resultContextTokens(usage, streamState) {
+  const used = streamState.latestContextTokens ?? extractContextTokens(usage);
+  return used !== 0 || streamState.latestContextTokens === 0 ? used : null;
 }
 
 function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
@@ -151,13 +137,14 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       const used = extractContextTokens(msg.usage);
       if (used !== null) {
         streamState.latestContextTokens = used;
+        if (session) session.lastUsedTokens = used;
+        const windowTokens = session?.lastContextWindow || 0;
+        const threshold = resolveSessionCompactionThreshold(session, windowTokens);
         emit(makeRpcNotification("context/updated", {
           threadId,
           used_tokens: used,
-          window_tokens: session?.lastContextWindow || 0,
-          ...(session?.lastAutoCompactWindow
-            ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
-            : {}),
+          window_tokens: windowTokens,
+          ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
         }));
       }
     }
@@ -375,30 +362,40 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
     }
   }
 
-  if (!isSubagentMessage && inner.usage) {
+  if (!isSubagentMessage && inner.usage && inner.model !== "<synthetic>") {
     const used = extractContextTokens(inner.usage);
     if (used !== null) {
       streamState.latestContextTokens = used;
+      if (session) session.lastUsedTokens = used;
+      const windowTokens = session?.lastContextWindow || 0;
+      const threshold = resolveSessionCompactionThreshold(session, windowTokens);
       emit(makeRpcNotification("context/updated", {
         threadId,
         used_tokens: used,
-        window_tokens: session?.lastContextWindow || 0,
-        ...(session?.lastAutoCompactWindow
-          ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
-          : {}),
+        window_tokens: windowTokens,
+        ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
       }));
     }
   }
 
   if (isSubagentMessage) return;
+  if ((inner.model === "<synthetic>" || !inner.model) && typeof msg.local_command_source === "string") {
+    applyLocalCommandSettings(ctx, msg.local_command_source);
+  }
+  const syntheticError = typeof msg.error === "string"
+    && (inner.model === "<synthetic>" || msg.isApiErrorMessage === true || !inner.model);
+  if (typeof msg.error === "string") streamState.errorKind = msg.error;
+  if (!syntheticError) flushHeldErrorItems(emit, streamState);
   const cursorInfo = resolveLiveAssistantForkCursor(msg, threadId, streamState);
+  const deliverText = (item) => {
+    const notification = makeRpcNotification("item/completed", { threadId, turnId, item });
+    if (syntheticError) streamState.heldErrorItems.push({ notification, text: item.content });
+    else emit(notification);
+  };
 
   if (typeof inner.content === "string") {
     if (inner.content) {
-      emit(makeRpcNotification("item/completed", {
-        threadId, turnId,
-        item: { id: `${msgId}:text:0`, type: "assistant", content: inner.content, ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}) },
-      }));
+      deliverText({ id: `${msgId}:text:0`, type: "assistant", content: inner.content, ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}) });
     }
     return;
   }
@@ -430,11 +427,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
       }));
     } else if (block.type === "text" && typeof block.text === "string" && block.text) {
       const forkCursor = cursorInfo && cursorInfo.lastTextBlockIndex === i ? cursorInfo.uuid : undefined;
-      emit(makeRpcNotification("item/completed", {
-        threadId,
-        turnId,
-        item: { id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text, ...(forkCursor ? { forkCursor } : {}) },
-      }));
+      deliverText({ id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text, ...(forkCursor ? { forkCursor } : {}) });
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
       const inputObj = block.input && typeof block.input === "object" ? block.input : {};
       recordObservedToolCall(session, block.id, block.name, inputObj);
@@ -477,13 +470,14 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
   const msgUuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
   const isRoot = msg.parent_tool_use_id == null;
   // Live delivery proof requires exact own non-empty session_id AND exact own message uuid.
+  const uuids = userMessageUuids(msg);
   if (
     isRoot
     && !streamState.sawUserAccepted
     && Boolean(threadId)
     && msgSessionId === threadId
     && streamState.expectedUserUuid
-    && msgUuid === streamState.expectedUserUuid
+    && uuids.includes(streamState.expectedUserUuid)
     && !isLocalCommandEcho(msg)
   ) {
     streamState.sawUserAccepted = true;
@@ -495,10 +489,29 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
       threadId,
       turnId,
       sendId: streamState.sendId || null,
-      itemId: msgUuid,
+      itemId: streamState.expectedUserUuid,
       userText: streamState.userText,
       attachments: streamState.attachments,
     }));
+  }
+  if (isRoot && threadId && msgSessionId === threadId && !isLocalCommandEcho(msg)) {
+    for (const uuid of uuids) {
+      const joined = streamState.midTurn.read(uuid);
+      if (!joined) continue;
+      if (joined.startsAnswer) {
+        // The CLI now answers this message in a native turn of its own, and that result ends ours.
+        streamState.resultOutcome = null;
+        streamState.resultError = null;
+      }
+      emit(makeRpcNotification("user/delivered", {
+        threadId,
+        turnId,
+        sendId: joined.sendId || null,
+        itemId: uuid,
+        userText: joined.userText,
+        attachments: joined.attachments,
+      }));
+    }
   }
 
   const inner = msg.message && typeof msg.message === "object" ? msg.message : {};
@@ -520,7 +533,8 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
     const known = streamState.toolsById.get(toolUseId);
     if (!known) continue;
     const resultText = extractToolResultText(block.content, secrets);
-    const isError = block.is_error === true;
+    const stopped = block.is_error === true && streamState.interrupted;
+    const isError = block.is_error === true && !stopped;
     const diffs = computeToolDiffs(known.toolName, known.input, rawToolResult);
     const { toolArgs } = summarizeToolCall(known.toolName, known.input);
     emit(makeRpcNotification("item/completed", {
@@ -533,8 +547,9 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
         toolId: toolUseId,
         toolName: known.toolName,
         toolKind: known.toolKind,
-        toolStatus: isError ? "error" : "completed",
-        toolResult: resultText,
+        toolStatus: stopped ? "interrupted" : isError ? "error" : "completed",
+        // The text of a stopped call is an instruction to the model, not output.
+        ...(stopped ? { toolInterrupted: true } : { toolResult: resultText }),
         toolError: isError,
         toolPairing: "paired",
         ...(bgTaskId ? { toolBackgroundTaskId: bgTaskId } : {}),
@@ -547,42 +562,66 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
   }
 }
 
-export function handleSystemMessage(ctx, threadId, turnId, msg) {
+export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = null) {
   const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
-    invalidateSessionBackgroundTasks(session, emit, threadId, "session_init");
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
-    if (cmds.length > 0) setCommands(cmds);
+    if (cmds.length > 0) setCommands(withKnownDetails(cmds, ctx.knownCommands?.()));
+    reportFailedServers(ctx, threadId, msg.mcp_servers);
     if (typeof msg.model === "string" && msg.model) {
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
     }
-    if (typeof msg.permissionMode === "string" && msg.permissionMode) {
-      ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
-      if (session) session.permissionMode = msg.permissionMode;
-    }
+    const hadFullAccess = session?.permissionMode === FULL_ACCESS;
+    followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
+    if (hadFullAccess && session.permissionMode === "default") {
+      notify(emit, session, "Claude does not allow Full access on this computer, usually because an organisation manages it. This chat works with less access; the model menu shows which.", { key: "full-access-disallowed" });
+    }
     return;
   }
 
   if (subtype === "compact_boundary") {
-    invalidateSessionBackgroundTasks(session, emit, threadId, "compact_boundary");
     const itemId = typeof msg.uuid === "string" && msg.uuid ? msg.uuid : `${turnId}:compact`;
     const meta = msg.compact_metadata && typeof msg.compact_metadata === "object" ? msg.compact_metadata : {};
     const postTokens = typeof meta.post_tokens === "number" && Number.isFinite(meta.post_tokens)
       ? Math.max(0, Math.round(meta.post_tokens))
       : 0;
     emit(makeRpcNotification("compaction/completed", { threadId, itemId }));
+    const windowTokens = session?.lastContextWindow || 0;
+    const threshold = resolveSessionCompactionThreshold(session, windowTokens);
+    if (session) session.lastUsedTokens = postTokens;
     emit(makeRpcNotification("context/updated", {
       threadId,
       used_tokens: postTokens,
-      window_tokens: session?.lastContextWindow || 0,
+      window_tokens: windowTokens,
+      ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
+    }));
+    if (streamState) streamState.latestContextTokens = postTokens;
+    return;
+  }
+
+  if (subtype === "api_retry") {
+    // Claude tries again by itself here, so this is progress and not a failed turn.
+    emit(makeRpcNotification("api/retry", {
+      threadId,
+      turnId,
+      error: typeof msg.error === "string" ? redactText(msg.error, secrets) : null,
+      errorStatus: msg.error_status ?? null,
+      attempt: msg.attempt ?? null,
+      maxRetries: msg.max_retries ?? null,
+      retryDelayMs: msg.retry_delay_ms ?? null,
     }));
     return;
   }
 
-  if (subtype === "api_retry" || subtype === "api_error") {
+  if (subtype === "permission_denied") {
+    reportDeniedAction(ctx, threadId, turnId, msg, streamState?.toolsById);
+    return;
+  }
+
+  if (subtype === "api_error") {
     const rawErr = typeof msg.error === "string"
       ? msg.error
       : typeof msg.message === "string"
@@ -598,31 +637,57 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
     return;
   }
 
+  if (handleClaudeNotice(ctx, threadId, turnId, msg, normalizeCommandsList)) return;
   handleSdkTaskMessage(ctx, threadId, turnId, msg, ctx.handleGeneration || 0);
 }
 
-export const DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS = 15_000;
-export const DEFAULT_IDLE_QUERY_TTL_MS = 300_000;
-const SUGGESTION_TEARDOWN_TIMEOUT_MS = 2_000;
-const MAX_SUGGESTION_CHARS = 512;
+/** Between turns only notices and background work are followed. */
+export function handleIdleMessage(ctx, session, threadId, msg, generation) {
+  if (!handleClaudeNotice(ctx, threadId, null, msg, normalizeCommandsList)) {
+    routeIdleSdkTaskMessage(ctx, session, threadId, msg, generation);
+  }
+}
 
 export function createSessionRecord(launchScope, {
   sessionId, cwd, model = null, effort = null, permissionMode = "default",
   allowDangerouslySkipPermissions = false, allowedTools = [], disallowedTools = [],
-  systemPrompt = "", persisted = false, identityPinned = false,
-  forkedFrom = null, forkConsumed = false,
+  systemPrompt = "", persisted = false, identityPinned = false, modeBeforePlan = null,
 }) {
   return {
-    sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
+    sessionId, cwd, model, effort, permissionMode, modeBeforePlan,
+    allowDangerouslySkipPermissions: allowDangerouslySkipPermissions
+      || grantsFullAccess({ permissionMode, modeBeforePlan }, permissionMode),
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-    systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed,
+    systemPrompt, persisted, identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
-    lastContextWindow: 0, lastAutoCompactWindow: null, scope: { ...launchScope },
+    lastContextWindow: 0, lastAutoCompactWindow: null, lastCompactionThreshold: null, lastUsedTokens: null,
+    promptCache: null, scope: { ...launchScope },
   };
 }
 
-export function resolveTurnOutcome(streamState, aborted) {
+/** Updates a session's reported auto-compact window/threshold from Query.getContextUsage() without guessing. */
+export function applyContextUsageSnapshot(session, contextUsage, emit = null) {
+  if (!session) return false;
+  const info = extractAutoCompactInfo(contextUsage);
+  if (!info) return false;
+  const prevThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
+  session.lastAutoCompactWindow = info.autoCompactWindow;
+  session.lastCompactionThreshold = info.compactionThreshold;
+  const nextThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
+  if (emit && session.lastUsedTokens !== null && session.lastContextWindow > 0
+    && nextThreshold !== prevThreshold && nextThreshold !== undefined) {
+    emit(makeRpcNotification("context/updated", {
+      threadId: session.sessionId,
+      used_tokens: session.lastUsedTokens,
+      window_tokens: session.lastContextWindow,
+      compaction_threshold_tokens: nextThreshold,
+    }));
+  }
+  return true;
+}
+
+export function resolveTurnOutcome(streamState, aborted, hostCloseReason = null) {
   if (aborted) {
     return { status: "interrupted", error: null };
   }
@@ -630,425 +695,48 @@ export function resolveTurnOutcome(streamState, aborted) {
     return { status: "failed", error: streamState.resultError || "Claude turn ended with an error" };
   }
   if (streamState.resultOutcome === "success") {
-    if (streamState.sawUserAccepted) {
+    if (streamState.sawUserAccepted || streamState.cliStarted) {
       return { status: "completed", error: null };
     }
     return { status: "failed", error: "Claude SDK finished without confirming user message delivery" };
   }
-  return { status: "failed", error: "Claude SDK stream ended without a terminal result" };
-}
-
-export function emptyPromptStream(signal) {
   return {
-    async *[Symbol.asyncIterator]() {
-      if (signal?.aborted) return;
-      await new Promise((resolve) => {
-        if (!signal) {
-          resolve();
-          return;
-        }
-        signal.addEventListener("abort", resolve, { once: true });
-      });
-    },
+    status: "failed",
+    error: hostCloseReason
+      ? `Domios closed the Claude session before its turn finished (${hostCloseReason})`
+      : "Claude SDK stream ended without a terminal result",
   };
 }
 
-export function withTimeout(promise, ms, label) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
+function reportPromptCache({ emit, session }, threadId, msg) {
+  const { model = null, usage } = msg.event.message ?? {};
+  const previous = session?.promptCache?.model === model ? session.promptCache.ttlMs : null;
+  const ttlMs = promptCacheTtlMs(usage, previous);
+  if (session) session.promptCache = ttlMs === null ? null : { model, ttlMs };
+  emit(makeRpcNotification("cache/updated", {
+    threadId,
+    contextTokens: extractContextTokens(usage) ?? 0,
+    // The frame arrives after the request's time to first token.
+    ageMs: Math.max(0, Math.round(Number(msg.ttft_ms) || 0)),
+    ...(ttlMs === null ? {} : { ttlMs }),
+  }));
 }
 
-export function classifyPromptSuggestionMessage(msg, threadId, secrets = []) {
-  if (!msg || typeof msg !== "object" || msg.type !== "prompt_suggestion") {
-    return null;
-  }
-  const msgSessionId = extractMsgSessionId(msg);
-  if (!threadId || msgSessionId !== threadId) {
-    return { kind: "rejected_foreign" };
-  }
-  if (typeof msg.suggestion !== "string") {
-    return { kind: "rejected_empty" };
-  }
-  const trimmed = redactText(msg.suggestion, secrets).trim();
-  if (!trimmed) {
-    return { kind: "rejected_empty" };
-  }
-  const uuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
-  return {
-    kind: "accepted",
-    suggestion: trimmed.slice(0, MAX_SUGGESTION_CHARS),
-    uuid,
-  };
+function answeredUuids(msg) {
+  return [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])]
+    .filter((uuid) => typeof uuid === "string" && uuid);
 }
 
-export function extractPromptSuggestionMessage(msg, threadId, secrets = []) {
-  const classified = classifyPromptSuggestionMessage(msg, threadId, secrets);
-  if (classified?.kind !== "accepted") return null;
-  return { suggestion: classified.suggestion, uuid: classified.uuid };
-}
-
-export function emitSuggestionDiagnostic(emit, enabled, payload) {
-  if (!enabled) return;
-  emit(makeRpcNotification("prompt/suggestionDiagnostic", payload));
-}
-
-export async function teardownQueryHandle(iterator, queryHandle) {
-  const ops = [];
-  if (typeof iterator?.return === "function") {
-    ops.push(Promise.resolve().then(() => iterator.return()).catch(() => {}));
+// On resume the CLI first settles its own queued prompts (orphaned task notifications), each with a result.
+function resultBelongsToTurn(msg, { expectedUserUuid, midTurn, cliStarted }) {
+  // The CLI runs one turn at a time, so the next result is the one that ends its own turn.
+  if (cliStarted) return true;
+  const answered = answeredUuids(msg);
+  if (expectedUserUuid && answered.length > 0) {
+    return answered.some((uuid) => uuid === expectedUserUuid || midTurn.owns(uuid));
   }
-  if (typeof queryHandle?.close === "function") {
-    ops.push(Promise.resolve().then(() => queryHandle.close()).catch(() => {}));
-  }
-  if (ops.length === 0) return;
-  await Promise.race([
-    Promise.allSettled(ops),
-    new Promise((resolve) => {
-      const timer = setTimeout(resolve, SUGGESTION_TEARDOWN_TIMEOUT_MS);
-      timer.unref?.();
-    }),
-  ]);
-}
-
-function classifyIdleFrameKind(msg) {
-  const type = typeof msg?.type === "string" ? msg.type : "";
-  if (type === "system") {
-    return msg?.subtype === "session_state_changed" ? "sys_state" : "sys_other";
-  }
-  if (type === "rate_limit_event") return "rate_limit";
-  if (type === "user") return "user";
-  if (type === "assistant") return "assistant";
-  if (type === "stream_event") return "stream_event";
-  if (type === "result") return "result";
-  return "other";
-}
-
-function emptyPostResultStats() {
-  return {
-    idleSysState: 0,
-    idleOther: 0,
-    lastIdleKind: "none",
-    preResultSuggestions: 0,
-  };
-}
-
-export function createReusableQuerySession({
-  queryHandle,
-  channel,
-  queryController,
-  fingerprint,
-  optionPassed = false,
-  emit,
-  getSecrets,
-  isCurrentSession,
-  isClosed,
-  handleGeneration = 0,
-  onIdleTaskMessage = null,
-  suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
-  idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
-  onDead = () => {},
-}) {
-  const iterator = queryHandle[Symbol.asyncIterator]();
-  const observed = { model: null, permissionMode: null };
-  let initAck = typeof queryHandle?.initializationResult === "function" ? "pending" : "unsupported";
-  if (initAck === "pending") {
-    Promise.resolve(queryHandle.initializationResult()).then(
-      () => { initAck = "ok"; },
-      () => { initAck = "error"; },
-    );
-  }
-  let dead = false;
-  let sendCount = 0;
-  let currentTurn = null;
-  let streamEndOutcome = null;
-  let suggestionWindow = null;
-  let lastSuggestionDiag = null;
-  let bufferedPostResultSuggestion = null;
-  let postResultStats = emptyPostResultStats();
-  let idleTimer = null;
-  let teardownPromise = null;
-  let windowSeq = 0;
-
-  const clearIdleTimer = () => {
-    if (idleTimer) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  };
-
-  const recordNonSuggestionIdleFrame = (msg) => {
-    const kind = classifyIdleFrameKind(msg);
-    const target = suggestionWindow || postResultStats;
-    if (kind === "sys_state") {
-      target.idleSysState = Math.min(65535, target.idleSysState + 1);
-    } else {
-      target.idleOther = Math.min(65535, target.idleOther + 1);
-    }
-    target.lastIdleKind = kind;
-  };
-
-  const closeSuggestionWindow = (fallbackOutcome, stageAtEnd = "post_result_tail") => {
-    if (!suggestionWindow) return;
-    const win = suggestionWindow;
-    suggestionWindow = null;
-    windowSeq += 1;
-    clearTimeout(win.timer);
-    const outcome = fallbackOutcome === "timeout" ? win.rejectedOutcome || fallbackOutcome : fallbackOutcome;
-    emitSuggestionDiagnostic(emit, true, {
-      stage: "sdk_tail",
-      threadId: win.threadId,
-      turnId: win.turnId,
-      outcome,
-      mismatchCount: win.mismatchCount,
-      stageAtEnd,
-      idleSysState: win.idleSysState,
-      idleOther: win.idleOther,
-      lastIdleKind: win.lastIdleKind,
-      preResultSuggestions: win.preResultSuggestions,
-      initAck,
-    });
-    lastSuggestionDiag = {
-      threadId: win.threadId,
-      turnId: win.turnId,
-      diagnosticsEnabled: win.diagnosticsEnabled,
-      mismatchCount: win.mismatchCount,
-      idleSysState: win.idleSysState,
-      idleOther: win.idleOther,
-      lastIdleKind: win.lastIdleKind,
-      preResultSuggestions: win.preResultSuggestions,
-      lateReported: false,
-    };
-  };
-
-  const handleIdleMessage = (msg, beforeStreamEnd = false) => {
-    if (!msg || typeof msg !== "object") return;
-    if (msg.type !== "prompt_suggestion") {
-      if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)) {
-        const msgSessionId = extractMsgSessionId(msg);
-        if (msgSessionId === null || msgSessionId === fingerprint.sessionId) {
-          onIdleTaskMessage?.(msg, fingerprint.sessionId, handleGeneration);
-        }
-      }
-      recordNonSuggestionIdleFrame(msg);
-      return;
-    }
-    if (!suggestionWindow) {
-      if (lastSuggestionDiag?.diagnosticsEnabled && !lastSuggestionDiag.lateReported) {
-        lastSuggestionDiag.lateReported = true;
-        emitSuggestionDiagnostic(emit, true, {
-          stage: "sdk_tail",
-          threadId: lastSuggestionDiag.threadId,
-          turnId: lastSuggestionDiag.turnId,
-          outcome: "rejected_late",
-          mismatchCount: lastSuggestionDiag.mismatchCount,
-          stageAtEnd: "idle_late",
-          idleSysState: lastSuggestionDiag.idleSysState,
-          idleOther: lastSuggestionDiag.idleOther,
-          lastIdleKind: lastSuggestionDiag.lastIdleKind,
-          preResultSuggestions: lastSuggestionDiag.preResultSuggestions,
-          initAck,
-        });
-      }
-      return;
-    }
-    if ((dead && !beforeStreamEnd) || isClosed() || !isCurrentSession(fingerprint.sessionRef)) {
-      closeSuggestionWindow("cancelled", "post_result_tail");
-      return;
-    }
-    const classified = classifyPromptSuggestionMessage(msg, suggestionWindow.threadId, getSecrets());
-    if (classified?.kind === "accepted") {
-      emit(makeRpcNotification("prompt/suggestion", {
-        threadId: suggestionWindow.threadId,
-        turnId: suggestionWindow.turnId,
-        suggestion: classified.suggestion,
-        ...(classified.uuid ? { uuid: classified.uuid } : {}),
-      }));
-      closeSuggestionWindow("received", "post_result_tail");
-      return;
-    }
-    if (classified?.kind === "rejected_foreign") {
-      suggestionWindow.mismatchCount = Math.min(65535, suggestionWindow.mismatchCount + 1);
-      suggestionWindow.rejectedOutcome = "rejected_foreign";
-    } else if (classified?.kind === "rejected_empty") {
-      suggestionWindow.rejectedOutcome = suggestionWindow.rejectedOutcome || "rejected_empty";
-    }
-  };
-
-  const closeInternal = (reason = "cancelled", preserveBuffered = false) => {
-    dead = true;
-    clearIdleTimer();
-    closeSuggestionWindow(reason, "post_result_tail");
-    if (!preserveBuffered) bufferedPostResultSuggestion = null;
-    channel.close();
-    if (!queryController.signal.aborted) {
-      queryController.abort();
-    }
-    if (!teardownPromise) {
-      teardownPromise = teardownQueryHandle(iterator, queryHandle);
-    }
-    return teardownPromise;
-  };
-
-  const finishTurnStream = (error) => {
-    const turn = currentTurn;
-    currentTurn = null;
-    if (turn) {
-      turn.onEnded(error);
-    }
-  };
-
-  void (async () => {
-    let streamError = null;
-    try {
-      while (!dead) {
-        const step = await iterator.next();
-        if (step.done) break;
-        if (isClosed()) break;
-        const msg = step.value;
-        if (currentTurn) {
-          currentTurn.onMessage(msg);
-          continue;
-        }
-        if (bufferedPostResultSuggestion !== null && msg?.type === "prompt_suggestion") {
-          if (bufferedPostResultSuggestion.length < 4) {
-            bufferedPostResultSuggestion.push(msg);
-          }
-          continue;
-        }
-        handleIdleMessage(msg);
-      }
-    } catch (error) {
-      streamError = error;
-    } finally {
-      streamEndOutcome = streamError ? "error" : "eof_without_frame";
-      dead = true;
-      clearIdleTimer();
-      finishTurnStream(streamError);
-      closeSuggestionWindow(streamEndOutcome, "post_result_tail");
-      onDead();
-      await closeInternal(streamEndOutcome, true);
-    }
-  })();
-
-  const checkReuse = (nextFingerprint) => {
-    if (dead) return { ok: false, reason: "dead" };
-    if (isClosed()) return { ok: false, reason: "closed" };
-    if (currentTurn !== null) return { ok: false, reason: "busy" };
-    if (channel.isClosed()) return { ok: false, reason: "channel_closed" };
-    if (queryController.signal.aborted) return { ok: false, reason: "aborted" };
-    return compareQueryFingerprints(fingerprint, nextFingerprint, observed);
-  };
-
-  const sessionObj = {
-    queryHandle,
-    channel,
-    activeToolHandler: null,
-    isDead: () => dead,
-    getSendCount: () => sendCount,
-    promptSuggestionsPassed: () => Boolean(optionPassed),
-    getInitAck: () => initAck,
-    checkReuse,
-    canReuse: (nextFingerprint) => checkReuse(nextFingerprint).ok,
-    noteObservedState: ({ model, permissionMode } = {}) => {
-      if (typeof model === "string" && model.trim()) {
-        observed.model = model.trim();
-      }
-      if (typeof permissionMode === "string" && permissionMode.trim()) {
-        observed.permissionMode = permissionMode.trim();
-      }
-    },
-    matchesSettings: ({ model, effort, permissionMode, allowDangerouslySkipPermissions }) => (
-      (effort || "") === fingerprint.effort
-      && matchesReusableModel(fingerprint.model, observed.model, model)
-      && matchesReusablePermissionMode(
-        fingerprint.permissionMode,
-        fingerprint.allowDangerouslySkipPermissions,
-        observed.permissionMode,
-        permissionMode,
-        allowDangerouslySkipPermissions,
-      )
-    ),
-    updateSessionId: (nextSessionId) => {
-      if (typeof nextSessionId === "string" && nextSessionId) {
-        fingerprint.sessionId = nextSessionId;
-      }
-    },
-    beginTurn: ({ onMessage, onEnded }) => {
-      clearIdleTimer();
-      closeSuggestionWindow("cancelled", "post_result_tail");
-      lastSuggestionDiag = null;
-      bufferedPostResultSuggestion = [];
-      postResultStats = emptyPostResultStats();
-      sendCount = Math.min(65535, sendCount + 1);
-      currentTurn = { onMessage, onEnded };
-      return sendCount;
-    },
-    detachCurrentTurn: (preResultSuggestions = 0) => {
-      currentTurn = null;
-      postResultStats.preResultSuggestions = Math.min(65535, Math.max(0, Number(preResultSuggestions) || 0));
-    },
-    finishTurn: ({ keepAlive, armSuggestion = null }) => {
-      currentTurn = null;
-      sessionObj.activeToolHandler = null;
-      const buffered = bufferedPostResultSuggestion || [];
-      bufferedPostResultSuggestion = null;
-      const stats = postResultStats;
-      postResultStats = emptyPostResultStats();
-      if (armSuggestion) {
-        const mySeq = ++windowSeq;
-        const win = {
-          seq: mySeq,
-          threadId: armSuggestion.threadId,
-          turnId: armSuggestion.turnId,
-          diagnosticsEnabled: Boolean(armSuggestion.diagnosticsEnabled),
-          mismatchCount: 0,
-          rejectedOutcome: null,
-          idleSysState: stats.idleSysState,
-          idleOther: stats.idleOther,
-          lastIdleKind: stats.lastIdleKind,
-          preResultSuggestions: stats.preResultSuggestions,
-          timer: null,
-        };
-        suggestionWindow = win;
-        if (keepAlive || streamEndOutcome === "eof_without_frame") {
-          for (const msg of buffered) {
-            if (!suggestionWindow) break;
-            handleIdleMessage(msg, true);
-          }
-        }
-        if (suggestionWindow && keepAlive && !dead && !isClosed()) {
-          win.timer = setTimeout(() => {
-            if (suggestionWindow?.seq !== mySeq) return;
-            closeSuggestionWindow("timeout", "post_result_tail");
-          }, suggestionTimeoutMs);
-          win.timer.unref?.();
-        }
-      }
-      if (!keepAlive || dead || isClosed()) {
-        return closeInternal(streamEndOutcome || "cancelled");
-      }
-      clearIdleTimer();
-      idleTimer = setTimeout(() => {
-        if (currentTurn === null && !dead && !hasLiveBackgroundTasks(fingerprint.sessionRef)) {
-          void closeInternal("cancelled");
-        }
-      }, idleTtlMs);
-      idleTimer.unref?.();
-      return Promise.resolve();
-    },
-    close: (reason = "cancelled") => {
-      sessionObj.activeToolHandler = null;
-      finishTurnStream(null);
-      return closeInternal(reason);
-    },
-  };
-
-  return sessionObj;
+  const origin = msg.origin?.kind;
+  return !origin || origin === "human";
 }
 
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
@@ -1056,22 +744,32 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const msgSessionId = extractMsgSessionId(msg);
   if (msg?.type === "stream_event") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
+    // A sub-agent has its own model, context and text; its work reaches the chat through its task card.
+    if (msg.parent_tool_use_id) return;
+    flushHeldErrorItems(emit, streamState);
     streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
+    if (msg.event?.type === "message_start") reportPromptCache(ctx, threadId, msg);
     return;
   }
   if (msg?.type === "assistant") {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
-    streamState.sawSubstantiveOutput = true;
+    if (!msg.parent_tool_use_id) streamState.sawSubstantiveOutput = true;
     handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
   if (msg?.type === "user") {
+    flushHeldErrorItems(emit, streamState);
     handleUserMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
   if (msg?.type === "system") {
-    handleSystemMessage(ctx, threadId, turnId, msg);
+    if (msg.subtype === "init") streamState.midTurn.noteInit(msg);
+    handleSystemMessage(ctx, threadId, turnId, msg, streamState);
+    return;
+  }
+  if (msg?.type === "command_lifecycle") {
+    if (streamState.midTurn.noteLifecycle(msg)) streamState.sawResult = true;
     return;
   }
   if (msg?.type === "background_tasks_changed") {
@@ -1098,10 +796,10 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   if (msg?.type === "result") {
     const resultSessionId = extractMsgSessionId(msg);
     // Foreign or sessionless result frames can never finish the owned turn.
-    if (!threadId || resultSessionId !== threadId) {
+    if (!threadId || resultSessionId !== threadId || !resultBelongsToTurn(msg, streamState)) {
       return;
     }
-    streamState.sawResult = true;
+    streamState.sawResult = streamState.midTurn.settles(answeredUuids(msg));
     const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
     const isError = msg.is_error === true || (Boolean(subtype) && subtype !== "success");
     if (isError) {
@@ -1115,21 +813,37 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       const redacted = redactText(detail, secrets);
       streamState.resultOutcome = "failed";
       streamState.resultError = redacted;
-      emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
+      if (!streamState.interrupted) {
+        const trimmedDetail = detail.trim();
+        const trimmedRedacted = redacted.trim();
+        for (const held of streamState.heldErrorItems.splice(0)) {
+          const heldText = held.text.trim();
+          const sameAsResult = heldText === trimmedDetail || redactText(heldText, secrets).trim() === trimmedRedacted;
+          if (!sameAsResult) emit(held.notification);
+        }
+        const { errorKind } = streamState;
+        emit(makeRpcNotification("error", { threadId, turnId, message: redacted, ...(errorKind ? { errorKind } : {}) }));
+      } else {
+        flushHeldErrorItems(emit, streamState);
+      }
     } else {
+      flushHeldErrorItems(emit, streamState);
       streamState.resultOutcome = "success";
+      streamState.resultError = null;
     }
+    // A late message is answered in its own result, which must not inherit this one's failure.
+    streamState.errorKind = null;
     const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
     if (totals && !streamState.emittedResultUsage) {
-      streamState.emittedResultUsage = true;
+      // Totals are cumulative per process, so the result that ends the turn replaces a held one.
+      streamState.emittedResultUsage = streamState.sawResult;
       if (totals.window_tokens && session) {
         session.lastContextWindow = totals.window_tokens;
       }
-      const usedTokens = streamState.latestContextTokens ?? extractContextTokens(msg.usage);
+      const usedTokens = resultContextTokens(msg.usage, streamState);
+      if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;
       const windowTokens = totals.window_tokens || session?.lastContextWindow || 0;
-      const threshold = session?.lastAutoCompactWindow
-        ? compactionThresholdFromWindow(session.lastAutoCompactWindow, windowTokens)
-        : undefined;
+      const threshold = resolveSessionCompactionThreshold(session, windowTokens);
       if (usedTokens !== null) {
         emit(makeRpcNotification("context/updated", {
           threadId,

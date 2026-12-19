@@ -104,6 +104,12 @@ pub(super) fn is_workspace_app_path(path: &str) -> bool {
         || is_plugin_package_path(bare)
 }
 
+pub(super) fn is_local_only_workspace_app_path(bare: &str) -> bool {
+    bare == "/api/apps/local-origin"
+        || (bare.starts_with("/api/apps/")
+            && (bare.ends_with("/remote-frame") || bare.ends_with("/remote-frame/revoke")))
+}
+
 pub(super) fn preflight_outbound(
     identity: &crate::auth::CallerIdentity,
     headers: &axum::http::HeaderMap,
@@ -112,10 +118,10 @@ pub(super) fn preflight_outbound(
     let is_local = matches!(identity, crate::auth::CallerIdentity::Local);
     if is_workspace_app_path(&req.path) {
         let bare = codeterm_service_core::api_support::access_policy::request_path(&req.path);
-        if bare == "/api/apps/local-origin" {
+        if is_local_only_workspace_app_path(bare) {
             return Err((
                 axum::http::StatusCode::FORBIDDEN,
-                "Workspace app local origin is local-only".into(),
+                "Workspace app frame endpoint is local-only".into(),
             ));
         }
         if !is_local || headers.contains_key("x-codeterm-tab-id") {
@@ -130,10 +136,31 @@ pub(super) fn preflight_outbound(
     Ok(is_login_code)
 }
 
-pub(super) fn is_sensitive_relay(method: &str, path: &str, body: &serde_json::Value) -> bool {
+/// An answer to a prompt always counts: this side cannot know that it is a password.
+fn answers_prompt(method: &str, path: &str) -> bool {
+    let bare = path.split('?').next().unwrap_or(path);
+    method.eq_ignore_ascii_case("POST")
+        && bare.starts_with("/api/tabs/")
+        && bare.ends_with("/prompt/respond")
+}
+
+fn is_sensitive_relay(method: &str, path: &str, body: &serde_json::Value) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
     is_runtime_login_code_relay(method, path, body)
+        || answers_prompt(method, path)
         || (method.eq_ignore_ascii_case("POST") && bare == "/api/secure-input/deliver")
+}
+
+pub(super) fn zeroize_if_sensitive(method: &str, path: &str, body: &mut serde_json::Value) {
+    if answers_prompt(method, path) {
+        if let Some(text) = body.get_mut("text") {
+            // Moved, not copied, under a key the shared wiper knows.
+            zeroize_login_body(&mut serde_json::json!({ "value": text.take() }));
+        }
+    }
+    if is_sensitive_relay(method, path, body) {
+        zeroize_login_body(body);
+    }
 }
 
 pub(super) fn zeroize_login_body(body: &mut serde_json::Value) {
@@ -146,3 +173,6 @@ fn is_dot_segment(segment: &str) -> bool {
         "." | ".."
     )
 }
+
+#[cfg(test)]
+mod tests;

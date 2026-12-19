@@ -1000,6 +1000,14 @@ export function StorePluginsTab({
                   />
                 </section>
               )}
+              {selectedEntry.fallback && (
+                <section className="store-sheet-sec">
+                  <div role="status" data-testid="extensions-plugin-fallback" className="store-sheet-warn-text">
+                    Running the bundled version {selectedEntry.fallback.running_version}. This Domios version cannot load
+                    the installed {selectedEntry.fallback.installed_version ?? "copy"}: {selectedEntry.fallback.reason}
+                  </div>
+                </section>
+              )}
               {selectedEntry.installed && selectedEntry.capabilities?.agent_provider && selectedDescriptor && (
                 <ProviderOverviewStatus
                   descriptor={selectedDescriptor}

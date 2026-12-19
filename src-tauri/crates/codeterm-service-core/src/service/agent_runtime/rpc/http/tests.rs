@@ -44,7 +44,31 @@ fn sse_decodes_split_utf8_crlf_comments_and_multiline_data() {
 }
 
 #[test]
-fn sse_fails_closed_on_malformed_or_oversized_events() {
+fn sse_drops_an_oversized_event_whole_and_decodes_the_next_one() {
+    for ending in ["\n\n", "\r\n\r\n", "\ndata: tail\n\n"] {
+        // The limit is crossed by the blank line, the line end, or the text itself.
+        for spare in [0, 1, 2] {
+            let mut input = b"data: ".to_vec();
+            input.resize(sse::EVENT_LIMIT + spare - 1, b'x');
+            input.extend_from_slice(ending.as_bytes());
+            input.extend_from_slice(b"data: {\"next\":true}\n\n");
+            let mut decoder = sse::Decoder::default();
+            let results: Vec<_> = input
+                .iter()
+                .filter_map(|&byte| decoder.push(byte).transpose())
+                .collect();
+            assert_eq!(results.len(), 2, "{ending:?} {spare}");
+            assert!(matches!(
+                results[0],
+                Err(RuntimeFailure::SseEventTooLarge { .. })
+            ));
+            assert_eq!(results[1].as_deref(), Ok(&b"{\"next\":true}"[..]));
+        }
+    }
+}
+
+#[test]
+fn sse_names_malformed_and_oversized_events() {
     let data = decode_sse(b"data: {bad}\n\n").unwrap();
     assert!(sse::parse_event(&data[0]).is_err());
     let mut oversized =
@@ -97,7 +121,26 @@ fn decode_sse(input: &[u8]) -> Result<Vec<Vec<u8>>, RuntimeFailure> {
 }
 
 #[tokio::test]
-async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
+async fn a_failed_history_read_fails_alone() {
+    let (client, mut messages) = Client::channel(None, 16, 16);
+    let call = RpcCall {
+        method: "history".into(),
+        params: Value::Null,
+        target: None,
+    };
+    let answer = async {
+        let write = messages.recv().await.unwrap();
+        let frame = serde_json::from_str(&write.text).unwrap();
+        lost_after_handoff(&client, &frame, write, failure("opaque read failure"))
+    };
+    let (reply, transport) = tokio::join!(client.request_guarded(&call, None), answer);
+    assert_eq!(reply, Err(failure("opaque read failure")));
+    assert_eq!(transport, Ok(()), "the runtime and its turn stay open");
+    assert!(client.0.state.lock().pending.is_empty());
+}
+
+#[tokio::test]
+async fn http_event_stream_reconnects_after_every_loss_and_marks_each_gap() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     let endpoint = origin.join("event").unwrap();
@@ -116,7 +159,7 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
     let mut events = client.subscribe();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let fixture = async {
-        for value in ["first", "after-gap"] {
+        for value in ["first", "after-gap", "after-second-gap"] {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = BufReader::new(socket);
             let mut request = String::new();
@@ -129,7 +172,7 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
                     break;
                 }
             }
-            let body = format!("data: {}\n\n", json!({"value":value}));
+            let body = format!("data: {{bad}}\n\ndata: {}\n\n", json!({"value":value}));
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -140,6 +183,8 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
                 .await
                 .unwrap();
         }
+        // Only a runtime that no longer answers ends the stream.
+        drop(listener.accept().await.unwrap());
     };
     let read = async {
         let initial = connect_events(&http, &endpoint, &launch).await.unwrap();
@@ -155,16 +200,25 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
             .await,
             Err(RuntimeFailure::PipeFailure { .. })
         ));
+        let skipped = events.try_recv().unwrap();
         let first = events.try_recv().unwrap();
         let gap = events.try_recv().unwrap();
+        let skipped_again = events.try_recv().unwrap();
         let resumed = events.try_recv().unwrap();
-        assert_eq!([first.sequence, gap.sequence, resumed.sequence], [1, 2, 3]);
+        assert!(skipped.frame.is_none() && skipped_again.frame.is_none());
+        assert_eq!([first.sequence, gap.sequence, resumed.sequence], [2, 3, 5]);
         assert!(
             matches!(first.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "first")
         );
         assert!(gap.frame.is_none());
         assert!(
             matches!(resumed.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "after-gap")
+        );
+        let last = std::iter::from_fn(|| events.try_recv().ok())
+            .last()
+            .unwrap();
+        assert!(
+            matches!(last.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "after-second-gap")
         );
     };
     tokio::time::timeout(Duration::from_secs(5), async {

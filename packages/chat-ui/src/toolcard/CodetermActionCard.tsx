@@ -6,6 +6,7 @@ import { describeAction, isSend, navigationTarget, parseSend, taskActivityMetada
 import { CompactMessageContent } from "../codeterm/CompactMessageContent";
 import { SentMessageBubble } from "../codeterm/SentMessageBubble";
 import { usePluginNameResolver } from "../codeterm/PluginNames";
+import { useLiveTabNameResolver } from "../codeterm/TabNames";
 import type { PluginNameResolver } from "../codeterm/pluginAction";
 import { ToolCardActionButton, ToolCardChips, ToolCardFrame } from "./ToolCardFrame";
 import type { OpenPlan, ResolvedChatPlanRef } from "../codeterm/LinkedText";
@@ -121,11 +122,13 @@ function ActionBody({ event, action, navigation, inlineTabAction }: { event: Too
 
 /** The card template's body alone, for a segment shown inline under its tree line; `fallback` when the template has nothing. */
 export function CodetermActionDetail({ event, invocation, fallback, ...navigation }: CodetermNavigationProps & { event: ToolEvent; invocation?: CodetermInvocation; fallback: ReactNode }) {
-  const action = codetermAction(event, invocation, navigation, usePluginNameResolver());
+  const resolveTabName = useLiveTabNameResolver(navigation.resolveTabName);
+  const liveNavigation = { ...navigation, resolveTabName };
+  const action = codetermAction(event, invocation, liveNavigation, usePluginNameResolver());
   if (!action.hasBody) return <>{fallback}</>;
   return (
     <div data-testid="codeterm-action-detail" className="grid min-w-0 gap-1">
-      <ActionBody event={event} action={action} navigation={navigation} inlineTabAction />
+      <ActionBody event={event} action={action} navigation={liveNavigation} inlineTabAction />
     </div>
   );
 }
@@ -136,14 +139,15 @@ export function CodetermSentContent({ event, invocation, technicalCommand, embed
   technicalCommand?: string;
   embedded?: boolean;
 }) {
+  const resolveTabName = useLiveTabNameResolver(navigation.resolveTabName);
   const target = navigationTarget(invocation, event.result);
-  const resolvedTargetName = target?.kind === "tab" ? navigation.resolveTabName?.(target.id) : undefined;
+  const resolvedTargetName = target?.kind === "tab" ? resolveTabName?.(target.id) : undefined;
   return <>
     <SentMessageBubble
       eventId={event.id}
       inv={invocation}
       result={event.result}
-      resolveTabName={navigation.resolveTabName}
+      resolveTabName={resolveTabName}
       resolvePeerName={navigation.resolvePeerName}
       onOpenPlan={navigation.onOpenPlan}
       resolvePlanRef={navigation.resolvePlanRef}
@@ -160,11 +164,13 @@ export function CodetermSentContent({ event, invocation, technicalCommand, embed
 }
 
 export function CodetermActionCard({ event, invocation, expanded, onToggle, ...navigation }: Props) {
-  const action = codetermAction(event, invocation, navigation, usePluginNameResolver());
+  const resolveTabName = useLiveTabNameResolver(navigation.resolveTabName);
+  const liveNavigation = { ...navigation, resolveTabName };
+  const action = codetermAction(event, invocation, liveNavigation, usePluginNameResolver());
   const { inv, descriptor, target, taskTitle, canNavigate, sendSucceeded, sendPending } = action;
   if (action.sent && inv) {
     const command = toolCommand(event).command;
-    return <CodetermSentContent event={event} invocation={inv} technicalCommand={command} {...navigation} />;
+    return <CodetermSentContent event={event} invocation={inv} technicalCommand={command} {...liveNavigation} />;
   }
   const collapsedChips = descriptor.chips.filter((chip) => !/\b(?:pl|task|sec|sp|spec|mem|src)_[a-z0-9][a-z0-9_-]*/i.test(chip));
   const displayEvent: ToolEvent = {

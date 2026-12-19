@@ -12,6 +12,7 @@ use super::{
     model::RuntimeFailure,
     process::Process,
 };
+use crate::lock_hold::TimedMutex;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::pty::PendingPrompt;
@@ -155,6 +156,17 @@ impl Bridge {
 }
 static BRIDGES: LazyLock<Mutex<HashMap<String, Arc<Bridge>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn apply_priority(lower: bool) {
+    let bridges: Vec<Arc<Bridge>> = BRIDGES.lock().values().cloned().collect();
+    let mut terminals = Vec::new();
+    for bridge in bridges {
+        terminals.extend(bridge.state.lock().terminals.values().cloned());
+    }
+    for terminal in terminals {
+        terminal.apply_priority(lower);
+    }
+}
 
 pub(super) fn install(
     context: &RuntimeContext,
@@ -325,7 +337,7 @@ fn failure(message: String) -> RpcFailure {
 }
 
 fn commit_scoped_write(
-    context: &Mutex<RuntimeContext>,
+    context: &TimedMutex<RuntimeContext>,
     expected: &RuntimeContext,
     commit: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -662,6 +674,7 @@ pub(super) async fn handle(
                         },
                         prompt: Some(prompt.clone()),
                         permission: None,
+                        outlives_turn: false,
                     },
                 );
                 false
@@ -868,6 +881,7 @@ async fn execute(
                         );
                     }
                 });
+                let lower_priority = owner.configuration().agent.lower_agent_child_priority;
                 let terminal = terminal::Terminal::spawn_with_callbacks(
                     &command,
                     &cwd,
@@ -875,6 +889,7 @@ async fn execute(
                     &env,
                     on_exit.clone(),
                     Some(on_output),
+                    lower_priority,
                 )?;
                 state.terminals.insert(id.clone(), terminal);
                 drop(state);
@@ -952,7 +967,7 @@ fn publish_terminal_output(
     else {
         return;
     };
-    let item = {
+    let (item, cursor) = {
         let mut cache = session.cache.lock();
         let Some(mut item) = cache.get(&row.id).cloned().filter(|item| {
             item.tool_background_task_id.as_deref() == Some(terminal_id)
@@ -967,13 +982,16 @@ fn publish_terminal_output(
         }
         item.tool_result = row.tool_result;
         item.tool_exit_code = row.tool_exit_code;
-        cache.reconcile(item)
+        let item = cache.reconcile(item);
+        let cursor = cache.items_cursor_for(&item);
+        (item, cursor)
     };
     if public {
         crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
             svc.ui.as_ref(),
             &current.tab_id,
             &item,
+            Some(&cursor),
             current.thread_id.as_deref(),
             Some(&current.binding_nonce),
             None,

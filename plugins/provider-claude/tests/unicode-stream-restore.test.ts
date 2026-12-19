@@ -9,6 +9,7 @@ import { createTurnStreamState, processTurnMessage } from "../sdk-host/stream.mj
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { storeTranscript } from "./scripted-session";
 
 function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   return {
@@ -155,7 +156,7 @@ function applyLikeRust(
     session_id: "sess-u1",
     message: { id: "msg_unicode_1", content: [{ type: "text", text: fullReply }] },
   }, streamState);
-  // Repeated identical final must not emit duplicate chatItem.
+  // The host drops a repeated identical final, so the reducer may pass it on unchanged.
   processTurnMessage(streamCtx, "sess-u1", turnId, {
     type: "assistant",
     uuid: "a-unicode-1",
@@ -184,13 +185,14 @@ function applyLikeRust(
   }
   assert.notEqual(appends[1].offset, deltas[0].length, "Cyrillic byte offset must differ from UTF-16 length");
 
-  // Authoritative final MUST still be emitted once even though deltas were locally complete, and repeated final suppressed.
+  // Authoritative final MUST still be emitted once even though deltas were locally complete.
   const assistantChatItems = reduced.events.filter(
     (e): e is Extract<AgentEvent, { kind: "chatItem" }> => e.kind === "chatItem" && e.item.id === "msg_unicode_1:text:0",
   );
-  assert.equal(assistantChatItems.length, 2, "expected initial item/started + single authoritative final");
+  assert.equal(assistantChatItems.length, 3, "expected item/started, the final and its repeat");
   assert.equal(assistantChatItems[0].item.content, "");
   assert.equal(assistantChatItems[1].item.content, fullReply);
+  assert.deepEqual(assistantChatItems[2], assistantChatItems[1], "a repeat must match, or the host shows it as a change");
 
   // Normal path: zero rejected appends, full text retained.
   const normalRust = applyLikeRust(reduced.events);
@@ -235,7 +237,7 @@ function applyLikeRust(
     { kind: "notification", method: "item/delta", params: { threadId: "sess-u1", turnId: turn1, itemId: "msg_g:text:0", delta: "ял", offset: 8 } },
     // Authoritative final -> accepted once.
     { kind: "notification", method: "item/completed", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "Принял" } } },
-    // Late partial after final + late item/started after final + repeated final -> all rejected!
+    // Late partial after final + late item/started after final -> rejected; the repeated final passes unchanged.
     { kind: "notification", method: "item/delta", params: { threadId: "sess-u1", turnId: turn1, itemId: "msg_g:text:0", delta: " late", offset: 12 } },
     { kind: "notification", method: "item/started", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "" } } },
     { kind: "notification", method: "item/completed", params: { threadId: "sess-u1", turnId: turn1, item: { id: "msg_g:text:0", type: "assistant", content: "Принял" } } },
@@ -257,6 +259,7 @@ function applyLikeRust(
     items.map((i) => [i.item.id, i.item.content]),
     [
       ["msg_g:text:0", ""],
+      ["msg_g:text:0", "Принял"],
       ["msg_g:text:0", "Принял"],
     ],
   );
@@ -391,10 +394,13 @@ function applyLikeRust(
     });
   }
 
+  storeTranscript(tmpDir, tmpDir, sessionId, transcript);
+
   try {
     const mgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        CLAUDE_CONFIG_DIR: tmpDir,
         HOME: "/home/owner",
         DOMIOS_RUNTIME_BILLING_METHOD: "api",
       },
@@ -402,7 +408,6 @@ function applyLikeRust(
       sdkLoader: (async () => ({
         version: PINNED_SDK_VERSION,
         module: {
-          getSessionMessages: async (id: string) => (id === sessionId ? transcript : []),
           query: () => {
             const gen: any = (async function* () {})();
             gen.initializationResult = async () => ({ commands: [] });
@@ -422,13 +427,13 @@ function applyLikeRust(
     assert.equal(page1.items.length, 200);
     assert.equal(page1.items[0].id, "u-105");
     assert.equal(page1.items[199].id, "msg-204:text:0");
-    assert.equal(page1.nextCursor, "200");
+    assert.ok(page1.nextCursor);
 
     const page2: any = await mgr.handle("session/history", { threadId: sessionId, order: "desc", cursor: page1.nextCursor });
     assert.equal(page2.items.length, 200);
     assert.equal(page2.items[0].id, "u-5");
     assert.equal(page2.items[199].id, "msg-104:text:0");
-    assert.equal(page2.nextCursor, "400");
+    assert.ok(page2.nextCursor);
 
     const page3: any = await mgr.handle("session/history", { threadId: sessionId, order: "desc", cursor: page2.nextCursor });
     assert.equal(page3.items.length, 10);

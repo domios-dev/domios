@@ -21,8 +21,9 @@ pub(super) fn get_command(id: &str) -> Result<Value, String> {
         }
         return Err(format!("plugin '{}' is not installed", id.as_str()));
     }
-    let manifest = read_plugin_manifest_value(&dir)?;
-    let (schema, secret_keys) = load_schema(&dir, &manifest);
+    let running_dir = crate::system_fallback::running_dir(&dir);
+    let manifest = read_plugin_manifest_value(&running_dir)?;
+    let (schema, secret_keys) = load_schema(&running_dir, &manifest);
 
     let yaml_path = config_yaml_path(&id, &dir);
     let raw_yaml = fs::read_to_string(&yaml_path).unwrap_or_default();
@@ -59,7 +60,10 @@ pub(super) fn get_command(id: &str) -> Result<Value, String> {
         "secret_status": secret_status,
     });
     if let Some(fields) = out.as_object_mut() {
-        super::agent_surface::insert_agent_fields(fields, &dir, &manifest);
+        super::agent_surface::insert_agent_fields(fields, &running_dir, &manifest);
+        if let Some(fallback) = crate::system_fallback::active(&dir) {
+            fields.insert("fallback".into(), serde_json::json!(fallback));
+        }
     }
     Ok(out)
 }
@@ -89,9 +93,10 @@ pub(super) fn config_command(
     if !dir.exists() {
         return Err(format!("plugin '{id}' is not installed"));
     }
-    let manifest = read_plugin_manifest_value(&dir)?;
-    let (_schema, secret_keys) = load_schema(&dir, &manifest);
-    let known_keys = known_keys(&dir, &manifest);
+    let running_dir = crate::system_fallback::running_dir(&dir);
+    let manifest = read_plugin_manifest_value(&running_dir)?;
+    let (_schema, secret_keys) = load_schema(&running_dir, &manifest);
+    let known_keys = known_keys(&running_dir, &manifest);
 
     if secret.is_some()
         && (!sets.is_empty() || values_json.is_some() || !grants.is_empty() || !revokes.is_empty())

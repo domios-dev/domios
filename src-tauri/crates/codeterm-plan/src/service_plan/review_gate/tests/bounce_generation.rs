@@ -326,13 +326,30 @@ fn review_bounce_fresh_real_report_starts_new_generation_and_fences_old_epoch() 
         failed.status_label.as_deref(),
         Some("bounce_continuation_failed")
     );
+    let claim = |epoch, now| {
+        store.claim_review_continuation_delivery(&plan_id, &task_id, &attempt_id, epoch, now)
+    };
+    assert!(
+        claim(second_continuation.epoch, 20).is_err(),
+        "a failed round never reopens an older one"
+    );
+    claim(third_continuation.epoch, 21).expect("nothing was written, so the round goes out again");
+    assert!(
+        claim(third_continuation.epoch, 22).is_err(),
+        "only one delivery of a round runs at a time"
+    );
     assert!(store
-        .claim_review_continuation_delivery(
+        .finish_review_continuation(
             &plan_id,
             &task_id,
             &attempt_id,
             third_continuation.epoch,
-            20,
+            true,
+            23,
         )
-        .is_err());
+        .unwrap());
+    assert!(
+        claim(third_continuation.epoch, 24).is_err(),
+        "a delivered round is never sent twice"
+    );
 }

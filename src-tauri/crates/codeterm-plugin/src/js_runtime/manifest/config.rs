@@ -41,6 +41,8 @@ pub struct SpawnConfig {
     #[serde(default)]
     pub paste_limit_bytes: Option<usize>,
     #[serde(default)]
+    pub max_message_bytes: Option<usize>,
+    #[serde(default)]
     pub paste: Option<PasteCapability>,
     /// Bounded input fallback: when the provider's own readiness signal never
     /// fires, open input at this deadline instead of blocking the tab forever.
@@ -566,7 +568,7 @@ pub fn substitute_template(template: &str, values: &[(&str, &str)]) -> String {
 }
 
 /// CamelCase-friendly mirror of `ModelInfo` for plugin.json authors.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SerdeModelInfo {
     pub id: String,
@@ -620,7 +622,7 @@ impl From<&SerdeModelInfo> for ModelInfo {
 }
 
 /// CamelCase-friendly mirror of `ReasoningEffortInfo` for plugin.json authors.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SerdeReasoningEffortInfo {
     pub id: String,

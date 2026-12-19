@@ -1,5 +1,6 @@
 import type { HttpMethod, TransportClient } from "../transportClient";
 import { describe, expect, it } from "vitest";
+import { REST_READ_TIMEOUT_MS } from "../restTimeoutPolicy";
 import { remoteTransportCall } from "../remoteTabTransport";
 import { createTabsTransport, type TabsTransportClient } from "./tabs";
 
@@ -422,13 +423,34 @@ describe("tab command HTTP contract", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("passes cancellation through the client", async () => {
+  it("passes cancellation and read timeout through chat_start, chat_resume, and remote chat reads", async () => {
     const controller = new AbortController();
     const failure = new DOMException("cancelled", "AbortError");
     controller.abort(failure);
     const { transport, calls } = fixture();
     await expect(transport.chat_start({ tabId: "tab", signal: controller.signal })).rejects.toBe(failure);
-    expect(calls[0].opts).toMatchObject({ signal: controller.signal });
+    expect(calls[0].opts).toMatchObject({ signal: controller.signal, timeoutMs: REST_READ_TIMEOUT_MS });
+
+    const liveController = new AbortController();
+    const { transport: liveTransport, calls: liveCalls } = fixture([
+      { kind: "resumed", deltas: [], caught_up: true },
+      { ok: true, status: 200, data: { messages: [] } },
+      { ok: true, status: 200, data: { kind: "resumed", deltas: [], caught_up: true } },
+    ]);
+    await liveTransport.chat_resume({ tabId: "tab", cursor: "cur-1", signal: liveController.signal });
+    expect(liveCalls[0].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
+
+    await liveTransport.mesh_remote_tab_action({
+      ...remoteTransportCall("chat_start", { tabId: "mesh:peer/tab", subscriptionId: "sub-1" })!,
+      signal: liveController.signal,
+    });
+    expect(liveCalls[1].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
+
+    await liveTransport.mesh_remote_tab_action({
+      ...remoteTransportCall("chat_resume", { tabId: "mesh:peer/tab", cursor: "cur-1" })!,
+      signal: liveController.signal,
+    });
+    expect(liveCalls[2].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
   });
 
   it("refuses a mismatched, empty or malformed remote target before making a request", async () => {

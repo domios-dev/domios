@@ -136,12 +136,16 @@ impl NeighborsExt for ServiceContext {
         if let Some(task) = self.neighbor_cell().restoration.lock().take() {
             task.abort();
         }
+        if codeterm_service_core::crash::shutdown::is_shutting_down() {
+            self.forget_all_neighbor_restore_wakes();
+        }
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
     fn restore_neighbor_watches(&self, generation: u64) -> WatchStartup<'_> {
         Box::pin(async move {
             if self.neighbor_access_locked().await {
+                self.settle_neighbor_restore_startup(None, Some(Error::Locked.to_string()));
                 return Err(Error::Locked.to_string());
             }
             self.require_neighbors_enabled()
@@ -160,6 +164,7 @@ impl NeighborsExt for ServiceContext {
             )
             .await?;
             if !super::super::updates::receives_friends(&list, &registry.installation_id) {
+                self.settle_neighbor_restore_startup(Some(&registry.uid), None);
                 return Ok(true);
             }
             self.neighbor_operation(owner::Operation::RegistryChanged)
@@ -176,9 +181,11 @@ impl NeighborsExt for ServiceContext {
             .get()
             .is_none()
         {
+            self.settle_neighbor_restore_startup(None, Some(Error::SessionRevoked.to_string()));
             return;
         }
         if self.require_neighbors_enabled().is_err() {
+            self.settle_neighbor_restore_startup(None, Some(Error::Disabled.to_string()));
             return;
         }
         let service = self.clone();
@@ -207,6 +214,20 @@ impl NeighborsExt for ServiceContext {
                         let refusal = super::super::recovery::startup_error(&error);
                         if !super::super::recovery::hold::entitlement_refusal(refusal) {
                             log::debug!("[neighbors] restoration failed: {error}");
+                        }
+                        if !matches!(refusal, Error::LocalFence { .. }) {
+                            let settle_reason = match refusal {
+                                Error::Locked => Error::Locked.to_string(),
+                                Error::Revoked | Error::SessionRevoked => {
+                                    Error::SessionRevoked.to_string()
+                                }
+                                Error::Disabled => Error::Disabled.to_string(),
+                                Error::LocalKeyUnavailable => {
+                                    Error::LocalKeyUnavailable.to_string()
+                                }
+                                _ => Error::ReceiverStatusUnknown.to_string(),
+                            };
+                            service.settle_neighbor_restore_startup(None, Some(settle_reason));
                         }
                         service.ui.emit(
                             "neighbor-runtime-status",

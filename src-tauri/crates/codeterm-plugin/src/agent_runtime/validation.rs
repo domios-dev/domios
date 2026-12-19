@@ -8,7 +8,7 @@ mod restricted_cli;
 mod size;
 
 pub(crate) use size::serialize_runtime_value;
-pub use size::validate_runtime_size;
+pub use size::{measured_runtime_size, validate_runtime_size};
 
 fn invalid(message: &str) -> RuntimeFailure {
     RuntimeFailure::new(RuntimeFailureCode::InvalidSchema, message)
@@ -450,11 +450,14 @@ pub fn validate_runtime_step(
                 return Err(mismatch("descendant history cannot publish side effects"));
             }
             if let Some(events) = events {
-                if events
-                    .iter()
-                    .any(|event| matches!(event, AgentRuntimeEvent::SendEvidence { .. }))
-                {
-                    return Err(mismatch("correlated response cannot confirm delivery"));
+                if events.iter().any(|event| {
+                    matches!(
+                        event,
+                        AgentRuntimeEvent::SendEvidence { .. }
+                            | AgentRuntimeEvent::SendWithdrawn { .. }
+                    )
+                }) {
+                    return Err(mismatch("correlated response cannot settle delivery"));
                 }
                 if events.len() > MAX_RUNTIME_BATCH {
                     return Err(RuntimeFailure::new(
@@ -707,6 +710,11 @@ fn validate_runtime_result(
         (RuntimeOperation::Control { action, .. }, RuntimeResult::ResetCreditConsumed { .. }) => {
             action == "redeemResetCredit"
         }
+        (RuntimeOperation::Control { action, .. }, RuntimeResult::Models { models }) => {
+            action == "serviceTiers"
+                && models.len() <= MAX_RUNTIME_BATCH
+                && models.iter().all(|model| identifier(&model.id))
+        }
         (
             RuntimeOperation::Control { action, .. },
             RuntimeResult::SessionsListed {
@@ -766,8 +774,10 @@ pub fn validate_runtime_reduction(
     ctx: &RuntimeContext,
     reduction: &RuntimeReduction,
 ) -> Result<(), RuntimeFailure> {
-    validate_runtime_size(reduction, MAX_RUNTIME_VALUE_BYTES)?;
-    validate_runtime_size(&reduction.state, MAX_RUNTIME_STATE_BYTES)?;
+    let state_bytes = measured_runtime_size(&reduction.state, MAX_RUNTIME_STATE_BYTES)?;
+    let events_limit =
+        MAX_RUNTIME_VALUE_BYTES.saturating_sub(state_bytes + r#"{"state":,"events":}"#.len());
+    measured_runtime_size(&reduction.events, events_limit)?;
     if reduction.events.len() > MAX_RUNTIME_BATCH {
         return Err(RuntimeFailure::new(
             RuntimeFailureCode::SizeLimit,
@@ -933,6 +943,7 @@ pub fn validate_runtime_reduction(
                 thread_id
             }
             AgentRuntimeEvent::TurnState { thread_id, .. }
+            | AgentRuntimeEvent::ControlTurn { thread_id, .. }
             | AgentRuntimeEvent::Notice { thread_id, .. }
             | AgentRuntimeEvent::Usage { thread_id, .. }
             | AgentRuntimeEvent::Context { thread_id, .. }
@@ -942,7 +953,9 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::Question { thread_id, .. }
             | AgentRuntimeEvent::ContextCompacted { thread_id, .. }
             | AgentRuntimeEvent::ThreadReverted { thread_id }
+            | AgentRuntimeEvent::CommandsChanged { thread_id }
             | AgentRuntimeEvent::SessionTitle { thread_id, .. }
+            | AgentRuntimeEvent::PromptCache { thread_id, .. }
             | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,
             AgentRuntimeEvent::SendEvidence {
                 item_id,
@@ -958,6 +971,16 @@ pub fn validate_runtime_reduction(
                         .any(|claim| &claim.send_id == send_id && &claim.thread_id == thread_id)
                 {
                     return Err(mismatch("send evidence has no live claim"));
+                }
+                thread_id
+            }
+            AgentRuntimeEvent::SendWithdrawn {
+                thread_id,
+                send_id,
+                turn_id,
+            } => {
+                if !identifier(turn_id) || !identifier(send_id) {
+                    return Err(invalid("invalid withdrawn send"));
                 }
                 thread_id
             }
@@ -1135,6 +1158,10 @@ pub fn validate_active_turns(ctx: &RuntimeContext) -> Result<(), RuntimeFailure>
     for turn in &ctx.active_turns {
         if !identifier(&turn.thread_id)
             || !identifier(&turn.turn_id)
+            || turn
+                .control_turn_id
+                .as_deref()
+                .is_some_and(|id| !identifier(id))
             || !threads.insert(&turn.thread_id)
         {
             return Err(invalid("invalid active turn roster"));

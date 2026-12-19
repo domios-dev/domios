@@ -20,9 +20,9 @@ use super::{
 
 mod cors;
 mod frontend_missing;
-pub use cors::cors_layer;
 #[cfg(test)]
 use cors::{configured_origin, FRONTEND_REQUEST_HEADERS};
+pub use cors::{cors_layer, ScopedCorsLayer, ScopedCorsService};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -132,7 +132,7 @@ pub(super) fn create_router_with_preview_admission(
             "/api/automation/blueprints/project",
             get(super::blueprint_viewer_routes::project),
         )
-        .route("/api/health", get(health_routes::health))
+        .route("/api/health", get(health_routes::liveness))
         .route("/api/identify", get(health_routes::identify))
         .route(
             "/api/automation/blueprints/export",
@@ -310,18 +310,7 @@ pub(super) fn create_router_with_preview_admission(
             "/api/network/serve/disable",
             post(network_routes::serve_disable_handler),
         )
-        .route(
-            "/api/keepawake",
-            get(network_routes::keepawake_status_handler),
-        )
-        .route(
-            "/api/keepawake/start",
-            post(network_routes::keepawake_start_handler),
-        )
-        .route(
-            "/api/keepawake/stop",
-            post(network_routes::keepawake_stop_handler),
-        )
+        .merge(network_routes::host_router())
         .route(
             "/api/themes",
             get(theme_routes::list_themes_api).post(theme_routes::save_theme_api),
@@ -400,6 +389,7 @@ pub(super) fn create_router_with_preview_admission(
         .merge(plugin_package_routes::router())
         .merge(canvas_board_routes::router())
         .merge(super::client_selection_routes::router())
+        .merge(super::window_presence_routes::router())
         .route(
             "/api/tabs/{id}/agent/runtime/retry",
             post(web_routes::agent_runtime_retry),
@@ -409,6 +399,7 @@ pub(super) fn create_router_with_preview_admission(
             post(web_routes::agent_runtime_answer_question),
         )
         .route("/api/events/stream", get(web_routes::events_stream))
+        .merge(web_routes::chat_interest::router())
         .route("/api/output/stream", get(output_stream::output_stream))
         .merge(stream_mux::router())
         .route("/api/transcribe-voice", post(web_routes::transcribe_voice))
@@ -964,6 +955,10 @@ pub(super) fn create_router_with_preview_admission(
             post(super::secrets_routes::reveal_value),
         )
         .route(
+            "/api/secrets/items/{name}/agent-access",
+            post(super::secrets_routes::set_item_agent_access),
+        )
+        .route(
             "/api/secrets/organizations",
             get(super::secrets_routes::organizations),
         )
@@ -1015,7 +1010,9 @@ pub(super) fn create_router_with_preview_admission(
             .layer(CompressionLayer::new()),
     );
 
-    let router = router.merge(retired_web_routes());
+    let router = router
+        .merge(retired_web_routes())
+        .merge(super::remote_app_frame_routes::frame_router());
     let router = if let Some(dist) = &state.web_dist {
         let root_serve = tower_http::services::ServeDir::new(dist).fallback(
             tower_http::services::ServeFile::new(dist.join("index.html")),
@@ -1069,7 +1066,7 @@ pub(super) fn apply_middleware(router: Router<AppState>, state: AppState) -> Rou
         super::local_preview_routes::secure_headers,
     ));
     let configured_origins = state.config.lock().api.cors_allow_origins.clone();
-    let router = router.layer(cors_layer(&frontend_origins, &configured_origins));
+    let router = router.layer(cors::cors_layer(&frontend_origins, &configured_origins));
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),
         super::auth::remote::middleware,

@@ -1,6 +1,7 @@
 import type { Notification, Tab, Team } from "../../lib/types";
 import { sameJson } from "../../lib/sameJson";
 import type { ExtendedState } from "./tree";
+import { cachedLineageValue, sameStateSlice } from "./stateRevisions";
 
 const TITLE_SPINNER_PREFIX = /^[✻✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❇❈❉❊❋*]\s*/u;
 
@@ -46,6 +47,7 @@ export function shellTabsEqual(a: Record<string, Tab>, b: Record<string, Tab>): 
 /** The app shell reads the generation only as route readiness, so a snapshot that changed nothing else keeps it still. */
 export function appShellStateEqual(a: ExtendedState, b: ExtendedState): boolean {
   if (a === b) return true;
+  if (sameStateSlice(a, b, "shell")) return true;
   if (Math.min(a.generation, 1) !== Math.min(b.generation, 1)) return false;
   return APP_SHELL_FIELDS.every((field) => a[field] === b[field]) && shellTabsEqual(a.tabs, b.tabs);
 }
@@ -72,6 +74,7 @@ export function tabFieldsEqual(a: Tab | undefined, b: Tab | undefined): boolean 
   if (!a || !b) return !a && !b;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Tab)[]);
   for (const key of keys) {
+    if (key === "last_active_at_ms") continue;
     const av = a[key];
     const bv = b[key];
     if (av === bv) continue;
@@ -118,45 +121,49 @@ function shallowRecordEqual(
 }
 
 export function selectTabTitleMap(state: ExtendedState): Map<string, string> {
-  const byShort = new Map<string, string>();
-  for (const ws of state.workspaces) {
-    for (const tabId of ws.tabs) {
-      const tab = state.tabs[tabId];
-      const name = stripTabTitleSpinner(tab?.title);
-      if (name) byShort.set(tabId.slice(0, 8), name);
+  return cachedLineageValue(state, "titles", "titleMap", () => {
+    const byShort = new Map<string, string>();
+    for (const ws of state.workspaces) {
+      for (const tabId of ws.tabs) {
+        const tab = state.tabs[tabId];
+        const name = stripTabTitleSpinner(tab?.title);
+        if (name) byShort.set(tabId.slice(0, 8), name);
+      }
     }
-  }
-  return byShort;
+    return byShort;
+  });
 }
 
 export function selectTabCommunicationNameMap(state: ExtendedState): Map<string, string> {
-  const teams = new Map(state.teams.map((team) => [team.id, team.name?.trim() || "Team"]));
-  const teamWorkspaces = new Map(state.teams.map((team) => [team.id, team.workspace_id]));
-  const refs = new Map<string, number>();
-  const tabIds = new Map<string, number>();
-  for (const workspace of state.workspaces) {
-    for (const tabId of workspace.tabs) {
-      tabIds.set(tabId, (tabIds.get(tabId) ?? 0) + 1);
-      const ref = tabId.slice(0, 8);
-      refs.set(ref, (refs.get(ref) ?? 0) + 1);
+  return cachedLineageValue(state, "titles", "commNameMap", () => {
+    const teams = new Map(state.teams.map((team) => [team.id, team.name?.trim() || "Team"]));
+    const teamWorkspaces = new Map(state.teams.map((team) => [team.id, team.workspace_id]));
+    const refs = new Map<string, number>();
+    const tabIds = new Map<string, number>();
+    for (const workspace of state.workspaces) {
+      for (const tabId of workspace.tabs) {
+        tabIds.set(tabId, (tabIds.get(tabId) ?? 0) + 1);
+        const ref = tabId.slice(0, 8);
+        refs.set(ref, (refs.get(ref) ?? 0) + 1);
+      }
     }
-  }
-  const byShort = new Map<string, string>();
-  for (const workspace of state.workspaces) {
-    for (const tabId of workspace.tabs) {
-      const ref = tabId.slice(0, 8);
-      if (tabIds.get(tabId) !== 1) continue;
-      const tab = state.tabs[tabId];
-      const name = stripTabTitleSpinner(tab?.title);
-      if (!name) continue;
-      const teamName = tab?.team_id ? teams.get(tab.team_id) : undefined;
-      const teamWorkspace = tab?.team_id ? teamWorkspaces.get(tab.team_id) : undefined;
-      const title = teamName && teamWorkspace === workspace.id ? `${name} · ${teamName}` : name;
-      byShort.set(tabId, title);
-      if (refs.get(ref) === 1) byShort.set(ref, title);
+    const byShort = new Map<string, string>();
+    for (const workspace of state.workspaces) {
+      for (const tabId of workspace.tabs) {
+        const ref = tabId.slice(0, 8);
+        if (tabIds.get(tabId) !== 1) continue;
+        const tab = state.tabs[tabId];
+        const name = stripTabTitleSpinner(tab?.title);
+        if (!name) continue;
+        const teamName = tab?.team_id ? teams.get(tab.team_id) : undefined;
+        const teamWorkspace = tab?.team_id ? teamWorkspaces.get(tab.team_id) : undefined;
+        const title = teamName && teamWorkspace === workspace.id ? `${name} · ${teamName}` : name;
+        byShort.set(tabId, title);
+        if (refs.get(ref) === 1) byShort.set(ref, title);
+      }
     }
-  }
-  return byShort;
+    return byShort;
+  });
 }
 
 export function tabTitleMapEqual(a: Map<string, string>, b: Map<string, string>): boolean {
@@ -169,11 +176,13 @@ export function tabTitleMapEqual(a: Map<string, string>, b: Map<string, string>)
 }
 
 export function selectTabAgentTypes(state: ExtendedState): Record<string, string | null | undefined> {
-  const out: Record<string, string | null | undefined> = {};
-  for (const [id, tab] of Object.entries(state.tabs)) {
-    out[id] = tab.agent_type;
-  }
-  return out;
+  return cachedLineageValue(state, "agentTypes", "agentTypes", () => {
+    const out: Record<string, string | null | undefined> = {};
+    for (const [id, tab] of Object.entries(state.tabs)) {
+      out[id] = tab.agent_type;
+    }
+    return out;
+  });
 }
 
 export function tabAgentTypesEqual(
@@ -262,10 +271,17 @@ export function selectTabAsks(state: ExtendedState, tabId: string): Notification
   const tab = state.tabs[tabId];
   return state.notifications.filter((notification) => {
     if (notification.answer?.asked_from_tab !== tabId) return false;
+    // Runtime stops and billing refusals already render in the chat transcript; the bell keeps the card.
+    if (notification.condition === "provider_turn_error" || notification.condition === "provider_access_lost") return false;
+    // Runtime permissions and questions show above the composer while open, then stay as their tool row.
+    if (notification.condition === "agent_question") return false;
+    if (notification.condition === "pending_prompt" && notification.resolved) return false;
     const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
     if (!action || action.type !== "respond_prompt_option") return true;
+    // A request with its own id is already shown above the composer.
+    if (action.identity.request_id) return false;
     return !notification.resolved && tab?.pending_prompt_kind === action.identity.kind
-      && (tab.pending_prompt?.request_id ?? null) === (action.identity.request_id ?? null)
+      && !tab.pending_prompt?.request_id
       && sameJson(tab.pending_prompt?.options, action.identity.options);
   });
 }
@@ -281,6 +297,7 @@ export function tabAsksEqual(a: Notification[], b: Notification[]): boolean {
       && ask.body === other.body
       && ask.severity === other.severity
       && ask.level === other.level
+      && ask.condition === other.condition
       && ask.actions === other.actions
       && ask.resolved === other.resolved
       && ask.answer_pending === other.answer_pending

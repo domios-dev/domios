@@ -75,6 +75,8 @@ pub struct ChatBackfillResult {
     pub messages: Vec<crate::agent::chat_types::ChatMsg>,
     pub source_session_id: Option<String>,
     pub session_binding_nonce: Option<String>,
+    /// This page reaches the oldest row still kept, and earlier ones are gone.
+    pub older_lost: bool,
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]

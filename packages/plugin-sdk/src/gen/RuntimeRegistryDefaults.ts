@@ -4,4 +4,4 @@ import type { RuntimeProfileLimitsSource } from "./RuntimeProfileLimitsSource";
 /**
  * Declared data for profiles installed from one registry id.
  */
-export type RuntimeRegistryDefaults = { limitsSource?: RuntimeProfileLimitsSource, fullAccessMode?: string, };
+export type RuntimeRegistryDefaults = { limitsSource?: RuntimeProfileLimitsSource, fullAccessMode?: string, maxMessageBytes?: number, };

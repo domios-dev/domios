@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
+import React, { useState, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
 import type {
@@ -6,10 +6,9 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
@@ -41,10 +40,12 @@ import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
 import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
+import { COMMAND_OUTPUT_TAG, CommandOutput, commandOutputText } from "./CommandOutput";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
+import { useLiveTabName } from "./codeterm/TabNames";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import {
   CommandBody,
@@ -62,6 +63,7 @@ import { ToolOutputContent } from "./ToolOutputContent";
 import { isImageOnlyToolOutput } from "./toolImageOutput";
 import { ContextRequestCard } from "./ContextRequestCard";
 import { WatcherVerdictCard } from "./WatcherVerdictCard";
+import { hasLinkifiableUrl, LinkifiedText } from "./MarkdownLink";
 import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
@@ -88,6 +90,8 @@ interface MessageBubbleProps {
   userFooter?: React.ReactNode;
   /** A system notice's own send state, shown in its header while the body stays collapsed. */
   noticeStatus?: React.ReactNode;
+  /** Plain waiting notice shown on a parked inbound card even while collapsed. */
+  noticeFooter?: React.ReactNode;
   userProgress?: React.ReactNode;
   /** The message still waits in the tab's queue (under the Queued divider). */
   queued?: boolean;
@@ -138,6 +142,24 @@ function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTab
   return origin.title.trim() || resolved || tabRef || "tab";
 }
 
+function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundReportCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundReportCard {...props} sender={sender} />;
+}
+
+function LiveInboundMessageCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundMessageCard>, "sender"> & {
+  origin: Extract<ChatOrigin, { kind: "tab" }>;
+  resolveTabName?: TabNameResolver;
+}) {
+  const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
+  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  return <InboundMessageCard {...props} sender={sender} />;
+}
+
 // Test-only render counter (opt-in: a harness sets window.__bubbleRenderCounts
 // to {}). No-op in production — a single property read on window.
 function recordBubbleRender(id: string): void {
@@ -147,14 +169,11 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
-  const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
-  const deferredSource = useDeferredValue(source);
-  const renderedText = deferredSource.authority === sourceIdentity && message.content.startsWith(deferredSource.text) ? deferredSource.text : message.content;
+  const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
-  useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
   const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
@@ -170,6 +189,44 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
+  const onContentLayoutRef = useRef(onContentLayout);
+  onContentLayoutRef.current = onContentLayout;
+  const didMountLayoutRef = useRef(false);
+  const displayedText = message.type === "assistant" ? renderedText : message.content;
+  const hasContinueAction = Boolean(onContinueTurn);
+  useLayoutEffect(() => {
+    if (!didMountLayoutRef.current) {
+      didMountLayoutRef.current = true;
+      return;
+    }
+    onContentLayoutRef.current?.();
+  }, [
+    sourceIdentity,
+    displayedText,
+    streaming,
+    item,
+    expanded,
+    dsScope.trusted,
+    dsScope.cancelled,
+    message.type,
+    message.systemSubtype,
+    message.parsePending,
+    message.attachments,
+    message.segments,
+    message.interactive,
+    message.repeatCount,
+    message.imageData,
+    message.toolResult,
+    message.toolInput,
+    origin?.kind,
+    userFooter,
+    noticeStatus,
+    noticeFooter,
+    userProgress,
+    queued,
+    fontScale,
+    hasContinueAction,
+  ]);
 
   const renderedContent = useMemo(() => {
     if (message.type === "assistant") {
@@ -321,6 +378,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
           status={noticeStatus}
+          footer={noticeFooter}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -392,9 +450,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "tab" && effectiveOrigin.report) {
       return (
-        <InboundReportCard
+        <LiveInboundReportCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           onFocusTab={onOriginClick}
@@ -402,15 +461,18 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
           queued={queued}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
 
     if (effectiveOrigin?.kind === "tab") {
       return (
-        <InboundMessageCard
+        <LiveInboundMessageCard
+          origin={effectiveOrigin}
+          resolveTabName={resolveTabName}
           message={message}
-          sender={tabOriginTitle(effectiveOrigin, resolveTabName)}
           model={effectiveOrigin.model}
           channel={inboundKind === "mesh" || effectiveOrigin.mesh ? "mesh" : "tab"}
           expanded={expanded}
@@ -419,6 +481,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
@@ -438,15 +502,20 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          statusSlot={noticeStatus}
+          waitingNotice={noticeFooter}
         />
       );
     }
 
     // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
-    const originHeader = effectiveOrigin ? (() => {
+    const commandOutput = effectiveOrigin?.kind === "command" && !message.content.trim() ? commandOutputText(effectiveOrigin.commands) : null;
+    if (commandOutput !== null) return <CommandOutput text={commandOutput} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
+
+    // The bubble already names the command, so a header above it would draw it twice.
+    const originHeader = effectiveOrigin && effectiveOrigin.kind !== "command" ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
         Send;
@@ -455,11 +524,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
-        effectiveOrigin.kind === "command" ? (
-          effectiveOrigin.commands.length === 1
-            ? effectiveOrigin.commands[0].name
-            : `${effectiveOrigin.commands.length} commands`
-        ) :
         `${effectiveOrigin.service} · ${effectiveOrigin.userId.slice(0, 12)}`;
       return (
         <button
@@ -496,12 +560,12 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
       const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text) || hasEntityMarkers(text)
-        ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
+        ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : <LinkifiedText text={text} />;
       if (message.segments) return renderUserContent(content, false, renderText);
       const userAttachments = userMessageAttachments(content, attachments);
       const visibleUserContent = userAttachments.text;
       const text = userAttachments.inline ? (
-          <InlineAttachmentText segments={userAttachments.inline} attachmentNames={message.attachmentNames} />
+          <InlineAttachmentText segments={userAttachments.inline} renderText={renderInlineUserText} attachmentNames={message.attachmentNames} />
         ) : (
           visibleUserContent ? renderUserContent(visibleUserContent, true, renderText) : null
         );
@@ -621,6 +685,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       />;
     }
     if (message.systemSubtype === "recovery_stopped") {
+      // Only the stop the person can act on now asks for a step; an older one is plain history.
+      const nextStep = onContinueTurn && typeof message.toolInput?.nextStep === "string" ? message.toolInput.nextStep : null;
       return (
         <div
           role="status"
@@ -632,9 +698,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <span
             aria-hidden="true"
             className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
+            style={{ background: onContinueTurn ? "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" : "var(--ct-muted-fg)" }}
           />
-          <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          <span className="min-w-0 flex-1 break-words">{message.content}{nextStep && ` ${nextStep}`}</span>
           {message.repeatCount && message.repeatCount > 1 && (
             <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
           )}
@@ -709,7 +775,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
-    const label = message.tagName || message.systemSubtype || "system";
+    if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
+      return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
+    }
+    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
@@ -784,7 +853,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           </span>
           {message.content && (
             <pre className={`${PRE_WRAP_CLASS} font-mono m-0 select-text`} style={{ color: "var(--ct-fg)" }}>
-              {message.content}
+              <LinkifiedText text={message.content} />
             </pre>
           )}
         </div>
@@ -793,7 +862,19 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (item?.kind === "tool" && item.event.agents) {
-    return <ToolCallBubble event={item.event} expanded={expanded} onToggle={setExpandedPersistent} />;
+    return (
+      <ToolCallBubble
+        event={item.event}
+        expanded={expanded}
+        onToggle={setExpandedPersistent}
+        resolveTabName={resolveTabName}
+        resolvePeerName={resolvePeerName}
+        onFocusTab={onFocusTab}
+        onOpenPlan={onOpenPlan}
+        resolvePlanRef={resolvePlanRef}
+        fontScale={fontScale}
+      />
+    );
   }
 
   if (message.type === "tool_call") {
@@ -837,25 +918,57 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const preview = contentLines.slice(0, 2).join("\n");
     const hasMore = contentLines.length > 2;
 
+    const linkedPreview = hasLinkifiableUrl(preview);
+
     return (
       <div className="mb-1.5 w-full min-w-0 pl-4">
-        <button
-          onClick={() => setExpandedPersistent(!expanded)}
-          className="inline-flex max-w-full min-w-0 items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
-          style={{
-            color: "var(--ct-muted-fg)",
-          }}
-        >
-          <span className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]">{"\u2192"}</span>
-          <span
-            className="opacity-60 font-mono text-[11px] overflow-hidden"
-            style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+        {linkedPreview ? (
+          <div
+            onClick={(event) => {
+              if (event.target instanceof Element && !event.target.closest("button, a")) {
+                setExpandedPersistent(!expanded);
+              }
+            }}
+            className="inline-flex max-w-full min-w-0 cursor-pointer items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
+            style={{ color: "var(--ct-muted-fg)" }}
           >
-            {preview}
-            {hasMore && !expanded ? "..." : ""}
-          </span>
-          {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
-        </button>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? "Collapse tool result" : "Expand tool result"}
+              onClick={() => setExpandedPersistent(!expanded)}
+              className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]"
+            >
+              {"\u2192"}
+            </button>
+            <span
+              className="opacity-80 font-mono text-[11px] overflow-hidden"
+              style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+            >
+              <LinkifiedText text={preview} />
+              {hasMore && !expanded ? "..." : ""}
+            </span>
+            {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
+          </div>
+        ) : (
+          <button
+            onClick={() => setExpandedPersistent(!expanded)}
+            className="inline-flex max-w-full min-w-0 items-start gap-1.5 text-left rounded-md px-2.5 py-1 text-xs transition-colors duration-150 hover:brightness-110 sm:max-w-md"
+            style={{
+              color: "var(--ct-muted-fg)",
+            }}
+          >
+            <span className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]">{"\u2192"}</span>
+            <span
+              className="opacity-60 font-mono text-[11px] overflow-hidden"
+              style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }}
+            >
+              {preview}
+              {hasMore && !expanded ? "..." : ""}
+            </span>
+            {hasMore && <ChevronIcon expanded={expanded} className="ml-1 mt-0.5 opacity-40" />}
+          </button>
+        )}
         {expanded && (
           <div className="mt-1 ml-4 max-w-full min-w-0">
             <ToolOutputContent text={standaloneResult} maxHeight="12rem" />
@@ -923,9 +1036,13 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
   const dsScope = useContext(DsRenderContext);
   const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
+  const message = useMemo(() => {
+    const answer = props.message.type === "user" ? sentAnswerText(props.message.content) : undefined;
+    return answer ? { ...props.message, content: answer, segments: undefined } : props.message;
+  }, [props.message]);
   const content = (
     <ChatRowUiScopeProvider rowKey={rowKey}>
-      <MessageBubbleContent {...props} />
+      <MessageBubbleContent {...props} message={message} />
     </ChatRowUiScopeProvider>
   );
   if (!isRenderableMessage(props.message)) return null;

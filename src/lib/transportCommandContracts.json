@@ -678,6 +678,12 @@
         "/api/themes"
       ]
     ],
+    "machine_load": [
+      [
+        "GET",
+        "/api/machine-load"
+      ]
+    ],
     "mark_notification_read": [
       [
         "POST",

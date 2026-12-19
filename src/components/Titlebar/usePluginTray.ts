@@ -156,12 +156,19 @@ export function usePluginTray(openPluginId: string | null, locked: boolean) {
   const pollMs = locked ? null : pollIntervalMs(entries);
   useEffect(() => {
     if (pollMs === null) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") {
-        void refresh();
-      }
-    }, pollMs);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    const stop = () => { if (timer !== undefined) { window.clearInterval(timer); timer = undefined; } };
+    const sync = () => {
+      stop();
+      if (document.visibilityState === "hidden") return;
+      timer = window.setInterval(() => { void refresh(); }, pollMs);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [pollMs, refresh]);
 
   const runAction = useCallback(async (pluginId: string, actionId: string, itemId?: string) => {

@@ -131,37 +131,6 @@ fn restored_snapshot_launch_command(
     provider_id: &str,
     input: &RestoredSnapshotLaunchInput,
 ) -> String {
-    restored_snapshot_launch_command_inner(None, registry, tab_id, provider_id, input).shell_command
-}
-
-fn restored_snapshot_launch_command_for_service(
-    service: &ServiceContext,
-    tab_id: &str,
-    provider_id: &str,
-    input: &RestoredSnapshotLaunchInput,
-) -> crate::service::orchestrator::PreparedAgentCommand {
-    restored_snapshot_launch_command_inner(
-        Some(service),
-        &service.agent_registry,
-        tab_id,
-        provider_id,
-        input,
-    )
-}
-
-fn restored_snapshot_launch_command_inner(
-    service: Option<&ServiceContext>,
-    registry: &crate::agent::registry::AgentRegistry,
-    tab_id: &str,
-    provider_id: &str,
-    input: &RestoredSnapshotLaunchInput,
-) -> crate::service::orchestrator::PreparedAgentCommand {
-    if let Some(service) = service {
-        return input
-            .fresh_input()
-            .prepared_command(service, tab_id)
-            .unwrap_or_default();
-    }
     match input.params.resume_session_id {
         Some(_) => crate::service::orchestrator::build_agent_command(
             provider_id,
@@ -179,7 +148,17 @@ fn restored_snapshot_launch_command_inner(
             registry,
         ),
     }
-    .into()
+}
+
+fn restored_snapshot_launch_command_for_service(
+    service: &ServiceContext,
+    tab_id: &str,
+    input: &RestoredSnapshotLaunchInput,
+) -> Result<crate::service::orchestrator::PreparedAgentCommand, String> {
+    input
+        .fresh_input()
+        .prepared_command(service, tab_id)
+        .map(Option::unwrap_or_default)
 }
 
 fn require_restored_launch_command(command: &str, session_id: Option<&str>) -> Result<(), String> {
@@ -864,7 +843,14 @@ impl ServiceContext {
                         .prepared_command_with_invocation(self, tab_id, invocation)
                         .unwrap_or_default()
                 } else {
-                    restored_snapshot_launch_command_for_service(self, tab_id, &provider_id, &input)
+                    match restored_snapshot_launch_command_for_service(self, tab_id, &input) {
+                        Ok(command) => command,
+                        Err(reason) => {
+                            self.refuse_restored_launch(tab_id, &reason);
+                            command_error = Some(reason);
+                            return;
+                        }
+                    }
                 };
                 crate::startup::boot_timing::mark(tab_id, None, "launch_command_built");
                 if let Err(reason) = require_restored_launch_command(

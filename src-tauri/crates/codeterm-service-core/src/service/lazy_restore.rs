@@ -27,6 +27,7 @@ fn wake_claim(in_flight: bool, frozen: bool) -> WakeClaim {
 }
 
 fn claim_wake(svc: &ServiceContext, id: &str) -> Result<Option<WakeRequest>, String> {
+    let deadline = std::time::Instant::now() + WAKE_JOIN_BOUND;
     let mut waking = WAKING.lock();
     loop {
         let frozen = svc.mux.read().get_tab(id).is_some_and(|tab| tab.frozen);
@@ -37,10 +38,7 @@ fn claim_wake(svc: &ServiceContext, id: &str) -> Result<Option<WakeRequest>, Str
             }
             WakeClaim::AlreadyAwake => return Ok(None),
             WakeClaim::Join => {
-                if WAKE_CHANGED
-                    .wait_for(&mut waking, WAKE_JOIN_BOUND)
-                    .timed_out()
-                {
+                if WAKE_CHANGED.wait_until(&mut waking, deadline).timed_out() {
                     return Err(format!("Tab {id} did not finish waking in time"));
                 }
             }
@@ -65,6 +63,7 @@ pub fn automatic_restore_refusal(tab: &Tab) -> Option<&'static str> {
     if !agent_launch
         || !tab.restored_from_snapshot
         || tab.boot_stage != Some(BootStage::SpawnFailed)
+        || matches!(tab.backing, TabBacking::ChatBackend { .. })
     {
         return None;
     }
@@ -311,7 +310,21 @@ fn initialize_with_continuing(
 }
 
 impl ServiceContext {
+    fn clear_runtime_person_stop(&self, tab_id: &str) {
+        let resolved = self
+            .mux
+            .read()
+            .resolve_tab_id(tab_id)
+            .unwrap_or_else(|| tab_id.to_owned());
+        super::agent_runtime::engine::clear_person_stop(&resolved);
+    }
+
+    pub fn record_wake_failure(&self, tab_id: &str, reason: &str) {
+        record_wake_failure(self, tab_id, reason);
+    }
+
     pub fn thaw_tab_for_restart(&self, tab_id: &str) -> Result<(), String> {
+        self.clear_runtime_person_stop(tab_id);
         wake_with_intent(self, tab_id, false, WakeIntent::Restart, |_, _| Ok(()))
     }
 
@@ -320,10 +333,43 @@ impl ServiceContext {
     }
 
     pub fn wake_tab_on_request(&self, tab_id: &str) -> Result<(), String> {
+        let resolved = self
+            .mux
+            .read()
+            .resolve_tab_id(tab_id)
+            .unwrap_or_else(|| tab_id.to_owned());
+        let stopped_runtime = super::agent_runtime::engine::person_stopped(&resolved)
+            && super::agent_runtime::requested_for_tab(self, &resolved);
+        self.clear_runtime_person_stop(&resolved);
+        if stopped_runtime
+            && !self
+                .mux
+                .read()
+                .get_tab(&resolved)
+                .is_some_and(|tab| wake_eligible(tab, true))
+        {
+            return match crate::async_runtime::block_on(super::agent_runtime::engine::ensure(
+                self, &resolved,
+            )) {
+                Ok(_) => Ok(()),
+                Err(error) if super::agent_runtime::engine::is_person_stop(&error) => Ok(()),
+                Err(error) => Err(super::agent_runtime::lost_session::wake_failure(
+                    self, &resolved, &error,
+                )),
+            };
+        }
         self.wake_tab(tab_id, true, WakeIntent::Resume)
     }
 
     pub(super) fn wake_tab_on_open(&self, tab_id: &str) -> Result<(), String> {
+        let resolved = self
+            .mux
+            .read()
+            .resolve_tab_id(tab_id)
+            .unwrap_or_else(|| tab_id.to_owned());
+        if super::agent_runtime::engine::person_stopped(&resolved) {
+            return Ok(());
+        }
         self.wake_tab(tab_id, false, WakeIntent::Open)
     }
 
@@ -364,14 +410,46 @@ impl ServiceContext {
                         .lifecycle_port()
                         .agent_restart(id, false, super::agent_lifecycle::DEFAULT_GRACE_SECS)
                         .map(|_| ())
-                        .map_err(|reason| match reason {
-                            super::agent_lifecycle::AgentRestartError::NotFound(reason)
-                            | super::agent_lifecycle::AgentRestartError::BadRequest(reason)
-                            | super::agent_lifecycle::AgentRestartError::Internal(reason) => reason,
-                            other => format!("{other:?}"),
-                        });
+                        .map_err(|error| error.to_string());
                 }
                 if self.tab_chat_backing(id).is_some() {
+                    if super::agent_runtime::requested_for_tab(self, id) {
+                        let ensured = if matches!(intent, WakeIntent::Open) {
+                            crate::async_runtime::block_on(
+                                super::agent_runtime::engine::ensure_if_not_stopped(self, id),
+                            )
+                        } else {
+                            crate::async_runtime::block_on(super::agent_runtime::engine::ensure(
+                                self, id,
+                            ))
+                        };
+                        return match ensured {
+                            Ok(_) => Ok(()),
+                            Err(error) if super::agent_runtime::engine::is_person_stop(&error) => {
+                                if let Some(tab) = self.mux.write().get_tab_mut(id) {
+                                    if tab
+                                        .agent_runtime_state
+                                        .as_ref()
+                                        .is_none_or(|state| state["state"] == "unloaded")
+                                    {
+                                        tab.agent_booting = false;
+                                        if tab.boot_stage.is_some_and(|stage| {
+                                            !matches!(
+                                                stage,
+                                                BootStage::AgentReady | BootStage::PtyReattached
+                                            )
+                                        }) {
+                                            tab.set_boot_stage(None, None);
+                                        }
+                                    }
+                                }
+                                Ok(())
+                            }
+                            Err(error) => Err(super::agent_runtime::lost_session::wake_failure(
+                                self, id, &error,
+                            )),
+                        };
+                    }
                     self.chatbackend_reopen_if_restored(id).map(|_| ())
                 } else {
                     let cwd = self.mux.read().get_tab(id).and_then(|tab| tab.cwd.clone());
@@ -410,6 +488,15 @@ fn wake_automatic_refusal(
     } else {
         Err(reason.into())
     })
+}
+
+fn record_wake_failure(svc: &ServiceContext, tab_id: &str, reason: &str) {
+    if let Some(tab) = svc.mux.write().get_tab_mut(tab_id) {
+        tab.agent_booting = false;
+        super::boot_stage::apply_boot_stage(tab, BootStage::SpawnFailed, Some(reason));
+    }
+    svc.wake_agent_deliveries_on_state_change(tab_id);
+    svc.emit_state_changed(MuxEmitCause::TabLifecycle);
 }
 
 fn wake_with_intent(
@@ -475,8 +562,16 @@ fn wake_with_intent(
         .read()
         .get_tab(&id)
         .is_some_and(|tab| tab.restorable_launch.permission_bypass_requested);
-    svc.neighbors()
-        .require_neighbor_restore_grant(&id, bypass)?;
+    match svc.neighbors().admit_neighbor_restore_wake(&id, bypass) {
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::Ready) => {}
+        Ok(crate::ports::neighbors::NeighborWakeAdmission::WaitingForNeighbors(reason)) => {
+            return Err(reason);
+        }
+        Err(reason) => {
+            record_wake_failure(svc, &id, &reason);
+            return Err(reason);
+        }
+    }
     {
         let cwd = {
             let mux = svc.mux.read();
@@ -491,11 +586,7 @@ fn wake_with_intent(
         if let Some(cwd) = cwd {
             if let Err(error) = svc.validate_request_cwd(None, Some(&id), cwd.as_deref()) {
                 let reason = error.data().to_string();
-                if let Some(tab) = svc.mux.write().get_tab_mut(&id) {
-                    tab.agent_booting = false;
-                    super::boot_stage::apply_boot_stage(tab, BootStage::SpawnFailed, Some(&reason));
-                }
-                svc.emit_state_changed(MuxEmitCause::TabLifecycle);
+                record_wake_failure(svc, &id, &reason);
                 return Err(reason);
             }
         }
@@ -519,7 +610,8 @@ fn wake_with_intent(
         let retained_pty_progress = intent != WakeIntent::Restart
             && !retry_started_agent
             && !chat_backend
-            && tab.pty_id.is_some();
+            && tab.pty_id.is_some()
+            && tab.boot_stage != Some(BootStage::SpawnFailed);
         if !retained_pty_progress {
             let stage = if chat_backend {
                 BootStage::AgentLaunching

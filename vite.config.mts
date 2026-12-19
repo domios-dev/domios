@@ -77,12 +77,20 @@ export default defineConfig(({ command }) => {
       }),
     ],
     clearScreen: false,
-    // app-embed.html is the lean page each native child webview loads (one Workspace App each, macOS/Linux).
-    build: { rollupOptions: { input: { main: "index.html", appEmbed: "app-embed.html" } } },
+    // app-embed.html (native child webviews) and screenshot-overlay.html (lean zero-splash capture overlays).
+    build: {
+      rollupOptions: {
+        input: {
+          main: "index.html",
+          appEmbed: "app-embed.html",
+          screenshotOverlay: "screenshot-overlay.html",
+        },
+      },
+    },
     // The repo vendors unrelated HTML under references/ and refs/; scan only the app entries.
     // qrcode is CommonJS and reached only from the lazily loaded Mesh panel; discovered late, its optimized copy
     // answers 504 "Outdated Optimize Dep" and the panel's dynamic import fails until a reload. Bundle it up front.
-    optimizeDeps: { entries: ["index.html", "app-embed.html"], include: ["qrcode"] },
+    optimizeDeps: { entries: ["index.html", "app-embed.html", "screenshot-overlay.html"], include: ["qrcode"] },
     server: {
       host: "127.0.0.1",
       // Per-worktree dev isolation: build.sh derives a stable per-instance port.
@@ -97,7 +105,7 @@ export default defineConfig(({ command }) => {
         },
       },
       watch: {
-        ignored: ["**/src-tauri/target/**", "**/cli/target/**", "**/target-check/**", "**/target/**", "**/src-tauri/crates/**", "**/references/**", "**/refs/**"],
+        ignored: ["**/src-tauri/target/**", "**/cli/target/**", "**/target-check/**", "**/target/**", "**/src-tauri/crates/**", "**/references/**", "**/refs/**", "**/apps-src/*/dist/**", "**/apps-src/*/core-dist/**"],
       },
     },
     envPrefix: ["VITE_", "TAURI_"],

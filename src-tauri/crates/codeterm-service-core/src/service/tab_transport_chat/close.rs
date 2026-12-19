@@ -128,6 +128,10 @@ impl ServiceContext {
                             &orphan_plugin,
                             &orphan_session,
                         );
+                        crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                            &orphan_plugin,
+                            &orphan_session,
+                        );
                     }
                     ChatBackendCloseEvidence::UnconfirmedOwnerClose
                 } else {
@@ -185,6 +189,10 @@ impl ServiceContext {
                 }
             }
             crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release(
+                &plugin_id,
+                &session_id,
+            );
+            crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
                 &plugin_id,
                 &session_id,
             );

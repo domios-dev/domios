@@ -8,6 +8,7 @@ use super::{
     process::Process,
     process_slot::ProcessSlot,
 };
+use crate::lock_hold::TimedMutex;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
@@ -21,6 +22,9 @@ use std::{
     time::Duration,
 };
 
+mod account_check;
+#[cfg(any(test, feature = "test-support"))]
+pub use recovery::ensure_locked;
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
@@ -29,6 +33,7 @@ pub(super) use credential_stamp::CredentialStamp;
 pub(crate) use recovery::TestProcessFactory;
 pub(super) mod recovery;
 mod retirement;
+pub(crate) use retirement::stop_removed_provider;
 use retirement::stop_session;
 pub use retirement::stop_switch_source_blocking;
 mod session;
@@ -49,8 +54,9 @@ pub(crate) fn recovering(tab: &str) -> bool {
     for_tab(tab).is_some_and(|session| session.recovery.active())
 }
 pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
-    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop())
+    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop_session(&session))
 }
+pub(crate) use recovery::{clear_person_stop, is_person_stop, person_stopped};
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
     SESSIONS
         .lock()
@@ -61,12 +67,10 @@ pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
 
 #[cfg(test)]
 pub(crate) use accounts::ensure_expected;
-pub use accounts::ensure_with_invocation;
-pub(crate) use accounts::ExpectedEnsureOutcome;
-pub(crate) use accounts::{account_boundary_ready, account_trial_idle};
+pub(crate) use accounts::{account_boundary_ready, account_trial_idle, ExpectedEnsureOutcome};
+pub use accounts::{ensure_with_invocation, launch_switch_target, reserve_switch_launch};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use accounts::{expected_launch_commit, ExpectedLaunchCommit};
-pub use accounts::{launch_switch_target, reserve_switch_launch};
 
 pub(super) fn login_pending_session(
     svc: &ServiceContext,
@@ -90,6 +94,7 @@ pub use icons::refresh_provider_profile_icons;
 #[path = "engine/launch.rs"]
 mod launch;
 mod resume;
+pub(super) use launch::{is_unused_thread, verify_restarted_thread};
 use launch::{require_launch_authority, validate_loaded_settings, validate_restored_arguments};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -205,29 +210,6 @@ pub fn shutdown_blocking(svc: &ServiceContext) -> Result<(), String> {
     }
 }
 
-pub(crate) fn stop_removed_provider(svc: &ServiceContext, provider: &str) {
-    if svc.agent_registry.provider_arc(provider).is_some() {
-        return;
-    }
-    let tabs: Vec<_> = SESSIONS
-        .lock()
-        .iter()
-        .filter(|(_, session)| session.provider == provider)
-        .map(|(tab, _)| tab.clone())
-        .collect();
-    for tab in tabs {
-        let svc = svc.clone();
-        let provider = provider.to_string();
-        crate::async_runtime::spawn(async move {
-            if svc.agent_registry.provider_arc(&provider).is_none() {
-                if let Err(error) = stop(&svc, &tab).await {
-                    log::warn!("[runtime] removed provider shutdown failed for {tab}: {error}");
-                }
-            }
-        });
-    }
-}
-
 pub async fn stop(svc: &ServiceContext, tab: &str) -> Result<(), String> {
     let Some(session) = for_tab(tab) else {
         cancel_stop_retry(svc, tab);
@@ -246,6 +228,13 @@ pub(in crate::service::agent_runtime) use accounts::ensure_addressed;
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
     accounts::ensure(svc, tab, None).await
+}
+
+pub(crate) async fn ensure_if_not_stopped(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    accounts::ensure_if_not_stopped(svc, tab).await
 }
 
 pub(crate) async fn ensure_expected_observed(
@@ -278,6 +267,7 @@ async fn ensure_scoped(
     expected_nonce: Option<String>,
     original: Option<crate::multiplexer::types::Tab>,
     acquisition: Option<Arc<accounts::ExpectedAcquisition>>,
+    respect_person_stop: bool,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
@@ -356,7 +346,6 @@ async fn ensure_scoped(
     if !super::requested_for_tab(svc, tab) {
         return Err(RuntimeFailure::Refused("Runtime capability absent".into()));
     }
-    launch::refused_start(thread.as_deref(), saved_state.as_ref())?;
     let mut retired_cli = false;
     let mut retired_session = None;
     let (session, config) = {
@@ -414,54 +403,56 @@ async fn ensure_scoped(
         let session = sessions
             .entry(tab.into())
             .or_insert_with(|| {
-                let mut state = RuntimeState::unloaded(thread.clone());
-                state.restore_timing(saved_state.as_ref());
+                let state =
+                    retirement::initial_state(tab, &nonce, thread.clone(), saved_state.as_ref());
                 Arc::new(Session {
                     capacity_retry: Mutex::new(Default::default()),
                     recovery: Default::default(),
                     update_generation: std::sync::atomic::AtomicU64::new(0),
                     update_recovery_available: std::sync::atomic::AtomicBool::new(false),
                     provider: provider.clone(),
-                    account: Mutex::new(account.clone()),
+                    account: TimedMutex::new("session.account", account.clone()),
                     invocation: Mutex::new(invocation.clone()),
                     adapter: Mutex::new(None),
                     controls_confirmation: Mutex::new(None),
                     control_changes: tokio::sync::watch::channel(()).0,
                     reverted_thread: Mutex::new(None),
                     completions: Mutex::new(Default::default()),
-                    context: Mutex::new(RuntimeContext {
-                        restored_row_ordinal: None,
-                        stream_window: None,
-                        host_mcp: None,
-                        client_bridges: None,
-                        restricted_cli: None,
-                        epoch: 0,
-                        tab_id: tab.into(),
-                        binding_nonce: nonce.clone(),
-                        host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
-                        thread_id: thread.clone(),
-                        active_turn_id: None,
-                        settings: super::model::settings_from_config(&config),
-                        provider_settings: super::model::public_provider_settings(&config),
-                        cwd: cwd.clone(),
-                        host_version: codeterm_build_info::version().into(),
-                        claimed_sends: Vec::new(),
-                        active_turns: Vec::new(),
-                        thread_parents: Vec::new(),
-                        pending_request: None,
-                    }),
-                    state: Mutex::new(state),
+                    context: TimedMutex::new(
+                        "session.context",
+                        RuntimeContext {
+                            restored_row_ordinal: None,
+                            stream_window: None,
+                            host_mcp: None,
+                            client_bridges: None,
+                            restricted_cli: None,
+                            epoch: 0,
+                            tab_id: tab.into(),
+                            binding_nonce: nonce.clone(),
+                            host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
+                            thread_id: thread.clone(),
+                            active_turn_id: None,
+                            settings: super::model::settings_from_config(&config),
+                            provider_settings: super::model::public_provider_settings(&config),
+                            cwd: cwd.clone(),
+                            host_version: codeterm_build_info::version().into(),
+                            claimed_sends: Vec::new(),
+                            active_turns: Vec::new(),
+                            thread_parents: Vec::new(),
+                            pending_request: None,
+                        },
+                    ),
+                    state: TimedMutex::new("session.state", state),
                     cache: Mutex::new(ItemCache::default()),
                     auth: Mutex::new(RuntimeAuthState::Unknown),
-                    login: Mutex::new(Default::default()),
+                    login: TimedMutex::new("session.login", Default::default()),
                     credential_stamp: Mutex::new(None),
                     thread_loaded: std::sync::atomic::AtomicBool::new(false),
                     stream_progress: tokio::sync::watch::channel(0).0,
                     turn_requests: Mutex::new(HashMap::new()),
                     hook_state: Mutex::new(Value::Null),
                     maps: Mutex::new(super::events::RuntimeMaps::default()),
-                    provider_operation_failures: std::sync::atomic::AtomicU32::new(0),
-                    bookkeeping_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+                    bookkeeping: Default::default(),
                     transcript_io: Default::default(),
                     prompts: Mutex::new(HashMap::new()),
                     prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
@@ -471,6 +462,7 @@ async fn ensure_scoped(
                     compaction: Mutex::new(Default::default()),
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
+                    older_history: Default::default(),
                     pending_store_binding: Mutex::new(None),
                 })
             })
@@ -493,34 +485,41 @@ async fn ensure_scoped(
             .map_err(|_| RuntimeFailure::Superseded)?
             .map_err(RuntimeFailure::Refused)?;
     }
-    let cancellation = session.recovery.observe();
-    let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
-        .await
-        .map_err(|_| RuntimeFailure::Deadline)?
-        .map_err(|_| RuntimeFailure::Superseded)?;
+    let (start_gen, cancellation, waiting_start) = session
+        .recovery
+        .begin_start(!account_check::running(&session), respect_person_stop)?;
+    // Before the shared account check, so a download never keeps other tabs waiting for it.
+    let prepared = super::host_runtime::prepare(svc, tab, &session).await;
+    let (permit, check) = if prepared.is_ok() {
+        account_check::admit(svc, &session, cancellation.clone(), start_gen).await?
+    } else {
+        (account_check::gate(&session).await?, None)
+    };
     check_expected_nonce(svc, tab, Some(&nonce))?;
-    let result = recovery::ensure(
-        svc,
-        tab,
-        &config,
-        &session,
-        fork.as_ref(),
-        cancellation,
-        None,
-    )
-    .await
+    let result = match prepared {
+        Ok(()) => {
+            recovery::ensure(
+                svc,
+                tab,
+                &config,
+                &session,
+                fork.as_ref(),
+                cancellation,
+                None,
+                check,
+                start_gen,
+            )
+            .await
+        }
+        Err(reason) => Err(reason),
+    }
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
     if let Err(reason) = result {
-        if !matches!(reason, RuntimeFailure::Superseded) {
-            launch::retire_refused_start(svc, &session, &reason).await;
-            let epoch = session.state.lock().epoch;
-            recovery::apply_degraded(&session, epoch, &reason);
-            publish(svc, tab, &session);
-            super::lost_session::schedule(svc, &session, &reason);
-        }
+        recovery::handle_ensure_failure(svc, tab, &session, &reason).await;
         return Err(reason);
     }
-    drop(permit);
+    drop((permit, waiting_start));
+    svc.wake_user_owner_on_state_change(tab);
     Ok(session)
 }
 
@@ -541,7 +540,8 @@ fn check_expected_nonce(
     }
 }
 
-pub async fn ensure_locked(
+#[allow(clippy::too_many_arguments)]
+async fn start_locked(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,
@@ -549,13 +549,14 @@ pub async fn ensure_locked(
     session: &Arc<Session>,
     fork: Option<&(String, String)>,
     exact_resume: bool,
+    check: &mut Option<account_check::Entry>,
 ) -> Result<(), RuntimeFailure> {
     let thread = session.context.lock().thread_id.clone();
     if exact_resume && thread.as_deref().is_none_or(str::is_empty) {
         return Err(RuntimeFailure::Superseded);
     }
     let saved = serde_json::to_value(session.state.lock().snapshot()).ok();
-    launch::refused_start(thread.as_deref(), saved.as_ref())?;
+    launch::refused_start(tab, thread.as_deref(), saved.as_ref())?;
     if fork.is_some() && session.context.lock().thread_id.is_some() {
         return Err(RuntimeFailure::Refused(
             "Fork startup requires an unbound child runtime".into(),
@@ -583,7 +584,8 @@ pub async fn ensure_locked(
         && old.as_ref().is_some_and(|process| {
             process.ended.borrow().is_none() && process.client.ended().borrow().is_none()
         });
-    if live && matches!(session.state.lock().phase, RuntimePhase::Ready) {
+    let mut force_respawn = live && super::login::billing_choice_changed(svc, session);
+    if live && !force_respawn && matches!(session.state.lock().phase, RuntimePhase::Ready) {
         return validate_binding(svc, session);
     }
     let started = std::time::Instant::now();
@@ -609,8 +611,8 @@ pub async fn ensure_locked(
     let neighbor_reply = super::host_mcp::neighbor_reply(svc, provider, &launch_context)
         .await
         .map_err(RuntimeFailure::Refused)?;
-    let mut force_respawn = false;
     let (process, initialized_ms) = loop {
+        let mut account_check = None;
         let old = session.process.lock().clone();
         let live = !force_respawn
             && session.adapter.lock().is_some()
@@ -638,12 +640,7 @@ pub async fn ensure_locked(
                 state.icon_svg = None;
                 state.begin()
             };
-            session
-                .provider_operation_failures
-                .store(0, std::sync::atomic::Ordering::Relaxed);
-            session
-                .bookkeeping_warning_emitted
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+            *session.bookkeeping.lock() = Default::default();
             {
                 let mut context = session.context.lock();
                 context.epoch = epoch;
@@ -663,13 +660,14 @@ pub async fn ensure_locked(
             *session.completions.lock() = Default::default();
             session.initialization.reset();
             super::login::forget(session);
+            let before_restart = super::login::account_before_restart(svc, tab);
             {
                 let mut login = session.login.lock();
                 let loss = login.lost_subscription_scope.take();
-                let authority = loss
-                    .as_ref()
-                    .and_then(|_| login.initial_auth_authority.take());
+                let authority = login.initial_auth_authority.take().or(before_restart);
+                let chosen = login.chosen_billing.take();
                 *login = Default::default();
+                login.chosen_billing = chosen;
                 login.lost_subscription_scope = loss;
                 login.initial_auth_authority = authority;
             }
@@ -707,6 +705,8 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+            let (shared_check, lead) = account_check::begin(session, check.take());
+            account_check = lead;
             let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
                     #[cfg(test)]
@@ -766,6 +766,9 @@ pub async fn ensure_locked(
                     )
                     .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     store.apply_to_env(&mut env);
+                    if let Some(answer) = shared_check {
+                        env.insert("DOMIOS_RUNTIME_ACCOUNT_CHECK".into(), answer.to_string());
+                    }
                     if !super::authority::verifies(&owner, &target, &provider_id, &nonce)
                         || !launch.verifies(&owner, &target)
                     {
@@ -789,6 +792,7 @@ pub async fn ensure_locked(
                         &owner,
                         &provider_id,
                         spawn_invocation.as_deref(),
+                        Some(&cwd),
                     );
                     let pending_store = store.take_pending_binding();
                     super::process::spawn_with_env_removals(
@@ -797,6 +801,7 @@ pub async fn ensure_locked(
                         env,
                         store.removals(),
                         &target,
+                        owner.configuration().agent.lower_agent_child_priority,
                     )
                     .map(|process| {
                         (
@@ -865,11 +870,12 @@ pub async fn ensure_locked(
                 Ok(())
             })
             .await?;
+        if let Some(lead) = account_check {
+            lead.finish(session);
+        }
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
-        if session.login.lock().lost_subscription_scope.is_some() {
-            return Err(RuntimeFailure::SignInRequired);
-        }
+        super::login::account::settle_lost(&mut session.login.lock());
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(
@@ -920,7 +926,7 @@ pub async fn ensure_locked(
         })
         && crate::config::provider_config_from(&svc.configuration(), provider)
             .default_model
-            .is_none();
+            .is_none_or(|model| model.trim().is_empty());
     super::model_unavailable::apply_remembered(svc, session, implicit).await?;
     let context = session.context.lock().clone();
     let requested_settings = context.settings.clone();
@@ -1012,14 +1018,16 @@ pub async fn ensure_locked(
         &thread_id,
         context.thread_id.is_none() && fork.is_none(),
     )?;
-    let settings = session.context.lock().settings.clone();
+    let mut settings = session.context.lock().settings.clone();
     super::projections::controls(svc, session, settings.clone());
+    settings.models = None;
     super::selections::persist_loaded(svc, session, &requested_settings, &settings)?;
     super::full_access::finish_load(svc, session, load_notice);
     publish_controls(svc, tab, session);
     if let Err(reason) = super::controls::refresh_service_tiers(svc, session).await {
         log::debug!("Runtime service tier catalogue unavailable: {reason}");
     }
+    super::provider_commands::refresh(svc, session);
     let owner = svc.clone();
     let target = tab.to_string();
     let thread = thread_id.clone();
@@ -1062,6 +1070,7 @@ pub async fn ensure_locked(
                 .get("readHistory")
                 .is_some_and(|methods| !methods.is_empty())
         });
+    session.older_history.clear();
     let generation = {
         let mut checkpoint = session.history_retry.lock();
         *checkpoint = None;
@@ -1076,9 +1085,16 @@ pub async fn ensure_locked(
     let history_adapter = session.adapter.lock().clone();
     let history_cwd = context.cwd.clone();
     let history_thread = thread_id.clone();
+    let (history_svc, history_tab) = (svc.clone(), tab.to_owned());
     let stored_history = codeterm_plugin::js_runtime::spawn_blocking(move || {
         history_adapter.is_some_and(|adapter| {
-            adapter.runtime_stored_history_available(&history_cwd, &history_thread)
+            crate::service::tab_chat::runtime_stored::readable(
+                &history_svc,
+                &history_tab,
+                adapter.as_ref(),
+                &history_cwd,
+                &history_thread,
+            )
         })
     })
     .await
@@ -1117,6 +1133,7 @@ pub async fn ensure_locked(
     if !session.state.lock().load(context.epoch, &thread_id) {
         return Err(RuntimeFailure::Superseded);
     }
+    binding::clear_restored(svc, tab, &context.binding_nonce, &thread_id);
     crate::startup::boot_timing::mark(tab, None, "runtime_ready");
     let reopen = backfill::Reopen {
         started,
@@ -1159,9 +1176,8 @@ mod binding;
 use binding::bind;
 #[cfg(test)]
 use binding::commit_runtime_binding;
-pub use binding::validate_binding;
-pub(super) use binding::validate_restart_binding;
-pub use binding::{conversation_unavailable, session_load_refused};
+pub(in crate::service) use binding::validate_restart_binding;
+pub use binding::{conversation_unavailable, session_load_refused, validate_binding};
 
 mod status;
 pub use status::has_live_bound_session;

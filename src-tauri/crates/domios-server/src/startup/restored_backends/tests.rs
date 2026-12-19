@@ -541,3 +541,31 @@ fn visible_chat_tab_jumps_queued_background_chat_while_shared_workers_are_busy()
     }
     assert_eq!(worker.join().unwrap(), vec![Ok(()); 7]);
 }
+
+#[test]
+fn sixty_tabs_all_settle_within_the_budget_when_some_fail() {
+    let tabs = (0..60).collect::<Vec<usize>>();
+    let running = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let results = run_wave(
+        &tabs,
+        4,
+        || None,
+        |_| Ok(()),
+        |tab| {
+            peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::yield_now();
+            running.fetch_sub(1, Ordering::SeqCst);
+            if tab % 7 == 0 {
+                Err(format!("tab {tab} refused"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(peak.load(Ordering::SeqCst) <= 4);
+    for (tab, result) in tabs.iter().zip(&results) {
+        assert_eq!(result.is_err(), tab % 7 == 0, "{tab}");
+    }
+    assert_eq!(results.len(), 60);
+}

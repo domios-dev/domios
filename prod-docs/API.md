@@ -109,7 +109,8 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for `vault:<NAME>`, `provider-login:<tab>`, `provider-key:<provider>`, or `plugin-input:<plugin-id>:<slot>`. Local `plugin-input` requests validate plugin trust (core/official), enabled state, declared slot, kind, and grant/handler readiness up front and return typed refusal codes on error. |
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
-| POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
+| POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. `refusalCode` is `owner_refused` or `requester_cancelled`; any other refusal is a failed delivery, explained by `reasonDetail`. |
+| POST | `/api/secure-input/requests/{id}/retry` | — | Local Owner only. After a failed delivery, open a new request for the same target; the old one reports its id as `retriedAs`. The value is never kept. |
 | POST | `/api/secure-input/requests/{id}/browser-action/refresh` | — | Local Owner only. Refresh or clear the verified browser action on the existing request. |
 | POST | `/api/secure-input/requests/{id}/provider-login/start` | `{expectedInstallationId?, methodId}` | Local Owner only. Authorize the selected sign-in method for the request's remote target. |
 | POST | `/api/secure-input/provider-login/assist/initiate` | `{ownerPeer, tabId, providerId, reason, account?, profile?, loginId?, sessionId?, nonce?, epoch?, methodId?, ttlSecs?}` | Local Owner or authorized Tab. Request help from a paired Full-access owner machine. The requester receives status only. |
@@ -152,7 +153,7 @@ Neighbor outgoing history: optional UNIX-ms `delivered_at`, `read_at` (implies d
 #### System
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
-| GET | `/api/health` | — | Health check. Returns `version`, `build` (git short hash), `name`, `platform`, `status`. |
+| GET | `/api/health` | — | Health check. Returns `version`, `build` (git short hash), `name`, `platform`, `status`. A server frozen for 5+ seconds answers `503` with `status:"stalled"`, `stalled_secs`, `message`. |
 | POST | `/api/automation/blueprints/export` | `{workspace_id, team_id, id}` | Local host `{name, yaml}` authoring file; see BLUEPRINTS. |
 | POST | `/api/automation/blueprints/solutions/show` | `{workspace_id, id}` | Local host read-only saved solution, with the same workspace visibility as solutions/list. Accepts a bare ID or `mem:<id>`. Returns `{document, expanded_calls}`; see below. |
 | POST | `/api/automation/blueprints/import` | `{caller_tab_id, recipe, assignments, scope?}` | Local host apply by name, stopped; scope is general, workspace:<id>, or team:<id> and must match the caller; recipe is YAML text or the matching document object; see BLUEPRINTS. |
@@ -162,6 +163,7 @@ Neighbor outgoing history: optional UNIX-ms `delivered_at`, `read_at` (implies d
 | POST | `/api/cli/rpc` | `{method, params?, protocol_version}` | Internal CLI fallback for authenticated loopback callers only. It dispatches the same RPC methods as the local socket; mesh peer tokens are refused. See API-CLI. |
 | GET | `/api/network` | — | Local IP, Tailscale IP, API URLs |
 | GET | `/api/network/web-token` | — | Token-bearing web UI link; host/owner or authenticated local General only. |
+| GET | `/api/machine-load` | — | CPU, memory and data-disk load of this machine; numbers only (see MESH-SERVICES, *Machine load*) |
 | GET | `/api/keepawake` | — | Get keep-awake status (see below) |
 | POST | `/api/keepawake/start` | `{duration_secs?, display?}` | Start / restart keep-awake session |
 | POST | `/api/keepawake/stop` | — | Stop keep-awake session |
@@ -215,6 +217,7 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 | GET | `/api/agent-runs/{tab_id}/log` | — | Agent run log for a tab |
 | POST | `/api/tabs/{id}/focus` | — | Focus request: no client moves; every client highlights the tab (snapshot `focus_requested`) until one opens it |
 | POST | `/api/tabs/{id}/select` | — | Record one client's own tab selection silently; no other client follows it |
+| POST | `/api/presence` | `{window: uuid, sequence, tabs: [id]}` | A window the owner uses names the tabs it shows, on every change and every 10 seconds; `tabs: []` when it is left, covered by a dialog or had no input for 60 seconds. Beyond 64 windows a new one is not counted. Meanwhile questions and permission requests of those tabs stay in the bell without a push. When no window shows a tab, or its last report is 30 seconds old, each still open is pushed once. Reports with an older `sequence` are ignored. Only the owner's own windows, here or on a full-access peer; agents get `403`. It never wakes a sleeping cloud machine. |
 | POST | `/api/tabs/{id}/close` | `?force=true` | Close tab + kill PTY. With `X-CodeTerm-Tab-Id`, closing a Worker that executes an `in_progress` task returns `409` unless `force=true`; without it the close proceeds and returns `warnings`. The Orchestrator is notified either way (see `tab.close` in API-TRANSPORT). |
 | POST | `/api/tabs/{id}/restart` | `{cwd?}` | Replace a plain shell PTY in the same tab while preserving tab and Team metadata. Agent and chat-backend tabs are rejected, including an agent-role tab whose provider exited (`shell_restart_agent_member`; resume it with `agent restart`). |
 | POST | `/api/tabs/{id}/rename` | `{title}` | Rename tab. |
@@ -244,7 +247,7 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 | GET | `/api/tabs/{id}/reports` | `?clear=true` | Read reports from children (optionally clearing them) |
 | POST | `/api/tabs/{id}/can-spawn` | `{can_spawn: bool}` | Toggle whether tab can spawn children |
 | POST | `/api/tabs/{id}/agent-type` | `{agent_type}` | Mark a tab as running a specific agent provider |
-| POST | `/api/tabs/{id}/prompt/respond` | `{value, identity?}` or `{text, identity}` | Respond to the active numbered prompt. `domios tab respond <option> --tab <id>` uses the one-based option shown by status and refuses when the prompt is no longer on screen. `text` answers a prompt whose tab reports `pending_prompt_text_entry` (for example a sign-in code); it requires the prompt's `identity` and the provider's live screen. Each prompt occurrence on a launch accepts at most one written answer; a second answer returns `409 stale_prompt` and writes nothing. |
+| POST | `/api/tabs/{id}/prompt/respond` | `{value, identity?}`, `{value, request}` or `{text, identity}` | Respond to the active numbered prompt. For an agent's question `value` is also an option's text or a custom answer; `request` is the key from the question's report, and a closed request returns `409 stale_prompt`. A permission request needs its `request` or `identity`; without one the answer is `409` with the open keys. The owner always may answer; an agent only for tabs that report to it, and a permission only when it has full access itself (`403`); a peer below full access answers only questions in tabs it started. A password or another secret is accepted from the owner alone. `domios tab respond <option> --tab <id>` uses the one-based option shown by status and refuses when the prompt is no longer on screen. `text` answers a prompt whose tab reports `pending_prompt_text_entry` (for example a sign-in code); it requires the prompt's `identity` and the provider's live screen. Each prompt occurrence on a launch accepts at most one written answer; a second answer returns `409 stale_prompt` and writes nothing. |
 | POST | `/api/tabs/{id}/prompt/clear` | — | Clear a pending permission prompt |
 | GET | `/api/agents/providers` | — | Versioned catalog emits change events: `id`, `display_name`, models, reasoning efforts/defaults (model overrides win; API-AGENTS), settings, `kind`: `agent` (PTY) or `shell` (chat backend, presets, Chat UI). `availability`: `available`, `unavailable` (spawn refuses before tab creation), `unknown` (warns). Binary lookup: PTY `binary_name`, backend optional `cli_binary`. Debug-only `stub_replay` reports replacement by `CODETERM_STUB_AGENT_CMD`. |
 | POST | `/api/agents/providers/refresh` | `{provider_id}` | Explicitly refreshes a provider's model catalogue before a listing: a catalogue that requires live discovery re-probes; any other catalogue gets the reader-gated re-probe (TTL window, or a changed credential/config/provider binary). Returns `{provider_id, discovery_required, refreshed, reason}`; `reason` names why a probe published nothing and is null after a refresh. |
@@ -265,6 +268,11 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | GET | `/api/apps` | `?workspace_id=&scope=&team_id=&tab_id=` | List running Workspace App instances and saved catalog entries. |
 | GET | `/api/apps/local-origin?peer=<peer_id>&app=<app_id>[&frame=<frame_id>]` | — | Local owner only. Ensure and return the local origin under which that remote (Mesh) app is shown; each remote app is its own origin. With `frame`, that frame holds the site so it is not evicted while shown. |
 | DELETE | `/api/apps/local-origin?peer=<peer_id>&app=<app_id>&frame=<frame_id>` | — | Local owner only. The frame no longer shows the remote app; its site may be evicted again. `400` without a valid `frame`. |
+| POST | `/api/apps/{app_id}/remote-frame` | `{peer_id?, ticket?, entry?}` | Local owner only. Mint or renew in-place a ticketed same-host iframe path (`/app-frames/<ticket>/<entry>`) and per-frame bridge nonce for remote web clients (local or paired Mesh peer app). Active 10 min, dormant 24 h (same caller wakes without reload); app close, revoke, sign-out, or remote-access epoch change kills it permanently. |
+| POST | `/api/apps/{app_id}/remote-frame/revoke` | `{ticket}` | Local owner only. Immediately revoke a remote app frame ticket (sent in JSON body, never in URLs or logs). |
+| ANY | `/app-frames/{ticket}` | — | Ticket-authenticated sandboxed app entry (`CSP sandbox` without `allow-same-origin`, `frame-ancestors 'self'`, `Referrer-Policy: no-referrer`, `Origin: null` CORS only; never opens `/api/*`). |
+| ANY | `/app-frames/{ticket}/` | — | Ticket-authenticated sandboxed app entry with trailing slash. |
+| ANY | `/app-frames/{ticket}/{*rel_path}` | — | Ticket-authenticated sandboxed app asset, `/__domios/bridge.js`, managed backend proxy (HTTP, range, SSE, WebSocket), or Mesh peer app relay. |
 | POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
 | POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
 | POST | `/api/apps/open-link` | `OpenAppLinkRequest` | Reuse or launch an installed Workspace App in the caller's scope and deliver `{object, payload?}` to its `open` (or explicit) handle (`404 app_not_available` with `install_hint` if unavailable). |
@@ -345,4 +353,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 283 -->
+<!-- revision: 292 -->

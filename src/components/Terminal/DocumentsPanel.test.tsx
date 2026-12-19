@@ -249,7 +249,7 @@ it("carries the reader's tab identity to its loader and disables unavailable OS 
   chatDocumentsStore.set("owner", documentsFromTranscript([{ content: "<ds-document src='/work/owned.md' />" }]));
   await render(panel("owner"));
   await act(async () => button("Open owned.md").click());
-  expect(load).toHaveBeenCalledWith("/work/owned.md", "document", "owner");
+  expect(load).toHaveBeenCalledWith("/work/owned.md", "document", "owner", undefined, expect.any(AbortSignal));
   expect(host.querySelector("h1")?.textContent).toBe("Tab owned document");
   expect((await fileAction("Reveal owned.md")).disabled).toBe(true);
   expect(invoke).toHaveBeenCalledWith("check_local_preview_files", { paths: ["/work/owned.md"], tabId: "owner" });
@@ -260,7 +260,7 @@ it("loads inline images with the nearest tab scope and leaves reveal disabled wi
   configureLocalArtifactLoader(load);
   configureLocalArtifactOpener(null);
   await render(<LocalArtifactScope tabId="image-owner"><LocalArtifactBlock directive={{ kind: "image", path: "/work/pixel.png" }} renderMarkdown={(text) => text} /></LocalArtifactScope>);
-  expect(load).toHaveBeenCalledWith("/work/pixel.png", "image", "image-owner");
+  expect(load).toHaveBeenCalledWith("/work/pixel.png", "image", "image-owner", undefined, expect.any(AbortSignal));
   expect(host.querySelector('img[alt="pixel.png"]')?.getAttribute("src")).toBe("data:image/png;base64,aW1hZ2U=");
   await act(async () => button("Actions for pixel.png").click());
   expect(button("Reveal pixel.png").disabled).toBe(true);
@@ -271,7 +271,7 @@ it("loads file-backed HTML using the reader's tab scope", async () => {
   const load = vi.fn(async () => "<main>Owned HTML</main>");
   configureHtmlFileLoader(load);
   await render(<LocalArtifactScope tabId="page-owner"><LocalArtifactBlock directive={{ kind: "page", path: "/work/view.html" }} renderMarkdown={(text) => text} /></LocalArtifactScope>);
-  expect(load).toHaveBeenCalledWith("/work/view.html", "page-owner");
+  expect(load).toHaveBeenCalledWith("/work/view.html", "page-owner", undefined, expect.any(AbortSignal));
   const preview = host.querySelector('iframe[title="HTML preview"]');
   expect(preview?.getAttribute("srcdoc")).toContain("Owned HTML");
 });
@@ -281,7 +281,7 @@ it("passes tab scope to pinned page blocks inside the documents side panel", asy
   configureHtmlFileLoader(load);
   pinnedBlocksStore.toggle("mesh:peer-a/pinned-tab", '<ds-page src="/remote/pinned.html" />');
   await render(panel("mesh:peer-a/pinned-tab"));
-  expect(load).toHaveBeenCalledWith("/remote/pinned.html", "mesh:peer-a/pinned-tab");
+  expect(load).toHaveBeenCalledWith("/remote/pinned.html", "mesh:peer-a/pinned-tab", undefined, expect.any(AbortSignal));
   expect(host.querySelector('iframe[title="HTML preview"]')?.getAttribute("srcdoc")).toContain("Pinned remote HTML");
 });
 
@@ -296,6 +296,17 @@ function createFakeThreeRuntime(spies: {
     constructor(public x = 0, public y = 0, public z = 0) {}
     set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; }
     copy(other: FakeVec3) { this.x = other.x; this.y = other.y; this.z = other.z; return this; }
+    distanceToSquared(other: FakeVec3) {
+      const dx = this.x - other.x;
+      const dy = this.y - other.y;
+      const dz = this.z - other.z;
+      return dx * dx + dy * dy + dz * dz;
+    }
+  }
+  class FakeQuaternion {
+    constructor(public x = 0, public y = 0, public z = 0, public w = 1) {}
+    copy(other: FakeQuaternion) { this.x = other.x; this.y = other.y; this.z = other.z; this.w = other.w; return this; }
+    dot(other: FakeQuaternion) { return this.x * other.x + this.y * other.y + this.z * other.z + this.w * other.w; }
   }
   class FakeBox3 {
     setFromObject() { return this; }
@@ -330,6 +341,7 @@ function createFakeThreeRuntime(spies: {
   }
   class FakeCamera {
     position = new FakeVec3();
+    quaternion = new FakeQuaternion();
     near = 0.01;
     far = 1000;
     constructor(public fov: number, public aspect: number) {}
@@ -343,6 +355,8 @@ function createFakeThreeRuntime(spies: {
     enableDamping = false;
     dampingFactor = 0;
     target = new FakeVec3();
+    addEventListener() {}
+    removeEventListener() {}
     update() {}
     dispose() {}
   }
@@ -385,6 +399,7 @@ function createFakeThreeRuntime(spies: {
       MeshBasicMaterial: FakeMaterial,
       Box3: FakeBox3,
       Vector3: FakeVec3,
+      Quaternion: FakeQuaternion,
       AnimationMixer: FakeAnimationMixer,
       Clock: FakeClock,
       SRGBColorSpace: "srgb",

@@ -6,6 +6,7 @@ import { SidePanelFrame } from "../../Canvas/planView/SidePanelFrame";
 import type { PresenceState } from "../../Canvas/usePresence";
 import { Segmented } from "../../shared/Segmented";
 import { useChatChanges } from "../chatChangesStore";
+import type { ChatDocument } from "../chatDocuments";
 import { useChatDocuments } from "../chatDocumentsStore";
 import { ChangesView } from "../ChangesPanel";
 import { DocumentsView } from "../DocumentsPanel";
@@ -28,13 +29,13 @@ function TabPanelSwitch({ tabId, view }: { tabId: string; view: TabPanelView }) 
 }
 
 type TabContentProps = {
-  tabId: string; view: SidePanelView; mediaInspector?: MediaInspectorTarget; cwd?: string | null;
+  tabId: string; view: SidePanelView; mediaInspector?: MediaInspectorTarget; directDocument?: ChatDocument; cwd?: string | null;
   panelRef: RefObject<HTMLElement | null>; state: PresenceState; onClose: () => void;
 };
 
 export function TabSidePanel(props: TabContentProps | ComponentProps<typeof SidePanelFrame>) {
   if (!("tabId" in props)) return <SidePanelFrame {...props} />;
-  const { tabId, view, mediaInspector, cwd, panelRef, state, onClose } = props;
+  const { tabId, view, mediaInspector, directDocument, cwd, panelRef, state, onClose } = props;
   if (view === "inspector" && mediaInspector) {
     const label = mediaInspector.label?.trim() || "Inspector";
     return (
@@ -58,8 +59,14 @@ export function TabSidePanel(props: TabContentProps | ComponentProps<typeof Side
     );
   }
   const activeView: TabPanelView = view === "changes" ? "changes" : "documents";
-  return <SidePanelFrame panelRef={panelRef} state={state} label={VIEW_LABEL[activeView]} closeLabel="Close side panel" onClose={onClose} contentKey={tabId}
-    data-testid="tab-side-panel" data-view={activeView} title={<TabPanelSwitch tabId={tabId} view={activeView} />}>
-    {activeView === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} cwd={cwd} />}
+  const closeDirect = directDocument
+    ? () => {
+        if (tabId) planSidePanelStore.open({ planId: "", documentsTabId: tabId, tabView: "documents" });
+        else onClose();
+      }
+    : undefined;
+  return <SidePanelFrame panelRef={panelRef} state={state} label={directDocument?.name || VIEW_LABEL[activeView]} closeLabel="Close side panel" onClose={onClose} contentKey={directDocument ? `doc:${tabId}:${directDocument.path}` : tabId}
+    data-testid="tab-side-panel" data-view={activeView} title={tabId ? <TabPanelSwitch tabId={tabId} view={activeView} /> : <span className="truncate text-xs font-medium">{directDocument?.name || VIEW_LABEL[activeView]}</span>}>
+    {activeView === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} cwd={cwd} directDocument={directDocument} onCloseDirect={closeDirect} />}
   </SidePanelFrame>;
 }

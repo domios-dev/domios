@@ -75,17 +75,70 @@ impl UserSendStore {
         &self,
         status: &crate::service::chat_send_transaction::ChatSendStatus,
     ) -> Result<(), String> {
+        use crate::service::chat_send_transaction::ChatSendState;
         let tab = self.tab(&status.tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         let mut next = loaded.index.clone();
         let mut changed = next.runtime_questions.update_status(status)?;
-        if status.state == crate::service::chat_send_transaction::ChatSendState::Sent {
+        let mut retired_payload = None;
+        if matches!(
+            status.state,
+            ChatSendState::Sent | ChatSendState::Unknown | ChatSendState::Failed
+        ) {
+            if let Some(record) = next
+                .records
+                .iter()
+                .find(|record| {
+                    record.send_id == status.send_id && record.state == UserSendState::Uncertain
+                })
+                .cloned()
+            {
+                continuity::retain_receipt(&mut next, &record, continuity::ReceiptState::Uncertain);
+                if record.body_digest.is_some()
+                    && next
+                        .records
+                        .iter()
+                        .filter(|item| item.state == UserSendState::BodyLease)
+                        .count()
+                        < MAX_BODY_LEASES
+                {
+                    if let Some(item) = next
+                        .records
+                        .iter_mut()
+                        .find(|item| item.send_id == record.send_id)
+                    {
+                        item.state = UserSendState::BodyLease;
+                    }
+                } else {
+                    next.records.retain(|item| item.send_id != record.send_id);
+                    retired_payload = Some(record);
+                }
+                changed = true;
+            }
+        }
+        if status.state == ChatSendState::Failed
+            && status.error.as_deref()
+                == Some(crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD)
+        {
+            for receipt in &mut next.receipts {
+                if receipt.send_id == status.send_id
+                    && receipt.state == continuity::ReceiptState::Uncertain
+                {
+                    receipt.state = continuity::ReceiptState::Withdrawn;
+                    changed = true;
+                }
+            }
+        }
+        // A withdrawn receipt is already settled above, so this leaves it alone.
+        changed |= continuity::explain_receipt(&mut next, status);
+        if status.state == ChatSendState::Sent {
             for receipt in &mut next.receipts {
                 if receipt.send_id == status.send_id
                     && receipt.state == continuity::ReceiptState::Uncertain
                 {
                     receipt.state = continuity::ReceiptState::Delivered;
+                    receipt.reason = None;
                     changed = true;
                 }
             }
@@ -102,6 +155,12 @@ impl UserSendStore {
         if changed {
             self.persist(&tab, &next)?;
             loaded.index = next;
+            tab.unsettled
+                .store(unsettled_count(&loaded.index), Ordering::Release);
+        }
+        drop(data);
+        if let Some(record) = retired_payload {
+            self.cleanup_dismissed_payload(&record);
         }
         Ok(())
     }

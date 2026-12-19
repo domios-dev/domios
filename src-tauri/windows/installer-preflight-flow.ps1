@@ -46,6 +46,14 @@ function Invoke-InstallerPreflight {
             if ($holders.Count -eq 0) { return $true }
             $foreign = @($holders | Where-Object { -not (Test-DomiosInstalledImage $root $_.Image) })
             if ($foreign.Count -ne 0) {
+                $remaining = $GracefulMilliseconds - [int]$clock.ElapsedMilliseconds
+                if ($remaining -gt 0) {
+                    # Only the next capture proves release; a holder may close the file without exiting.
+                    foreach ($record in $foreign) {
+                        $null = & $Ports.Wait $record ([Math]::Max(0, $GracefulMilliseconds - [int]$clock.ElapsedMilliseconds))
+                    }
+                    continue
+                }
                 throw "Close the install-file holders and choose Retry: $(($foreign | ForEach-Object { Format-InstallHolder $_ }) -join ', ')."
             }
             if ($clock.ElapsedMilliseconds -ge $deadline) {

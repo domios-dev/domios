@@ -55,7 +55,15 @@ fn generated_copy_has_exact_send_authority_without_trusting_pasted_markers() {
     let stored = load(&receipt_path(&pad, Path::new(&path)).unwrap()).unwrap();
     assert_eq!(stored.authority.send_id, "own-send");
     // This fixture has no provider transcript or reference index: only host generation grants access.
-    let preview = crate::service::local_preview::read(svc, &tab, &[], &path, "image").unwrap();
+    let preview = crate::service::local_preview::read(
+        svc,
+        &tab,
+        crate::service::local_preview::OwnFiles::ReferencedOnly,
+        &[],
+        &path,
+        "image",
+    )
+    .unwrap();
     assert!(preview.data.starts_with("data:image/jpeg;base64,"));
     let same_after_reload = capture(svc, &tab, "other-operation").unwrap();
     assert!(lookup(svc, &tab, &path, &same_after_reload.scope).unwrap());
@@ -81,14 +89,21 @@ fn generated_copy_has_exact_send_authority_without_trusting_pasted_markers() {
     assert!(crate::service::local_preview::read(
         svc,
         &tab,
+        crate::service::local_preview::OwnFiles::ReferencedOnly,
         &[],
         unregistered.to_str().unwrap(),
         "image"
     )
     .is_err());
-    assert!(
-        crate::service::local_preview::read(svc, &tab, &[path.clone()], &path, "image").is_err()
-    );
+    assert!(crate::service::local_preview::read(
+        svc,
+        &tab,
+        crate::service::local_preview::OwnFiles::ReferencedOnly,
+        &[path.clone()],
+        &path,
+        "image"
+    )
+    .is_err());
 }
 
 #[test]

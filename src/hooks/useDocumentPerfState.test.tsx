@@ -13,6 +13,7 @@ function Host() {
 afterEach(() => {
   vi.useRealTimers();
   delete document.documentElement.dataset.motion;
+  delete document.documentElement.dataset.layerHidden;
   delete document.documentElement.dataset.windowResizing;
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 });
@@ -32,12 +33,14 @@ it("pauses motion while hidden and flags window resizing until resize settles", 
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(document.documentElement.dataset.motion).toBe("paused");
+    expect(document.documentElement.dataset.layerHidden).toBe("true");
 
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(document.documentElement.dataset.motion).toBeUndefined();
+    expect(document.documentElement.dataset.layerHidden).toBeUndefined();
 
     await act(async () => {
       window.dispatchEvent(new Event("resize"));

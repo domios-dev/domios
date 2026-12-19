@@ -213,3 +213,37 @@ it("uses the typed deadline code for degraded and unloaded response-pending stat
   }
   expect(runtimeResponseDeadlinePending({state:"loaded",epoch:2,failureCode:"deadline"})).toBe(false);
 });
+
+it("keeps a quietly unloaded runtime without a reason silent rather than unavailable", () => {
+  const stopped = runtimeStateFromSnapshot(
+    { state: "loading", epoch: 1, reason: "stale-fault" },
+    { state: "unloaded", epoch: 2 },
+  );
+  expect(stopped).toEqual({ state: "unloaded", epoch: 2 });
+  expect(runtimeStatusPresentation(stopped)).toBeNull();
+  expect(runtimeStatusPresentation({ state: "unloaded", epoch: 2, reason: "pipe closed" })).toMatchObject({
+    severity: "action_needed",
+    canRetry: true,
+  });
+});
+
+it("clears non-loaded failures when the snapshot clears even after history completed, while preserving healthy loaded history", () => {
+  const healthy: AgentRuntimeState = { state: "loaded", epoch: 2, history: "complete", historyPages: 4 };
+  expect(runtimeStateFromSnapshot(healthy, null)).toBe(healthy);
+  for (const state of ["unloaded", "degraded", "loading"] as const) {
+    const failed: AgentRuntimeState = {
+      state,
+      epoch: 2,
+      history: "complete",
+      reason: "Runtime stopped by Domios (code 1)",
+      failureCode: "process_unavailable",
+    };
+    expect(runtimeStateFromSnapshot(failed, null)).toBeNull();
+  }
+  const recovered = runtimeStateFromSnapshot(
+    { state: "unloaded", epoch: 2, reason: "pipe closed", failureCode: "process_unavailable" },
+    { state: "loaded", epoch: 2 },
+  );
+  expect(recovered?.reason).toBeUndefined();
+  expect(runtimeStatusPresentation(recovered)).toBeNull();
+});

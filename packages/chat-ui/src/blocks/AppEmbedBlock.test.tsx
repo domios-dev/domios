@@ -195,8 +195,8 @@ test("AppEmbedBlock renders two distinct apps with strict sandbox and never remo
     });
     const frames = Array.from(view.host.querySelectorAll<HTMLIFrameElement>("iframe[data-ds-app-embed]"));
     assert.equal(frames.length, 2);
-    assert.equal(frames[0].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms");
-    assert.equal(frames[1].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms");
+    assert.equal(frames[0].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
+    assert.equal(frames[1].getAttribute("sandbox"), "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
     assert.ok(frames[0].src.includes("/apps/app_canvas_1/embed/board?"));
     assert.ok(frames[1].src.includes("/apps/app_metrics_1/embed/sparkline?"));
 
@@ -557,6 +557,208 @@ test("AppEmbedBlock hides Active/Idle header badges, renders human overflow card
     const canvasPlaceholder = canvasSection.querySelector<HTMLElement>('[data-testid="ds-app-placeholder"]')!;
     assert.equal(canvasPlaceholder.textContent?.includes("brd_1"), false);
     assert.equal(canvasPlaceholder.textContent?.includes("boardId"), false);
+  } finally {
+    await view.close();
+  }
+});
+
+test("AppEmbedBlock: remote web client frames /app-frames/<ticket>/ without allow-same-origin and trusts only verified MessagePort", async () => {
+  embedBridgeRouter.reset();
+  const manager = createChatEmbedManager();
+  manager.setTabActive("tab-remote", true);
+  const ticket = "d".repeat(64);
+  const nonce = "c".repeat(32);
+  const enabledCalls: boolean[] = [];
+
+  let catalog = makeCatalog({ remoteFrameMode: true });
+  const catalogListeners = new Set<() => void>();
+  const host: ChatBlockHost = {
+    appEmbed: {
+      tabScope: { tabId: "tab-remote", readOnly: false },
+      catalog: {
+        subscribe: (fn) => {
+          catalogListeners.add(fn);
+          return () => catalogListeners.delete(fn);
+        },
+        read: () => catalog,
+      },
+      manager,
+      sendTrackedAction: async () => {},
+      useRemoteAppFrame(input) {
+        enabledCalls.push(input.enabled);
+        return input.enabled
+          ? {
+              session: { ticket, baseUrl: `/app-frames/${ticket}`, nonce, sessionKey: 1 },
+              error: null,
+              loading: false,
+            }
+          : { session: null, error: null, loading: false };
+      },
+    },
+  };
+
+  const view = await mount();
+  const content = '<ds-app app="canvas" view="board" params=\'{"boardId":"brd_remote"}\' />';
+  try {
+    await view.render(
+      <ChatBlockHostProvider value={host}>
+        <MessagePartsContext.Provider value={{ id: "msg-remote-embed", source: content }}>
+          <MessageBubble message={{ id: "msg-remote-embed", type: "assistant", content }} streaming={false} />
+        </MessagePartsContext.Provider>
+      </ChatBlockHostProvider>,
+    );
+
+    // Off-screen embed starts placeholder (no iframe mounted, hook enabled=false).
+    assert.equal(view.host.querySelector("iframe[data-ds-app-embed]"), null);
+    assert.equal(enabledCalls.includes(true), false);
+
+    // Scrolling into view makes slot live -> mints ticket -> mounts opaque relative iframe.
+    const viewport = view.host.querySelector<HTMLElement>('[data-testid="ds-app-viewport"]')!;
+    await act(async () => {
+      FakeIntersectionObserver.trigger(viewport, true);
+    });
+
+    const iframe = view.host.querySelector<HTMLIFrameElement>("iframe[data-ds-app-embed]")!;
+    assert.ok(iframe);
+    const src = iframe.getAttribute("src") ?? "";
+    assert.ok(src.startsWith(`/app-frames/${ticket}/embed/board?`), `expected relative remote-frame src, got ${src}`);
+    assert.equal(iframe.getAttribute("sandbox")?.includes("allow-same-origin"), false);
+
+    let rawPostMessageCalls = 0;
+    const fakeWin = {
+      postMessage() {
+        rawPostMessageCalls += 1;
+      },
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWin, configurable: true });
+
+    // Wrong nonce and non-null origin ports are rejected and closed.
+    const bad = new MessageChannel();
+    let badClosed = false;
+    const origBadClose = bad.port2.close.bind(bad.port2);
+    bad.port2.close = () => {
+      badClosed = true;
+      origBadClose();
+    };
+    await act(async () => {
+      const evt = new (browser.MessageEvent as unknown as typeof MessageEvent)("message", {
+        origin: "null",
+        source: fakeWin,
+        data: { protocol: EMBED_APP_PROTOCOL, type: "domios:bridge-port", frameNonce: "wrong" },
+        ports: [bad.port2],
+      });
+      browser.dispatchEvent(evt);
+    });
+    assert.equal(badClosed, true);
+    bad.port1.close();
+
+    // Verified handshake binds the private MessagePort and exchanges init + ready + resize.
+    const good = new MessageChannel();
+    const receivedByEmbed: Array<Record<string, unknown>> = [];
+    good.port1.onmessage = (ev) => receivedByEmbed.push(ev.data as Record<string, unknown>);
+    good.port1.start();
+
+    await act(async () => {
+      const evt = new (browser.MessageEvent as unknown as typeof MessageEvent)("message", {
+        origin: "null",
+        source: fakeWin,
+        data: { protocol: EMBED_APP_PROTOCOL, type: "domios:bridge-port", frameNonce: nonce },
+        ports: [good.port2],
+      });
+      browser.dispatchEvent(evt);
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    assert.equal(rawPostMessageCalls, 0);
+    assert.equal(receivedByEmbed.some((m) => m.type === "domios:init" && m.appId === "app_canvas_1"), true);
+
+    // bridgeReady flip (false -> true), visibility toggle, and catalog refresh (new `resolved`
+    // identity) while live must NOT tear down `registerFrame` or close the one-shot MessagePort.
+    await act(async () => {
+      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:ready" });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(iframe.getAttribute("data-embed-ready"), "true");
+
+    await act(async () => {
+      FakeIntersectionObserver.trigger(viewport, false);
+      FakeIntersectionObserver.trigger(viewport, true);
+      catalog = makeCatalog({ remoteFrameMode: true });
+      for (const fn of catalogListeners) fn();
+    });
+
+    const beforeAfterRefresh = receivedByEmbed.length;
+    await act(async () => {
+      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:resize", height: 420 });
+      good.port1.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:reveal", id: 7, path: "a.png" });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(viewport.getAttribute("data-reserved-height"), "420");
+    assert.equal(
+      receivedByEmbed.slice(beforeAfterRefresh).some((m) => m.type === "domios:reveal-result" && m.id === 7),
+      true,
+    );
+    good.port1.close();
+  } finally {
+    await view.close();
+  }
+});
+
+test("AppEmbedBlock: remote ticket mint error renders Reload alert instead of an empty white area", async () => {
+  embedBridgeRouter.reset();
+  const manager = createChatEmbedManager();
+  manager.setTabActive("tab-remote-err", true);
+  let attempts = 0;
+
+  const catalog = makeCatalog({ remoteFrameMode: true });
+  const host: ChatBlockHost = {
+    appEmbed: {
+      tabScope: { tabId: "tab-remote-err", readOnly: false },
+      catalog: { subscribe: () => () => {}, read: () => catalog },
+      manager,
+      sendTrackedAction: async () => {},
+      useRemoteAppFrame(input) {
+        if (!input.enabled) return { session: null, error: null, loading: false };
+        attempts = input.reloadNonce + 1;
+        if (input.reloadNonce === 0) {
+          return { session: null, error: "Could not reach daemon", loading: false };
+        }
+        const ticket = "e".repeat(64);
+        return {
+          session: { ticket, baseUrl: `/app-frames/${ticket}`, nonce: "a".repeat(32), sessionKey: 2 },
+          error: null,
+          loading: false,
+        };
+      },
+    },
+  };
+
+  const view = await mount();
+  const content = '<ds-app app="canvas" view="board" params=\'{"boardId":"brd_err"}\' />';
+  try {
+    await view.render(
+      <ChatBlockHostProvider value={host}>
+        <MessagePartsContext.Provider value={{ id: "msg-remote-err", source: content }}>
+          <MessageBubble message={{ id: "msg-remote-err", type: "assistant", content }} streaming={false} />
+        </MessagePartsContext.Provider>
+      </ChatBlockHostProvider>,
+    );
+
+    const viewport = view.host.querySelector<HTMLElement>('[data-testid="ds-app-viewport"]')!;
+    await act(async () => {
+      FakeIntersectionObserver.trigger(viewport, true);
+    });
+
+    const alert = view.host.querySelector<HTMLElement>('[data-testid="ds-app-remote-error"]');
+    assert.ok(alert);
+    assert.ok(alert.textContent?.includes("Could not reach daemon"));
+    assert.equal(view.host.querySelector("iframe[data-ds-app-embed]"), null);
+
+    await act(async () => {
+      alert.querySelector<HTMLButtonElement>('[data-testid="ds-app-retry-btn"]')?.click();
+    });
+    assert.equal(attempts, 2);
+    assert.ok(view.host.querySelector("iframe[data-ds-app-embed]"));
   } finally {
     await view.close();
   }

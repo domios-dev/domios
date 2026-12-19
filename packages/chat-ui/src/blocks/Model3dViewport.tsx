@@ -4,6 +4,7 @@ import { Pause, Play, X } from "lucide-react";
 import { mediaCoordinator } from "./mediaCoordinator";
 import { loadThreeRuntime } from "./threeLoader";
 import { MediaErrorNotice } from "./mediaBlockShared";
+import { observeElementVisibility } from "../motion/elementVisibilityObserver";
 
 export type LightingPreset = "Studio" | "Bright" | "Deakins";
 export type ShadingMode = "PBR" | "Clay" | "Wire";
@@ -177,7 +178,77 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
       let currentAction: ThreeTypes.AnimationAction | null = null;
       let playing = true;
       let rafId = 0;
+      let inRender = false;
+      let onScreen = true;
+      let controlsActive = false;
       const clock = new THREE.Clock();
+      const prevPos = new THREE.Vector3();
+      const prevQuat = new THREE.Quaternion();
+
+      const hasContinuousClip = () => Boolean(mixer && playing && clips.length > 0);
+      const canDraw = () => !disposed && onScreen && (typeof document === "undefined" || !document.hidden);
+
+      const renderFrame = () => {
+        rafId = 0;
+        if (!canDraw()) return;
+        let cameraMoved = false;
+        inRender = true;
+        try {
+          const delta = clock.getDelta();
+          if (hasContinuousClip()) mixer!.update(delta);
+          prevPos.copy(camera.position);
+          prevQuat.copy(camera.quaternion);
+          controls.update();
+          cameraMoved =
+            prevPos.distanceToSquared(camera.position) > 1e-8 ||
+            Math.abs(prevQuat.dot(camera.quaternion)) < 0.9999999;
+          renderer.render(scene, camera);
+        } finally {
+          inRender = false;
+        }
+        if (rafId === 0 && canDraw() && (hasContinuousClip() || controlsActive || cameraMoved)) {
+          rafId = requestAnimationFrame(renderFrame);
+        }
+      };
+
+      const requestRender = () => {
+        if (inRender || !canDraw() || rafId !== 0) return;
+        clock.getDelta();
+        rafId = requestAnimationFrame(renderFrame);
+      };
+
+      const onControlStart = () => {
+        controlsActive = true;
+        requestRender();
+      };
+      const onControlEnd = () => {
+        controlsActive = false;
+        requestRender();
+      };
+      controls.addEventListener("start", onControlStart);
+      controls.addEventListener("change", requestRender);
+      controls.addEventListener("end", onControlEnd);
+
+      const stopVisibility = observeElementVisibility(container, (visible) => {
+        onScreen = visible;
+        if (!visible && rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        } else if (visible) {
+          requestRender();
+        }
+      });
+      const onDocVisibility = () => {
+        if (document.hidden) {
+          if (rafId !== 0) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          requestRender();
+        }
+      };
+      document.addEventListener("visibilitychange", onDocVisibility);
 
       const applyShading = (mode: ShadingMode) => {
         if (!loadedRoot) return;
@@ -189,6 +260,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
           else if (mode === "Clay") mesh.material = clayMaterial;
           else mesh.material = wireMaterial;
         });
+        requestRender();
       };
 
       const selectClip = (index: number) => {
@@ -199,6 +271,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
         action.play();
         action.paused = !playing;
         currentAction = action;
+        requestRender();
       };
 
       const resize = () => {
@@ -208,28 +281,24 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
+        requestRender();
       };
 
       const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
       resizeObserver?.observe(container);
-
-      const renderFrame = () => {
-        if (disposed) return;
-        const delta = clock.getDelta();
-        if (mixer && playing) mixer.update(delta);
-        controls.update();
-        renderer.render(scene, camera);
-        rafId = requestAnimationFrame(renderFrame);
-      };
-      rafId = requestAnimationFrame(renderFrame);
+      requestRender();
 
       const controller: ViewerController = {
-        applyLighting: (preset) => configureLightingRig(rig, renderer, preset),
+        applyLighting: (preset) => {
+          configureLightingRig(rig, renderer, preset);
+          requestRender();
+        },
         applyShading,
         selectClip,
         setAnimationPlaying: (nextPlaying) => {
           playing = nextPlaying;
           if (currentAction) currentAction.paused = !nextPlaying;
+          requestRender();
         },
         captureSnapshot: () => {
           try {
@@ -240,7 +309,15 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
           }
         },
         dispose: () => {
-          cancelAnimationFrame(rafId);
+          if (rafId !== 0) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          stopVisibility();
+          document.removeEventListener("visibilitychange", onDocVisibility);
+          controls.removeEventListener("start", onControlStart);
+          controls.removeEventListener("change", requestRender);
+          controls.removeEventListener("end", onControlEnd);
           resizeObserver?.disconnect();
           mixer?.stopAllAction();
           controls.dispose();
@@ -299,6 +376,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
           }
 
           setStatus("ready");
+          requestRender();
         },
         undefined,
         (loadError: unknown) => {

@@ -26,6 +26,7 @@ function session() {
       return events;
     },
     largest: () => largest,
+    state: () => state,
   };
 }
 const note = (method: string, params: Record<string,unknown>): RuntimeFrame => ({kind:"notification",method,params:{threadId:thread,...params}});
@@ -160,7 +161,8 @@ check("aggregate tail truncation preserves every final tool identity and outcome
 });
 
 check("coalescing interleaved rows retains final update positions and other event order",()=>{
-  const frames = [note("item/agentMessage/delta",{itemId:"a",delta:"first"}),
+  const start = (id: string) => note("item/started",{item:{id,type:"agentMessage",text:""}});
+  const frames = [start("a"),start("b"),note("item/agentMessage/delta",{itemId:"a",delta:"first"}),
     note("thread/tokenUsage/updated",{tokenUsage:{total:{inputTokens:1,outputTokens:2}}}),
     note("item/agentMessage/delta",{itemId:"b",delta:"other"}),
     note("item/agentMessage/delta",{itemId:"a",delta:" last"})];
@@ -296,6 +298,7 @@ check("a below-budget reduction counts its unchanged serialized result once",()=
   const before = JSON.stringify(state);
   observeReductionSizes(sizes=>{
     const batch = hooks.runtimeReduce(ctx,state,[
+      ...["opaque-a","opaque-b"].map(id=>note("item/started",{turnId:"opaque-count-turn",item:{id,type:"agentMessage",text:""}})),
       note("item/agentMessage/delta",{turnId:"opaque-count-turn",itemId:"opaque-a",delta:"first"}),
       note("thread/tokenUsage/updated",{tokenUsage:{total:{inputTokens:1,outputTokens:2}}}),
       note("item/agentMessage/delta",{turnId:"opaque-count-turn",itemId:"opaque-b",delta:"other"}),
@@ -471,7 +474,7 @@ check("completed child retention preserves emitted terminal identity under decla
       console.log(JSON.stringify({fixture:"child-retention",age,reportChars:report,stateBytes:Buffer.byteLength(before),
         contextBytes:Buffer.byteLength(JSON.stringify(context)),parents:Object.keys((saved.parents ?? {}) as object).length,
         agents:Object.keys(((saved.agents ?? {}) as Record<string,JsonValue>).rows ?? {}).length,
-        open:Array.isArray(saved.open) ? saved.open.length : 0,retired:Array.isArray(saved.retired) ? saved.retired.length : 0}));
+        open:Array.isArray(saved.open) ? saved.open.length : 0}));
       if (age === 32) retentionBackgroundGuard(context,state);
       if (age > 0) {
         const late = retentionStep(context,state,retentionFrame(context,"item/started",{turnId:context.activeTurnId,
@@ -567,6 +570,60 @@ check("agent payload JSON-escaped controls quotes and backslashes obey serialize
 check("agent payload compaction of an already-marked report never stacks markers",()=>{
   const marker = "[earlier output truncated]\n";
   agentPayloadPressure(marker + "r".repeat(8192 - marker.length));
+});
+
+const stateBytes = (state: JsonValue) => Buffer.byteLength(JSON.stringify(state));
+
+check("a session of 600 turns and 5000 calls keeps no finished work",()=>{
+  const live = session();
+  let call = 0, after = 0;
+  for (let turn = 0; turn < 600; turn++) {
+    const turnId = `turn-${turn}`;
+    live.feed(note("turn/started",{turn:{id:turnId,status:"inProgress"}}));
+    for (let index = 0; index < (turn < 200 ? 9 : 8); index++, call++) {
+      const item = {id:`call-${call}`,type:"commandExecution",command:"rg",status:"inProgress"};
+      const done = live.feed(note("item/started",{turnId,item}),
+        note("item/completed",{turnId,item:{...item,status:"completed",aggregatedOutput:"x".repeat(1024),exitCode:0}}));
+      assert.equal(rows(done,item.id).at(-1)?.toolStatus,"completed");
+    }
+    live.feed(note("turn/completed",{turn:{id:turnId,status:"completed"}}));
+    if (turn === 299) after = live.largest();
+  }
+  assert.equal(call,5000);
+  assert.deepEqual(Object.keys((live.state() as {items:object}).items),[]);
+  assert.ok(live.largest() < 16 * 1024,`state peaked at ${live.largest()} bytes`);
+  assert.ok(live.largest() <= after + 64,"the second half of the session adds nothing");
+});
+
+check("many parallel calls stay bounded and every one still reports its end",()=>{
+  for (const [calls,chars] of [[5,60_000],[16,60_000],[64,20_000],[400,1_000]]) {
+    let state: JsonValue = hooks.runtimeReduce(ctx,null,[note("turn/started",{turn:{id:"wide",status:"inProgress"}})]).state;
+    const item = (index: number) => ({id:`wide-${index}`,type:"mcpToolCall",server:"s",tool:"t",status:"inProgress",arguments:{text:`${index}`.padEnd(chars,"é")}});
+    for (let index = 0; index < calls; index++) {
+      state = hooks.runtimeReduce(ctx,state,[note("item/started",{turnId:"wide",item:item(index)})]).state;
+      assert.ok(stateBytes(state) <= 192 * 1024,`${calls} calls of ${chars}: ${stateBytes(state)} bytes`);
+    }
+    for (let index = 0; index < calls; index++) {
+      const done = hooks.runtimeReduce(ctx,state,[note("item/completed",{turnId:"wide",item:{...item(index),status:"completed",result:{content:[]}}})]);
+      state = done.state;
+      assert.equal(rows([...done.events],`wide-${index}`).at(-1)?.toolStatus,"completed");
+    }
+    assert.deepEqual(Object.keys((state as {items:object}).items),[]);
+  }
+});
+
+check("a long run of sub-agents keeps a bounded family",()=>{
+  let state: JsonValue = hooks.runtimeReduce(ctx,null,[note("turn/started",{turn:{id:"family",status:"inProgress"}})]).state;
+  for (let index = 0; index < 400; index++) {
+    const agent = `child-${index}`, turn = {id:`child-turn-${index}`};
+    const item = {id:`spawn-${index}`,type:"collabAgentToolCall",tool:"spawnAgent",status:"inProgress",receiverThreadIds:[agent],prompt:"Check".repeat(100),agentsStates:{[agent]:{status:"running"}}};
+    const step = hooks.runtimeReduce(ctx,state,[note("item/started",{turnId:"family",item}),
+      {kind:"notification",method:"turn/started",params:{threadId:agent,turn}},
+      {kind:"notification",method:"turn/completed",params:{threadId:agent,turn}}]);
+    state = step.state;
+    assert.equal(step.events.filter(event=>event.kind === "turnState" && event.threadId === agent).length,2);
+    assert.ok(stateBytes(state) <= 192 * 1024,`${index} agents: ${stateBytes(state)} bytes`);
+  }
 });
 
 console.log(`runtime state budget: ${count} checks passed`);

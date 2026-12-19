@@ -51,6 +51,7 @@ impl ChatSendLedger {
         state
             .held_before_readiness_by_id
             .insert(send_id.to_string(), current.clone());
+        state.address(send_id, current);
         true
     }
 
@@ -69,6 +70,45 @@ impl ChatSendLedger {
         send_id: &str,
     ) -> Option<crate::service::pty_io::submit_transaction::SubmitCycleClaim> {
         self.submit_claims.lock().remove(send_id)
+    }
+
+    pub(crate) fn mark_pty_process_ended(
+        &self,
+        pty_id: &str,
+        tab_id: Option<&str>,
+        nonce: Option<&str>,
+    ) {
+        let claimed_ids: HashSet<String> = self
+            .submit_claims
+            .lock()
+            .iter()
+            .filter(|(_, claim)| claim.pty_id() == pty_id)
+            .map(|(send_id, _)| send_id.clone())
+            .collect();
+        let mut state = self.state.lock();
+        let ids: Vec<String> = state
+            .by_id
+            .iter()
+            .filter_map(|(id, status)| {
+                if tab_id.is_some_and(|tab| status.tab_id != tab) {
+                    return None;
+                }
+                let owned_matches = state.owned.get(id).is_some_and(|(authority, _)| {
+                    authority.pty_id.as_deref() == Some(pty_id)
+                        && nonce.is_none_or(|n| authority.binding_nonce == n)
+                });
+                let binding_matches = nonce.is_some_and(|n| {
+                    state
+                        .live_binding_by_id
+                        .get(id)
+                        .is_some_and(|binding| binding.binding_nonce.as_deref() == Some(n))
+                });
+                (owned_matches || binding_matches || claimed_ids.contains(id)).then(|| id.clone())
+            })
+            .collect();
+        for id in ids {
+            state.process_ended_by_id.insert(id);
+        }
     }
 
     pub(crate) fn begin_user_handoff(
@@ -208,11 +248,12 @@ impl ChatSendLedger {
     }
 
     pub(crate) fn user_payload_may_have_been_written(&self, send_id: &str) -> bool {
-        self.state.lock().by_id.get(send_id).is_some_and(|status| {
+        let state = self.state.lock();
+        state.by_id.get(send_id).is_some_and(|status| {
             matches!(
                 status.state,
                 ChatSendState::Written | ChatSendState::Unknown | ChatSendState::Sent
-            )
+            ) || status.state == ChatSendState::Failed && state.rpc_by_id.contains_key(send_id)
         })
     }
 }

@@ -4,6 +4,7 @@ import type { ProviderDescriptor } from "../../lib/types";
 import { reasoningEffortsForModel, resolveEffort } from "../../lib/newSessionChoice";
 import { composerPickerState } from "./composerModels";
 import { modelSwitchLabel } from "../../lib/modelSwitch";
+import { findCatalogueModel } from "../../lib/agentModelName";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { getTabModelApi, type ModelSwitchResult } from "../Sidebar/tabModelApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -35,7 +36,7 @@ export function PtyModelChip({ tabId, provider, onError }: {
   return <div className="relative inline-flex text-xs">
     <button ref={triggerRef} type="button" aria-label="Model and traits" aria-expanded={open} aria-haspopup="dialog"
       className="rounded-full border px-3 py-1" onClick={toggle}>
-      {models.find((entry) => entry.id === model)?.display_name ?? model ?? "Model unknown"}{effort ? ` · ${effort}` : ""}
+      {findCatalogueModel(models, model)?.display_name ?? model ?? "Model unknown"}{effort ? ` · ${effort}` : ""}
     </button>
     <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={close}>
     <div ref={popoverRef} role="dialog" aria-label="Model and traits" className="ct-menu"

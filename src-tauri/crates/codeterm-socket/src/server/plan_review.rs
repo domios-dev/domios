@@ -10,6 +10,7 @@ use codeterm_service_core::service::{ServiceContext, ServiceState};
 
 mod qa_authority;
 mod todo_reopen;
+mod worker_wake;
 
 use super::JsonRpcError;
 
@@ -144,6 +145,20 @@ fn str_field<'a>(params: Option<&'a Value>, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// The transports put these codes on an error that came after the write started.
+fn may_have_arrived(error: &str) -> bool {
+    error.starts_with("submit_unconfirmed:") || error.starts_with("delivery_uncertain:")
+}
+
+/// A failed round may be claimed and sent again, so a note that may have arrived closes it.
+/// With the Worker gone nobody holds the note, and the task is reopened instead.
+fn closes_round(delivery: &Result<(), String>, executor_gone: bool) -> bool {
+    match delivery {
+        Ok(()) => true,
+        Err(error) => may_have_arrived(error) && !executor_gone,
+    }
+}
+
 fn finish_continuation_result(
     finished: bool,
     delivery: Result<(), String>,
@@ -175,6 +190,22 @@ fn finish_continuation_result(
         });
     }
     if let Err(error) = delivery {
+        if may_have_arrived(&error) {
+            return Err(JsonRpcError {
+                code: -32603,
+                message: format!(
+                    "review bounce for {plan_id}/{task_id} is recorded and the task is in progress, but the Worker may not have received the note: {error}. Domios does not send it again. Check the Worker tab; if the note is missing, send it with `domios send`."
+                ),
+                data: Some(json!({
+                    "type": "bounce_delivery_uncertain",
+                    "plan_id": plan_id,
+                    "task_id": task_id,
+                    "attempt_id": attempt_id,
+                    "review_round": review_round,
+                    "error": error,
+                })),
+            });
+        }
         return Err(bounce_continuation_failure(
             plan_id,
             task_id,
@@ -401,6 +432,8 @@ pub(super) fn dispatch(
                     ));
                 }
             }
+            worker_wake::wake_sleeping_worker(svc, &plan_id, &task_id)?;
+            let now = epoch_ms();
             codeterm_service_core::service::restore_review_attempt_binding(
                 svc, &plan_id, &task_id, now,
             )
@@ -520,7 +553,13 @@ pub(super) fn dispatch(
                 }
                 None => Err("authenticated Worker continuation binding is unavailable".into()),
             };
-            let delivered = delivery.is_ok();
+            let executor_gone = delivery.is_err()
+                && executor_tab_is_absent_local(
+                    svc,
+                    &continuation.executor_tab_id,
+                    continuation.mesh_peer.as_deref(),
+                );
+            let delivered = closes_round(&delivery, executor_gone);
             let finished = store
                 .finish_review_continuation(
                     &plan_id,
@@ -531,13 +570,7 @@ pub(super) fn dispatch(
                     epoch_ms(),
                 )
                 .map_err(plan_rpc_err)?;
-            if !delivered
-                && executor_tab_is_absent_local(
-                    svc,
-                    &continuation.executor_tab_id,
-                    continuation.mesh_peer.as_deref(),
-                )
-            {
+            if executor_gone {
                 store
                     .reopen_review_continuation(
                         &plan_id,

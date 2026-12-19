@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createChatSendRepository } from "./chatSendRepository";
 import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend,
-  mergeChatSendRecord } from "./chatSendDurableModel";
+  encodeChatSend, mergeChatSendRecord, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import { MemoryChatSendDatabase } from "./chatSendRepository.testSupport";
 import type { DeliverySend } from "./chatDeliveryModel";
 
@@ -227,4 +227,47 @@ test("unavailable storage and read failures settle without gating callers", asyn
   const instance = repository(database);
   assert.equal(await instance.read("tab", "missing"), undefined);
   assert.equal(instance.state(), "error");
+});
+
+test("settled records older than the retention window are pruned on hydrate and write while active sends stay", async () => {
+  let clock = 1_800_000_000_000;
+  const database = new MemoryChatSendDatabase(() => clock);
+  const instance = createChatSendRepository({
+    openDatabase: async () => database,
+    createChannel: () => null,
+    now: () => clock,
+  });
+
+  // Legacy settled record without settledAtMs, sent 8 days before clock.
+  const legacy: DeliverySend = {
+    id: "legacy-old", correlationId: "tok-legacy", content: "old legacy", sentAtMs: clock - SETTLED_SEND_MAX_AGE_MS - 1_000,
+    status: { send_id: "tx-legacy", tab_id: "tab", state: "delivered", error: null,
+      ledger_id: "ledger", sequence: 1, retained_from: 1, correlationId: "tok-legacy" },
+  };
+  database.records.set(JSON.stringify(["tab", legacy.id]), encodeChatSend("tab", legacy, 0, 0));
+
+  const recentDelivered: DeliverySend = {
+    id: "recent", correlationId: "tok-recent", content: "recent", sentAtMs: clock,
+    status: { send_id: "tx-recent", tab_id: "tab", state: "delivered", error: null,
+      ledger_id: "ledger", sequence: 2, retained_from: 1, correlationId: "tok-recent" },
+  };
+  const activeUncertain: DeliverySend = {
+    id: "active-uncertain", correlationId: "tok-active", content: "must survive", sentAtMs: clock,
+    status: { send_id: "tx-active", tab_id: "tab", state: "submit_unconfirmed", error: null,
+      ledger_id: "ledger", sequence: 3, retained_from: 1, correlationId: "tok-active" },
+  };
+  await instance.persist("tab", undefined, recentDelivered);
+  await instance.persist("tab", undefined, activeUncertain);
+
+  // Legacy record is already expired and compacted on write.
+  assert.equal(database.records.get(JSON.stringify(["tab", "legacy-old"]))?.deleted, true);
+
+  // Advance clock past SETTLED_SEND_MAX_AGE_MS: recentDelivered expires, activeUncertain survives.
+  clock += SETTLED_SEND_MAX_AGE_MS;
+  const hydrated = await instance.hydrateTab("tab");
+  assert.deepEqual(hydrated.records.map((record) => record.sendId), ["active-uncertain"]);
+  // Background prune compacted the expired settled record to an anti-resurrection tombstone.
+  await Promise.resolve();
+  assert.equal(database.records.get(JSON.stringify(["tab", "recent"]))?.deleted, true);
+  assert.equal(database.records.get(JSON.stringify(["tab", "active-uncertain"]))?.deleted, undefined);
 });

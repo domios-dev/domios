@@ -17,6 +17,7 @@ impl KpiLedger {
         from: u64,
         to: u64,
     ) -> Result<Vec<(Option<String>, String)>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let mut statement = conn.prepare("SELECT plan_id, provider FROM kpi_events WHERE ts >= ?1 AND ts < ?2 AND provider != '' GROUP BY plan_id, provider").map_err(|e| e.to_string())?;
         let rows = statement
@@ -27,6 +28,7 @@ impl KpiLedger {
     }
 
     pub fn daily_token_usage(&self, from: u64, to: u64) -> Result<Vec<DailyTokenUsage>, String> {
+        self.note_read();
         let conn = self.conn.lock();
         let mut statement = conn
             .prepare(

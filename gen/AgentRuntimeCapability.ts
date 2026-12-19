@@ -34,4 +34,12 @@ hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProc
  * infrastructure: excluded from user background work and protected from Stop while
  * preserving their own real user command descendants.
  */
-infrastructureProcesses?: Array<RuntimeInfrastructureProcess>, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, storeEnvironment?: Array<RuntimeStoreEnvironmentEntry>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
+infrastructureProcesses?: Array<RuntimeInfrastructureProcess>, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, storeEnvironment?: Array<RuntimeStoreEnvironmentEntry>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>,
+/**
+ * Error codes a turn-scoped submit returns only before its prompt reaches the agent.
+ */
+unwrittenRefusalCodes?: Array<number>,
+/**
+ * Maximum UTF-8 byte length accepted in a single prompt message; overridden by a launch profile's own limit.
+ */
+maxMessageBytes?: number, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };

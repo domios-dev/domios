@@ -27,6 +27,7 @@ pub mod specialization;
 mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
+pub(crate) use runtime_liveness::TurnStarts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChatBackendInstructionDelivery {
@@ -575,13 +576,16 @@ impl TabTransport for ChatBackendTransport<'_> {
 
     fn read_output(
         &self,
-        _offset: Option<usize>,
-        _max_bytes: Option<usize>,
+        offset: Option<usize>,
+        max_bytes: Option<usize>,
         _strip_ansi: bool,
         _full: bool,
     ) -> Result<serde_json::Value, String> {
         let text = self.transcript_text()?;
-        Ok(serde_json::json!({ "output": text, "offset": text.len() }))
+        let limit =
+            max_bytes.unwrap_or(super::tab_chat::session_window::SNAPSHOT_WINDOW_BYTES as usize);
+        let output = super::tab_transport::slice_output(&text, offset, Some(limit));
+        Ok(serde_json::json!({ "output": output, "offset": text.len() }))
     }
 
     fn read_screen(&self, formatted: bool) -> Result<serde_json::Value, String> {
@@ -593,15 +597,18 @@ impl TabTransport for ChatBackendTransport<'_> {
 impl ChatBackendTransport<'_> {
     fn transcript_text(&self) -> Result<String, String> {
         if super::agent_runtime::requested_for_tab(self.svc, &self.tab_id) {
-            return super::agent_runtime::transport::snapshot(self.svc, &self.tab_id).map(
-                |(_, messages)| {
-                    messages
-                        .into_iter()
-                        .map(|message| message.content)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-            );
+            let messages = match super::agent_runtime::transport::snapshot(self.svc, &self.tab_id) {
+                Ok((_, messages)) => messages,
+                Err(_) if super::agent_runtime::engine::person_stopped(&self.tab_id) => {
+                    super::tab_chat::tab_current_transcript_snapshot(self.svc, &self.tab_id, 0)?.0
+                }
+                Err(error) => return Err(error),
+            };
+            return Ok(messages
+                .into_iter()
+                .map(|message| message.content)
+                .collect::<Vec<_>>()
+                .join("\n"));
         }
         // No cursor ⇒ the plugin returns the full transcript.
         let msgs = self
@@ -1096,9 +1103,7 @@ impl ServiceContext {
             for tab in runtime_tabs {
                 super::agent_runtime::engine::stop_blocking(self, &tab)?;
             }
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             return Ok(());
         }
         let bound = self
@@ -1118,9 +1123,7 @@ impl ServiceContext {
                 .provider
                 .close_session(session_id)
                 .map_err(|e| e.to_string());
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             match (expiry, result) {
                 (Err(expiry), Err(close)) => {
                     Err(format!("{expiry}; session close failed: {close}"))
@@ -1129,9 +1132,7 @@ impl ServiceContext {
                 _ => Ok(()),
             }
         } else {
-            super::tab_chat::chatbackend_history::ChatBackendHistory::release(
-                plugin_id, session_id,
-            );
+            release_history(plugin_id, session_id);
             Ok(())
         }
     }
@@ -1179,6 +1180,13 @@ impl ServiceContext {
         );
         Ok(info)
     }
+}
+
+fn release_history(plugin_id: &str, session_id: &str) {
+    super::tab_chat::chatbackend_history::ChatBackendHistory::release(plugin_id, session_id);
+    super::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+        plugin_id, session_id,
+    );
 }
 
 #[cfg(test)]

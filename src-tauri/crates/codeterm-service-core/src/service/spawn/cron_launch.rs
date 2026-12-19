@@ -223,8 +223,13 @@ impl ServiceContext {
         env: HashMap<String, String>,
         original: Option<&CronRunAuthority>,
     ) -> Result<String, String> {
+        let priority = crate::pty::manager::PtyPriorityPolicy::agent(
+            self.configuration().agent.lower_agent_child_priority,
+        );
         self.link_hidden_agent_cron_pty_with_builder(tab, original, |gate| {
-            crate::pty::manager::build_session(gate, None, cwd, 120, 40, env)
+            crate::pty::manager::build_session_with_profile_and_priority(
+                gate, None, cwd, 120, 40, env, None, priority,
+            )
         })
     }
 

@@ -10,12 +10,14 @@ pub(crate) mod capacity_retry;
 pub(crate) mod capture;
 pub mod chat_markers;
 pub mod children;
+pub mod clear;
 pub mod cli_exception;
 mod client_bridge;
 pub mod compact;
 mod completions;
 pub mod controls;
 pub mod declared_controls;
+pub mod denied_action;
 pub mod engine;
 mod envelope_delivery;
 mod environment;
@@ -24,6 +26,8 @@ pub(crate) use events::RuntimeEvent;
 pub mod full_access;
 pub mod goals;
 mod host_mcp;
+pub(crate) mod host_runtime;
+mod idle_compaction;
 pub(super) mod inbound;
 mod initialize;
 pub mod launch_options;
@@ -62,19 +66,25 @@ pub use projections::latest as projections_latest;
 pub use projections::read_for_tab as read_usage_for_tab;
 mod permission_policy;
 pub(crate) mod prompt_answers;
+mod prompt_notices;
+pub(crate) use prompt_notices::agent_left;
+mod provider_commands;
+mod question_answers;
 mod question_delivery;
 pub mod questions;
 pub mod restart;
 pub mod restore;
+pub mod review;
 pub use restore::all as restore_all;
 mod restore_attempt;
 pub(crate) mod rpc;
-mod selections;
+pub(super) mod selections;
 pub mod start_failure;
 mod subscriber;
 pub mod transport;
 mod turn_requests;
 pub(crate) mod user_delivery;
+pub mod window_presence;
 mod working_directory;
 
 pub fn requested_for_tab(svc: &crate::service::ServiceContext, tab: &str) -> bool {
@@ -162,3 +172,15 @@ pub async fn answer_question(
 
 pub use engine::refresh_provider_profile_icons;
 pub use restore::tab as restore_tab;
+
+/// Applies the agent child process priority policy to every running runtime session
+/// and active bridge terminal (hot config toggle).
+pub fn apply_child_priority(lower: bool) {
+    for (_, session) in engine::all_sessions() {
+        let process = session.process.lock().clone();
+        if let Some(process) = process {
+            process.apply_priority(lower);
+        }
+    }
+    client_bridge::apply_priority(lower);
+}

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, nextUnconfirmedGraceEnd, queuedBehindTurn, reconcileDeliverySnapshot, UNCONFIRMED_GRACE_MS, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, isWaitingSend, needsAdmissionEvidence, nextUnconfirmedGraceEnd, queuedBehindTurn, reconcileDeliverySnapshot, UNCONFIRMED_GRACE_MS, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
 import { deliverySendForRow, sendMatchesRow, sendsForRow } from "./chatDeliveryModel";
-import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker } from "./chatSendDurableModel";
+import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker, mergeChatSendRecord } from "./chatSendDurableModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
+import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries } from "./chatDeliveryProjection";
+import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends } from "./chatSendStore";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
 
@@ -669,4 +671,393 @@ test("the live held, written, submit_unconfirmed, delivered sequence never prese
   assert.equal(deliveryPresentation(unseenWrite, false, at + 137), "uncertain");
   const refused = applyDeliveryStatus(written, { ...status("submit_unconfirmed", 3), error: "agent_refused_while_busy: opaque" }, at + 137);
   assert.equal(deliveryPresentation(refused, false, at + 137), "uncertain");
+});
+
+test("queued messages withdrawn on Stop stay after the stopped turn across next message, reload, and Resend", () => {
+  const at = 1_800_000_000_000;
+  const tab = "withdrawn-stop-order";
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  forgetChatSendsInMemory();
+  const makeStatus = (sendId: string, token: string, state: ChatSendStatus["state"], seq: number, error: string | null = null): ChatSendStatus => ({
+    tab_id: tab, send_id: sendId, state, sequence: seq, ledger_id: "ledger", retained_from: 1, error, correlationId: token,
+  });
+  const boundary = { ...authority, lastRowId: "think-1" };
+  const rowsBeforeNext: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "first", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "think-1", type: "thinking", content: "reasoning", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "answer", timestamp: String(at + 500), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 600), sourceSessionId: "s1" },
+  ];
+  const rowsAfterNext: NormalizedChatMessage[] = [
+    ...rowsBeforeNext,
+    { id: "u2", type: "user", content: "next", timestamp: String(at + 1000), sourceSessionId: "s1" },
+    { id: "ans-2", type: "assistant", content: "next answer", timestamp: String(at + 1500), sourceSessionId: "s1" },
+  ];
+  const transcriptOf = (rows: NormalizedChatMessage[]) =>
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+
+  // (a) 1 and then 3 queued messages withdrawn on Stop keep their send order after the stopped turn.
+  const memory = createDeliveryProjectionMemory(tab);
+  addChatSend(tab, { id: "m1", correlationId: "m1", content: "q1", sentAtMs: at + 200, echoBoundary: boundary });
+  observeDeliveryStatus(makeStatus("host-m1", "m1", "held", 1));
+  queuedDeliveryIds(readChatSends(tab), true, memory, at + 200);
+  observeDeliveryStatus(makeStatus("host-m1", "m1", "failed", 2, "withdrawn_unread"));
+  const singleQueued = queuedDeliveryIds(readChatSends(tab), false, memory, at + 600);
+  assert.deepEqual(
+    projectTranscript(transcriptOf(rowsBeforeNext), deliveryProjectionSends(readChatSends(tab), null, singleQueued, memory.deliveredAt)).rows.map(r => r.id),
+    ["u1", "think-1", "ans-1", "int-1", "m1"],
+  );
+
+  addChatSend(tab, { id: "m2", correlationId: "m2", content: "q2", sentAtMs: at + 300, echoBoundary: boundary });
+  addChatSend(tab, { id: "m3", correlationId: "m3", content: "q3", sentAtMs: at + 400, echoBoundary: boundary });
+  observeDeliveryStatus(makeStatus("host-m2", "m2", "held", 3));
+  observeDeliveryStatus(makeStatus("host-m3", "m3", "held", 4));
+  queuedDeliveryIds(readChatSends(tab), true, memory, at + 400);
+  observeDeliveryStatus(makeStatus("host-m2", "m2", "failed", 5, "withdrawn_unread"));
+  observeDeliveryStatus(makeStatus("host-m3", "m3", "failed", 6, "withdrawn_unread"));
+  const allThree = readChatSends(tab);
+  assert.deepEqual(allThree.map(s => [s.id, deliveryState(s), deliveryError(s)]), [
+    ["m1", "failed", "withdrawn_unread"],
+    ["m2", "failed", "withdrawn_unread"],
+    ["m3", "failed", "withdrawn_unread"],
+  ]);
+
+  // (b) After sending a new message u2, nothing jumps between think-1 and ans-1.
+  const queuedAfterStop = queuedDeliveryIds(allThree, false, memory, at + 600);
+  const liveOrder = projectTranscript(
+    transcriptOf(rowsAfterNext),
+    deliveryProjectionSends(allThree, null, queuedAfterStop, memory.deliveredAt),
+  ).rows.map(r => r.id);
+  assert.deepEqual(liveOrder, ["u1", "think-1", "ans-1", "int-1", "m1", "m2", "m3", "u2", "ans-2"]);
+
+  // (c) After a window reload (durable encode/decode + fresh memory + stored history), order is identical.
+  const reloadedSends = allThree.map((s, index) => decodeChatSend(encodeChatSend(tab, s, index, index))!);
+  const reloadMemory = createDeliveryProjectionMemory(tab);
+  const reloadQueued = queuedDeliveryIds(reloadedSends, false, reloadMemory, at + 2000);
+  const reloadOrder = projectTranscript(
+    transcriptOf(rowsAfterNext),
+    deliveryProjectionSends(reloadedSends, null, reloadQueued, reloadMemory.deliveredAt),
+  ).rows.map(r => r.id);
+  assert.deepEqual(reloadOrder, liveOrder);
+
+  // (d) Pressing Resend on m2 moves it to the bottom once as new; old host row stays hidden live and across reload,
+  // and an earlier delivered message with identical text ("q2") never steals the retry echo.
+  const retry = beginChatSendRetry(tab, "m2", { retriedAtMs: at + 5000 })!;
+  assert.ok(retry);
+  assert.equal(retry.retriedAtMs, at + 5000);
+  const sendsDuringRetry = readChatSends(tab);
+  const queuedDuringRetry = queuedDeliveryIds(sendsDuringRetry, true, memory, at + 5000);
+  assert.equal(queuedDuringRetry.has("m2"), true, "retried send can queue behind an active turn again");
+  const earlierIdentical: NormalizedChatMessage = { id: "u-earlier-q2", type: "user", content: "q2", timestamp: String(at - 500), sourceSessionId: "s1" };
+  const rowsWithOldHost = [earlierIdentical, ...rowsAfterNext, { id: "host-m2", type: "user" as const, content: "q2", timestamp: String(at + 300), sourceSessionId: "s1" }];
+  const duringRetryProjection = projectTranscript(
+    transcriptOf(rowsWithOldHost),
+    deliveryProjectionSends(sendsDuringRetry, null, queuedDuringRetry, memory.deliveredAt),
+  );
+  assert.deepEqual(
+    visibleDeliveryRows(duringRetryProjection.rows, sendsDuringRetry, duringRetryProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "m2"],
+  );
+
+  // Once delivered, m2 appears once as new (host-m2-retry), and old host-m2 stays hidden after durable reload too.
+  observeDeliveryStatus(makeStatus("host-m2-retry", retry.correlationId!, "delivered", 7));
+  const sendsAfterRetry = readChatSends(tab);
+  const rowsAfterRetry = [
+    ...rowsWithOldHost,
+    { id: "host-m2-retry", type: "user" as const, content: "q2", correlationId: retry.correlationId, timestamp: String(at + 5000), sourceSessionId: "s1" },
+  ];
+  const deliveredProjection = projectTranscript(transcriptOf(rowsAfterRetry), deliveryProjectionSends(sendsAfterRetry));
+  assert.deepEqual(
+    visibleDeliveryRows(deliveredProjection.rows, sendsAfterRetry, deliveredProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "host-m2-retry"],
+  );
+  const reloadedAfterRetry = sendsAfterRetry.map((s, index) => decodeChatSend(encodeChatSend(tab, s, index, index))!);
+  const reloadedRetryProjection = projectTranscript(transcriptOf(rowsAfterRetry), deliveryProjectionSends(reloadedAfterRetry));
+  assert.deepEqual(
+    visibleDeliveryRows(reloadedRetryProjection.rows, reloadedAfterRetry, reloadedRetryProjection.echoes).map(r => r.id),
+    ["u-earlier-q2", "u1", "think-1", "ans-1", "int-1", "m1", "m3", "u2", "ans-2", "host-m2-retry"],
+  );
+});
+
+test("Resend of a withdrawn message never steals an unowned identical-text turn between Stop and Resend", () => {
+  const at = 1_800_000_000_000;
+  const tab = "resend-no-echo-steal";
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  const rows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "hello", timestamp: String(at + 1000), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "hi", timestamp: String(at + 1500), sourceSessionId: "s1" },
+    // Unowned committed Turn 2 row with the same text ("ok") as the withdrawn send (e.g. sent from another window/Telegram).
+    { id: "u2-ok", type: "user", content: "ok", timestamp: String(at + 2000), sourceSessionId: "s1" },
+    { id: "ans-2", type: "assistant", content: "done", timestamp: String(at + 2500), sourceSessionId: "s1" },
+  ];
+  const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+  const setupWithdrawn = (tabId: string) => {
+    forgetChatSendsInMemory();
+    addChatSend(tabId, {
+      id: "m-ok", correlationId: "m-ok", content: "ok", sentAtMs: at + 1005,
+      echoBoundary: { ...authority, lastRowId: "u1" },
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "host-ok", state: "held", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null, correlationId: "m-ok",
+    });
+    observeDeliveryStatus({
+      tab_id: tabId, send_id: "host-ok", state: "failed", sequence: 2, ledger_id: "ledger", retained_from: 1, error: "withdrawn_unread", correlationId: "m-ok",
+    });
+  };
+
+  // Both with a fresh transcript boundary (TabSessionChat) and without one (caller without transcript access),
+  // Resend must stay pending at the bottom and never claim u2-ok from Turn 2.
+  for (const options of [
+    { retriedAtMs: at + 5000, echoBoundary: { ...authority, lastRowId: "ans-2" } },
+    { retriedAtMs: at + 5000 },
+  ]) {
+    setupWithdrawn(tab);
+    const before = readChatSends(tab)[0];
+    const retried = beginChatSendRetry(tab, "m-ok", options)!;
+    assert.ok(retried);
+    assert.equal(retried.echo, undefined);
+    const projected = projectTranscript(state, deliveryProjectionSends([retried]));
+    assert.equal(projected.echoes.has("m-ok"), false, "Resend must not steal u2-ok's echo");
+    assert.deepEqual(projected.pending.map(s => s.id), ["m-ok"]);
+    assert.deepEqual(projected.rows.map(r => r.id), ["u1", "ans-1", "u2-ok", "ans-2", "m-ok"]);
+
+    // Once the resent message's own new row lands, it claims only that new row (never u2-ok).
+    const withNewRow = reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: null,
+      rows: [...rows, { id: "u3-ok", type: "user", content: "ok", timestamp: String(at + 5050), sourceSessionId: "s1" }],
+    }).state;
+    const claimed = projectTranscript(withNewRow, deliveryProjectionSends([retried]));
+    assert.deepEqual(claimed.pending, []);
+    assert.equal(claimed.echoes.get("m-ok")?.timestampMs, at + 5050);
+    assert.deepEqual(claimed.rows.map(r => r.id), ["u1", "ans-1", "u2-ok", "ans-2", "u3-ok"]);
+
+    // Cross-window merge of the retry adopts the fresh boundary and clears stale wasHeld/echo.
+    const stalePeer: DeliverySend = { ...before, wasHeld: true, echo: { content: "ok", timestampMs: at + 1005 } };
+    const merged = mergeChatSendRecord(stalePeer, before, retried);
+    assert.deepEqual(merged.echoBoundary, retried.echoBoundary);
+    assert.equal(merged.wasHeld, undefined);
+    assert.equal(merged.echo, undefined);
+  }
+});
+
+test("waiting message delivered right after Stop stays one bubble below Interrupted live, after reload, and in a second window", () => {
+  const authority = { sourceSessionId: "s-claude", sessionBindingNonce: "launch-1" };
+  const at = 1_800_000_000_000;
+  const tab = "tab-harb34";
+  const record = { kind: "jsonl" as const, incarnation: "s-claude", record_start: 400, record_row: 0 };
+  const statusBase = { tab_id: tab, send_id: "tx-q1", correlationId: "opt-q1", sequence: 2, ledger_id: "ledger", retained_from: 1, error: null };
+  const initial: DeliverySend = {
+    id: "opt-q1", correlationId: "opt-q1", content: "follow up after stop", sentAtMs: at + 150,
+    echoBoundary: { ...authority, lastRowId: "think-1" },
+  };
+
+  // 0. Real chat_send_text admission starts with state "held", which sets wasHeld: true.
+  const admitted = applyDeliveryStatus(initial, { ...statusBase, state: "held" });
+  assert.equal(admitted.wasHeld, true);
+  assert.equal(isWaitingSend(admitted, new Map([["tx-q1", admitted.status!]]), "working"), false,
+    "plain held without held_active_turn does not promise Stop sends it");
+  for (const reason of ["awaiting_agent_ready", "runtime_recovery", "stopped_by_person", "provider_switch"]) {
+    const nonTurn = applyDeliveryStatus(initial, { ...statusBase, state: "held", pending_reason: reason });
+    assert.equal(isWaitingSend(nonTurn, new Map([["tx-q1", nonTurn.status!]]), "working"), false, reason);
+  }
+  const activeTurnHold = applyDeliveryStatus(initial, { ...statusBase, state: "held", pending_reason: "held_active_turn" });
+  assert.equal(isWaitingSend(activeTurnHold, new Map([["tx-q1", activeTurnHold.status!]]), "working"), true);
+
+  // 1. Mid-turn queued on Claude: written with pending_reason "queued_in_turn" (wasHeld stays true from admission).
+  const queuedInTurn = applyDeliveryStatus(admitted, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
+  assert.equal(queuedInTurn.wasHeld, true);
+  assert.equal(deliveryPresentation(queuedInTurn), "written");
+  assert.equal(queuedBehindTurn(queuedInTurn, "working"), true);
+  assert.equal(isWaitingSend(queuedInTurn, new Map([["tx-q1", queuedInTurn.status!]]), "working"), true);
+  // Turn-starting written send (pending_reason: undefined) is NOT counted as a waiting message.
+  const turnStarter = applyDeliveryStatus(
+    { id: "opt-start", correlationId: "opt-start", content: "start", sentAtMs: at },
+    { ...statusBase, send_id: "tx-start", correlationId: "opt-start", sequence: 1, state: "written", pending_reason: undefined },
+  );
+  assert.equal(isWaitingSend(turnStarter, new Map([["tx-start", turnStarter.status!]]), "working"), false);
+
+  // Stale out-of-order held (held_active_turn) after written is still rejected.
+  const staleHeld = applyDeliveryStatus(queuedInTurn, { ...statusBase, state: "held", pending_reason: "held_active_turn" });
+  assert.equal(staleHeld, queuedInTurn);
+
+  // 2. Stop proves unread -> daemon transitions same send_id/sequence to held with pending_reason "sending_after_stop" even though wasHeld is already true.
+  const requeued = applyDeliveryStatus(queuedInTurn, { ...statusBase, state: "held", pending_reason: "sending_after_stop" });
+  assert.equal(requeued.status?.state, "held");
+  assert.equal(requeued.status?.pending_reason, "sending_after_stop");
+  assert.equal(requeued.wasHeld, true);
+  assert.equal(deliveryState(requeued), "queued");
+  assert.equal(isWaitingSend(requeued, new Map([["tx-q1", requeued.status!]]), "working"), false);
+  assert.equal(canRetryChatSend(requeued), false);
+
+  const mem = createDeliveryProjectionMemory("win1");
+  const baseRows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "first", sourceSessionId: "s-claude", timestamp: String(at) },
+    { id: "think-1", type: "thinking", content: "working", sourceSessionId: "s-claude", timestamp: String(at + 100) },
+    { id: "tool-1", type: "tool_call", content: "", toolName: "Read", sourceSessionId: "s-claude", timestamp: String(at + 200) },
+  ];
+  const project = (sendItem: DeliverySend, rows: NormalizedChatMessage[], turnRunning: boolean, memory: ReturnType<typeof createDeliveryProjectionMemory>) => {
+    const ledger = sendItem.status ? new Map([[sendItem.status.send_id, sendItem.status]]) : new Map();
+    const queued = queuedDeliveryIds([sendItem], turnRunning, memory, at + 400, ledger);
+    const sends = deliveryProjectionSends([sendItem], null, queued, memory.deliveredAt, ledger);
+    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    const projected = projectTranscript(state, sends, "source");
+    const entries = stableDeliveryEntries(
+      projected.rows.map(msg => ({ msg, item: { kind: "message" as const, message: msg }, origin: undefined })),
+      sends, projected.echoes, memory, projected.outside,
+    );
+    return { projected, ids: entries.map(({ msg }) => msg.id), contents: entries.map(({ msg }) => msg.content) };
+  };
+
+  // While waiting in Turn 1: stands at the tail below tool-1.
+  assert.deepEqual(project(queuedInTurn, baseRows, true, mem).ids, ["u1", "think-1", "tool-1", "opt-q1"]);
+
+  // Stop appends Interrupted, send is held with sending_after_stop -> stays below Interrupted.
+  const withInterrupted: NormalizedChatMessage[] = [
+    ...baseRows,
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", sourceSessionId: "s-claude", timestamp: String(at + 300) },
+  ];
+  assert.deepEqual(project(requeued, withInterrupted, false, mem).ids, ["u1", "think-1", "tool-1", "int-1", "opt-q1"]);
+
+  // 3. Turn 2 submits immediately: written (pending_reason: null).
+  const writtenTurn2 = applyDeliveryStatus(requeued, { ...statusBase, state: "written", pending_reason: undefined });
+  assert.equal(writtenTurn2.status?.state, "written");
+  assert.deepEqual(project(writtenTurn2, withInterrupted, true, mem).ids, ["u1", "think-1", "tool-1", "int-1", "opt-q1"]);
+  // Stale replay of sending_after_stop AFTER the second written is rejected (wasHeld is already true).
+  assert.equal(applyDeliveryStatus(writtenTurn2, { ...statusBase, state: "held", pending_reason: "sending_after_stop" }), writtenTurn2);
+
+  // 4. Turn 2 commits the user row strictly after Interrupted and settles delivered.
+  const delivered = applyDeliveryStatus(writtenTurn2, {
+    ...statusBase, state: "delivered", pending_reason: undefined,
+    matched_row: { source: { source_session_id: "s-claude", record }, ordinal: 1 },
+  });
+  const committedUserRow: NormalizedChatMessage = {
+    id: "claude-u2", type: "user", content: "follow up after stop", sourceSessionId: "s-claude",
+    sourceRecord: record, timestamp: String(at + 400),
+  };
+  const finalRows = [...withInterrupted, committedUserRow];
+  const liveFinal = project(delivered, finalRows, true, mem);
+  assert.deepEqual(liveFinal.ids, ["u1", "think-1", "tool-1", "int-1", "opt-q1"]);
+  assert.equal(liveFinal.contents.filter(c => c === "follow up after stop").length, 1, "one copy live");
+
+  // Reload and second window: same single bubble below Interrupted, no Resend, no second copy.
+  const decoded = decodeChatSend(encodeChatSend(tab, delivered))!;
+  const reloaded = project({ ...decoded, restored: true }, finalRows, false, createDeliveryProjectionMemory("reload"));
+  assert.deepEqual(reloaded.ids, ["u1", "think-1", "tool-1", "int-1", "opt-q1"]);
+  assert.equal(reloaded.contents.filter(c => c === "follow up after stop").length, 1, "one copy after reload");
+
+  const secondWindow = mergeChatSendRecord(queuedInTurn, initial, delivered);
+  const win2 = project(secondWindow, finalRows, false, createDeliveryProjectionMemory("win2"));
+  assert.deepEqual(win2.ids, ["u1", "think-1", "tool-1", "int-1", "opt-q1"]);
+  assert.equal(win2.contents.filter(c => c === "follow up after stop").length, 1, "one copy in second window");
+  assert.equal(canRetryChatSend(delivered), false);
+});
+
+test("held agent message parked after Stop (stopped_by_person) transitions from queued_in_turn and sits below Interrupted live and after wake", () => {
+  const authority = { sourceSessionId: "s-claude", sessionBindingNonce: "launch-1" };
+  const at = 1_800_000_000_000;
+  const tab = "tab-held-agent";
+  const wire = '<domios from="tab" label="Peer" tab="peer0001">hello from peer</domios>';
+  const statusBase = {
+    tab_id: tab, send_id: "tx-peer", correlationId: "peer-1", sequence: 2, ledger_id: "ledger",
+    retained_from: 1, error: null, system_send: { content: wire, sent_at_ms: at + 150 },
+  };
+  const initial: DeliverySend = { id: "tx-peer", correlationId: "peer-1", content: wire, sentAtMs: at + 150 };
+  const admitted = applyDeliveryStatus(initial, { ...statusBase, state: "held" });
+  const writtenMidTurn = applyDeliveryStatus(admitted, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
+
+  // Owner clicks Stop -> daemon parks the unread agent message as held (stopped_by_person).
+  const parked = applyDeliveryStatus(writtenMidTurn, { ...statusBase, state: "held", pending_reason: "stopped_by_person" });
+  assert.equal(parked.status?.state, "held", "written(queued_in_turn) -> held(stopped_by_person) must be admitted");
+  assert.equal(parked.status?.pending_reason, "stopped_by_person");
+  assert.equal(deliveryState(parked), "queued");
+
+  const rows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "start", sourceSessionId: "s-claude", timestamp: String(at) },
+    { id: "ans-1", type: "assistant", content: "working", sourceSessionId: "s-claude", timestamp: String(at + 100) },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", sourceSessionId: "s-claude", timestamp: String(at + 300) },
+  ];
+  const project = (sendItem: DeliverySend, mem: ReturnType<typeof createDeliveryProjectionMemory>) => {
+    const ledger = sendItem.status ? new Map([[sendItem.status.send_id, sendItem.status]]) : new Map();
+    const queued = queuedDeliveryIds([sendItem], false, mem, at + 400, ledger);
+    const sends = deliveryProjectionSends([sendItem], null, queued, mem.deliveredAt, ledger);
+    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows }).state;
+    return projectTranscript(state, sends, "source").rows.map(r => r.id);
+  };
+
+  // Both immediately after Stop and after sleep+wake/reload, parked agent message sits BELOW Interrupted.
+  assert.deepEqual(project(parked, createDeliveryProjectionMemory("live")), ["u1", "ans-1", "int-1", "tx-peer"]);
+  const decoded = decodeChatSend(encodeChatSend(tab, parked))!;
+  assert.deepEqual(project({ ...decoded, restored: true }, createDeliveryProjectionMemory("wake")), ["u1", "ans-1", "int-1", "tx-peer"]);
+
+  // Once resumed and written for real (pending_reason: undefined), a stale late replay of stopped_by_person is rejected.
+  const resumed = applyDeliveryStatus(parked, { ...statusBase, state: "written", pending_reason: undefined });
+  assert.equal(resumed.status?.state, "written");
+  assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: "stopped_by_person" }), resumed);
+});
+
+test("unread turn-starter stays above its own Interrupted divider and separates two Stops live and after reload", async () => {
+  const { collapseRuntimeFailureRows } = await import("@codeterm/chat-ui");
+  const at = 1_800_000_000_000;
+  const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  const makeStatus = (
+    tab: string, sendId: string, correlationId: string, state: ChatSendStatus["state"],
+    sequence: number, pendingReason?: string, error: string | null = null,
+  ): ChatSendStatus => ({
+    tab_id: tab, send_id: sendId, correlationId, state, pending_reason: pendingReason, error,
+    ledger_id: "ledger", sequence, retained_from: 1,
+  });
+  const projectAndCollapse = (sends: readonly DeliverySend[], rows: readonly NormalizedChatMessage[]) => {
+    const state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [...rows] }).state;
+    const projected = projectTranscript(state, deliveryProjectionSends(sends), "source").rows;
+    return collapseRuntimeFailureRows(projected.map(msg => ({ msg }))).map(entry => entry.msg.id);
+  };
+
+  // (a) Idle turn-starter withdrawn unread stands above its own Interrupted divider, live and after reload.
+  const tabIdle = "turn-starter-above-interrupt";
+  forgetChatSendsInMemory();
+  addChatSend(tabIdle, {
+    id: "m-starter", correlationId: "tok-starter", content: "start turn", sentAtMs: at + 500,
+    echoBoundary: { ...authority, lastRowId: "ans-1" },
+  });
+  observeDeliveryStatus(makeStatus(tabIdle, "tx-starter", "tok-starter", "written", 1));
+  observeDeliveryStatus(makeStatus(tabIdle, "tx-starter", "tok-starter", "failed", 2, undefined, "withdrawn_unread"));
+  const idleRows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "hi", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "hello", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 600), sourceSessionId: "s1" },
+  ];
+  const idleSends = readChatSends(tabIdle);
+  assert.deepEqual(projectAndCollapse(idleSends, idleRows), ["u1", "ans-1", "m-starter", "int-1"]);
+  const idleReloaded = idleSends.map((s, i) => decodeChatSend(encodeChatSend(tabIdle, s, i, i))!);
+  assert.deepEqual(projectAndCollapse(idleReloaded, idleRows), ["u1", "ans-1", "m-starter", "int-1"]);
+
+  // (b) Queued during Turn 1 -> Stop #1 (sending_after_stop) -> starts Turn 2 (written) -> Stop #2 (withdrawn_unread):
+  // sits between int-1 and int-2 so the two Interrupted dividers do NOT merge above it.
+  const tabTwoStops = "two-stops-divider-order";
+  forgetChatSendsInMemory();
+  addChatSend(tabTwoStops, {
+    id: "m-promoted", correlationId: "tok-p", content: "second turn", sentAtMs: at + 200,
+    echoBoundary: { ...authority, lastRowId: "think-1" },
+  });
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "written", 1, "queued_in_turn"));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "held", 2, "sending_after_stop"));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "written", 3));
+  observeDeliveryStatus(makeStatus(tabTwoStops, "tx-p", "tok-p", "failed", 4, undefined, "withdrawn_unread"));
+  const twoStopRows: NormalizedChatMessage[] = [
+    { id: "u1", type: "user", content: "first", timestamp: String(at), sourceSessionId: "s1" },
+    { id: "think-1", type: "thinking", content: "thinking", timestamp: String(at + 100), sourceSessionId: "s1" },
+    { id: "ans-1", type: "assistant", content: "partial", timestamp: String(at + 400), sourceSessionId: "s1" },
+    { id: "int-1", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 500), sourceSessionId: "s1" },
+    { id: "int-2", type: "system", systemSubtype: "turn_interrupted", content: "", timestamp: String(at + 700), sourceSessionId: "s1" },
+  ];
+  const twoStopSends = readChatSends(tabTwoStops);
+  assert.deepEqual(
+    projectAndCollapse(twoStopSends, twoStopRows),
+    ["u1", "think-1", "ans-1", "int-1", "m-promoted", "int-2"],
+  );
+  const twoStopReloaded = twoStopSends.map((s, i) => decodeChatSend(encodeChatSend(tabTwoStops, s, i, i))!);
+  assert.deepEqual(
+    projectAndCollapse(twoStopReloaded, twoStopRows),
+    ["u1", "think-1", "ans-1", "int-1", "m-promoted", "int-2"],
+  );
 });

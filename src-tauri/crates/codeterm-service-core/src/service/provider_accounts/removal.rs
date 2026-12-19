@@ -268,7 +268,7 @@ fn finish(svc: &ServiceContext, provider: &str, account: &str, id: &str) -> Resu
         })
         .unwrap_or_else(|| "Account".into());
     {
-        let _provisioning = state.provisioning.lock();
+        let _provisioning = state.own_credentials()?;
         for namespace in std::iter::once(profile.credential_namespace.as_deref().unwrap_or(account))
             .chain(profile.retained_namespaces.iter().map(String::as_str))
         {

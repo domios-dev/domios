@@ -171,6 +171,7 @@ fn attach(store: &TranscriptStore, epoch: &ConciergeEpoch, cwd: &str) -> Transcr
                 transport: ContextEpochTransport::ChatBackend,
                 boundary: ContextEpochBoundary::ContextReset,
                 visit: None,
+                empty: false,
             },
         )
         .unwrap();

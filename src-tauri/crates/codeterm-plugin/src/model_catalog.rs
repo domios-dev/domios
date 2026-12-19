@@ -42,12 +42,14 @@ mod inputs;
 mod live_policy;
 mod live_refresh;
 mod refusals;
+mod reported;
 pub use inputs::{discovery_stamp, invalidate_inputs};
 pub use live_policy::register_catalogue_capability;
 pub use live_refresh::{last_refresh_failure, refresh_live, RefreshFailure};
 pub use refusals::{
     remember as remember_model_refusal, unavailable_models, unavailable_models_for_version,
 };
+pub use reported::publish_reported;
 
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 1;
 

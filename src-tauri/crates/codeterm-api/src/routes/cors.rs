@@ -25,7 +25,7 @@ pub(super) fn configured_origin(origin: &str) -> Option<axum::http::HeaderValue>
     origin.parse().ok()
 }
 
-pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> CorsLayer {
+fn frontend_cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> CorsLayer {
     let mut origins = frontend_origins
         .iter()
         .filter_map(|origin| origin.parse::<axum::http::HeaderValue>().ok())
@@ -61,4 +61,73 @@ pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) ->
             axum::http::HeaderName::from_static("x-domios-plugin-view-registration"),
             axum::http::header::ETAG,
         ])
+}
+
+/// Applies the strict frontend CORS policy to every route except `/app-frames/...`, which owns
+/// its own ticket-gated `Origin: null` CORS policy for sandboxed workspace app iframes.
+pub fn cors_layer(frontend_origins: &[String], configured_origins: &[String]) -> ScopedCorsLayer {
+    ScopedCorsLayer {
+        cors: frontend_cors_layer(frontend_origins, configured_origins),
+    }
+}
+
+#[derive(Clone)]
+pub struct ScopedCorsLayer {
+    cors: CorsLayer,
+}
+
+impl<S: Clone> tower::Layer<S> for ScopedCorsLayer {
+    type Service = ScopedCorsService<S, <CorsLayer as tower::Layer<S>>::Service>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        ScopedCorsService {
+            raw: inner.clone(),
+            cors: self.cors.layer(inner),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ScopedCorsService<S, C> {
+    raw: S,
+    cors: C,
+}
+
+impl<S, C, ReqBody, ResBody> tower::Service<axum::http::Request<ReqBody>>
+    for ScopedCorsService<S, C>
+where
+    S: tower::Service<axum::http::Request<ReqBody>, Response = axum::http::Response<ResBody>>,
+    S::Future: Send + 'static,
+    C: tower::Service<
+        axum::http::Request<ReqBody>,
+        Response = axum::http::Response<ResBody>,
+        Error = S::Error,
+    >,
+    C::Future: Send + 'static,
+{
+    type Response = axum::http::Response<ResBody>;
+    type Error = S::Error;
+    type Future = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::Response, Self::Error>> + Send>,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        match self.raw.poll_ready(cx) {
+            std::task::Poll::Pending => return std::task::Poll::Pending,
+            std::task::Poll::Ready(Err(err)) => return std::task::Poll::Ready(Err(err)),
+            std::task::Poll::Ready(Ok(())) => {}
+        }
+        self.cors.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: axum::http::Request<ReqBody>) -> Self::Future {
+        if crate::remote_app_frame_routes::is_app_frame_path(req.uri().path()) {
+            Box::pin(self.raw.call(req))
+        } else {
+            Box::pin(self.cors.call(req))
+        }
+    }
 }

@@ -109,7 +109,7 @@ function loadClaude(files: Map<string, string>) {
         try { return JSON.parse(raw); } catch { return null; }
       },
       writeFile: (p: string, v: string) => { files.set(p, v); return true; },
-      writeJson: (p: string, v: unknown) => { files.set(p, JSON.stringify(v, null, 2)); return true; },
+      writeFileAtomic: (p: string, v: string) => { files.set(p, v); return true; },
       removeFile: (p: string) => files.delete(p),
       writeTempFile: () => "/tmp/ct-task",
     },
@@ -327,6 +327,49 @@ function settingsWith(hooks: Record<string, Entry[]>): Map<string, string> {
   const cleaned = JSON.parse(files.get(SETTINGS_PATH) as string);
   eq(cleaned.hooks.SessionStart, [{ matcher: "*", hooks: [foreign] }],
     "uninstall checks the command marker and keeps the foreign sibling");
+}
+
+// ── settings_saved_by_someone_else_meanwhile_are_kept ──────────────────────
+for (const saves of [1, 99]) {
+  console.log(`settings_saved_by_someone_else_meanwhile_are_kept (${saves})`);
+  let left = saves;
+  // Claude Code saves its settings between our read and our write.
+  class Shared extends Map<string, string> {
+    set(key: string, value: string) {
+      super.set(key, value);
+      if (key.endsWith(".codeterm-backup-state") && left-- > 0) {
+        super.set(SETTINGS_PATH, JSON.stringify({ model: `theirs-${left}`, hooks: {} }));
+      }
+      return this;
+    }
+  }
+  const files = new Shared([[SETTINGS_PATH, "{}"]]);
+  const result = loadClaude(files).installIntegration(7686, { consent: true });
+  const written = JSON.parse(files.get(SETTINGS_PATH) as string);
+  assert(String(written.model).startsWith("theirs-"), "the other program's setting survives");
+  eq(result.ok, saves === 1, "one change is retried, endless changes are reported");
+  eq(Boolean(written.hooks.Stop), saves === 1, "hooks are added only on top of the newest settings");
+  eq(files.get(SETTINGS_PATH + ".codeterm-backup") ?? null,
+    saves === 1 ? JSON.stringify({ model: "theirs-0", hooks: {} }) : null,
+    "the backup holds the settings the hooks were added to, or nothing when they were not");
+}
+
+// ── a_later_install_keeps_the_first_backup ─────────────────────────────────
+{
+  console.log("a_later_install_keeps_the_first_backup");
+  const original = JSON.stringify({ model: "before Domios" });
+  for (const state of ["present", null]) {
+    const files = new Map<string, string>([[SETTINGS_PATH, original]]);
+    const claude = loadClaude(files);
+    assert(claude.installIntegration(7686, { consent: true }).ok === true, "the first install succeeds");
+    // Older versions left a backup without its state file.
+    if (state === null) files.delete(SETTINGS_PATH + ".codeterm-backup-state");
+    files.set(SETTINGS_PATH, JSON.stringify({ ...JSON.parse(files.get(SETTINGS_PATH) as string), model: "later" }));
+    assert(claude.installIntegration(7686, { consent: true }).ok === true, "a later install succeeds");
+    eq(files.get(SETTINGS_PATH + ".codeterm-backup"), original, "the backup is still the one from before Domios");
+    assert(claude.restoreIntegration().ok === true, "restoring succeeds");
+    eq(files.get(SETTINGS_PATH), original, "restoring brings back the settings from before Domios");
+  }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

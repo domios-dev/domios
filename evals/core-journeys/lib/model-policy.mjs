@@ -12,6 +12,31 @@ const refuse = (reason) => { throw new ModelPolicyRefusal(reason); };
 const nonempty = (value) => typeof value === "string" && value.trim() === value && value.length > 0;
 const same = (left, right) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
+// Provider catalogues expose no alias->concrete mapping field; when an advertised
+// versionless Claude family alias is selected, accept only a concrete versioned id in that family.
+const CLAUDE_ALIAS_FAMILIES = new Set(["opus", "sonnet", "haiku", "fable"]);
+
+export function concreteAliasMatch(provider, selected, candidate) {
+  if (provider !== "claude" || !nonempty(selected) || !nonempty(candidate)) return false;
+  const suffix = selected.endsWith("[1m]") ? "[1m]" : "";
+  const alias = suffix ? selected.slice(0, -4) : selected;
+  if (!CLAUDE_ALIAS_FAMILIES.has(alias)) return false;
+  if (suffix ? !candidate.endsWith(suffix) : candidate.endsWith("[1m]")) return false;
+  const concrete = suffix ? candidate.slice(0, -4) : candidate;
+  return new RegExp(`^claude-${alias}-\\d+(?:[-.]\\d+)*$`).test(concrete);
+}
+
+function matchesSelectedModel(provider, selected, candidate) {
+  return candidate === selected || concreteAliasMatch(provider, selected, candidate);
+}
+
+function resolvedConcreteId(provider, selected, ...candidates) {
+  for (const candidate of candidates) {
+    if (concreteAliasMatch(provider, selected, candidate)) return candidate;
+  }
+  return null;
+}
+
 export function modelSelections(entries) {
   const selections = Object.create(null);
   for (const entry of entries) {
@@ -72,12 +97,25 @@ export function modelIdentity(record, provider, selected, { first = false, previ
   const requested = record.agent_requested_model;
   const resolved = record.agent_provider_resolved_model;
   const actual = record.agent_session_model;
-  if (requested !== selected || resolved !== selected) refuse(`tab ${record.id} requested/resolved identity unknown or mismatched`);
-  if (actual != null && actual !== selected) refuse(`tab ${record.id} actual model mismatched`);
+  if (requested !== selected || !matchesSelectedModel(provider, selected, resolved)) {
+    refuse(`tab ${record.id} requested/resolved identity unknown or mismatched`);
+  }
+  if (actual != null && !matchesSelectedModel(provider, selected, actual)) refuse(`tab ${record.id} actual model mismatched`);
+  if (resolved !== selected && actual != null && actual !== resolved) refuse(`tab ${record.id} actual model mismatched`);
   if (!first && !nonempty(record.agent_session_id)) refuse(`tab ${record.id} own session unknown`);
-  if (!first && actual !== selected) refuse(`tab ${record.id} actual model unknown; no further paid turn permitted`);
   if (previous && (!previous.session || record.agent_session_id !== previous.session)) refuse(`tab ${record.id} policy session changed`);
-  return { provider, selected, requested, resolved, actual: actual ?? null, session: record.agent_session_id ?? null };
+  const priorConcrete = previous ? resolvedConcreteId(provider, selected, previous.concrete, previous.actual, previous.resolved) : null;
+  const currentConcrete = resolvedConcreteId(provider, selected, actual, resolved);
+  if (priorConcrete && currentConcrete && currentConcrete !== priorConcrete) {
+    refuse(`tab ${record.id} concrete model changed mid-session (${priorConcrete} -> ${currentConcrete})`);
+  }
+  if (!first && !matchesSelectedModel(provider, selected, actual)) refuse(`tab ${record.id} actual model unknown; no further paid turn permitted`);
+  const concrete = currentConcrete ?? priorConcrete;
+  return {
+    provider, selected, requested, resolved, actual: actual ?? null,
+    ...(concrete ? { concrete } : {}),
+    session: record.agent_session_id ?? null,
+  };
 }
 
 // The one state worth waiting on: every reported identity already agrees and only the actual model is absent.
@@ -88,7 +126,13 @@ export function restoredModelPending(record, provider, selected, catalogue, prev
   if (profile && record.agent_runtime_config?.launchProfile !== catalogue.launch_profile) return false;
   if (profile && catalogue.model == null) return previous.actual != null;
   const expected = profile ? catalogue.model : selected;
-  return record.agent_requested_model === expected && record.agent_provider_resolved_model === expected;
+  if (profile) return record.agent_requested_model === expected && record.agent_provider_resolved_model === expected;
+  if (record.agent_requested_model !== expected || !matchesSelectedModel(provider, expected, record.agent_provider_resolved_model)) {
+    return false;
+  }
+  const priorConcrete = resolvedConcreteId(provider, expected, previous.concrete, previous.actual, previous.resolved);
+  const currentConcrete = resolvedConcreteId(provider, expected, record.agent_provider_resolved_model);
+  return !(priorConcrete && currentConcrete && currentConcrete !== priorConcrete);
 }
 
 async function confirmedRestoredRecord(ctx, id, record, readRecord, pending) {
@@ -287,14 +331,16 @@ export async function preparePolicy(ctx, { readRecord, configure = false, requir
       if (record?.id !== id) refuse(`tab ${id} own identity unavailable`);
       const previousIdentity = policy.identities[id];
       if (restored && !previousIdentity) refuse(`tab ${id} persisted identity absent`);
-      const options = { first, previous: restored ? previousIdentity : null };
+      const sameTabPrevious = previousIdentity?.provider === provider && previousIdentity.session ? previousIdentity : null;
       const catalogue = policy.catalogues[provider];
       if (restored && !first) {
         record = await confirmedRestoredRecord(ctx, id, record, readRecord,
           (current) => restoredModelPending(current, provider, selected, catalogue, previousIdentity));
         if (record?.id !== id) refuse(`tab ${id} own identity unavailable`);
       }
-      const evidence = catalogue.kind === "profile" ? profileIdentity(record, provider, catalogue, options) : modelIdentity(record, provider, selected, options);
+      const evidence = catalogue.kind === "profile"
+        ? profileIdentity(record, provider, catalogue, { first, previous: restored ? previousIdentity : null })
+        : modelIdentity(record, provider, selected, { first, previous: restored ? previousIdentity : sameTabPrevious });
       policy.identities[id] = evidence;
       if (restored) { policy.restored_identities ??= {}; policy.restored_identities[id] = evidence; }
       ctx.save();

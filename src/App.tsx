@@ -52,6 +52,7 @@ import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
 import { SecureInputProvider } from "./components/SecureInput/SecureInputContext";
 import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequestHost";
+import { ImageEditorHost } from "./components/Terminal/ImageEditorHost";
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
 import { PlanSidePanelHost } from "./components/Canvas/PlanSidePanelHost";
@@ -87,6 +88,7 @@ import { appShellStateEqual } from "./store/multiplexer/selectors";
 import type { ExtendedState } from "./store/multiplexer/tree";
 import { zoomedFontSize } from "./lib/appShortcuts";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
+import { dispatchDictationToggle, isScreenshotAvailable, requestScreenshotCapture } from "./lib/screenshot/screenshotCapability";
 import { useFolderPicker } from "./hooks/useFolderPicker";
 import { copyFromTab, pasteToTab } from "./lib/tabClipboardRegistry";
 import { buildSidebarCycleItems, cycleStep } from "./components/Sidebar/sidebarCycle";
@@ -106,6 +108,7 @@ import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
+import { ScreenshotHost } from "./components/Screenshot/ScreenshotHost";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
@@ -505,8 +508,10 @@ function AppInner() {
       const detail = (e as CustomEvent<{ tabId?: string; workspaceId?: string }>).detail;
       const tabId = detail?.tabId;
       if (!tabId) return;
+      if (stateRef.current.tabs[tabId]?.hidden) workerFocusStore.focus(tabId);
       setExtensionsOpen(false);
-      if (detail.workspaceId) selectAiHelperTab(detail.workspaceId, tabId, setActiveTab, setFocusedTab);
+      const workspaceId = detail.workspaceId ?? stateRef.current.workspaces.find((ws) => ws.tabs.includes(tabId))?.id;
+      if (workspaceId) selectAiHelperTab(workspaceId, tabId, setActiveTab, setFocusedTab);
       else setFocusedTab(tabId);
     };
     window.addEventListener("codeterm:focus-tab", onFocusTab);
@@ -783,6 +788,8 @@ function AppInner() {
     zoom_out: () => zoom("zoom_out"),
     zoom_reset: () => zoom("zoom_reset"),
     open_settings: () => openSettings(),
+    dictation: () => dispatchDictationToggle(focusedTabId()),
+    screenshot: () => { if (!isScreenshotAvailable()) return false; requestScreenshotCapture({ tabId: focusedTabId(), source: "shortcut" }); },
     toggle_sidebar: toggleSidebar,
   }, locked);
 
@@ -998,6 +1005,7 @@ function AppInner() {
                 config={config}
                 onConfigUpdate={updateConfig}
                 onOpenAgentsSettings={openAgentsSettings}
+                visible={mainView === "memory"}
               />
             </div>
           )}
@@ -1017,6 +1025,7 @@ function AppInner() {
                 onClose={closeMesh}
                 tabRequest={meshTabRequest}
                 onCloudTopUpOpened={consumeCloudTopUp}
+                visible={mainView === "mesh"}
               />
             </div>
           )}
@@ -1034,7 +1043,7 @@ function AppInner() {
               data-motion={mainView !== "neighbors" ? "paused" : undefined}
               data-layer-hidden={mainView !== "neighbors" ? "true" : undefined}
             >
-              <NeighborsView config={config} />
+              <NeighborsView config={config} visible={mainView === "neighbors"} />
             </div>
           )}
           {mountedExtensions && (
@@ -1136,6 +1145,7 @@ function AppInner() {
               chatPortal={mainView === "settings" ? guideChatMount : null}
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
+              mainCovered={(phoneViewport && sidebarShown) || !!cronSelection || workspaceMapWorkspaceId !== null || (canvasFocusOpen && canvasFocusTarget !== null)}
               onFocusTab={setFocusedTab}
               onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
               onNewTab={handleNewTab}
@@ -1166,7 +1176,9 @@ function AppInner() {
       <NavigationBackBar onBack={handleBackToMemory} />
       <UpdateProgressLayer />
       <SecureInputRequestHost />
+      <ImageEditorHost />
       <FreeLimitPlansModal />
+      <ScreenshotHost bindings={config.keybindings} tabs={state.tabs} workspaces={state.workspaces} focusedTabId={focusedTabId()} onActivateTab={(wsId, tabId) => { setActiveTab(wsId, tabId); handleNavigateToTab(); }} />
     </div>
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>

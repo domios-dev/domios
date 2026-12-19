@@ -11,6 +11,12 @@ import {
   type RemoteChatState,
 } from "../../lib/remoteChatState";
 import type { ExpectedChatRecipient } from "../../lib/types";
+import {
+  AUTO_RESEND_WINDOW_MS,
+  isAutoResendableError,
+  MAX_AUTO_RESEND_ATTEMPTS,
+  resolveAutoResendTarget,
+} from "./chatAutoResendModel";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -27,7 +33,25 @@ export interface ChatSendTarget {
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
-  writtenAtMs?: number };
+  /** True once the host wrote this send as the active turn's own prompt (not queued inside an earlier turn). */
+  startedTurn?: boolean;
+  /** True when this send was promoted by Stop to run as the next turn. */
+  startedAfterStop?: boolean;
+  writtenAtMs?: number;
+  /** Host ids of failed attempts this send was retried from; their rows never reached the agent. */
+  retiredSendIds?: readonly string[];
+  /** When the owner clicked Retry/Resend, so the fresh attempt flows as a new message at the tail. */
+  retriedAtMs?: number;
+  /** When this send reached a settled state (delivered, failed, or dismissed), used to prune old settled records by age. */
+  settledAtMs?: number;
+  /** Number of automatic resend attempts already started for this send; strictly bounded and durable across reloads. */
+  autoResendCount?: number;
+  /** True only when a local pre-write request failure was proven transient and zero-write. */
+  autoResendable?: boolean;
+  /** Set in memory only on the window that originated or retried this send; never persisted. */
+  ownedLocally?: boolean;
+  /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
+  restored?: boolean };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -85,9 +109,33 @@ function mergeSystemSend(
   return priorSegments ? { ...incoming, segments: prior.segments, segments_version: prior.segments_version } : incoming;
 }
 
+/** The host's verdict that a written message was not read; markers of the same names in the delivery ledger. */
+const UNREAD_VERDICTS = ["agent_kept_unread:", "agent_refused_while_busy:", "agent_may_have_read:"];
+/** Pending reason of a message written into a running turn that the agent has not shown it read. */
+const AWAITING_AGENT_READ = "awaiting_agent_read";
+
+/** The host draws a row for every message it writes, so beside this verdict a matching row proves no delivery. */
+function hostSaysUnread(send: DeliverySend): boolean {
+  return send.status?.state === "submit_unconfirmed"
+    && UNREAD_VERDICTS.some((verdict) => send.status!.error?.startsWith(verdict));
+}
+
+/** The host drew this row at the write, so until the ledger confirms the send the row is no echo. */
+function awaitsAgentRead(send: DeliverySend): boolean {
+  return send.status?.state === "written" && send.status.pending_reason === AWAITING_AGENT_READ;
+}
+
+/** Also a turn that ended without an answer, which says nothing about whether the agent read the message. */
+function hostDoubtsDelivery(send: DeliverySend): boolean {
+  return hostSaysUnread(send)
+    || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
+  if (hostSaysUnread(send)) return "uncertain";
+  if (awaitsAgentRead(send)) return "sending";
   if (send.echo || send.status?.state === "delivered") return "delivered";
   if (!send.status && send.requestUncertain) return "uncertain";
   if (send.status?.state === "submit_unconfirmed") return "uncertain";
@@ -121,8 +169,11 @@ export function nextUnconfirmedGraceEnd(sends: readonly DeliverySend[], nowMs: n
   return next;
 }
 
-export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?: number): DeliveryState {
+export function deliveryPresentation(
+  send: DeliverySend, claimed = false, nowMs?: number, autoResendActive = false,
+): DeliveryState {
   const state = deliveryState(send);
+  if (state === "failed" && autoResendActive && canAutoResend(send, { nowMs })) return "sending";
   if (state === "queued" && claimed) return "sending";
   if (state === "uncertain" && nowMs !== undefined) {
     const graceEnd = unconfirmedGraceEndsAt(send);
@@ -132,11 +183,36 @@ export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?
 }
 
 export const ACTIVE_TURN_HOLD = "held_active_turn";
+/** Mid-turn message written to an agent that queues it behind the running turn until a tool boundary or Stop. */
+export const QUEUED_IN_TURN = "queued_in_turn";
+/** Unread waiting message re-queued on Stop so it runs immediately as the next turn. */
+export const SENDING_AFTER_STOP = "sending_after_stop";
+/** Non-person envelope parked on Stop until the person sends a message or restarts. */
+export const STOPPED_BY_PERSON = "stopped_by_person";
+
+export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
+
+/** The host still owes this send a write. A stored hold its current ledger does not list proves nothing is waiting. */
+export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  const state = deliveryState(send);
+  if (state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD)) return false;
+  return ledger === undefined || (send.status != null && ledger.get(send.status.send_id)?.state === "held");
+}
 
 /** A send waits for the running turn when the host holds it for that turn, or while the agent is mid-turn. */
 export function queuedBehindTurn(send: DeliverySend, activity: TabActivity["kind"]): boolean {
-  return deliveryState(send) === "queued" && activity !== "failed"
-    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || activity === "working");
+  if (activity === "failed") return false;
+  if (send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN) return activity === "working";
+  return deliveryState(send) === "queued"
+    && (send.status?.pending_reason === ACTIVE_TURN_HOLD || send.status?.pending_reason === SENDING_AFTER_STOP || activity === "working");
+}
+
+/** Counts person messages waiting behind the running turn that Stop delivers next, never startup/recovery holds or turn-starting writes. */
+export function isWaitingSend(send: DeliverySend, ledger?: HostSendLedger, activity?: TabActivity["kind"]): boolean {
+  if (send.dismissed || send.status?.system_send) return false;
+  const state = deliveryPresentation(send);
+  if (state === "queued") return send.status?.pending_reason === ACTIVE_TURN_HOLD && waitsOnHost(send, ledger);
+  return state === "written" && send.status?.pending_reason === QUEUED_IN_TURN && activity === "working";
 }
 
 /** Sends nothing has confirmed yet: each keeps its bubble until it is delivered or dismissed. */
@@ -161,9 +237,14 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
+  let requeuedFromMidTurn = false;
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
-    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held") return send;
+    requeuedFromMidTurn = send.status.state === "written"
+      && (send.status.pending_reason === QUEUED_IN_TURN || send.status.pending_reason === AWAITING_AGENT_READ)
+      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON);
+    if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
+      && !requeuedFromMidTurn) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;
   }
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
@@ -173,18 +254,23 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   const writtenAtMs = !awaitingEvidence(nextStatus.state) ? undefined
     : awaitingEvidence(send.status?.state) ? send.writtenAtMs
       : nextStatus.state === "written" ? observedAtMs : undefined;
+  const startedTurn = send.startedTurn || (nextStatus.state === "written" && !nextStatus.pending_reason);
+  const startedAfterStop = send.startedAfterStop || nextStatus.pending_reason === SENDING_AFTER_STOP;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
     ...(send.wasHeld || nextStatus.state === "held" ? { wasHeld: true } : {}),
+    ...(startedTurn ? { startedTurn: true } : {}),
+    ...(startedAfterStop ? { startedAfterStop: true } : {}),
     matchedRow: nextStatus.matched_row ?? send.matchedRow,
     status: nextStatus,
     requestFailed: false,
     ...(send.requestError !== undefined || nextStatus.state === "failed"
       ? { requestError: nextStatus.state === "failed" ? chatSendFailureReason(nextStatus.error || send.requestError) : undefined } : {}),
     requestUncertain: false,
+    autoResendable: undefined,
     remoteFailure: undefined,
-    echo: nextStatus.state === "failed" ? undefined : send.echo,
+    echo: nextStatus.state === "failed" || requeuedFromMidTurn ? undefined : send.echo,
     ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
   };
 }
@@ -202,8 +288,9 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
   if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };
   const failed = evidence === "absent" && send.requestHadResponse === false;
   const uncertain = !failed;
-  if (send.requestFailed === failed && send.requestUncertain === uncertain) return send;
+  if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;
   return { ...send, requestFailed: failed, requestUncertain: uncertain,
+    ...(failed ? { autoResendable: true } : {}),
     ...(failed && !send.requestError ? { requestError: "No admission was recorded for the failed send request; no further failure reason is available." } : {}) };
 }
 
@@ -317,7 +404,7 @@ export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSen
 
 export function deliveryProjectionSends(
   sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
-  deliveredAt: ReadonlyMap<string, number> = new Map(),
+  deliveredAt: ReadonlyMap<string, number> = new Map(), ledger?: HostSendLedger,
 ): readonly (DeliverySend & { echoEligible: boolean })[] {
   return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
     .map((send) => {
@@ -330,14 +417,23 @@ export function deliveryProjectionSends(
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
+        unconfirmed: hostDoubtsDelivery(send),
+        // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
+        echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        // A send that waited at the tail flows from where it was delivered, not from when it was sent.
-        flowAtMs: Math.max(send.sentAtMs, deliveredAt.get(send.id) ?? 0),
-        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.echo)
+        // A send that waited at the tail flows from where it was delivered or retried, not from an earlier send time.
+        flowAtMs: Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
+        // A voice note waits at the tail only while this window is still preparing it.
+        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
-          || state === "queued"
-          || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD),
+          || waitsOnHost(send, ledger),
+        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread"
+          ? (send.startedTurn ? (send.startedAfterStop ? "between_interrupts" as const : "before_interrupt" as const) : true)
+          : false,
+        retiredSendIds: state === "failed" && send.status?.send_id && send.status.send_id !== send.id && send.status.error === "withdrawn_unread"
+          ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
+          : send.retiredSendIds,
       };
     });
 }
@@ -360,6 +456,13 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
+  // The host withdraws the row of a send that failed, so the send's own bubble stands alone.
+  for (const send of sends) {
+    const written = send.status?.send_id;
+    if (written && written !== send.id && deliveryState(send) === "failed" && rows.some((row) => row.id === send.id)) retired.add(written);
+  }
+  if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
   if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {
@@ -395,4 +498,44 @@ export function canRetryChatSend(send: DeliverySend): boolean {
   if (send.dismissed || send.status?.system_send || deliveryState(send) !== "failed") return false;
   const draft = send.draft;
   return !draft || Boolean(draft.text.trim() || draft.attachments.length || draft.recordedVoiceAttachments.length || draft.reply);
+}
+
+export interface AutoResendContext {
+  currentRecipient?: ExpectedChatRecipient | null;
+  nowMs?: number;
+  sends?: readonly DeliverySend[];
+  lastStopAt?: number;
+}
+
+/** True when a newer non-dismissed user send exists in the tab after this send's latest attempt. */
+export function isSupersededByNewerSend(send: DeliverySend, sends: readonly DeliverySend[]): boolean {
+  const attemptAtMs = send.retriedAtMs ?? send.sentAtMs;
+  const sendIndex = sends.findIndex((item) => item.id === send.id);
+  return sends.some((other, index) => {
+    if (other.id === send.id || other.dismissed || other.status?.system_send) return false;
+    const otherAtMs = other.retriedAtMs ?? other.sentAtMs;
+    return otherAtMs > attemptAtMs || (otherAtMs === attemptAtMs && sendIndex >= 0 && index > sendIndex);
+  });
+}
+
+/** True only for proven, non-permanent zero-write failures owned by this window within freshness and retry bounds. */
+export function canAutoResend(send: DeliverySend, context?: AutoResendContext): boolean {
+  if (send.ownedLocally !== true || send.restored) return false;
+  if (!canRetryChatSend(send) || send.remoteFailure != null) return false;
+  if (send.draft?.voiceTranscribing || isRemoteMessageAttachmentRefusal(send.remoteFailure)) return false;
+  if (send.draft && send.droppedUploads?.length && !send.draft.text.trim() && !send.draft.attachments.length && !send.draft.reply) return false;
+  if ((send.autoResendCount ?? 0) >= MAX_AUTO_RESEND_ATTEMPTS) return false;
+  const attemptAtMs = send.retriedAtMs ?? send.sentAtMs;
+  const now = context?.nowMs ?? Date.now();
+  if (now - attemptAtMs > AUTO_RESEND_WINDOW_MS) return false;
+  if (context?.lastStopAt != null && context.lastStopAt >= attemptAtMs) return false;
+  if (context?.sends && isSupersededByNewerSend(send, context.sends)) return false;
+  const provenTransient = send.status?.state === "failed"
+    ? isAutoResendableError(send.status.error)
+    : send.autoResendable === true && (send.requestError == null || !send.requestError.includes("admission_unknown:"));
+  if (!provenTransient) return false;
+  if (context?.currentRecipient !== undefined) {
+    return resolveAutoResendTarget(send, context.currentRecipient ?? undefined).allowed;
+  }
+  return true;
 }

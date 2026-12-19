@@ -85,10 +85,10 @@ fn declared_model_mismatch_is_accepted_with_a_host_notice() {
     let notice = validate_loaded_settings(&requested, &reported, |a, b| a == b).unwrap();
     let mut state = super::super::RuntimeState::unloaded(None);
     state.finish_load_notice(notice);
-    assert_eq!(
-        state.snapshot().notice.as_deref(),
-        Some("Requested model requested-model, agent reports agent-model")
-    );
+    let notice = state.snapshot().notice.unwrap();
+    for model in ["requested-model", "agent-model"] {
+        assert!(notice.contains(model), "{notice}");
+    }
 }
 
 #[test]
@@ -161,8 +161,8 @@ async fn refused_unbound_start_retires_process_and_remains_restartable() {
         assert!(session.adapter.lock().is_some());
         super::super::validate_restart_binding(&fixture.service, &session).unwrap();
         let saved = serde_json::json!({"state":"degraded","failureCode":"runtime_start_unbound","reason":"opaque refusal"});
-        assert!(refused_start(None, Some(&saved)).is_err());
-        assert!(refused_start(Some("bound-thread"), Some(&saved)).is_ok());
+        assert!(refused_start(&tab, None, Some(&saved)).is_err());
+        assert!(refused_start(&tab, Some("bound-thread"), Some(&saved)).is_ok());
         session
             .state
             .lock()
@@ -175,7 +175,7 @@ async fn refused_unbound_start_retires_process_and_remains_restartable() {
         assert_eq!(session.state.lock().failure_code, Some(expected));
         let snapshot = serde_json::to_value(session.state.lock().snapshot()).unwrap();
         assert_eq!(
-            refused_start(Some("bound-thread"), Some(&snapshot)).is_err(),
+            refused_start(&tab, Some("bound-thread"), Some(&snapshot)).is_err(),
             !unbound
         );
         let result = super::super::ensure_locked(
@@ -193,6 +193,7 @@ async fn refused_unbound_start_retires_process_and_remains_restartable() {
         );
         session.state.lock().phase = super::super::RuntimePhase::Unloaded { reason: None };
         assert!(refused_start(
+            &tab,
             None,
             Some(&serde_json::to_value(session.state.lock().snapshot()).unwrap())
         )

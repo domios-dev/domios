@@ -4,12 +4,13 @@ export type { LocalArtifactKind } from "@codeterm/chat-core";
 export type LocalPreviewFile = import("../../../gen/LocalPreviewFile").LocalPreviewFile;
 type LocalArtifactReadKind = LocalArtifactKind | "image-original";
 
-/** `canvas` names the `<ds-canvas src>` file that lists `path` as an item. */
+/** `canvas` names the `<ds-canvas src>` file that lists `path` as an item; `signal` stops retries. */
 export type LocalArtifactLoader = (
   path: string,
   kind: LocalArtifactReadKind,
   tabId?: string,
   canvas?: string,
+  signal?: AbortSignal,
 ) => Promise<LocalPreviewFile>;
 
 let loader: LocalArtifactLoader | null = null;
@@ -23,8 +24,10 @@ export async function loadLocalArtifact(
   kind: LocalArtifactReadKind,
   tabId?: string,
   canvas?: string,
+  signal?: AbortSignal,
 ): Promise<LocalPreviewFile> {
   if (!loader) throw new Error("Local artifact previews are unavailable");
+  if (signal) return loader(path, kind, tabId, canvas, signal);
   return canvas === undefined ? loader(path, kind, tabId) : loader(path, kind, tabId, canvas);
 }
 

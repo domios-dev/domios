@@ -240,6 +240,7 @@ impl ServiceContext {
             || session.prompts_cancelled.load(Ordering::Acquire)
             || session.compaction.lock().held(context.epoch)
             || self.require_managed_delivery_allowed(tab, None).is_err()
+            || self.provider_switch_holds_sends(tab)
         {
             return Ok(None);
         }
@@ -274,7 +275,9 @@ impl ServiceContext {
             let Ok(text) = store.prepared(&record) else {
                 break;
             };
-            if !foldable(&record, &text)
+            // Input the agent takes into this turn itself goes that way only.
+            if turn_requests::joined::takes_input(&session, &text)
+                || !foldable(&record, &text)
                 || bytes + text.len() > TOOL_BUDGET_BYTES
                 || !hand_off(self, tab, &record, &text, &thread, &binding)
             {
@@ -582,6 +585,17 @@ fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
     Some(item)
 }
 
+fn digest_budget_bytes(limit: Option<usize>) -> usize {
+    limit.map_or(DIGEST_BUDGET_BYTES, |limit| DIGEST_BUDGET_BYTES.min(limit))
+}
+
+fn framed_digest_bytes(entries: &[(UserSendRecord, String)]) -> usize {
+    Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
+        .framed_delivery(&section(entries))
+        .to_message()
+        .len()
+}
+
 /// Folds the sends queued behind an already claimed head into one prompt, so a finished turn costs
 /// one more turn however many messages it held. `None` when the head travels alone.
 pub(super) fn begin_digest(
@@ -593,21 +607,30 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
+    // Input that joins a running turn costs no turn of its own, so each send keeps its own proof.
     if head.direct_local_owner
+        || head.requeued_after_stop
         || !turn_requests::submit_owns_turn(session)
+        || turn_requests::joined::takes_input(session, head_text)
         || !foldable(head, head_text)
     {
         return None;
     }
+    let provider_limit = svc.tab_max_message_bytes(tab);
+    let max_digest_bytes = digest_budget_bytes(provider_limit);
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
+    let mut trial = provider_limit.map(|_| vec![(head.clone(), head_text.to_owned())]);
     for next in store
         .queued(tab)
         .ok()?
         .into_iter()
-        .filter(|next| next.send_id != head.send_id)
+        .filter(|next| next.send_id != head.send_id && !next.held_after_stop)
     {
+        if next.requeued_after_stop {
+            break;
+        }
         svc.chat_send_ledger.restore_user_record(&next);
         if next.authority != head.authority
             || !store.eligible(&next)
@@ -620,8 +643,15 @@ pub(super) fn begin_digest(
         let Ok(text) = store.prepared(&next) else {
             break;
         };
-        if !foldable(&next, &text) || bytes + text.len() > DIGEST_BUDGET_BYTES {
+        if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
             break;
+        }
+        if let Some(entries) = trial.as_mut() {
+            entries.push((next.clone(), text.clone()));
+            if framed_digest_bytes(entries) > max_digest_bytes {
+                entries.pop();
+                break;
+            }
         }
         bytes += text.len();
         candidates.push((next, text));
@@ -812,10 +842,25 @@ pub(super) async fn confirm_digest_members(
     context: &RuntimeContext,
     head: &str,
 ) {
-    let delivered = svc
-        .chat_send_ledger
-        .status(head)
-        .is_some_and(|status| status.state == ChatSendState::Sent);
+    let head_status = svc.chat_send_ledger.status(head);
+    if let Some(reason) = head_status
+        .as_ref()
+        .filter(|status| status.state == ChatSendState::Failed)
+        .and_then(|status| status.error.clone())
+    {
+        // The members travelled inside the head, so what never reached the agent includes them.
+        let members = session.maps.lock().take_digest(head);
+        for member in members {
+            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
+                super::transcript::withdraw(session, &member);
+                emit_status(svc, status);
+                let owner = svc.clone();
+                let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
+            }
+        }
+        return;
+    }
+    let delivered = head_status.is_some_and(|status| status.state == ChatSendState::Sent);
     let Some(thread) = context.thread_id.as_deref().filter(|_| delivered) else {
         return;
     };

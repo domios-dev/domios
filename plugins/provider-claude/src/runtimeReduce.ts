@@ -10,8 +10,11 @@ import type {
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { classifyAccessError, type AccessErrorClass } from "../../provider-shared/accessError";
+import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
-import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
+import { buildElicitationPromptEvent } from "./runtimeElicitation";
+import { besideTurn, buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
 interface StreamItemState {
@@ -19,8 +22,8 @@ interface StreamItemState {
   type: "assistant" | "thinking";
   turnId?: string;
   bytes: number;
+  // Late text without an offset would otherwise start the finished message again.
   finalized: boolean;
-  finalDigest?: string;
 }
 
 interface ClaudeReduceState {
@@ -30,15 +33,25 @@ interface ClaudeReduceState {
   seq: number;
   activeTurnId?: string;
   lastSuccessfulTurnId?: string;
+  // Background work and agents: their updates build on the previous row and can resume after an end.
   items: Record<string, ChatMsg>;
   streamItems: Record<string, StreamItemState>;
   completedTurns: string[];
-  suggestedTurns: string[];
   evidencedSends: string[];
+  withdrawnSends: string[];
   children: Record<string, { parentThreadId: string; ordinal: number }>;
+  // The line of the retry Claude makes by itself; it goes away with the next sign of the answer.
+  retryRow?: { id: string; turnId?: string };
+  turnErrors?: { turnId: string; shown: string[] };
+  seenNotices?: Record<string, { message: string; timestamp?: string }>;
 }
 
-const STREAM_ITEM_CAP = 512;
+const SEEN_NOTICES_CAP = 128;
+
+// The host rejects a reducer state above 256 KiB, so every retained collection has a bound.
+const STREAM_ITEM_CAP = 256;
+const TURN_MARKER_CAP = 128;
+const ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 // 2-byte UTF-8 and valid surrogate pairs add +1 byte per UTF-16 unit; 3-byte BMP and lone surrogates add +2.
 const NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
@@ -54,18 +67,6 @@ export function utf8ByteLength(value: string): number {
       : match[0].length * 2;
   }
   return bytes;
-}
-
-function textDigest(value: string): string {
-  let a = 0x811c9dc5;
-  let b = 0x7f4a7c15;
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    a = Math.imul(a ^ unit, 0x01000193) >>> 0;
-    const mixed = Math.imul(b ^ unit, 0x9e3779b1) >>> 0;
-    b = (mixed ^ (mixed >>> 15)) >>> 0;
-  }
-  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 
 function boundStreamItems(map: Record<string, StreamItemState>): void {
@@ -86,6 +87,44 @@ function boundStreamItems(map: Record<string, StreamItemState>): void {
       excess--;
     }
   }
+}
+
+function isTerminalActivity(row: ChatMsg): boolean {
+  const input = asObject(row.toolInput);
+  const status = input.background_status ?? input.agent_state;
+  return status !== "running";
+}
+
+function boundItems(state: ClaudeReduceState): void {
+  const activity = Object.entries(state.items).map(([id, row]) => ({ id, bytes: utf8ByteLength(JSON.stringify(row)) }));
+  let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
+  for (const { id, bytes } of activity) {
+    if (excess <= 0) return;
+    if (!isTerminalActivity(state.items[id])) continue;
+    delete state.items[id];
+    excess -= bytes;
+  }
+  // Running work keeps its identity; only the carried copy of its output preview goes.
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    const { background_output_tail: tail, ...toolInput } = asObject(row?.toolInput);
+    if (!row || typeof tail !== "string") continue;
+    state.items[id] = { ...row, toolInput: toolInput as ChatMsg["toolInput"] };
+    excess -= utf8ByteLength(JSON.stringify(tail));
+  }
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    if (!row) continue;
+    delete state.items[id];
+    excess -= utf8ByteLength(JSON.stringify(row));
+  }
+}
+
+function rememberMarker(markers: string[], id: string): void {
+  markers.push(id);
+  if (markers.length > TURN_MARKER_CAP) markers.splice(0, markers.length - TURN_MARKER_CAP);
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -139,7 +178,6 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
           ...(typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {}),
           bytes: s.bytes,
           finalized: s.finalized === true,
-          ...(typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}),
         };
       }
     }
@@ -149,6 +187,16 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       const c = asObject(child);
       if (typeof c.parentThreadId === "string" && typeof c.ordinal === "number") {
         children[id] = { parentThreadId: c.parentThreadId, ordinal: c.ordinal };
+      }
+    }
+    const seenNotices: Record<string, { message: string; timestamp?: string }> = Object.create(null);
+    for (const [k, rawNotice] of Object.entries(asObject(prev.seenNotices))) {
+      const entry = asObject(rawNotice);
+      if (typeof entry.message === "string" && entry.message) {
+        seenNotices[k] = {
+          message: entry.message,
+          ...(typeof entry.timestamp === "string" && entry.timestamp ? { timestamp: entry.timestamp } : {}),
+        };
       }
     }
     return {
@@ -161,9 +209,12 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       items,
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
-      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...(prev.suggestedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
+      withdrawnSends: Array.isArray(prev.withdrawnSends) ? [...(prev.withdrawnSends as string[])] : [],
       children,
+      ...(prev.retryRow ? { retryRow: prev.retryRow as ClaudeReduceState["retryRow"] } : {}),
+      ...(prev.turnErrors ? { turnErrors: prev.turnErrors as ClaudeReduceState["turnErrors"] } : {}),
+      ...(Object.keys(seenNotices).length > 0 ? { seenNotices } : {}),
     };
   }
   return {
@@ -175,8 +226,8 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     items: Object.create(null),
     streamItems: Object.create(null),
     completedTurns: [],
-    suggestedTurns: [],
     evidencedSends: [],
+    withdrawnSends: [],
     children: Object.create(null),
   };
 }
@@ -190,6 +241,54 @@ function stamp(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg
   };
   state.items[row.id] = stamped;
   return stamped;
+}
+
+/** A row nothing later extends: the host keeps it, its place and its repeats. */
+function stampSettled(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg {
+  const stamped = stamp(state, row, turnId);
+  delete state.items[row.id];
+  return stamped;
+}
+
+const TURN_ERROR_CAP = 8;
+const TURN_ERROR_TEXT = 300;
+
+/** A row id for a new error of the turn, or nothing when Chat already shows this error. */
+function turnErrorId(state: ClaudeReduceState, turnId: string, message: string): string | undefined {
+  if (state.turnErrors?.turnId !== turnId) state.turnErrors = { turnId, shown: [] };
+  const { shown } = state.turnErrors;
+  if (shown.some(text => message.includes(text))) return undefined;
+  if (shown.length < TURN_ERROR_CAP) shown.push(message.slice(0, TURN_ERROR_TEXT));
+  return shown.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown.length}`;
+}
+
+const ANSWER_FRAMES = new Set(["item/started", "item/completed", "item/delta", "error", "turn/started", "turn/completed"]);
+
+const RETRY_REASONS: Partial<Record<AccessErrorClass, string>> = {
+  authentication: "Claude did not accept the sign-in",
+  auth_expiry: "Claude did not accept the sign-in",
+  billing: "Claude reported a payment problem",
+  usage_limit: "Claude reached a usage limit",
+  rate_limit: "Claude is getting too many requests",
+};
+
+function retryReason(params: Record<string, unknown>, kind: AccessErrorClass): string {
+  if (params.error === "overloaded" || params.errorStatus === 529) return "Claude is overloaded";
+  return RETRY_REASONS[kind] ?? "Claude did not answer";
+}
+
+function retryText(reason: string, params: Record<string, unknown>): string {
+  const delay = asNonNegInt(params.retryDelayMs);
+  const attempt = asNonNegInt(params.attempt);
+  const max = asNonNegInt(params.maxRetries);
+  return `${reason}, trying again${delay ? ` in ${Math.ceil(delay / 1000)} s` : ""}${attempt && max ? `, ${attempt} of ${max}` : ""}`;
+}
+
+/** Ended turns refuse late text by turn id, so their finished messages need no mark of their own. */
+function forgetTurnText(state: ClaudeReduceState, turnId: string): void {
+  for (const [id, stream] of Object.entries(state.streamItems)) {
+    if (stream.turnId === turnId && stream.finalized) delete state.streamItems[id];
+  }
 }
 
 function normalizeCommands(raw: unknown): RuntimeCommand[] | undefined {
@@ -429,6 +528,12 @@ function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduce
   return row;
 }
 
+const PROMPT_EVENTS: Record<string, typeof buildPermissionPromptEvent | undefined> = {
+  "permission/request": buildPermissionPromptEvent,
+  "question/request": buildQuestionPromptEvent,
+  "elicitation/request": buildElicitationPromptEvent,
+};
+
 export function runtimeReduce(
   ctx: RuntimeContext,
   raw: JsonValue,
@@ -453,12 +558,18 @@ export function runtimeReduce(
     const turnId = asText(params.turnId);
 
     if (frame.kind === "request") {
-      if (frame.method === "permission/request") {
-        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "question/request") {
-        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
-      }
+      const build = PROMPT_EVENTS[frame.method];
+      const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
+      events.push(...(params.outlivesTurn === true ? besideTurn(prompt) : prompt));
       continue;
+    }
+
+    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
+      const { id, turnId: retriedTurn } = state.retryRow;
+      delete state.retryRow;
+      // Chat does not show a system row without text, so an empty one takes the line away.
+      const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
+      events.push({ kind: "chatItem", threadId, item: row });
     }
 
     switch (frame.method) {
@@ -466,7 +577,10 @@ export function runtimeReduce(
         const model = asText(params.model);
         const effort = asText(params.effort);
         const mode = asText(params.mode);
+        const planReturnMode = asText(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
+        const chosenModel = params.chosenModel === true && Boolean(model);
+        const chosenEffort = params.chosenEffort === true && Boolean(effort);
         if (model || effort || mode || commands) {
           events.push({
             kind: "controlsConfirmed",
@@ -475,7 +589,10 @@ export function runtimeReduce(
               ...(model ? { model } : {}),
               ...(effort ? { effort } : {}),
               ...(mode ? { mode } : {}),
+              ...(planReturnMode ? { planReturnMode } : {}),
               ...(commands ? { commands } : {}),
+              ...(chosenModel ? { chosenModel: true } : {}),
+              ...(chosenEffort ? { chosenEffort: true } : {}),
             },
           });
         }
@@ -494,8 +611,8 @@ export function runtimeReduce(
         if (!turnId || !sendId || !itemId || state.evidencedSends.includes(sendId)) break;
         const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
         if (!claim) break;
-        state.evidencedSends.push(sendId);
-        const userRow = stamp(state, {
+        rememberMarker(state.evidencedSends, sendId);
+        const userRow = stampSettled(state, {
           id: itemId,
           seq: state.seq + 1,
           type: "user",
@@ -510,17 +627,35 @@ export function runtimeReduce(
         );
         break;
       }
+      case "user/withdrawn": {
+        const sendId = asText(params.sendId);
+        const key = turnId && sendId ? `${turnId}:${sendId}` : undefined;
+        if (
+          !turnId
+          || !sendId
+          || !key
+          || state.evidencedSends.includes(sendId)
+          || state.withdrawnSends.includes(key)
+        ) break;
+        if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
+        // Track withdrawal per (turn, send) so a re-queued send with the same sendId can still be delivered or withdrawn on a later turn.
+        rememberMarker(state.withdrawnSends, key);
+        events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
+        break;
+      }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
-        state.completedTurns.push(turnId);
+        rememberMarker(state.completedTurns, turnId);
+        forgetTurnText(state, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
         const status = asText(params.status);
         const errorText = asText(params.error);
-        if (errorText) {
-          const row = stamp(state, {
-            id: `${turnId}:error`,
+        const errorId = errorText && turnErrorId(state, turnId, errorText);
+        if (errorText && errorId) {
+          const row = stampSettled(state, {
+            id: errorId,
             seq: state.seq + 1,
             type: "system",
             content: errorText,
@@ -550,14 +685,10 @@ export function runtimeReduce(
           || !suggestion
           || state.activeTurnId
           || state.lastSuccessfulTurnId !== turnId
-          || state.suggestedTurns.includes(turnId)
         ) {
           break;
         }
-        state.suggestedTurns.push(turnId);
-        if (state.suggestedTurns.length > 64) {
-          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
-        }
+        delete state.lastSuccessfulTurnId;
         events.push({
           kind: "promptSuggestion",
           threadId,
@@ -600,16 +731,6 @@ export function runtimeReduce(
             events.push({ kind: "chatItem", threadId, item: row });
             break;
           }
-          const digest = textDigest(parsed.content);
-          // Emit the first authoritative final even when local deltas matched length so Rust repairs any missed append.
-          if (
-            stream?.finalized
-            && stream.type === parsed.type
-            && stream.bytes === bytes
-            && stream.finalDigest === digest
-          ) {
-            break;
-          }
           const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
           const ownerTurn = stream?.turnId ?? turnId;
           state.streamItems[parsed.id] = {
@@ -618,8 +739,8 @@ export function runtimeReduce(
             ...(ownerTurn ? { turnId: ownerTurn } : {}),
             bytes,
             finalized: true,
-            finalDigest: digest,
           };
+          if (ownerTurn && state.completedTurns.includes(ownerTurn)) delete state.streamItems[parsed.id];
           boundStreamItems(state.streamItems);
           const row: ChatMsg = {
             ...parsed,
@@ -629,19 +750,7 @@ export function runtimeReduce(
           events.push({ kind: "chatItem", threadId, item: row });
           break;
         }
-        const prev = state.items[parsed.id];
-        if (
-          prev
-          && prev.type === parsed.type
-          && prev.content === parsed.content
-          && prev.toolStatus === parsed.toolStatus
-          && prev.toolResult === parsed.toolResult
-          && prev.toolError === parsed.toolError
-          && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)
-        ) {
-          break;
-        }
-        const row = stamp(state, parsed, turnId);
+        const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
@@ -925,6 +1034,17 @@ export function runtimeReduce(
         });
         break;
       }
+      case "cache/updated": {
+        const ttlMs = asNonNegInt(params.ttlMs);
+        events.push({
+          kind: "promptCache",
+          threadId,
+          contextTokens: asNonNegInt(params.contextTokens) ?? 0,
+          ageMs: asNonNegInt(params.ageMs) ?? 0,
+          ...(ttlMs ? { ttlMs } : {}),
+        });
+        break;
+      }
       case "usage/updated": {
         const usage = parseUsage(params, threadId, turnId);
         if (usage) {
@@ -939,6 +1059,22 @@ export function runtimeReduce(
         }
         break;
       }
+      case "action/denied": {
+        const itemId = asText(params.itemId);
+        const title = asText(params.title), subject = asText(params.subject), reason = asText(params.reason);
+        if (itemId && title && subject) {
+          const row = stampSettled(state, {
+            id: `${itemId}:denied`,
+            seq: state.seq + 1,
+            type: "system",
+            systemSubtype: "action_denied",
+            content: [title, subject, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+            toolInput: { title, subject, ...(reason ? { reason } : {}) },
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
       case "request/resolved": {
         const requestId = params.requestId;
         if (typeof requestId === "string" || typeof requestId === "number") {
@@ -949,16 +1085,84 @@ export function runtimeReduce(
       case "error": {
         delete state.lastSuccessfulTurnId;
         const message = asText(params.message) ?? asText(asObject(params.error).message);
-        if (message) {
-          const row = stamp(state, {
-            id: `${turnId ?? "runtime"}:error`,
+        const errorId = message && (turnId ? turnErrorId(state, turnId, message) : "runtime:error");
+        if (message && errorId) {
+          const refusal = {error:params.errorKind, message:{content:[{type:"text", text:message}]}};
+          const billing = billingRefusal(refusal);
+          const kind = classifyAccessError(refusal.error, refusal);
+          const row = stampSettled(state, {
+            id: errorId,
             seq: state.seq + 1,
             type: "system",
             content: message,
             systemSubtype: "api_error",
+            toolInput: {
+              class: billing ? "billing" : kind,
+              ...(billing ? {
+                apiError: "billing",
+                ...(billing.action_url ? { actionUrl: billing.action_url } : {}),
+                remediation: {
+                  code: "billing",
+                  title: "There is a payment problem with your Claude account",
+                  message: "Check the payment to continue.",
+                  ...(billing.action_url ? { link: { url: billing.action_url, label: "Open billing" } } : {}),
+                  rawDetail: message.slice(0, 4096),
+                },
+              } : {}),
+            },
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }
+        break;
+      }
+      case "turn/compacting": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        events.push({ kind: "turnState", threadId, turnId, state: "working", ...(params.compacting === true ? { detail: "compacting" } : {}) });
+        break;
+      }
+      case "session/notice": {
+        // At most three bytes a character, and the host takes 4096 bytes.
+        const message = asText(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
+        if (!message) break;
+        const key = asText(params.key);
+        const standing = params.standing === true && Boolean(key);
+        const prior = standing && key ? state.seenNotices?.[key] : undefined;
+        if (prior && prior.message === message) break;
+        const timestamp = prior?.timestamp ?? asText(params.timestamp);
+        if (standing && key) {
+          const seen = (state.seenNotices ??= Object.create(null));
+          if (!(key in seen)) {
+            const keys = Object.keys(seen);
+            if (keys.length >= SEEN_NOTICES_CAP) delete seen[keys[0]];
+          }
+          seen[key] = { message, ...(timestamp ? { timestamp } : {}) };
+        }
+        events.push({ kind: "notice", threadId, message });
+        // The notice above is one slot that the next one takes; the row stays in the conversation.
+        const row = stampSettled(state, {
+          id: `notice:${key ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          seq: state.seq + 1,
+          type: "system",
+          systemSubtype: "runtime_warning",
+          content: message,
+          ...(timestamp ? { timestamp } : {}),
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
+      case "api/retry": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        state.retryRow ??= { id: `${turnId}:retry:${state.seq + 1}`, turnId };
+        const kind = classifyAccessError(params.error, { status: params.errorStatus });
+        const row = stampSettled(state, {
+          id: state.retryRow.id,
+          seq: state.seq + 1,
+          type: "system",
+          content: retryText(retryReason(params, kind), params),
+          systemSubtype: "provider_retry",
+          toolInput: { class: kind },
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
       default:
@@ -966,6 +1170,7 @@ export function runtimeReduce(
     }
   }
 
+  boundItems(state);
   return {
     state: toJson(state),
     events,

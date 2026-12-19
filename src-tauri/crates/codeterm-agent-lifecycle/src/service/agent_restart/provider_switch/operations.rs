@@ -424,6 +424,8 @@ impl ProviderSwitchOperationsExt for ServiceContext {
             outcome: None,
             error: None,
         };
+        // Held from acceptance, so a message sent right after it cannot start a source turn.
+        let sends = self.hold_sends_for_provider_switch(&tab)?;
         let operation = Arc::new(Operation {
             source: source.clone(),
             authorized_binding: Mutex::new(None),
@@ -474,6 +476,7 @@ impl ProviderSwitchOperationsExt for ServiceContext {
                             .into(),
                     ),
                 };
+                drop(sends);
                 complete(&svc, &operation, result);
             })
             .await;
@@ -562,7 +565,8 @@ fn complete(
             return;
         }
         let result = result.and_then(|outcome| {
-            let target = operation.target.lock();
+            // `target_launched` takes this lock under mux, so it is never held while waiting for mux.
+            let target = operation.target.lock().clone();
             let current = svc.mux.read();
             let bound = current.get_tab(&state.tab_id).is_some_and(|tab| {
                 outcome.tab_id == state.tab_id && outcome.provider == state.provider

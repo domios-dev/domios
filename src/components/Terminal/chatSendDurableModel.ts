@@ -51,9 +51,19 @@ interface DurableSend {
   requestHadResponse?: boolean;
   admissionSettled?: boolean;
   wasHeld?: boolean;
+  startedTurn?: boolean;
+  startedAfterStop?: boolean;
   queueEdit?: DeliverySend["queueEdit"];
+  retiredSendIds?: readonly string[];
+  retriedAtMs?: number;
+  settledAtMs?: number;
+  autoResendCount?: number;
+  autoResendable?: boolean;
   draft?: DurableDraft;
 }
+
+export const MAX_SETTLED_SENDS_PER_TAB = 64;
+export const SETTLED_SEND_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface ChatSendDurableRecord {
   format: "codeterm.chat-send";
@@ -130,7 +140,14 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     ...(send.requestHadResponse !== undefined ? { requestHadResponse: send.requestHadResponse } : {}),
     ...(send.admissionSettled !== undefined ? { admissionSettled: send.admissionSettled } : {}),
     ...(send.wasHeld !== undefined ? { wasHeld: send.wasHeld } : {}),
+    ...(send.startedTurn !== undefined ? { startedTurn: send.startedTurn } : {}),
+    ...(send.startedAfterStop !== undefined ? { startedAfterStop: send.startedAfterStop } : {}),
     ...(send.queueEdit !== undefined ? { queueEdit: send.queueEdit } : {}),
+    ...(send.retiredSendIds?.length ? { retiredSendIds: send.retiredSendIds } : {}),
+    ...(send.retriedAtMs !== undefined ? { retriedAtMs: send.retriedAtMs } : {}),
+    ...(send.settledAtMs !== undefined ? { settledAtMs: send.settledAtMs } : {}),
+    ...(typeof send.autoResendCount === "number" && send.autoResendCount > 0 ? { autoResendCount: send.autoResendCount } : {}),
+    ...(send.autoResendable !== undefined ? { autoResendable: send.autoResendable } : {}),
     ...(draft !== undefined ? { draft: {
       text: body(draft.text),
       attachments: draft.attachments,
@@ -287,6 +304,58 @@ export function chatSendRetention(send: DeliverySend): "active" | "settled" {
   return state === "delivered" || state === "failed" ? "settled" : "active";
 }
 
+export function settledSendTimestampMs(
+  send: Pick<DeliverySend, "sentAtMs" | "retriedAtMs" | "settledAtMs">,
+): number {
+  if (typeof send.settledAtMs === "number" && Number.isFinite(send.settledAtMs)) return send.settledAtMs;
+  const retried = typeof send.retriedAtMs === "number" && Number.isFinite(send.retriedAtMs) ? send.retriedAtMs : 0;
+  return Math.max(send.sentAtMs, retried);
+}
+
+export function isSettledSendExpired(send: DeliverySend, nowMs: number): boolean {
+  return chatSendRetention(send) === "settled"
+    && nowMs - settledSendTimestampMs(send) >= SETTLED_SEND_MAX_AGE_MS;
+}
+
+export function isSettledRecordExpired(record: ChatSendDurableRecord, nowMs: number): boolean {
+  return !record.deleted && record.retention === "settled" && record.send != null
+    && nowMs - settledSendTimestampMs(record.send) >= SETTLED_SEND_MAX_AGE_MS;
+}
+
+export function retainChatSends(
+  sends: readonly DeliverySend[],
+  nowMs: number,
+  maxSettled = MAX_SETTLED_SENDS_PER_TAB,
+): readonly DeliverySend[] {
+  const active = sends.filter((send) => chatSendRetention(send) === "active");
+  const settled = sends
+    .filter((send) => chatSendRetention(send) === "settled" && !isSettledSendExpired(send, nowMs))
+    .slice(-maxSettled);
+  const retainedIds = new Set([...active, ...settled].map((send) => send.id));
+  return sends.filter((send) => retainedIds.has(send.id));
+}
+
+export function stampSettledSends(
+  previous: readonly DeliverySend[],
+  next: readonly DeliverySend[],
+  nowMs: number,
+): readonly DeliverySend[] {
+  const priorById = new Map(previous.map((send) => [send.id, send]));
+  return next.map((send) => {
+    if (chatSendRetention(send) === "active") {
+      if (send.settledAtMs === undefined) return send;
+      const { settledAtMs: _cleared, ...active } = send;
+      return active;
+    }
+    if (send.settledAtMs !== undefined) return send;
+    const prior = priorById.get(send.id);
+    if (prior && chatSendRetention(prior) === "settled") {
+      return prior.settledAtMs !== undefined ? { ...send, settledAtMs: prior.settledAtMs } : send;
+    }
+    return { ...send, settledAtMs: nowMs };
+  });
+}
+
 export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | null {
   if (!isDurableRecord(record) || record.deleted || !record.send) return null;
   try {
@@ -317,7 +386,15 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
       ...(value.requestHadResponse !== undefined ? { requestHadResponse: value.requestHadResponse } : {}),
       ...(value.admissionSettled !== undefined ? { admissionSettled: value.admissionSettled } : {}),
       ...(value.wasHeld !== undefined ? { wasHeld: value.wasHeld } : {}),
+      ...(value.startedTurn !== undefined ? { startedTurn: value.startedTurn } : {}),
+      ...(value.startedAfterStop !== undefined ? { startedAfterStop: value.startedAfterStop } : {}),
       ...(value.queueEdit !== undefined ? { queueEdit: value.queueEdit } : {}),
+      ...(Array.isArray(value.retiredSendIds) && value.retiredSendIds.length
+        ? { retiredSendIds: value.retiredSendIds.filter((entry): entry is string => typeof entry === "string") } : {}),
+      ...(typeof value.retriedAtMs === "number" ? { retriedAtMs: value.retriedAtMs } : {}),
+      ...(typeof value.settledAtMs === "number" ? { settledAtMs: value.settledAtMs } : {}),
+      ...(typeof value.autoResendCount === "number" && value.autoResendCount > 0 ? { autoResendCount: value.autoResendCount } : {}),
+      ...(value.autoResendable !== undefined ? { autoResendable: value.autoResendable } : {}),
       ...(value.draft !== undefined ? { draft: {
         text: draftText!,
         attachments: value.draft.attachments,
@@ -350,6 +427,11 @@ export function mergeChatSendRecord(
       ...merged,
       correlationId: next.correlationId,
       status: next.status,
+      echo: next.echo,
+      echoBoundary: next.echoBoundary,
+      wasHeld: next.wasHeld,
+      startedTurn: next.startedTurn,
+      startedAfterStop: next.startedAfterStop,
       matchedRow: next.matchedRow,
       remoteFailure: next.remoteFailure,
       requestFailed: next.requestFailed,
@@ -358,15 +440,19 @@ export function mergeChatSendRecord(
       requestHadResponse: next.requestHadResponse,
       admissionSettled: next.admissionSettled,
       queueEdit: next.queueEdit,
+      retiredSendIds: next.retiredSendIds,
+      retriedAtMs: next.retriedAtMs,
+      settledAtMs: next.settledAtMs,
+      autoResendable: next.autoResendable,
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "startedTurn", "startedAfterStop", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
   };
-  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "queueEdit", "draft"] as const) patch(key);
+  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "startedTurn", "startedAfterStop", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
   if (!retry) patch("correlationId");
   if (!retry) patch("matchedRow");
   if (current.echo == null && next.echo != null && deliveryState(current) !== "failed"
@@ -382,7 +468,12 @@ export function mergeChatSendRecord(
     && sameValue(current.status, previous.status) && current.status?.state === "failed") {
     merged.status = undefined;
   }
+  const maxAutoResend = Math.max(current.autoResendCount ?? 0, next.autoResendCount ?? 0);
+  merged.autoResendCount = maxAutoResend > 0 ? maxAutoResend : undefined;
+  if (current.ownedLocally || next.ownedLocally) merged.ownedLocally = true;
   if (next.dismissed === true || current.dismissed === true) merged.dismissed = true;
+  if (chatSendRetention(merged) === "active") merged.settledAtMs = undefined;
+  else merged.settledAtMs = current.settledAtMs ?? next.settledAtMs;
   return merged;
 }
 

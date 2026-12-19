@@ -14,6 +14,7 @@ import { TableDocumentView } from "./blocks/TableDocumentView";
 import { isExcelExtension, isTabularExtension, parseTableDocument } from "./blocks/tableParser";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
+import { LinkifiedText } from "./MarkdownLink";
 import {
   loadLocalArtifact,
   openLocalArtifact,
@@ -45,7 +46,7 @@ function shownFile(current: LoadState, file: LocalPreviewFile | null): LoadState
 
 function DocumentText({ path, text }: { path: string; text: string }) {
   const language = knownLanguageFromPath(path);
-  if (language === "text") return <pre className="whitespace-pre-wrap break-words">{text}</pre>;
+  if (language === "text") return <pre className="whitespace-pre-wrap break-words"><LinkifiedText text={text} /></pre>;
   return <CodeBlock text={text} language={language} maxHeight="none" wrapLines />;
 }
 
@@ -185,6 +186,7 @@ function LoadedLocalArtifact({
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => { if (fullscreenRequest) setFullscreen(true); }, [fullscreenRequest]);
   const generation = useRef(0);
+  const reading = useRef<AbortController | null>(null);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
   useEffect(() => { onLoadedRef.current?.(state.status === "ready" ? state.file : null); }, [state]);
@@ -192,13 +194,17 @@ function LoadedLocalArtifact({
   const reload = useCallback(async () => {
     const request = generation.current + 1;
     generation.current = request;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     const key = localArtifactMemoryKey(directive.path, directive.kind, tabId);
     setState((current) => shownFile(current, localArtifactMemory.get(key)));
     try {
-      const file = await loadLocalArtifact(directive.path, directive.kind, tabId);
+      const file = await loadLocalArtifact(directive.path, directive.kind, tabId, undefined, controller.signal);
       localArtifactMemory.set(key, file);
       if (generation.current === request) setState((current) => shownFile(current, file));
     } catch (error) {
+      if (controller.signal.aborted) return;
       localArtifactMemory.delete(key);
       if (generation.current === request) {
         setState({
@@ -214,6 +220,7 @@ function LoadedLocalArtifact({
     void reload();
     return () => {
       generation.current += 1;
+      reading.current?.abort();
     };
   }, [reload]);
 

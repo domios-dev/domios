@@ -221,14 +221,7 @@ export function NotificationPanel({
                 {notif.local_actions?.map((action) => <button key={action.label} type="button" className="mt-1.5 mr-2 text-xs text-[var(--ct-accent)]" onClick={(event) => { event.stopPropagation(); void action.run(); }}>{action.label}</button>)}
                 {notif.answer_pending && <div role="status">Sending answer…</div>}
                 {notif.answer_error && <InlineErrorNotice error={notif.answer_error} operation="answering this notification" blocking />}
-                {notif.resolved ? (
-                  <div
-                    data-testid="notification-resolved"
-                    className="mt-2 text-[11px] text-[var(--ct-muted-fg)]"
-                  >
-                    Resolved in tab.
-                  </div>
-                ) : notif.answer_unconfirmed ? (
+                {notif.answer_unconfirmed ? (
                   <div role="status">Answer delivery unconfirmed.</div>
                 ) : notif.answer?.answered && !notif.answer_error && !notif.answer_pending ? (
                   isAnswerUndelivered(notif.answer) ? (
@@ -247,6 +240,13 @@ export function NotificationPanel({
                       <span>You answered: {notif.answer.answered}</span>
                     </div>
                   )
+                ) : notif.resolved ? (
+                  <div
+                    data-testid="notification-resolved"
+                    className="mt-2 text-[11px] text-[var(--ct-muted-fg)]"
+                  >
+                    {notif.condition === "provider_turn_error" || notif.condition === "provider_access_lost" || notif.condition === "agent_exited" ? "Resolved" : "Answered"}
+                  </div>
                 ) : notif.answer && isAnswerUndeliverable(notif.answer) ? (
                   <div
                     data-testid="notification-undeliverable"

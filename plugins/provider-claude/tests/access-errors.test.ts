@@ -27,3 +27,10 @@ for (const refusal of refusals) {
   assert.equal(plugin.parseSessionObservations({type:"assistant", isApiErrorMessage:true, error:refusal.error})?.api_error, "authentication");
   assert.equal(plugin.parseSessionObservations({...refusal, error:"opaque", apiErrorStatus:undefined, apiErrorCode:undefined})?.api_error, "other");
 }
+
+const pastDue = JSON.parse(fs.readFileSync(new URL("./fixtures/access-lost/billing.json", import.meta.url), "utf8")) as Record<string, unknown>;
+const billing = plugin.parseSessionObservations(pastDue);
+assert.equal(billing?.api_error, "billing");
+assert.equal(billing?.action_url, "https://claude.ai/settings/billing");
+assert.equal(billing?.clears_api_error, false);
+assert.equal(plugin.parseSessionObservations({...pastDue, error:"rate_limit", apiErrorStatus:429, apiErrorCode:undefined})?.api_error, "rate_limit");

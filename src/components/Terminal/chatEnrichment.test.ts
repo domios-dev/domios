@@ -21,6 +21,15 @@ const item = (message: NormalizedChatMessage): TimelineItem => ({ kind: "message
   assert.equal(rows[1].msg.routing?.label, "Codex");
   assert.equal(rows[1].msg.routing?.model, "GPT-6.2-Sol");
 }
+{
+  // The restart prompt is host bookkeeping; owner words merged into the same record stay.
+  const attrs = { from: "system", context: "turn-resume" };
+  const frame = { type: "frame", from: "system", kind: "system", attrs, body: "opaque resume", tip: null } as MessageSegment;
+  const alone = item({ id: "resume", type: "user", content: "opaque resume", segments: [frame] });
+  const merged = item({ id: "merged", type: "user", content: "opaque owner words", segments: [frame, { type: "text", text: "opaque owner words" }] });
+  const tagged = item({ id: "tagged", type: "user", content: "opaque resume", inboundKind: "system", fromContext: "turn-resume" });
+  assert.deepEqual(enrichTimelineItems([alone, merged, tagged], new WeakMap()).map((entry) => entry.msg.content.trim()), ["opaque owner words"]);
+}
 const screenshot = fixtures.find((fixture) => fixture.name === "owner merged screenshot")!;
 for (const provider of ["claude", "codex", "opencode", "plugin"]) {
   const raw: NormalizedChatMessage = { id: provider, provider, type: "user", content: screenshot.raw, segments: screenshot.segments };

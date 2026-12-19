@@ -14,12 +14,21 @@ use std::{
     time::Duration,
 };
 
+const PRE_START_INTERRUPT_WAIT: Duration = Duration::from_secs(15);
+
 #[derive(Debug, PartialEq, Eq)]
 enum CompletionState {
     Waiting,
     Complete,
     Superseded,
     Unloaded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PreStartOutcome {
+    Started,
+    Completed,
+    TimedOut,
 }
 
 struct InterruptTarget {
@@ -56,10 +65,18 @@ impl InterruptTarget {
         let root = context
             .active_turn_id
             .as_ref()
-            .map(|turn_id| RuntimeActiveTurn {
-                thread_id: thread.clone(),
-                turn_id: turn_id.clone(),
-                parent_thread_id: None,
+            .map(|turn_id| {
+                let control_turn_id = context
+                    .active_turns
+                    .iter()
+                    .find(|turn| turn.thread_id == thread && &turn.turn_id == turn_id)
+                    .and_then(|turn| turn.control_turn_id.clone());
+                RuntimeActiveTurn {
+                    thread_id: thread.clone(),
+                    turn_id: turn_id.clone(),
+                    parent_thread_id: None,
+                    control_turn_id,
+                }
             })
             .or_else(|| {
                 context
@@ -148,6 +165,27 @@ impl StopPress {
             .collect::<HashSet<_>>();
         turns.extend(context.active_turn_id.clone());
         turns.extend(context.active_turns.iter().map(|turn| turn.turn_id.clone()));
+        let mut sends = outstanding_claims(svc, context);
+        sends.extend(super::super::turn_requests::open_turn_sends(
+            session, context,
+        ));
+        if let Some(thread) = context.thread_id.as_deref() {
+            let maps = session.maps.lock();
+            for turn in &turns {
+                if let Some(opener) = maps.turn_opener(context.epoch, thread, turn) {
+                    sends.insert(opener);
+                }
+            }
+        }
+        if turns.is_empty() && sends.is_empty() && idle_queued_sends_active(svc, &context.tab_id) {
+            if let Some(head) = svc
+                .pending_delivery_payloads
+                .user_sends
+                .head_queued_or_claimed_id(&context.tab_id)
+            {
+                sends.insert(head);
+            }
+        }
         Self {
             session: Some((
                 context.epoch,
@@ -155,7 +193,7 @@ impl StopPress {
                 context.thread_id.clone(),
             )),
             turns,
-            sends: outstanding_claims(svc, context),
+            sends,
         }
     }
 
@@ -211,6 +249,13 @@ impl Drop for InterruptClaim {
 }
 
 pub(super) fn interrupt(svc: &ServiceContext, tab: &str) -> Result<InterruptOutcome, String> {
+    interrupt_typed(svc, tab).map_err(|reason| reason.to_string())
+}
+
+pub(super) fn interrupt_typed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<InterruptOutcome, RuntimeFailure> {
     let Some(_claim) = InterruptClaim::take(tab) else {
         return Ok(InterruptOutcome::Pending);
     };
@@ -221,11 +266,11 @@ fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
     press: Option<StopPress>,
-) -> Result<InterruptOutcome, String> {
+) -> Result<InterruptOutcome, RuntimeFailure> {
     svc.clear_prompt_suggestion(tab);
-    super::super::capacity_retry::cancel(svc, tab)?;
+    super::super::capacity_retry::cancel(svc, tab).map_err(RuntimeFailure::Refused)?;
     if engine::for_tab(tab).is_some_and(|session| {
-        session.recovery.cancel_for_stop()
+        session.recovery.cancel_for_stop_session(&session)
             || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
     }) {
         return Ok(InterruptOutcome::NoTurn);
@@ -257,6 +302,122 @@ fn interrupt_pressed(
         let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
         let before_first = before_first_turn(svc, &session, &context);
         let had_turn = !target.turns.is_empty() || before_first;
+        if !had_turn && idle_queued_sends_active(svc, tab) {
+            if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
+                let store = &svc.pending_delivery_payloads.user_sends;
+                match store.withdraw_queued_on_idle_stop(tab, allowed) {
+                    Ok(Some(record)) => {
+                        let was_requeued = record.requeued_after_stop;
+                        let mut withdrawn = vec![record];
+                        if was_requeued {
+                            withdrawn.extend(
+                                store
+                                    .withdraw_requeued_on_second_stop(tab)
+                                    .unwrap_or_default(),
+                            );
+                        }
+                        if session.state.lock().mid_turn_input {
+                            for held_id in
+                                store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
+                            {
+                                if let Some(status) = svc
+                                    .chat_send_ledger
+                                    .set_user_pending_reason(&held_id, Some("stopped_by_person"))
+                                {
+                                    svc.ui.emit(
+                                        "chat-send-status",
+                                        serde_json::to_value(status).unwrap_or_default(),
+                                    );
+                                }
+                            }
+                        }
+                        for record in &withdrawn {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                            if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                                &record.send_id,
+                                crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                            ) {
+                                svc.ui.emit(
+                                    "chat-send-status",
+                                    serde_json::to_value(status).unwrap_or_default(),
+                                );
+                            }
+                        }
+                        let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
+                        drop(permit);
+                        if remaining_queued {
+                            svc.wake_user_owner_on_state_change(tab);
+                        }
+                        return Ok(InterruptOutcome::Stopped {
+                            session_binding_nonce: target.nonce,
+                            session_id: target.thread,
+                            epoch: target.epoch,
+                            turn_started_at_ms: None,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("[tab-stop] withdraw queued send failed tab={tab}: {error}");
+                    }
+                }
+            }
+        }
+        if had_turn {
+            let mut stopped_turns = Vec::new();
+            for turn in &target.turns {
+                stopped_turns.push((turn.thread_id.clone(), turn.turn_id.clone()));
+                if let Some(control) = &turn.control_turn_id {
+                    stopped_turns.push((turn.thread_id.clone(), control.clone()));
+                }
+            }
+            for turn_id in super::super::turn_requests::open_turns(&session, &context) {
+                stopped_turns.push((target.thread.clone(), turn_id));
+            }
+            let before_first_sends = if stopped_turns.is_empty() && before_first {
+                context
+                    .claimed_sends
+                    .iter()
+                    .filter(|claim| claim.thread_id == target.thread)
+                    .map(|claim| (claim.thread_id.clone(), claim.send_id.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            session.recovery.record_person_stopped_turn(
+                target.epoch,
+                stopped_turns,
+                before_first_sends,
+            );
+            let store = &svc.pending_delivery_payloads.user_sends;
+            for record in store
+                .withdraw_requeued_on_second_stop(tab)
+                .unwrap_or_default()
+            {
+                drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
+                    &record.send_id,
+                    crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
+                ) {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
+            if session.state.lock().mid_turn_input {
+                for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
+                    if let Some(status) = svc
+                        .chat_send_ledger
+                        .set_user_pending_reason(&held_id, Some("stopped_by_person"))
+                    {
+                        svc.ui.emit(
+                            "chat-send-status",
+                            serde_json::to_value(status).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+        }
         let process = session
             .process
             .lock()
@@ -293,17 +454,41 @@ fn interrupt_pressed(
             }
             session.context.lock().clone()
         };
+        let root_turn = target
+            .turns
+            .iter()
+            .find(|turn| turn.thread_id == target.thread)
+            .map(|turn| turn.turn_id.clone());
+        let starts = svc.runtime_turn_starts(tab, &target.nonce, target.epoch);
+        let mut pre_start_root = root_turn.filter(|turn| {
+            !context
+                .active_turns
+                .iter()
+                .any(|active| active.thread_id == target.thread && &active.turn_id == turn)
+                && !starts.has_observed(turn)
+        });
         {
             let mut current = session.context.lock();
             if current.epoch != context.epoch
                 || current.binding_nonce != context.binding_nonce
                 || current.thread_id != context.thread_id
                 || current.active_turn_id != context.active_turn_id
-                || current.active_turns != context.active_turns
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            current.active_turns = target.turns.clone();
+            if current.active_turns == context.active_turns {
+                current.active_turns = target.turns.clone();
+            } else if same_turn_identities(&current.active_turns, &target.turns) {
+                target.turns = current.active_turns.clone();
+                if pre_start_root
+                    .as_deref()
+                    .is_some_and(|root| starts.has_observed(root))
+                {
+                    pre_start_root = None;
+                }
+            } else {
+                return Err(RuntimeFailure::Superseded);
+            }
         }
         let mut changes = session.control_changes.subscribe();
         let mut ended = process.ended.clone();
@@ -326,21 +511,67 @@ fn interrupt_pressed(
             if target.turns.is_empty() && background {
                 return Ok(());
             }
-            let result = engine::run(
+            match run_interrupt(
                 svc,
-                &session.provider,
                 &session,
                 &process,
-                RuntimeOperation::Interrupt {
-                    thread_id: target.thread.clone(),
-                    active_turn_id: context.active_turn_id,
-                },
+                &target.thread,
+                context.active_turn_id.clone(),
             )
-            .await?;
-            if !matches!(result, RuntimeResult::Done) {
-                return Err(RuntimeFailure::Refused(
-                    "Runtime interrupt was not accepted".into(),
-                ));
+            .await
+            {
+                Ok(()) => {}
+                Err(RuntimeFailure::Refused(first_refusal)) => {
+                    let Some(root_turn) = pre_start_root.as_deref() else {
+                        return Err(RuntimeFailure::Refused(first_refusal));
+                    };
+                    match wait_for_turn_start(
+                        svc,
+                        &session,
+                        &target,
+                        &starts,
+                        root_turn,
+                        &mut changes,
+                        &mut ended,
+                        PRE_START_INTERRUPT_WAIT,
+                    )
+                    .await?
+                    {
+                        PreStartOutcome::Completed => return Ok(()),
+                        PreStartOutcome::TimedOut => {
+                            clear_unstarted_synthetic_turns(&session, &target, &starts, root_turn);
+                            return Err(RuntimeFailure::Refused(first_refusal));
+                        }
+                        PreStartOutcome::Started => {
+                            engine::validate_binding(svc, &session)?;
+                            let current_context = session.context.lock().clone();
+                            let phase = session.state.lock().phase.clone();
+                            match target.state(&current_context, &phase, |thread, turn| {
+                                session.completions.lock().contains(thread, turn)
+                            }) {
+                                CompletionState::Complete => return Ok(()),
+                                CompletionState::Superseded => {
+                                    return Err(RuntimeFailure::Superseded)
+                                }
+                                CompletionState::Unloaded => {
+                                    return Err(RuntimeFailure::Refused(
+                                        "Runtime unloaded before interrupt completion".into(),
+                                    ))
+                                }
+                                CompletionState::Waiting => {}
+                            }
+                            run_interrupt(
+                                svc,
+                                &session,
+                                &process,
+                                &target.thread,
+                                current_context.active_turn_id,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                Err(other) => return Err(other),
             }
             wait(
                 svc,
@@ -381,9 +612,9 @@ fn interrupt_pressed(
                 log::info!("[tab-stop] reaped orphaned tool processes tab={tab} pids={reaped:?}");
             }
         }
-        drop(permit);
         let ended = interrupted.is_ok() || (background && process.terminated());
-        if had_turn && ended && session.context.lock().epoch == target.epoch {
+        let persist_interrupted = had_turn && ended && session.context.lock().epoch == target.epoch;
+        if persist_interrupted {
             let root = target
                 .turns
                 .iter()
@@ -392,9 +623,15 @@ fn interrupt_pressed(
                 turn: root.map(|turn| turn.turn_id.as_str()),
             };
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-            if super::super::chat_markers::append(svc, &session, marker, at) {
-                super::super::transcript::persist(&session).await;
-            }
+            // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
+            super::super::chat_markers::append(svc, &session, marker, at);
+        }
+        drop(permit);
+        if had_turn && ended {
+            svc.wake_user_owner_on_state_change(tab);
+        }
+        if persist_interrupted {
+            super::super::transcript::persist(&session).await;
         }
         let outcome = if had_turn {
             InterruptOutcome::Stopped {
@@ -415,7 +652,116 @@ fn interrupt_pressed(
         }
         interrupted.map(|()| outcome)
     })
-    .map_err(|reason: RuntimeFailure| reason.to_string())
+}
+
+fn same_turn_identities(left: &[RuntimeActiveTurn], right: &[RuntimeActiveTurn]) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|turn| {
+            right
+                .iter()
+                .any(|other| other.thread_id == turn.thread_id && other.turn_id == turn.turn_id)
+        })
+}
+
+async fn run_interrupt(
+    svc: &ServiceContext,
+    session: &Arc<engine::Session>,
+    process: &Arc<super::super::process::Process>,
+    thread: &str,
+    active_turn_id: Option<String>,
+) -> Result<(), RuntimeFailure> {
+    let result = engine::run(
+        svc,
+        &session.provider,
+        session,
+        process,
+        RuntimeOperation::Interrupt {
+            thread_id: thread.to_owned(),
+            active_turn_id,
+        },
+    )
+    .await?;
+    if !matches!(result, RuntimeResult::Done) {
+        return Err(RuntimeFailure::Refused(
+            "Runtime interrupt was not accepted".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn clear_unstarted_synthetic_turns(
+    session: &engine::Session,
+    target: &InterruptTarget,
+    starts: &crate::service::tab_transport_chat::TurnStarts,
+    root_turn: &str,
+) {
+    if starts.has_observed(root_turn) {
+        return;
+    }
+    let mut current = session.context.lock();
+    if current.epoch == target.epoch
+        && current.binding_nonce == target.nonce
+        && current.thread_id.as_deref() == Some(target.thread.as_str())
+        && current.active_turns == target.turns
+    {
+        current.active_turns.clear();
+    }
+}
+
+async fn wait_for_turn_start(
+    svc: &ServiceContext,
+    session: &Arc<engine::Session>,
+    target: &InterruptTarget,
+    starts: &crate::service::tab_transport_chat::TurnStarts,
+    root_turn: &str,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+    ended: &mut tokio::sync::watch::Receiver<Option<RuntimeFailure>>,
+    deadline: Duration,
+) -> Result<PreStartOutcome, RuntimeFailure> {
+    let result = tokio::time::timeout(deadline, async {
+        let mut started = starts.subscribe();
+        loop {
+            changes.borrow_and_update();
+            started.borrow_and_update();
+            engine::validate_binding(svc, session)?;
+            let context = session.context.lock().clone();
+            let phase = session.state.lock().phase.clone();
+            match target.state(&context, &phase, |thread, turn| {
+                session.completions.lock().contains(thread, turn)
+            }) {
+                CompletionState::Complete => return Ok(PreStartOutcome::Completed),
+                CompletionState::Superseded => return Err(RuntimeFailure::Superseded),
+                CompletionState::Unloaded => {
+                    return Err(RuntimeFailure::Refused(
+                        "Runtime unloaded before interrupt completion".into(),
+                    ))
+                }
+                CompletionState::Waiting => {}
+            }
+            if starts.has_observed(root_turn) {
+                return Ok(PreStartOutcome::Started);
+            }
+            if let Some(reason) = ended.borrow_and_update().clone() {
+                return Err(reason);
+            }
+            tokio::select! {
+                changed = started.changed() => {
+                    changed.map_err(|_| RuntimeFailure::Superseded)?;
+                }
+                changed = changes.changed() => {
+                    changed.map_err(|_| RuntimeFailure::Superseded)?;
+                }
+                changed = ended.changed() => {
+                    changed.map_err(|_| RuntimeFailure::PipeEof)?;
+                }
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(outcome) => outcome,
+        Err(_) => Ok(PreStartOutcome::TimedOut),
+    }
 }
 
 async fn wait(
@@ -498,6 +844,10 @@ fn tool_settlement<T>(
 }
 
 #[cfg(test)]
+mod early_stop_tests;
+#[cfg(test)]
+mod stop_requeue_tests;
+#[cfg(test)]
 mod tests;
 
 fn before_first_turn(
@@ -546,13 +896,29 @@ fn outstanding_claims(svc: &ServiceContext, context: &RuntimeContext) -> HashSet
         .collect()
 }
 
-pub(crate) fn before_first_turn_pending(svc: &ServiceContext, tab: &str) -> bool {
+fn idle_queued_sends_active(svc: &ServiceContext, tab: &str) -> bool {
+    !svc.provider_switch_holds_sends(tab) && !svc.runtime_recovery_owns_sends(tab)
+}
+
+pub(crate) fn runtime_stop_pending(svc: &ServiceContext, tab: &str) -> bool {
     let Some(session) = engine::for_tab(tab) else {
         return false;
     };
+    if !matches!(session.state.lock().phase, RuntimePhase::Ready) {
+        return false;
+    }
     if engine::validate_binding(svc, &session).is_err() {
         return false;
     }
     let context = session.context.lock().clone();
-    before_first_turn(svc, &session, &context)
+    context.active_turn_id.is_some()
+        || !context.active_turns.is_empty()
+        || super::super::turn_requests::written_pending(&session, &context)
+        || !outstanding_claims(svc, &context).is_empty()
+        || (idle_queued_sends_active(svc, tab)
+            && svc
+                .pending_delivery_payloads
+                .user_sends
+                .head_queued_or_claimed_id(tab)
+                .is_some())
 }

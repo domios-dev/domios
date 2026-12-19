@@ -1,8 +1,26 @@
 use super::*;
 use crate::service::chat_send_transaction::{ChatSendState, ChatSendStatus};
 
+pub(super) enum HeldSendEnd {
+    /// Every held send ends, and so does one still being admitted under this launch nonce.
+    Launch(Option<String>),
+    /// Only sends accepted before this ledger sequence end.
+    QueuedBefore(u64),
+}
+
 impl super::super::ServiceContext {
     pub fn end_held_user_sends_for_fresh_restart(&self, tab_id: &str) -> Result<(), String> {
+        let binding_nonce = self.mux.read().get_tab(tab_id).and_then(|tab| {
+            tab.session_binding_nonce.clone().or_else(|| {
+                tab.prior_session_binding_nonces
+                    .last()
+                    .map(|prior| prior.nonce.clone())
+            })
+        });
+        self.end_held_user_sends(tab_id, HeldSendEnd::Launch(binding_nonce))
+    }
+
+    pub(super) fn end_held_user_sends(&self, tab_id: &str, end: HeldSendEnd) -> Result<(), String> {
         let store = &self.pending_delivery_payloads.user_sends;
         let possibly_written = store
             .records(tab_id)?
@@ -13,16 +31,17 @@ impl super::super::ServiceContext {
             })
             .map(|record| record.send_id)
             .collect::<Vec<_>>();
-        let binding_nonce = self.mux.read().get_tab(tab_id).and_then(|tab| {
-            tab.session_binding_nonce.clone().or_else(|| {
-                tab.prior_session_binding_nonces
-                    .last()
-                    .map(|prior| prior.nonce.clone())
-            })
-        });
-        for record in store.end_held_for_fresh_restart(tab_id, binding_nonce, &possibly_written)? {
+        let ended = match end {
+            HeldSendEnd::Launch(nonce) => {
+                store.end_held_for_fresh_restart(tab_id, nonce, &possibly_written)?
+            }
+            HeldSendEnd::QueuedBefore(sequence) => {
+                store.end_held_before(tab_id, sequence, &possibly_written)?
+            }
+        };
+        for record in ended {
             log::debug!(
-                "[chat-send] explicit fresh restart settled held send tab={tab_id} send_id={}",
+                "[chat-send] ended launch settled held send tab={tab_id} send_id={}",
                 record.send_id
             );
             self.chat_send_ledger.restore_user_record(&record);
@@ -50,6 +69,20 @@ impl super::super::ServiceContext {
         }
         for record in store.records(tab_id)? {
             self.chat_send_ledger.restore_user_record(&record);
+            if record.state == UserSendState::Queued
+                && !record.is_person_message()
+                && self
+                    .chat_send_ledger
+                    .status(&record.send_id)
+                    .is_some_and(|status| status.system_send.is_none())
+            {
+                if let Ok(content) = store.prepared(&record) {
+                    let bounded = truncate_utf8_bytes(&content, 64 * 1024);
+                    let sent_at_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                    self.chat_send_ledger
+                        .attach_system_send(&record.send_id, bounded, sent_at_ms);
+                }
+            }
         }
         Ok(())
     }
@@ -171,4 +204,15 @@ impl super::super::ServiceContext {
         }
         Ok(carried)
     }
+}
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }

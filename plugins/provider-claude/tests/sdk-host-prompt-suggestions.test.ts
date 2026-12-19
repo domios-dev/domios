@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DIRECT_LOCAL_OWNER_ORIGIN, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { storeTranscript } from "./scripted-session";
 
 function makeProbeQuery(accountInfo: any) {
   const gen: any = (async function* () {})();
@@ -47,19 +48,18 @@ function createInteractiveQueryHarness({
   initModel = "claude-haiku-4-5-20251001",
   initPermissionMode = "default",
   onTurn,
-  getSessionMessages,
+  replayUsers = true,
 }: {
   sid: string;
   initModel?: string;
   initPermissionMode?: string;
   onTurn: (turnIndex: number, userMsg: any, ctx: { emit: (m: any) => void; endStream: () => void; options: any; queryIndex: number }) => Promise<void>;
-  getSessionMessages?: () => Promise<unknown[]>;
+  replayUsers?: boolean;
 }) {
   const queries: FakeQueryHandle[] = [];
   const sdkLoader = async () => ({
     version: PINNED_SDK_VERSION,
     module: {
-      getSessionMessages,
       query: ({ prompt, options }: any) => {
         if (options.persistSession === false) {
           return makeProbeQuery({ email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" });
@@ -97,7 +97,7 @@ function createInteractiveQueryHarness({
                   permissionMode: initPermissionMode,
                 });
               }
-              if (!getSessionMessages) {
+              if (replayUsers) {
                 emitOut({
                   type: "user",
                   isReplay: true,
@@ -131,7 +131,7 @@ function createInteractiveQueryHarness({
         gen.initializationResult = async () => ({ commands: [] });
         gen.close = async () => { handle.closed = true; endStream(); handle.onClose.resolve(); };
         gen.interrupt = async () => { handle.interrupted += 1; };
-        gen.setModel = async () => {};
+        // This Claude cannot change its model while it runs, so a change replaces the process.
         gen.setPermissionMode = async () => {};
         return gen;
       },
@@ -283,6 +283,7 @@ try {
     const lastQueryDiag = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_query").pop();
     assert.equal(lastQueryDiag.params.reuseReject, "model");
 
+    // Provider opt-out suppresses suggestions on the running process without killing it.
     env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false";
     const vetoed = await mgr.handle("turn/start", {
       prompt: "provider opted out",
@@ -290,15 +291,27 @@ try {
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[2].onClose.promise;
-    assert.equal(harness.queries.length, 4);
-    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
-    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "false");
+    assert.equal(harness.queries.length, 3);
+    assert.equal(harness.queries[2].closed, false);
     const vetoedTail = evs.find((e) => e.params?.turnId === vetoed.turnId && e.params?.stage === "sdk_tail");
     assert.equal(vetoedTail?.params.outcome, "disabled_provider");
 
-    // 3. Disabling promptSuggestions closes reusable query and starts fresh query without options.promptSuggestions.
+    // A fresh process after opt-out launches without options.promptSuggestions; disabling on a turn reuses it too.
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[2].onClose.promise;
+    await mgr.handle("turn/start", {
+      prompt: "fresh opted out",
+      sendId: "s-provider-veto-fresh",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(harness.queries.length, 4);
+    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "false");
+
     env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "true";
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[3].onClose.promise;
     await mgr.handle("turn/start", {
       prompt: "provider opted in",
       sendId: "s-provider-opt-in",
@@ -312,9 +325,8 @@ try {
       promptSuggestions: false,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[4].onClose.promise;
-    assert.equal(harness.queries.length, 6);
-    assert.equal(harness.queries[5].options.promptSuggestions, undefined);
+    assert.equal(harness.queries.length, 5);
+    assert.equal(harness.queries[4].closed, false);
     await mgr.close();
   }
 
@@ -381,7 +393,7 @@ try {
     await ttlMgr.close();
   }
 
-  // 5. Interrupt aborts active turn, calls query.interrupt(), and never reuses the interrupted query.
+  // 5. Interrupt aborts active turn, calls query.interrupt(), and never reuses a query that did not settle it.
   {
     const blockTurn1 = defer();
     const turn1Delivered = defer();
@@ -398,6 +410,7 @@ try {
       },
     });
     const intMgr = new ClaudeSdkSessionManager({
+      interruptSettleTimeoutMs: 20,
       emit: (msg: any) => {
         if (msg.method === "user/delivered" && msg.params.sendId === "s-int-1") turn1Delivered.resolve();
       },
@@ -424,24 +437,26 @@ try {
 
   {
     const evs: any[] = [];
-    const historyRead = defer<unknown[]>();
+    const historyRead = defer();
     const historyReadStarted = defer();
-    let userUuid: string;
+    const open = fs.promises.open;
+    fs.promises.open = async (...args) => {
+      historyReadStarted.resolve();
+      await historyRead.promise;
+      return open(...args);
+    };
     const harness = createInteractiveQueryHarness({
       sid,
-      getSessionMessages: () => {
-        historyReadStarted.resolve();
-        return historyRead.promise;
-      },
+      replayUsers: false,
       onTurn: async (_turn, user, { emit, endStream }) => {
-        userUuid = user.uuid;
+        storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: user.uuid }]);
         emit({ type: "result", subtype: "success", is_error: false, session_id: sid });
         emit({ type: "prompt_suggestion", session_id: sid, suggestion: "Inspect the patch" });
         endStream();
       },
     });
     const mgr = new ClaudeSdkSessionManager({
-      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, CLAUDE_CONFIG_DIR: tmpDir, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
       nodeVersion: "v22.14.0",
       emit: (msg: any) => evs.push(msg),
       sdkLoader: harness.sdkLoader,
@@ -457,8 +472,9 @@ try {
     await expectEvent(historyReadStarted.promise, "SDK history check started");
     await expectEvent(harness.queries[0].onClose.promise, "SDK EOF before history read completes");
     assert.equal(evs.some((e) => e.method === "prompt/suggestion"), false);
-    historyRead.resolve([{ type: "user", uuid: userUuid! }]);
+    historyRead.resolve();
     await submit;
+    fs.promises.open = open;
     const tailEvents = evs.filter((e) => e.params?.turnId === "t-eof").slice(-3);
     assert.deepEqual(tailEvents.map((e) => e.method), [
       "turn/completed", "prompt/suggestion", "prompt/suggestionDiagnostic",
@@ -508,7 +524,7 @@ try {
     assert.equal(harness.queries[0].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");
     assert.equal(hostEnv.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
 
-    // User settings.json promptSuggestionEnabled=false vetoes and breaks query reuse.
+    // User settings.json promptSuggestionEnabled=false vetoes suggestions without killing the running process.
     fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: false }));
     const vetoedBySettings = await mgr.handle("turn/start", {
       prompt: "settings opt-out",
@@ -516,14 +532,14 @@ try {
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[0].onClose.promise;
-    assert.equal(harness.queries.length, 2);
-    assert.equal(harness.queries[1].options.promptSuggestions, undefined);
-    assert.equal(harness.queries[1].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
+    assert.equal(harness.queries.length, 1);
+    assert.equal(harness.queries[0].closed, false);
     const settingsTail = evs.find((e) => e.params?.turnId === vetoedBySettings.turnId && e.params?.stage === "sdk_tail");
     assert.equal(settingsTail?.params.outcome, "disabled_provider");
 
-    // Re-enabling in user settings restores opt-in, while project local env opt-out wins over user settings.
+    // A fresh process after settings opt-out starts without promptSuggestions, and project local env opt-out wins over user settings.
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[0].onClose.promise;
     fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: true }));
     fs.writeFileSync(
       path.join(projDir, ".claude", "settings.local.json"),
@@ -537,16 +553,18 @@ try {
     });
     assert.equal(harness.queries.length, 2);
     assert.equal(harness.queries[1].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[1].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
 
-    // Clearing project opt-out re-enables for direct owner; non-owner turn never injects env=true.
+    // Clearing project opt-out takes effect on the next fresh query; non-owner turn never reuses or injects env=true.
     fs.rmSync(path.join(projDir, ".claude", "settings.local.json"));
+    await (mgr as any).reusableQuery.close("cancelled");
+    await harness.queries[1].onClose.promise;
     await mgr.handle("turn/start", {
       prompt: "re-enabled turn",
       sendId: "s-opt-4",
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[1].onClose.promise;
     assert.equal(harness.queries.length, 3);
     assert.equal(harness.queries[2].options.promptSuggestions, true);
     assert.equal(harness.queries[2].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");

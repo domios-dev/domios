@@ -501,6 +501,7 @@ pub(super) async fn create_peer_assisted_login(
                 target_profile: profile,
                 awaiting_owner_start: body.awaiting_owner_start,
                 owner_start_methods,
+                vault_destination: None,
             },
             secure_input::now_ms(),
         )

@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -6,11 +6,12 @@ import { beginChatSendRetry, addChatSend, setChatSendDraft, failChatSendRequest,
   useChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
 import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { ChatBlockHostProvider, type ChatMentionValue } from "@codeterm/chat-ui";
+import { ChatBlockHostProvider, TabNameProvider, type ChatMentionValue } from "@codeterm/chat-ui";
 import { LinkedText } from "../../../packages/chat-ui/src/codeterm/LinkedText";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { MountedChatRows } from "./MountedChatRows";
+import { useChatTabNameResolver, useChatTabNameStore } from "./useChatTabNameResolver";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { recordDroppedUploads } from "./DroppedUploadNotice";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
@@ -22,10 +23,11 @@ vi.mock("@codeterm/chat-ui", async (original) => {
   const actual = await original<typeof import("@codeterm/chat-ui")>();
   return {
     ...actual,
-    MessageBubble: ({ message, userFooter }: { message: NormalizedChatMessage; userFooter?: ReactNode }) => {
+    MessageBubble: ({ message, userFooter, resolveTabName }: { message: NormalizedChatMessage; userFooter?: ReactNode; resolveTabName?: (ref: string) => string | undefined }) => {
       const counts = (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
       if (counts) counts[message.id] = (counts[message.id] ?? 0) + 1;
-      return <div>{message.content}{userFooter}</div>;
+      const resolved = message.id === "send-row" || message.id === "origin-row" ? resolveTabName?.("other123") : undefined;
+      return <div>{message.content}{resolved ? `[${resolved}]` : null}{userFooter}</div>;
     },
   };
 });
@@ -465,6 +467,142 @@ it("exposes the accessible Fork from here action only for non-streaming own-sess
     await act(async () => { forkButton!.click(); });
     expect(forkFrom).toHaveBeenCalledExactlyOnceWith(cursorUuid);
   } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("explains under a waiting message bubble when the agent was stopped", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const msg: NormalizedChatMessage = { id: "waiting-1", type: "user", content: "held message" };
+  const entry = { msg, item: { kind: "message" as const, message: msg }, origin: undefined };
+  const queued: DeliverySend = {
+    id: "waiting-1",
+    correlationId: "corr-waiting-1",
+    content: "held message",
+    sentAtMs: 1,
+    status: {
+      send_id: "host-waiting-1",
+      tab_id: "tab-1",
+      correlationId: "corr-waiting-1",
+      state: "held",
+      error: null,
+      pending_reason: "stopped_by_person",
+      ledger_id: "ledger-1",
+      sequence: 1,
+      retained_from: 1,
+    },
+  };
+  try {
+    await act(async () => root.render(
+      <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
+        deliverySend={queued} deliveryView="queued" selected={false} joinNext={false}
+        selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
+        forkable={false} revertible={false} context={context} />,
+    ));
+    expect(host.textContent).toContain("Waiting. Send a message or press Restart to start the agent.");
+
+    await act(async () => root.render(
+      <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
+        deliverySend={{ ...queued, status: { ...queued.status!, pending_reason: "awaiting_agent_ready" } }}
+        deliveryView="queued" selected={false} joinNext={false}
+        selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
+        forkable={false} revertible={false} context={context} />,
+    ));
+    expect(host.textContent).not.toContain("Waiting. Send a message or press Restart to start the agent.");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("renaming another tab re-renders only rows that reference tab names and updates their displayed name", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const counts: Record<string, number> = {};
+  (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts = counts;
+
+  const plainUser: NormalizedChatMessage = { id: "plain-u", type: "user", content: "ordinary prompt" };
+  const plainAssistant: NormalizedChatMessage = { id: "plain-a", type: "assistant", content: "ordinary reply" };
+  const sendMsg: NormalizedChatMessage = { id: "send-row", type: "tool_call", content: 'domios send --tab other123 "hi"' };
+  const originMsg: NormalizedChatMessage = { id: "origin-row", type: "user", content: "from peer tab" };
+  const rows: EnrichedChatEntry[] = [
+    { msg: plainUser, item: { kind: "message", message: plainUser }, origin: undefined },
+    { msg: plainAssistant, item: { kind: "message", message: plainAssistant }, origin: undefined },
+    {
+      msg: sendMsg,
+      item: {
+        kind: "tool",
+        event: { id: "send-row", phase: "result", status: "success", kind: "codeterm", summary: sendMsg.content, detail: sendMsg.content, message: sendMsg },
+      },
+      origin: undefined,
+    },
+    {
+      msg: originMsg,
+      item: { kind: "message", message: originMsg },
+      origin: { kind: "tab", tabIdShort: "other123", title: "" },
+    },
+  ];
+  const identities = rows.map((row, ordinal) => ({ id: row.msg.id, key: row.msg.id, ordinal }));
+  const emptyMap = new Map();
+  const emptySet = new Set<string>();
+  const resolvers: Array<(ref: string) => string | undefined> = [];
+
+  function Harness({ names }: { names: ReadonlyMap<string, string> }) {
+    const resolveTabName = useChatTabNameResolver(names);
+    const tabNameStore = useChatTabNameStore(names);
+    resolvers.push(resolveTabName);
+    const rowContext = useMemo<ChatTranscriptRowContext>(() => ({ ...context, resolveTabName }), [resolveTabName]);
+    return (
+      <TabNameProvider store={tabNameStore}>
+        <MountedChatRows
+          visible
+          rows={rows}
+          start={0}
+          end={rows.length}
+          identities={identities}
+          liveToolId={null}
+          daySeparators={emptyMap}
+          originPropsById={emptyMap}
+          reportRowsByRow={emptyMap}
+          reportAfterIndex={emptyMap}
+          outboundReports={[]}
+          askAfterIndex={emptyMap}
+          asks={[]}
+          deliverySends={[]}
+          claimedSendIds={[]}
+          agentActivityKind="idle"
+          agentActive={false}
+          selected={emptySet}
+          selecting={false}
+          cursor={null}
+          streamingId={null}
+          latestFailedToolCallId={null}
+          latestStopNoticeId={null}
+          readOnly={false}
+          forkableMessages={emptySet}
+          canRevertTurns={false}
+          rowContext={rowContext}
+        />
+      </TabNameProvider>
+    );
+  }
+
+  try {
+    await act(async () => root.render(<Harness names={new Map([["other123", "OldTitle"]])} />));
+    expect(counts).toEqual({ "plain-u": 1, "plain-a": 1, "send-row": 1, "origin-row": 1 });
+
+    await act(async () => root.render(<Harness names={new Map([["other123", "RenamedTitle"]])} />));
+    expect(resolvers[1]).toBe(resolvers[0]);
+    expect(resolvers[0]("other123")).toBe("RenamedTitle");
+    // No transcript row re-renders on tab rename; leaf components subscribe directly to TabNameStore.
+    expect(counts).toEqual({ "plain-u": 1, "plain-a": 1, "send-row": 1, "origin-row": 1 });
+  } finally {
+    delete (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
     await act(async () => root.unmount());
     host.remove();
   }

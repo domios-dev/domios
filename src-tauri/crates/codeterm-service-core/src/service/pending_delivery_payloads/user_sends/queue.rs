@@ -1,6 +1,7 @@
 use super::*;
 use crate::ports::host::UiEvents;
 use crate::service::chat_send_transaction::ChatSendState;
+use crate::service::messenger::WorkOrigin;
 use codeterm_wire::envelope::{parse_envelope_spans, MessageSegment};
 
 const MAX_APPEND_BYTES: usize = 2048;
@@ -229,7 +230,12 @@ impl UserSendStore {
         Ok(true)
     }
 
-    fn cancel_queued(&self, tab_id: &str, key: &QueuedSendKey) -> Result<bool, String> {
+    fn cancel_queued(
+        &self,
+        tab_id: &str,
+        key: &QueuedSendKey,
+        origin: WorkOrigin,
+    ) -> Result<bool, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
@@ -252,6 +258,11 @@ impl UserSendStore {
                         == key.version
             }));
         };
+        require_owner_for_local_record(
+            &record,
+            origin,
+            "Only the owner of this computer can cancel their message.",
+        )?;
         let mut next = loaded.index.clone();
         next.records
             .retain(|current| current.send_id != record.send_id);
@@ -306,6 +317,17 @@ fn append_suffix(previous: &str, next: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn require_owner_for_local_record(
+    record: &UserSendRecord,
+    origin: WorkOrigin,
+    message: &str,
+) -> Result<(), String> {
+    if record.input_provenance.is_local() && !origin.is_owner() {
+        return Err(message.into());
+    }
+    Ok(())
+}
+
 impl crate::service::ServiceContext {
     pub(crate) fn user_send_follow_up(&self, provider_id: &str, text: &str) -> Option<String> {
         self.agent_registry
@@ -332,21 +354,21 @@ impl crate::service::ServiceContext {
         tab_id: &str,
         action: QueuedSendAction,
     ) -> Result<QueuedSendOutcome, String> {
-        self.change_composer_send_queue_with_origin(tab_id, action, false)
+        self.change_composer_send_queue_with_origin(tab_id, action, WorkOrigin::Owner)
     }
 
     pub fn change_composer_send_queue_with_origin(
         &self,
         tab_id: &str,
         action: QueuedSendAction,
-        direct_local_owner: bool,
+        origin: WorkOrigin,
     ) -> Result<QueuedSendOutcome, String> {
         self.require_tab_input_allowed(tab_id, None)?;
         self.bind_user_send_owner();
         let store = &self.pending_delivery_payloads.user_sends;
         match action {
             QueuedSendAction::Cancel { key } => {
-                if !store.cancel_queued(tab_id, &key)? {
+                if !store.cancel_queued(tab_id, &key, origin)? {
                     return Ok(QueuedSendOutcome::Unavailable);
                 }
                 drop(self.chat_send_ledger.take_user_submit_claim(&key.send_id));
@@ -366,7 +388,12 @@ impl crate::service::ServiceContext {
                 let Some(record) = store.queue_edit_target(tab_id, &key)? else {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
-                if record.direct_local_owner && !direct_local_owner {
+                require_owner_for_local_record(
+                    &record,
+                    origin,
+                    "Only the owner of this computer can add to their message.",
+                )?;
+                if record.direct_local_owner && !origin.is_direct_owner() {
                     return Err(
                         "Queued direct local owner sends can only be edited by the direct local owner."
                             .into(),
@@ -423,6 +450,11 @@ impl crate::service::ServiceContext {
                 if paste_limit.is_some_and(|limit| transport.len() > limit) {
                     return Err("The addition exceeds this agent's paste limit.".into());
                 }
+                self.check_message_limit(
+                    tab_id,
+                    transport.len(),
+                    crate::service::message_limit::MessageLimitAdvice::AttachAsFile,
+                )?;
                 let follow_up = self.user_send_follow_up(provider_id, &transport);
                 self.require_chatbackend_inbound_input(
                     tab_id,

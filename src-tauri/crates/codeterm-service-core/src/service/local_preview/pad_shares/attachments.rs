@@ -90,7 +90,7 @@ pub(super) fn prepare(
         .iter()
         .map(|card| card.paths.len())
         .sum::<usize>();
-    if scan.overflow || options.attach.len() > MAX_FILES - count {
+    if scan.overflow || options.attach.len() + count > MAX_FILES {
         return Err("A message may contain at most 32 file previews".into());
     }
     let recipient_pad = if options.copy {

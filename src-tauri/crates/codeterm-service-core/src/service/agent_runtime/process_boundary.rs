@@ -118,6 +118,15 @@ impl Boundary {
         self
     }
 
+    pub(super) fn apply_priority(&self, lower: bool) {
+        let Ok(ids) = native::ids(self) else {
+            return;
+        };
+        for pid in ids {
+            crate::process_util::apply_process_priority(pid, lower);
+        }
+    }
+
     pub(super) fn snapshot(&self) -> Result<Vec<Member>, RuntimeFailure> {
         let ids = native::ids(self).map_err(failure)?;
         if ids.len() > 256 {

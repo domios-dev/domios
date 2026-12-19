@@ -2,7 +2,8 @@ import { runtimeActivityLabel } from "../../lib/agentRuntimeTiming";
 import { activityCommand, statusActivityLabel, type ActivityTool } from "../../../packages/plugin-sdk/src/activityLabel";
 import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { memo, type ReactNode } from "react";
-import { RotateCw, Square, Terminal, X } from "lucide-react";
+import { Square, Terminal, X } from "lucide-react";
+import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { ActivityDots } from "../shared/ActivityDots";
 import { FloatingTooltip } from "../shared/FloatingTooltip";
 import { TabLoadingIndicator } from "../shared/TabLoadingIndicator";
@@ -71,6 +72,8 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   const isWorking = activity.canStop;
   const isQuiet = activity.quiet;
   const isQuestion = activity.kind === "waiting-on-user";
+  const stopsQuestion = isQuestion && !onCancel;
+  const stoppable = isWorking || stopsQuestion;
   const phase = activity.phase;
   const work = useComposerBackgroundWorkStatus();
   const background = backgroundOwnsTool(activeTool, work.items);
@@ -108,7 +111,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
     ? (
       <FloatingTooltip content={recoveringTip} placement="top-end" touchMode>
         <span data-testid="agent-recovering-indicator" role="status" aria-label="Recovering session" className="inline-flex w-6 shrink-0 items-center justify-center text-[var(--ct-muted-fg)]">
-          <RotateCw size={13} strokeWidth={2} className="motion-safe:animate-spin" aria-hidden="true" />
+          <MotionSpinner size={13} />
         </span>
       </FloatingTooltip>
     )
@@ -172,17 +175,17 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
           {dots}
         </>
       )}
-      {onStop && (!isQuiet && !isQuestion) && (
+      {onStop && (!isQuiet && (!isQuestion || stopsQuestion)) && (
         <button
           type="button"
-          data-testid={isWorking ? "agent-stop" : "agent-stop-slot"}
-          onClick={isWorking ? onStop : undefined}
-          disabled={!isWorking}
-          aria-hidden={!isWorking || undefined}
-          tabIndex={isWorking ? undefined : -1}
-          className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${isWorking ? "" : " invisible"}`}
+          data-testid={stoppable ? "agent-stop" : "agent-stop-slot"}
+          onClick={stoppable ? onStop : undefined}
+          disabled={!stoppable}
+          aria-hidden={!stoppable || undefined}
+          tabIndex={stoppable ? undefined : -1}
+          className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${stoppable ? "" : " invisible"}`}
           aria-label="Stop the agent"
-          title={isWorking ? "Stop the agent" : undefined}
+          title={stoppable ? "Stop the agent" : undefined}
         >
           <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           <span className="ct-agent-stop__label">Stop</span>

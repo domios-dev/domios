@@ -147,7 +147,7 @@ describe("web results", () => {
     await click(toggle(row));
     expect(field(row, "query")).toBe(webEnd.query);
     expect(field(row, "results")).toBe("3");
-    expect(field(row, "action")).toBe("search");
+    expect(field(row, "action")).toBe("Search");
     expect(view.textContent).not.toContain("Opaque result title");
   });
 
@@ -167,7 +167,7 @@ describe("web results", () => {
     expect(row.querySelector('[data-testid="chat-rich-result-count"]')?.textContent).toBe("1 result");
     await click(toggle(row));
     expect(field(row, "query")).toBe(extensionItem.query);
-    expect(field(row, "action")).toBe("openPage");
+    expect(field(row, "action")).toBe("Open a page");
     expect(field(row, "url")).toBe(extensionItem.action.url);
     expect(view.querySelector("img")).toBeNull();
     expect(view.innerHTML).not.toContain("images.example.test");
@@ -180,7 +180,7 @@ describe("image results", () => {
     const view = await render([generated()]);
     const [row] = rows(view);
     expect(loader).toHaveBeenCalledTimes(1);
-    expect(loader).toHaveBeenCalledWith(imageEnd.saved_path, "image", "result-owner");
+    expect(loader).toHaveBeenCalledWith(imageEnd.saved_path, "image", "result-owner", undefined, expect.any(AbortSignal));
     const img = row.querySelector<HTMLImageElement>('[data-testid="chat-rich-result-thumbnail"]');
     expect(img?.getAttribute("src")).toBe(PNG);
     expect(img?.getAttribute("alt")).toBe("Generated image: lighthouse.png");
@@ -226,7 +226,7 @@ describe("image results", () => {
   it("reads an ImageView file URI as its local path while the detail keeps the exact source path", async () => {
     const view = await render([viewed()]);
     const [row] = rows(view);
-    expect(loader).toHaveBeenCalledWith("C:/repo/shots/before.png", "image", "result-owner");
+    expect(loader).toHaveBeenCalledWith("C:/repo/shots/before.png", "image", "result-owner", undefined, expect.any(AbortSignal));
     expect(row.querySelector('[data-testid="chat-rich-result-thumbnail"]')?.getAttribute("alt")).toBe("Viewed image: before.png");
     await click(toggle(row));
     expect(figurePath(row)).toBe(imageViewItem.path);
@@ -253,7 +253,7 @@ describe("image results", () => {
   it("falls back to text when the local file cannot be read", async () => {
     const view = await render([generated({ saved_path: "C:\\repo\\missing.png" })]);
     const [row] = rows(view);
-    expect(loader).toHaveBeenCalledWith("C:\\repo\\missing.png", "image", "result-owner");
+    expect(loader).toHaveBeenCalledWith("C:\\repo\\missing.png", "image", "result-owner", undefined, expect.any(AbortSignal));
     expect(view.querySelector("img")).toBeNull();
     await click(toggle(row));
     expect(field(row, "thumbnail")).toBe("not shown: local file could not be read");

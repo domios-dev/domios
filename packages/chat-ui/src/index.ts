@@ -16,7 +16,14 @@ export {
 export { LocalArtifactBlock, parseLocalArtifactDirective } from "./LocalArtifactBlock";
 export { RichMarkdown, parseVoiceMessage } from "./MarkdownBody";
 export { YoutubeEmbedCard, type YoutubeEmbedCardProps } from "./YoutubeEmbedCard";
-export { MarkdownLink, configureMarkdownLinkOpener, openMarkdownLink } from "./MarkdownLink";
+export {
+  LinkifiedText,
+  MarkdownLink,
+  configureMarkdownLinkOpener,
+  configureMarkdownLocalFileOpener,
+  isOpenableMarkdownLink,
+  openMarkdownLink,
+} from "./MarkdownLink";
 export { GuideNavigationProvider, useGuideNavigation } from "./GuideDirective";
 export { HtmlPreviewBlock, buildHtmlPreviewDocument, readThemeVars, type ThemeVars } from "./HtmlPreviewBlock";
 export { configureHtmlFileLoader } from "./htmlFileLoader";
@@ -28,8 +35,16 @@ export { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
 export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
 export type { CanvasEditor } from "./blocks/canvasEditing";
 export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
+export {
+  SHARED_CACHE_BUDGET_CHARS,
+  sharedCacheBudget,
+  createSharedCacheBudget,
+  type SharedCacheBudget,
+  type BudgetedCachePool,
+} from "./cacheBudget";
+export { useVisibleSecondClock } from "./visibleClock";
 export type { HtmlFileLoader } from "./htmlFileLoader";
-export { configureLocalArtifactLoader, configureLocalArtifactOpener, openLocalArtifact } from "./localArtifactLoader";
+export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
 export type { LocalArtifactLoader, LocalArtifactKind, LocalPreviewFile } from "./localArtifactLoader";
 export { CHAT_HTML_SANITIZE_SCHEMA, containsHtmlMarkup, sanitizeStyleValue } from "./htmlSanitize";
@@ -165,6 +180,7 @@ export type { JobBlockInfo, JobBlockState, JobKind, JobRunState } from "./blocks
 export { decodeTasksBlockKey } from "./blocks/tasksBlockModel";
 export type { TasksBlockGroup, TasksBlockRow, TasksBlockSpec, TasksBlockState } from "./blocks/tasksBlockModel";
 export { PluginNameProvider } from "./codeterm/PluginNames";
+export { TabNameProvider, type TabNameStore } from "./codeterm/TabNames";
 export type { PluginNameResolver } from "./codeterm/pluginAction";
 
 export { FullscreenOverlay, useFullscreenKeyboard, useFullscreenViewer } from "./FullscreenOverlay";
@@ -182,6 +198,8 @@ export { ChatDaySeparator } from "./ChatDaySeparator";
 export { chatLocalDay, chatDaySeparators, messageTimeLabels, showChatTimeGutter, chatHorizontalInsets } from "./chatTimeModel";
 export { isUndatedTranscriptRow, messageRowTime } from "./messageRowTime";
 export { ImageFullscreen, type FullscreenImage } from "./ImageFullscreen";
+export { configureImageEditor, isImageEditorAvailable, openChatImageEditor, type ChatImageEditorOpener, type ChatImageEditorTarget } from "./imageEditor";
+export { useLocalImage, type LocalImage } from "./localImage";
 
 export { CanvasToolbar, type CanvasToolbarProps } from "./CanvasToolbar";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
@@ -196,3 +214,5 @@ export {
   ChatRowMeasurementCache,
   resetChatRowUiState,
 } from "./chatRowUiState";
+export { observeElementVisibility } from "./motion/elementVisibilityObserver";
+export { MotionSpinner, type MotionSpinnerProps } from "./motion/MotionSpinner";

@@ -40,6 +40,8 @@ pub struct MessageEnvelope {
     pub from_plugin: Option<String>,
     pub from_app: Option<AppEnvelope>,
     pub from_neighbor: Option<String>,
+    /// Sent by a paired machine without full access.
+    pub from_limited_peer: bool,
     pub neighbor_friend: Option<String>,
     pub neighbor_message: Option<NeighborMessage>,
     pub plugin_icon_svg: Option<String>,
@@ -136,6 +138,16 @@ impl MessageEnvelope {
             from_label: Self::CODETERM.to_string(),
             context: context.filter(|value| !value.trim().is_empty()),
             ..Default::default()
+        }
+    }
+
+    fn provenance(&self) -> InputProvenance {
+        if self.from_neighbor.is_some() {
+            InputProvenance::Neighbor
+        } else if self.from_limited_peer {
+            InputProvenance::LimitedPeer
+        } else {
+            InputProvenance::Local
         }
     }
 
@@ -451,7 +463,9 @@ impl Messenger {
         }
         if svc.tab_chat_backing(to_tab).is_some() {
             svc.wake_frozen_tab(to_tab)?;
-            svc.chatbackend_reopen_if_restored(to_tab)?;
+            if !super::agent_runtime::requested_for_tab(svc, to_tab) {
+                svc.chatbackend_reopen_if_restored(to_tab)?;
+            }
             let (plugin_id, session_id) = svc
                 .tab_chat_backing(to_tab)
                 .ok_or_else(|| "chatBackend Tab lost its backing".to_string())?;
@@ -535,7 +549,7 @@ impl Messenger {
             body.to_string()
         };
         let (prepared_body, pad_file) =
-            svc.substitute_paste_limited_body(&resolved_target, body.to_string(), text.len())?;
+            svc.substitute_oversized_routed_body(&resolved_target, body.to_string(), text.len())?;
         let routed_frame = routed_frame.map(|frame| frame.with_body(prepared_body.clone()));
         let text = routed_frame
             .as_ref()
@@ -626,19 +640,32 @@ impl Messenger {
         body: &str,
         message_id: String,
     ) -> Result<Delivery, String> {
-        let is_chatbackend = {
+        let (resolved, is_chatbackend) = {
             let mux = svc.mux.read();
             let resolved = mux
                 .resolve_tab_id(to_tab)
                 .ok_or_else(|| "agent_unavailable: planner Tab missing".to_string())?;
-            matches!(
+            let is_chatbackend = matches!(
                 mux.get_tab(&resolved).map(|tab| &tab.backing),
                 Some(crate::multiplexer::types::TabBacking::ChatBackend { .. })
-            )
+            );
+            (resolved, is_chatbackend)
         };
         if is_chatbackend {
-            svc.wake_frozen_tab(to_tab)?;
-            svc.chatbackend_reopen_if_restored(to_tab)?;
+            svc.wake_frozen_tab(&resolved)?;
+            let token = envelope.id.as_deref().unwrap_or(message_id.as_str());
+            let key = format!("runtime-envelope:{token}");
+            let duplicate_stopped = super::agent_runtime::engine::person_stopped(&resolved)
+                && svc
+                    .pending_delivery_payloads
+                    .user_sends
+                    .runtime_envelope_id(&resolved, &key)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if !duplicate_stopped {
+                svc.chatbackend_reopen_if_restored(&resolved)?;
+            }
         }
         let target = {
             let mux = svc.mux.read();
@@ -657,7 +684,7 @@ impl Messenger {
             let frame = messenger.framed_delivery(body);
             let wrapped = frame.to_message();
             let (body, _pad_file) =
-                svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
+                svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;
             let frame = frame.with_body(body);
             let text = frame.to_message();
             let (pty_id, binding_nonce) = match target {
@@ -780,7 +807,7 @@ impl Messenger {
             };
             let wrapped = frame.to_message();
             let (body, _) =
-                svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
+                svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;
             let mut input = frame.with_body(body);
             if from_neighbor_tab {
                 input = input.with_provenance(InputProvenance::Neighbor);
@@ -789,7 +816,10 @@ impl Messenger {
                 svc, to_tab, &input, &token, observer,
             );
         }
-        let (msg, marked) = build_chatbackend_inbound(&envelope, body, message_id.clone());
+        let (_, initial_marked) = build_chatbackend_inbound(&envelope, body, message_id.clone());
+        let (body, _) =
+            svc.substitute_oversized_routed_body(to_tab, body.to_string(), initial_marked.len())?;
+        let (msg, marked) = build_chatbackend_inbound(&envelope, &body, message_id.clone());
         let trace_id = crate::flow_trace::diagnostic_flow(crate::flow_trace::envelope_flow(
             svc, to_tab, &envelope,
         ));
@@ -836,13 +866,9 @@ impl Messenger {
             svc.chatbackend_send(
                 plugin_id,
                 session_id,
-                &AgentInput::Framed(Self::restore_framed_delivery(&marked)?.with_provenance(
-                    if envelope.from_neighbor.is_some() {
-                        InputProvenance::Neighbor
-                    } else {
-                        InputProvenance::Local
-                    },
-                )),
+                &AgentInput::Framed(
+                    Self::restore_framed_delivery(&marked)?.with_provenance(envelope.provenance()),
+                ),
             )
         }) {
             if inserted

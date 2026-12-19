@@ -1,7 +1,7 @@
 {
   "license": "AGPL-3.0-only",
   "name": "@codeterm/chat-ui",
-  "version": "1.24.6",
+  "version": "1.24.8",
   "private": true,
   "type": "module",
   "description": "Shared React chat rendering primitives for CodeTerm providers.",
@@ -24,7 +24,9 @@
     "./MarkdownBody": "./src/MarkdownBody.tsx",
     "./MarkdownLink": "./src/MarkdownLink.tsx",
     "./GuideDirective": "./src/GuideDirective.tsx",
-    "./localArtifactLoader": "./src/localArtifactLoader.ts"
+    "./localArtifactLoader": "./src/localArtifactLoader.ts",
+    "./elementVisibilityObserver": "./src/motion/elementVisibilityObserver.ts",
+    "./MotionSpinner": "./src/motion/MotionSpinner.tsx"
   },
   "dependencies": {
     "@codeterm/canvas-camera": "workspace:*",

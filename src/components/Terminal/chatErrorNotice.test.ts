@@ -29,6 +29,21 @@ it("recovery clears only its chat and never reports a new failure", () => {
   expect(io.report.mock.calls.slice(1)).toEqual([[null]]);
 });
 
+it("clears any problem, including a held message, once a later message is accepted", () => {
+  const io = ports();
+  const notice = createChatErrorNotice("own", io);
+  notice.show("opaque"); notice.recover(); notice.show("later");
+  notice.sent();
+  expect(io.report).toHaveBeenLastCalledWith(null);
+  notice.show("", { kind: "temporary", key: "k", startedAt: 0 });
+  notice.recover();
+  expect(io.report).not.toHaveBeenLastCalledWith(null);
+  notice.sent();
+  expect(io.report).toHaveBeenLastCalledWith(null);
+  notice.show("later");
+  expect(io.report).toHaveBeenLastCalledWith(expect.objectContaining({ raw: "later" }));
+});
+
 it("preserves backend raw details for send failures and authored causes with raw details", () => {
   const io = ports();
   const notice = createChatErrorNotice("send-tab", io);
@@ -148,4 +163,21 @@ it("exposes a Details toggle on composer send failures that reveals the redacted
     await act(async () => root.unmount());
     host.remove();
   }
+});
+
+it("shows a refused Stop in plain words without HTTP 500, URLs, or raw JSON", () => {
+  const io = ports();
+  const notice = createChatErrorNotice("stop-refused-tab", io);
+  notice.show(`/api/tabs/151dc99e/stop -> HTTP 409: ${JSON.stringify({
+    ok: false,
+    error: {
+      code: "stop_refused",
+      message: "The agent couldn't stop this turn. Try again in a moment.",
+    },
+  })}`);
+  expect(io.report).toHaveBeenCalledWith({
+    title: "That didn't go through",
+    detail: "The agent couldn't stop this turn. Try again in a moment.",
+    raw: "",
+  });
 });

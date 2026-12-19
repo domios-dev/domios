@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChatDaySeparator } from "@codeterm/chat-ui";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { deliveryPresentation, deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
+import { deliveryPresentation, deliverySendForRow, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 
 /** The tail of messages still waiting for the agent: the next one to go shows, the rest fold under "N more". */
 export interface ChatQueueHead {
@@ -41,12 +41,13 @@ export function queuedRowIds(
   rows: readonly { msg: NormalizedChatMessage }[],
   sends: readonly DeliverySend[],
   claimedSendIds: readonly string[],
+  ledger?: HostSendLedger,
 ): string[] {
   if (!sends.length) return [];
   const ids: string[] = [];
   for (const { msg } of rows) {
     const send = deliverySendForRow(sends, msg);
-    if (send && deliveryPresentation(send, Boolean(send.status && claimedSendIds.includes(send.status.send_id))) === "queued") ids.push(msg.id);
+    if (send && waitsOnHost(send, ledger) && deliveryPresentation(send, Boolean(send.status && claimedSendIds.includes(send.status.send_id))) === "queued") ids.push(msg.id);
   }
   return ids;
 }

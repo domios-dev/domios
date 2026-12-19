@@ -1,9 +1,11 @@
-import { reduceToolEvents, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { reduceToolEvents, type NormalizedChatMessage, type TimelineItem, type TranscriptHole } from "@codeterm/chat-core";
 import { createEnrichmentCache, enrichTimelineItems, type EnrichmentCache } from "./chatEnrichment";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { chatWindowRange, timelineItemKey } from "./chatWindow";
 
 export const CHAT_PAGE_SIZE = 100;
+/** Initial open stops once a screenful of rows is visible; scrolling up loads full pages. */
+export const CHAT_INITIAL_FILL_SIZE = 20;
 export const CHAT_READING_SIZE = 300;
 
 export function conversationEntries(messages: NormalizedChatMessage[], cache: EnrichmentCache = createEnrichmentCache(), cwd?: string | null, liveTools = false) {
@@ -15,6 +17,47 @@ export function earlierMessageLabel(loaded: number, canBackfill: boolean): strin
   return (canBackfill && count < CHAT_PAGE_SIZE) || count === 0
     ? `Load previous messages (up to ${CHAT_PAGE_SIZE})`
     : `Load previous ${count} ${count === 1 ? "message" : "messages"}`;
+}
+
+/** How much history is still unread, so a step through a huge file shows that it moves. */
+export function historyProgressLabel(bytesLeft: number | null): string {
+  const megabytes = Math.round((bytesLeft ?? 0) / (1024 * 1024));
+  return megabytes > 0 ? `Loading earlier messages, ${megabytes} MB left` : "Loading earlier messages";
+}
+
+/** The rows on the reader's side of the pages that went back to disk. */
+export function rowsBesideHole(
+  rows: NormalizedChatMessage[],
+  hole: Pick<TranscriptHole, "above" | "below">,
+  atTail: boolean,
+): NormalizedChatMessage[] {
+  const holds = (ids: ReadonlySet<string>, row: NormalizedChatMessage) =>
+    ids.has(row.id) || (row.sourceMessageId != null && ids.has(row.sourceMessageId));
+  if (atTail) return rows.filter((row) => !holds(hole.above, row));
+  let end = rows.length;
+  while (end > 0 && !holds(hole.above, rows[end - 1])) end -= 1;
+  return rows.slice(0, end).filter((row) => !holds(hole.below, row));
+}
+
+/** Source rows behind timeline items, every member of a folded row included. */
+export function timelineSourceIds(items: readonly TimelineItem[]): Set<string> {
+  const ids = new Set<string>();
+  const add = (message: NormalizedChatMessage) => ids.add(message.sourceMessageId ?? message.id);
+  for (const item of items) {
+    if (item.kind === "message") {
+      add(item.message);
+      continue;
+    }
+    const { event } = item;
+    add(event.message);
+    for (const member of event.toolRun?.members ?? event.stream?.members ?? event.editRun ?? event.commandBatch ?? []) add(member.message);
+  }
+  return ids;
+}
+
+/** Changes when older rows arrive above the top row or join it as more members of its run. */
+export function topRowVersion(item: TimelineItem | undefined): string | null {
+  return item ? `${timelineItemKey(item)}:${timelineSourceIds([item]).size}` : null;
 }
 
 export function newerMessageLabel(loaded: number, hasUnprojectedNewer: boolean): string {

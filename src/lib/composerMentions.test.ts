@@ -12,7 +12,8 @@ import { fixtureGraph, fixtureNode } from "../components/Automation/fixtures.tes
 import type { Plan, Task } from "../components/Canvas/types";
 import type { Tab, Workspace } from "./types";
 import { formatAttachmentMarker } from "@codeterm/chat-core";
-import { composerActionQuery, composerActions, DICTATION_ACTION } from "./mentionSources/actions";
+import { composerActionQuery, composerActions, DICTATION_ACTION, SCREENSHOT_ACTION } from "./mentionSources/actions";
+import { isScreenshotAvailable } from "./screenshot/screenshotCapability";
 
 const ctx: MentionContext = { scope: { tabId: "self", workspaceId: "ws1", projectPath: "/project1", teamId: "team1" }, signal: new AbortController().signal };
 const row = (label: string, extra: Partial<ComposerMention> = {}): ComposerMention => ({ id: label, label, description: "", insertText: label, group: "Fixture", match: 1, ...extra });
@@ -229,11 +230,51 @@ test("dismissal survives typing, reopens on backspace or a fresh @", () => {
   assert.equal(mentionDismissed(dismissed, "@c", 2, activeMentionQuery("@c")!), false);
   assert.equal(mentionDismissed(dismissed, "@co @", 5, activeMentionQuery("@co @")!), false);
 });
-test("dictation is an action and leaves the text beyond the caret outside its query", () => {
+test("dictation and screenshot are actions in order with live platform shortcut caps", () => {
+  const allWin = composerActions("", { mac: false });
+  assert.deepEqual(allWin.map((row) => [row.id, row.group, row.label]), [
+    [DICTATION_ACTION, "Actions", "Dictation"],
+    [SCREENSHOT_ACTION, "Actions", "Screenshot"],
+  ]);
+  assert.deepEqual(allWin[0]?.shortcutCaps, ["Ctrl", "Shift", "Space"]);
+  assert.deepEqual(allWin[1]?.shortcutCaps, ["Alt", "4"]);
+
+  const allMac = composerActions("", { mac: true });
+  assert.deepEqual(allMac[0]?.shortcutCaps, ["⌘", "⇧", "Space"]);
+  assert.deepEqual(allMac[1]?.shortcutCaps, ["⌥", "4"]);
+
+  const customMac = composerActions("", {
+    mac: true,
+    bindings: { dictation: "Ctrl+M", screenshot: "Ctrl+Shift+6" },
+  });
+  assert.deepEqual(customMac[0]?.shortcutCaps, ["⌘", "M"]);
+  assert.deepEqual(customMac[1]?.shortcutCaps, ["⌘", "⇧", "6"]);
+
+  const cleared = composerActions("", {
+    mac: false,
+    bindings: { dictation: "", screenshot: "" },
+  });
+  assert.equal(cleared[0]?.shortcutPrefix, "Hold");
+  assert.deepEqual(cleared[0]?.shortcutCaps, ["Space"]);
+  assert.deepEqual(cleared[1]?.shortcutCaps, []);
+
+  const conflict = composerActions("", { mac: false, screenshotHotkeyInactive: true });
+  assert.deepEqual(conflict[1]?.shortcutCaps, []);
+
   assert.equal(composerActions("dict")[0]?.id, DICTATION_ACTION);
   assert.equal(composerActions("dicta")[0]?.kind, "action");
+  assert.equal(composerActions("scr")[0]?.id, SCREENSHOT_ACTION);
+  assert.equal(composerActions("screen")[0]?.kind, "action");
   assert.deepEqual(composerActionQuery("hello@dictasuffix", 11, 11), { start: 5, end: 11, partial: "dicta" });
+  assert.deepEqual(composerActionQuery("hello@scr", 9, 9), { start: 5, end: 9, partial: "scr" });
   assert.equal(composerActionQuery("hello@dictionary", 16, 16), null);
+  assert.equal(composerActionQuery("hello@scroll", 12, 12), null);
+
+  assert.equal(composerActions("", { screenshotAvailable: false }).map((r) => r.id).includes(SCREENSHOT_ACTION), false);
+  assert.equal(composerActionQuery("hello@scr", 9, 9, { screenshotAvailable: false }), null);
+  assert.equal(isScreenshotAvailable({ native: true, mediaDevices: undefined }), true);
+  assert.equal(isScreenshotAvailable({ native: false, mediaDevices: undefined }), false);
+  assert.equal(isScreenshotAvailable({ native: false, mediaDevices: { getDisplayMedia: async () => ({} as MediaStream) } }), true);
 });
 test("fast mention sources publish progressively via onUpdate while slower sources are pending", async () => {
   let resolveSlow!: (rows: ComposerMention[]) => void;

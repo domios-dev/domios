@@ -385,9 +385,9 @@ pub(crate) fn begin_fallback_attempt(
     }
     pending
         .replace_attempt(attempt)
-        .map_err(|error| DeliveryError::SubmitUnconfirmed {
+        .map_err(|_| DeliveryError::SubmitUnconfirmed {
             tab: tab_id.to_string(),
-            detail: format!("pending delivery transition: {error:?}"),
+            detail: "the message was already delivered".into(),
         })
 }
 
@@ -407,9 +407,9 @@ pub(crate) fn confirm_fallback(
     }
     pending
         .confirm()
-        .map_err(|error| DeliveryError::SubmitUnconfirmed {
+        .map_err(|_| DeliveryError::SubmitUnconfirmed {
             tab: tab_id.to_string(),
-            detail: format!("pending delivery transition: {error:?}"),
+            detail: "the message was already delivered".into(),
         })
 }
 

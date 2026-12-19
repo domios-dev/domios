@@ -45,7 +45,7 @@ export interface StreamEnd {
 
 export interface TransportClient {
   request?(path: string, init?: RequestInit, local?: boolean): Promise<Response>;
-  json<T>(method: HttpMethod, path: string, body?: unknown, opts?: { signal?: AbortSignal; timeoutMs?: number | null; callerTabId?: string }): Promise<T>;
+  json<T>(method: HttpMethod, path: string, body?: unknown, opts?: { signal?: AbortSignal; timeoutMs?: number | null; callerTabId?: string; keepalive?: boolean }): Promise<T>;
   localJson<T>(method: string, path: string, body?: unknown, opts?: { signal?: AbortSignal; timeoutMs?: number | null; callerTabId?: string }): Promise<T>;
   upload<T>(path: string, form: FormData, opts?: { signal?: AbortSignal }): Promise<T>;
   subscribe(stream: string, onEvent: (name: string, data: unknown) => void | Promise<void>, opts?: { signal?: AbortSignal; onEnd?: (end: StreamEnd) => void; raw?: boolean; local?: boolean; requireEventStream?: boolean; onActivity?: () => void; onStarting?: () => void; onReady?: () => void }): Unsubscribe;
@@ -189,7 +189,7 @@ export function createTransportClient(options: TransportOptions): TransportClien
     origin: () => origin,
     currentToken: () => typeof options.token === "function" ? options.token() : options.token,
     json: (method, path, body, opts) => withRestRequestSignal(method, path, opts, (signal) => json(method, path, body, {
-      signal, [MUX_REQUEST_TIMEOUT]: opts?.timeoutMs, headers: opts?.callerTabId ? { "X-CodeTerm-Tab-Id": opts.callerTabId } : undefined,
+      ...(opts?.keepalive ? { keepalive: true } : {}), signal, [MUX_REQUEST_TIMEOUT]: opts?.timeoutMs, headers: opts?.callerTabId ? { "X-CodeTerm-Tab-Id": opts.callerTabId } : undefined,
     })),
     localJson: (method, path, body, opts) => withRestRequestSignal(method, path, opts, (signal) => json(method, path, body, {
       signal, [MUX_REQUEST_TIMEOUT]: opts?.timeoutMs, headers: opts?.callerTabId ? { "X-CodeTerm-Tab-Id": opts.callerTabId } : undefined,
@@ -248,15 +248,15 @@ export function createTransportClient(options: TransportOptions): TransportClien
             const chunk = await reader.read();
             if (chunk.done || controller.signal.aborted) break;
             init.onActivity?.();
-            await accumulator.push(chunk.value, async (frame, bytes) => {
+            await accumulator.push(chunk.value, (frame, bytes) => {
               const message = parseSseFrame(frame, bytes);
-              if (message && !controller.signal.aborted) {
-                let data: unknown = message.data;
-                try { data = JSON.parse(message.data); } catch {}
-                if (!init.raw && typeof data === "object" && data !== null && "event_type" in data && typeof data.event_type === "string" && "data" in data) {
-                  await handler(data.event_type, data.data);
-                } else await handler(message.event, data);
+              if (!message || controller.signal.aborted) return;
+              let data: unknown = message.data;
+              try { data = JSON.parse(message.data); } catch {}
+              if (!init.raw && typeof data === "object" && data !== null && "event_type" in data && typeof data.event_type === "string" && "data" in data) {
+                return handler(data.event_type, data.data);
               }
+              return handler(message.event, data);
             });
           }
           accumulator.finish();

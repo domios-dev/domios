@@ -119,10 +119,7 @@ impl PreparedStartup {
             &api_config,
             frontend,
         );
-        let router = api.router().layer(codeterm_api::routes::cors_layer(
-            &origins,
-            &control.runtime_policy().cors_allow_origins,
-        ));
+        let router = api.listener_router(&origins, &control.runtime_policy().cors_allow_origins);
         codeterm_service_core::startup::rest_api::spawn(control.clone(), bind.to_string(), router);
         Ok(Self {
             config,
@@ -224,6 +221,13 @@ impl EarlyApi {
 
     fn router(&self) -> Router {
         Router::new().fallback(any(route)).with_state(self.clone())
+    }
+
+    fn listener_router(&self, origins: &[String], configured_origins: &[String]) -> Router {
+        self.router().layer(codeterm_api::routes::cors_layer(
+            origins,
+            configured_origins,
+        ))
     }
 
     pub(super) fn with_startup_events(&self, router: Router) -> Router {

@@ -69,10 +69,13 @@ open_settings = "Ctrl+,"
 # continue_after_restart: one system continue per mid-turn agent tab after any stop.
 # Omit it until onboarding or the first agent launch asks the user.
 # sandbox_ceiling: optional "read-only" or "workspace-write" cap for delegated spawns.
+# compact_idle_chats: compact a Chat with at least 200k context tokens once per idle period,
+#                     shortly before its one-hour prompt cache expires (docs API-AGENTS). Default false.
 poll_interval_ms = 500
 idle_timeout_s = 2
 resume_sessions = true
 continue_after_restart = true  # false disables it (domios docs TAB-LIFECYCLE)
+compact_idle_chats = false
 
 [supporter]
 adapter = "typesafe-jev"

@@ -10,12 +10,12 @@ export type RuntimeFrame = import("./gen/RuntimeFrame").RuntimeFrame;
 
 export type RuntimeServiceTier = OptionalWireFields<import("./gen/RuntimeServiceTier").RuntimeServiceTier, "unavailableReason">;
 export type RuntimeServiceTierSelection = import("./gen/RuntimeServiceTierSelection").RuntimeServiceTierSelection;
-export type RuntimeCommand = OptionalWireFields<import("./gen/RuntimeCommand").RuntimeCommand, "argumentHint">;
+export type RuntimeCommand = OptionalWireFields<import("./gen/RuntimeCommand").RuntimeCommand, "argumentHint"> & {path?: string};
 export type RuntimeConfigOptionKind = import("./gen/RuntimeConfigOptionKind").RuntimeConfigOptionKind;
 export type RuntimeConfigValue = import("./gen/RuntimeConfigValue").RuntimeConfigValue;
 export type RuntimeConfigOption = Omit<import("./gen/RuntimeConfigOption").RuntimeConfigOption, "options"> & {options: readonly RuntimeConfigValue[]};
 export type RuntimeAuthentication = Omit<import("./gen/RuntimeAuthentication").RuntimeAuthentication, "methods"> & {methods: Readonly<import("./gen/RuntimeAuthentication").RuntimeAuthentication["methods"]>};
-export type RuntimeSettings = Omit<{[K in keyof import("./gen/RuntimeSettings").RuntimeSettings]?: Readonly<import("./gen/RuntimeSettings").RuntimeSettings[K]>}, "configOptions"> & {configOptions?: readonly RuntimeConfigOption[]};
+export type RuntimeSettings = Omit<{[K in keyof import("./gen/RuntimeSettings").RuntimeSettings]?: Readonly<import("./gen/RuntimeSettings").RuntimeSettings[K]>}, "configOptions" | "commands" | "modelInfo"> & {configOptions?: readonly RuntimeConfigOption[]; commands?: readonly RuntimeCommand[]; modelInfo?: import("./capabilities").ModelInfo; chosenModel?: boolean; chosenEffort?: boolean};
 export type TurnInput = Omit<import("./gen/TurnInput").TurnInput, "attachments"> & {attachments: Readonly<import("./gen/TurnInput").TurnInput["attachments"]>};
 export type PromptAnswer = import("./gen/PromptAnswer").PromptAnswer;
 export type PendingPrompt = Omit<OptionalWireFields<import("./gen/PendingPrompt").PendingPrompt, "sections" | "multi_select" | "submit_available" | "selected_values">, "options" | "sections" | "selected_values"> & {options: Readonly<import("./gen/PendingPrompt").PendingPrompt["options"]>; sections?: Readonly<import("./gen/PendingPrompt").PendingPrompt["sections"]>; selected_values?: Readonly<import("./gen/PendingPrompt").PendingPrompt["selected_values"]>; file_diffs?: readonly JsonValue[]; elicitation?: JsonValue};
@@ -35,8 +35,8 @@ export type RuntimeHostMcp = Omit<OptionalWireFields<import("./gen/RuntimeHostMc
   args: Readonly<import("./gen/RuntimeHostMcp").RuntimeHostMcp["args"]>;
   http?: RuntimeHostMcpHttp;
 };
-export type RuntimeStreamWindow = Omit<OptionalWireFields<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow, "frameSequences" | "turnRequests">, "frameSequences" | "turnRequests"> & {frameSequences?: Readonly<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow["frameSequences"]>; turnRequests?: Readonly<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow["turnRequests"]>};
-export type RuntimeContext = Omit<OptionalWireFields<import("./gen/RuntimeContext").RuntimeContext, "restoredRowOrdinal" | "streamWindow" | "hostMcp" | "clientBridges" | "restrictedCli" | "hostOwned" | "threadId" | "activeTurnId" | "pendingRequest">, "settings" | "hostMcp"> & {settings: RuntimeSettings; hostMcp?: RuntimeHostMcp};
+export type RuntimeStreamWindow = Omit<OptionalWireFields<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow, "frameSequences" | "turnRequests">, "frameSequences" | "turnRequests"> & {frameSequences?: Readonly<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow["frameSequences"]>; turnRequests?: readonly (import("./gen/RuntimeTurnRequestWitness").RuntimeTurnRequestWitness & {acceptedAfterSequence?: number})[]};
+export type RuntimeContext = Omit<OptionalWireFields<import("./gen/RuntimeContext").RuntimeContext, "restoredRowOrdinal" | "streamWindow" | "hostMcp" | "clientBridges" | "restrictedCli" | "hostOwned" | "threadId" | "activeTurnId" | "pendingRequest">, "settings" | "hostMcp" | "streamWindow" | "activeTurns"> & {settings: RuntimeSettings; hostMcp?: RuntimeHostMcp; streamWindow?: RuntimeStreamWindow; activeTurns: readonly RuntimeActiveTurn[]};
 export type RestrictedCliPolicy = import("./gen/RestrictedCliPolicy").RestrictedCliPolicy;
 export type HistoryOrder = import("./gen/HistoryOrder").HistoryOrder;
 export type RuntimeBackgroundProcess = import("./gen/RuntimeBackgroundProcess").RuntimeBackgroundProcess;
@@ -47,13 +47,18 @@ export type RuntimeAction = RuntimeAuthoringView<import("./gen/RuntimeAction").R
 export type RuntimePlan = Omit<import("./gen/RuntimePlan").RuntimePlan, "action"> & {action: RuntimeAction};
 export type RuntimeGoalAction = import("./gen/RuntimeGoalAction").RuntimeGoalAction;
 export type OperationResult =
-  | Exclude<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"}>
-  | (Omit<Extract<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"}>, "sessionCapabilities"> & {sessionCapabilities?: RuntimeSessionCapabilities});
+  | Exclude<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"} | {kind: "models"}>
+  | {kind: "models"; models: readonly import("./capabilities").ModelInfo[]}
+  | (Omit<Extract<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"}>, "sessionCapabilities"> & {sessionCapabilities?: RuntimeSessionCapabilities; midTurnReply?: import("./midTurn").RuntimeMidTurnReply});
 export type RuntimeStep = (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "continue"}>, "beforeAcceptance" | "history" | "plan"> & {plan: RuntimePlan; beforeAcceptance?: boolean; history?: Extract<OperationResult, {kind: "historyPage"}>}) | (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "complete"}>, "result" | "events"> & {result: OperationResult; events?: readonly AgentEvent[]}) | Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "refused"}>;
 export type AgentEvent =
+  | import("./midTurn").RuntimeSendWithdrawn
   | Exclude<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"} | {kind: "usage"}>
+  | {kind: "controlTurn"; threadId: string; turnId: string; controlTurnId?: string}
   | {kind: "usage"; threadId: string; usage: TokenUsage}
+  | {kind: "commandsChanged"; threadId: string}
   | {kind: "promptSuggestion"; threadId: string; turnId: string; suggestion: string}
+  | {kind: "promptCache"; threadId: string; contextTokens: number; ageMs: number; ttlMs?: number}
   | (Omit<Extract<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"}>, "fileDiffs" | "elicitation"> & {fileDiffs?: readonly JsonValue[]; elicitation?: JsonValue});
 export type ResetCredit = OptionalWireFields<import("./gen/ResetCredit").ResetCredit, "title" | "description">;
 export type ResetCredits = Omit<import("./gen/ResetCredits").ResetCredits, "credits"> & {credits: Readonly<import("./gen/ResetCredits").ResetCredits["credits"]>};
@@ -78,10 +83,10 @@ export interface RuntimeStoreEnvironmentEntry {
   kind?: RuntimeStorePathKind;
   required?: boolean;
 }
-export type RuntimeLaunchProfile = Omit<OptionalWireFields<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile, "icon" | "iconSvg" | "registryId" | "iconUrl" | "env" | "hostWorkingDirectory" | "install" | "detection" | "secretEnv" | "authEnv" | "ownerConfigured" | "clientCapabilities" | "limitsSource" | "fullAccessMode" | "askScope">, "args" | "storeEnvironment"> & {args: Readonly<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile["args"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; limitMessage?: import("./limitMessage").RuntimeLimitMessage};
+export type RuntimeLaunchProfile = Omit<OptionalWireFields<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile, "icon" | "iconSvg" | "registryId" | "iconUrl" | "env" | "hostWorkingDirectory" | "install" | "detection" | "secretEnv" | "authEnv" | "ownerConfigured" | "clientCapabilities" | "limitsSource" | "fullAccessMode" | "askScope">, "args" | "storeEnvironment"> & {args: Readonly<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile["args"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; limitMessage?: import("./limitMessage").RuntimeLimitMessage; midTurnPrompt?: import("./midTurn").RuntimeMidTurnPrompt; maxMessageBytes?: number};
 /** `outsideWorkspace`: the agent confines its own work to the workspace and asks only to go beyond it. */
 export type RuntimeAskScope = import("./gen/RuntimeAskScope").RuntimeAskScope;
-export type StdioAgentRuntimeCapability = Omit<OptionalWireFields<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability, "hostMcp" | "envelope" | "interrupt" | "clientBridges" | "launchProfiles" | "registryDefaults" | "restrictedCli" | "runtimeModes" | "hostApprovals" | "serviceTiers" | "backgroundProcesses" | "goals" | "threadHistory" | "resetCreditsMinVersion" | "storedHistory" | "usage" | "login" | "inheritedEnvironmentExclusions" | "turnScopedRequests">, "runtimeModes" | "serviceTiers" | "inheritedEnvironmentExclusions" | "storeEnvironment" | "turnScopedRequests" | "notificationMethods"> & {runtimeModes?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["runtimeModes"]>; serviceTiers?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["serviceTiers"]>; inheritedEnvironmentExclusions?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["inheritedEnvironmentExclusions"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; turnScopedRequests?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["turnScopedRequests"]>; notificationMethods: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["notificationMethods"]>};
+export type StdioAgentRuntimeCapability = Omit<OptionalWireFields<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability, "hostMcp" | "envelope" | "interrupt" | "clientBridges" | "launchProfiles" | "registryDefaults" | "restrictedCli" | "runtimeModes" | "hostApprovals" | "serviceTiers" | "backgroundProcesses" | "goals" | "threadHistory" | "resetCreditsMinVersion" | "storedHistory" | "usage" | "login" | "inheritedEnvironmentExclusions" | "turnScopedRequests">, "runtimeModes" | "serviceTiers" | "inheritedEnvironmentExclusions" | "storeEnvironment" | "turnScopedRequests" | "notificationMethods"> & {runtimeModes?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["runtimeModes"]>; serviceTiers?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["serviceTiers"]>; inheritedEnvironmentExclusions?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["inheritedEnvironmentExclusions"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; turnScopedRequests?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["turnScopedRequests"]>; notificationMethods: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["notificationMethods"]>; maxMessageBytes?: number};
 export interface AgentRuntime {
   runtimeStoredHistoryAvailable?(cwd:string, sessionId:string): boolean;
   runtimeStoredHistory?(sessionId:string, records:string): readonly ChatMsg[];
@@ -100,7 +105,7 @@ export type RuntimeQuestionAnswer = Omit<OptionalWireFields<import("./gen/Runtim
 /** working: compacting; needs_input: awaitingApproval | awaitingInput | systemError; idle: interrupted | failed. */
 export type RuntimeTurnDetail = import("./gen/RuntimeTurnDetail").RuntimeTurnDetail;
 
-export type RuntimeActiveTurn = OptionalWireFields<import("./gen/RuntimeActiveTurn").RuntimeActiveTurn, "parentThreadId">;
+export type RuntimeActiveTurn = OptionalWireFields<import("./gen/RuntimeActiveTurn").RuntimeActiveTurn, "parentThreadId"> & {controlTurnId?: string};
 
 export type RuntimeThreadParent = import("./gen/RuntimeThreadParent").RuntimeThreadParent;
 

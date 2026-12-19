@@ -34,7 +34,7 @@ CODETERM_INSTANCE=curated CODETERM_API_PORT=7697 bash evals/core-journeys/run.sh
 # Resolve these values from the named instance catalogue before this paid run.
 CODETERM_INSTANCE=curated CODETERM_API_PORT=7697 bash evals/core-journeys/run.sh all --out OWNED_OUT \
   --model claude=EXACT_ADVERTISED_HAIKU_ID \
-  --model opencode=deepseek/deepseek-flash \
+  --model opencode=opencode/deepseek-v4.1-flash-free \
   --model codex=EXACT_ADVERTISED_CODEX_ID \
   --model acp=gemini-cli
 node evals/core-journeys/lib/evidence-contract.mjs <run-dir>
@@ -90,7 +90,7 @@ Every profile spawn and task dispatch passes `--profile`; an explicit model
 also passes `--model`. No vault key is read or copied by the bench: `gemini-cli`
 uses its existing `authEnv` injection. Uppercase IDs above are live
 preflight prerequisites, never literal IDs. The owner selects Claude Haiku only,
-OpenCode exactly `deepseek/deepseek-flash`, and an explicit normal Codex model.
+OpenCode exactly `opencode/deepseek-v4.1-flash-free`, and an explicit normal Codex model.
 The selector is generic: exact provider-owned IDs are opaque, aliases and default
 substitution are refused. Discover with the bench-scoped `dc agent providers
 --json` and `dc agent models PROVIDER --json` after sourcing `evals/_lib/lib.sh`.
@@ -136,7 +136,7 @@ or DeepSeek probes are not full-suite evidence.
 Flags: `--providers` may only repeat the complete installed roster; narrowing
 fails. Claude, Codex and OpenCode remain required unless excluded explicitly
 (see *Journey selection*). Other flags:
-`--history-kb N` sizes the runtime history probe (default 320),
+`--history-kb N` sizes the runtime history probe (default 320, i.e. 327,680 bytes; the declared `antigravity` launch profile caps at 160 KiB because Google's `agy.exe` truncates a single prompt around 184 KB, and records the actual size and `provider_limited: true`),
 `--deadline-secs N` sets the ready and reply deadline (default 240), `--all-tabs`
 makes every agent tab on the instance part of the restart oracle, `--keep`
 skips cleanup.
@@ -208,7 +208,10 @@ malformed. Exit 3: evidence complete but a check failed. It requires:
 - Required providers are in the roster unless excluded under the recorded waiver; an excluded
   provider is absent. Launch evidence is required per running journey (`J4-spawn` for J4's own setup).
 - ids in `results.json` `state`: run id, workspace id, every tab id, a session id for each J1 tab
-  that answered, and the pre-restart listener, build and tab ids.
+  that answered, exact `history_bytes` and `provider_limited` evidence on every passing `J1/long_history_turn`
+  (undeclared providers and profiles may not shrink below 327,680 bytes; declared provider-limited runs must
+  record `limit_profile`, `limit_reason`, and a summary stating the actual byte count and `provider-limited`),
+  and the pre-restart listener, build and tab ids.
 - `state.model_policy`: exact complete-roster selections, catalogue refresh/capability evidence,
   scoped General/provider configuration, explicit launch records and requested/resolved/actual
   own-session identities before and after restart. Missing policy evidence invalidates historical runs.
@@ -225,7 +228,7 @@ malformed. Exit 3: evidence complete but a check failed. It requires:
 
 | Id | Observable pass |
 |---|---|
-| J1 | Each installed provider reaches `agent_ready` and returns an exact marker as a new assistant item in its own idle session. A long turn reaches `working`, `tab stop` returns `stopped:true`, and the tab returns to idle on the same session. Each runtime provider also receives a ~320 KiB filler prompt in a freshly spawned tab. Its exact marker reply must come from a different session than the stop check. |
+| J1 | Each installed provider reaches `agent_ready` and returns an exact marker as a new assistant item in its own idle session. A long turn reaches `working`, `tab stop` returns `stopped:true`, and the tab returns to idle on the same session. Each runtime provider also receives a 320 KiB (327,680-byte) filler prompt in a freshly spawned tab (160 KiB for the declared `antigravity` launch profile, whose `agy.exe` truncates single prompts around 184 KB, recorded as provider-limited in results and evidence). Its exact marker reply must come from a different session than the stop check. |
 | J2 | `POST /api/orchestration/new` with exactly the dialog's body and no caller claim creates a Team whose Orchestrator and Planner reach ready. Then, in the DEV window, with a Manager tab and then a chat_backend Worker tab selected through its visible sidebar control and proven by its mounted pane, the Start-a-session dialog in Team mode (PTY provider, then runtime provider) closes without an alert and a new two-member Team reaches ready. |
 | J3 | A deterministic control provider, launched through the normal provider lifecycle, creates a Plan and a read-only task using its own scoped launch credential and dispatches to the selected real runtime provider. The Worker's backing is `chat_backend`; the attempt is acknowledged; the task reaches `in_review` with a report; `review bounce` is delivered and answered with a newer report. After restart the control provider resumes, reacquires its scoped launch environment, rebinds the Plan, bounces again and accepts a newer report. |
 | J4 | The listener PID and kernel start time changed. Every agent tab recorded before the restart reaches ready with the same session, backing and `task_binding.attempt_id`; the restored Worker's attempt id is the task's current attempt; J1 tabs and the J2 Manager answer a new exact marker on their restored session. |
@@ -295,4 +298,4 @@ selection and argument parsing. They are not live proof.
 | `deadline: Start a session dialog opened` | First-run onboarding is active, so the picker ignores the open event | Finish first run on that instance, then rerun. |
 | `restart_not_observed` | `build.sh dev-prebuilt` refused stale provenance or the same listener survived | Run `./build.sh dev --wait` once to record provenance, then rerun `all`. |
 
-<!-- revision: 9 -->
+<!-- revision: 10 -->

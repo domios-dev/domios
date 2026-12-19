@@ -87,6 +87,34 @@ function toolEventsEquivalent(a: ToolEvent, b: ToolEvent): boolean {
     && streamA.entries.every((entry, index) => entriesEquivalent(entry, streamB.entries[index]));
 }
 
+function foldedMembers(event: ToolEvent): readonly ToolEvent[] | undefined {
+  return event.toolRun?.members ?? event.stream?.members ?? event.editRun ?? event.commandBatch;
+}
+
+/**
+ * A folded row is named after its first member. An older page can add members in front of it, so the
+ * row on screen keeps the member it was shown under; scroll, window and React identity then hold.
+ */
+export function keepShownRowIds(
+  previous: readonly TimelineItem[] | undefined,
+  next: TimelineItem[],
+): TimelineItem[] {
+  if (!previous?.length) return next;
+  const shown = new Set<string>();
+  for (const item of previous) if (item.kind === "tool") shown.add(item.event.message.id);
+  if (shown.size === 0) return next;
+  let changed = false;
+  const kept = next.map((item): TimelineItem => {
+    if (item.kind !== "tool" || shown.has(item.event.message.id)) return item;
+    const { event } = item;
+    const id = foldedMembers(event)?.find((member) => shown.has(member.message.id))?.message.id;
+    if (id === undefined) return item;
+    changed = true;
+    return { kind: "tool", event: { ...event, id: event.id.replace(event.message.id, () => id), message: { ...event.message, id } } };
+  });
+  return changed ? kept : next;
+}
+
 /**
  * Reuses items from a previous timeline when their content is unchanged, so
  * downstream React.memo consumers keep identity across streamed chunks. Both

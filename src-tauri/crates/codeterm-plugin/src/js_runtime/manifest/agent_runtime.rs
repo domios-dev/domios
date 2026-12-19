@@ -226,6 +226,9 @@ impl AgentRuntimeCapability {
         if !valid_infrastructure_processes(&self.infrastructure_processes) {
             return Err(RuntimeManifestError::InvalidCommand);
         }
+        if self.max_message_bytes == Some(0) {
+            return Err(RuntimeManifestError::InvalidMethods);
+        }
         if !crate::agent_runtime::limits_source::valid_registry_defaults(&self.registry_defaults) {
             return Err(RuntimeManifestError::InvalidProfile);
         }
@@ -298,11 +301,16 @@ impl AgentRuntimeCapability {
                     .limit_message
                     .as_ref()
                     .is_some_and(|contract| !contract.valid())
+                    || profile
+                        .mid_turn_prompt
+                        .as_ref()
+                        .is_some_and(|contract| !contract.valid())
                     || !valid_auth_env(&profile.auth_env)
                     || profile
                         .limits_source
                         .as_ref()
                         .is_some_and(|source| !source.valid_for(profile))
+                    || profile.max_message_bytes == Some(0)
                 {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }
@@ -393,6 +401,7 @@ impl AgentRuntimeCapability {
                 .get("backgroundProcesses")
                 .is_none_or(|methods| methods.is_empty()))
             || has_duplicates(&self.turn_scoped_requests)
+            || self.turn_scoped_requests.is_empty() && !self.unwritten_refusal_codes.is_empty()
             || self.turn_scoped_requests.iter().any(|kind| {
                 kind != "submitTurn"
                     || self

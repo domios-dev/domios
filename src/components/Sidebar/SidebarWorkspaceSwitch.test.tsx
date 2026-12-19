@@ -257,7 +257,7 @@ function mockSelectionIntersections() {
   }
   vi.stubGlobal("IntersectionObserver", SelectionObserver);
   return {
-    observed: () => observers.flatMap(observer => [...observer.targets]),
+    observed: () => observers.filter(observer => observer.options?.root != null).flatMap(observer => [...observer.targets]),
     observerFor: (element: Element) => {
       const observer = observers.find(candidate => candidate.targets.has(element));
       expect(observer).toBeDefined();

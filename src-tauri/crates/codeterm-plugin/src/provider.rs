@@ -428,6 +428,10 @@ pub struct ProviderDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paste_limit_bytes: Option<usize>,
+    /// Maximum UTF-8 byte length accepted in a single prompt message, when declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_message_bytes: Option<usize>,
     /// Trust status of the bundle backing this provider. `system` =
     /// shipped by CodeTerm, hash matched the build-time table, or was
     /// installed from the official codeterm-core system channel.
@@ -457,6 +461,16 @@ pub struct ProviderDescriptor {
     /// than it knows; enumeration overwrites it with the real observation.
     #[serde(default)]
     pub availability: ProviderAvailability,
+}
+
+impl ProviderDescriptor {
+    pub fn effective_max_message_bytes(&self, launch_profile: Option<&str>) -> Option<usize> {
+        self.agent_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.effective_max_message_bytes(launch_profile))
+            .or(self.max_message_bytes)
+            .filter(|&limit| limit > 0)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]

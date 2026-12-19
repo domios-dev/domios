@@ -23,6 +23,9 @@ import { Loader } from "../shared/Loader";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPage, SettingsPill, Toggle } from "./shared";
 import { useSettingsConfig, useSettingsRemoteTarget } from "./useSettingsTarget";
 import { KeybindGroup } from "./KeybindGroup";
+import { REMOVABLE_APP_SHORTCUTS } from "../../lib/appShortcuts";
+import { globalHotkeyNoticeForState, useGlobalHotkeyState } from "../../lib/screenshot/globalHotkeyStatus";
+import { readHideDomiosPreference, writeHideDomiosPreference } from "../../lib/screenshot/captureModel";
 import { AboutPage } from "./AboutPage";
 import { ShellDiagnosticsBanner } from "./ShellDiagnosticsBanner";
 import { AgentsOverview, AgentProviderScreen } from "./AgentsTab";
@@ -137,6 +140,8 @@ export function SettingsPanel({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const globalHotkeyState = useGlobalHotkeyState();
+  const screenshotHotkeyNotice = globalHotkeyNoticeForState(globalHotkeyState);
   const remoteTarget = useSettingsRemoteTarget();
   const settingsConfig = useSettingsConfig(config, onUpdateConfig, remoteTarget);
   const activeConfig = settingsConfig.config;
@@ -158,6 +163,7 @@ export function SettingsPanel({
   const [themeBusy, setThemeBusy] = useState(false);
   const [themesDir, setThemesDir] = useState<string>("");
   const [autostartEnabled, setAutostartEnabled] = useState<boolean | null>(null);
+  const [hideDomiosOnScreenshot, setHideDomiosOnScreenshot] = useState<boolean>(() => readHideDomiosPreference());
 
   const builtinThemes = ["github-dark", "dracula", "catppuccin-mocha", "one-dark", "nord", "github-light", "solarized-light", "pip-boy"];
   const appearancePeerId = machineAppearance?.peerId ?? remoteTarget?.id;
@@ -269,6 +275,7 @@ export function SettingsPanel({
     <div
       role="dialog"
       aria-modal="true"
+      data-shows-tab
       aria-labelledby={SETTINGS_TITLE_ID}
       // Clip, not hidden: a clipping box is no scroll container, so no scrollIntoView inside can shift the layer.
       className="absolute inset-0 flex flex-col overflow-clip bg-[var(--ct-bg)]"
@@ -560,6 +567,35 @@ export function SettingsPanel({
                     ["zoom_reset", "Reset Zoom"],
                     ["open_settings", "Settings"],
                   ]} config={localConfig} onUpdate={saveDraft} />
+                  <KeybindGroup
+                    title="Actions"
+                    bindings={[
+                      ["screenshot", "Take screenshot (global)"],
+                      ["dictation", "Start dictation"],
+                    ]}
+                    descriptions={{
+                      screenshot: "Drag an area or click a window. Press Enter for full screen, Esc to cancel.",
+                      dictation: "Also triggered by holding Space in an empty composer",
+                    }}
+                    config={localConfig}
+                    onUpdate={saveDraft}
+                    removable={REMOVABLE_APP_SHORTCUTS}
+                    notices={{ screenshot: remoteTarget ? null : screenshotHotkeyNotice }}
+                    extras={{
+                      screenshot: !remoteTarget && nativeBridge.screenshot ? (
+                        <div className="pt-1 pb-0.5" data-testid="settings-screenshot-hide-domios">
+                          <Toggle
+                            label="Hide Domios during screenshot"
+                            checked={hideDomiosOnScreenshot}
+                            onChange={(next) => {
+                              setHideDomiosOnScreenshot(next);
+                              writeHideDomiosPreference(next);
+                            }}
+                          />
+                        </div>
+                      ) : null,
+                    }}
+                  />
                 </SettingsCard>
               </SettingsPage>
             )}

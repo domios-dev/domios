@@ -1,5 +1,6 @@
 import type { CodetermInvocation } from "./recognize";
 import { parseSend, type CardStatus, type PeerNameResolver, type TabNameResolver } from "./templates";
+import { useLiveTabNameResolver } from "./TabNames";
 import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { useId, useState } from "react";
 import { InboundActivityCard } from "./InboundActivityCard";
@@ -38,7 +39,8 @@ function activityStatusValue(status: Props["activityStatus"], result?: string): 
 }
 
 export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName, onOpenPlan, resolvePlanRef, fontScale, technicalCommand, activityStatus, onFocusTab, eventId, embedded = false }: Props) {
-  const parsed = parseSend(inv, result, resolveTabName, resolvePeerName);
+  const liveResolveTabName = useLiveTabNameResolver(resolveTabName);
+  const parsed = parseSend(inv, result, liveResolveTabName, resolvePeerName);
   const activity = activityStatusValue(activityStatus, result);
   const deliveryStatus = parsed.status?.label === "failed"
     ? { ...parsed.status, detail: parsed.status.detail ?? (activity?.label === "failed" ? activity.detail : undefined) }

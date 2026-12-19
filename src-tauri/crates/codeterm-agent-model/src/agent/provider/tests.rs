@@ -144,6 +144,7 @@ fn provider_descriptor_round_trip() {
             supports_permission_auto_confirm: true,
             supports_watcher: false,
             paste_limit_bytes: Some(4096),
+            max_message_bytes: Some(180000),
             trust: ProviderTrust::System,
             transport: ProviderTransport::ChatBackend,
             behavior_config: BehaviorConfig::PresetsAndSystemPrompt,

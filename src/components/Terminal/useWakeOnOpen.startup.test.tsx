@@ -3,7 +3,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { createTransportClient } from "../../lib/transportClient";
-import { restoreStageView } from "../../lib/restoreStageView";
+import { headerRestoreStageView, restoreStageView } from "../../lib/restoreStageView";
+import { describeError } from "../../lib/describeError";
+import { takeNeighborFocus } from "../Neighbors/neighborFocus";
+import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
+import { TabHeaderTitle } from "./TabHeaderTitle";
 import { PeerTabRelayError } from "../../lib/remoteChatState";
 import type { Tab, ThemeConfig } from "../../lib/types";
 import { MuxStateStoreContext, MultiplexerActionsContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
@@ -445,5 +449,157 @@ it.each(["terminal", "chat"] as const)("keeps a real %s attachment loading throu
     __setListenForTest(null);
     clearTranscriptWindows();
     host.remove();
+  }
+});
+
+it("clears the wake request after Stop during opening or a failed wake, and never auto-wakes again", async () => {
+  for (const outcome of ["stopped", "failed"] as const) {
+    const id = `wake-settle-${outcome}`;
+    const calls: string[] = [];
+    __setInvokeForTest(<T,>(command: string): Promise<T> => {
+      calls.push(command);
+      return Promise.resolve({} as T);
+    });
+    const sleeping: Tab = {
+      id,
+      title: "Fixture",
+      tab_type: "Terminal",
+      pty_id: null,
+      cwd: "/repo",
+      frozen: true,
+      backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "saved" },
+      agent_type: "fixture",
+      agent_session_id: "saved",
+      session_binding_nonce: "bound",
+    };
+    const settled: Tab = outcome === "stopped"
+      ? {
+          ...sleeping,
+          frozen: false,
+          agent_booting: false,
+          boot_stage: undefined,
+          agent_runtime_state: { state: "unloaded", epoch: 1 },
+        }
+      : {
+          ...sleeping,
+          frozen: false,
+          agent_booting: false,
+          boot_stage: "spawn_failed",
+          boot_failure_reason: "opaque-wake-failure",
+          agent_runtime_state: { state: "degraded", reason: "opaque-wake-failure", epoch: 1 },
+        };
+    let latestRequested = false;
+    function Probe({ tab, visible }: { tab: Tab; visible: boolean }) {
+      const wake = useWakeOnOpen(tab, visible);
+      latestRequested = wake.requested;
+      return <span data-phase={restoreStageView(tab, wake).phase} data-requested={String(wake.requested)} />;
+    }
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Probe tab={sleeping} visible={true} />));
+      expect(calls).toEqual(["wake_tab"]);
+      expect(latestRequested).toBe(true);
+      await act(async () => root.render(<Probe tab={settled} visible={true} />));
+      expect(latestRequested).toBe(false);
+      expect(host.querySelector("span")?.getAttribute("data-phase")).toBe(outcome === "stopped" ? "ready" : "failed");
+      await act(async () => root.render(<Probe tab={settled} visible={false} />));
+      await act(async () => root.render(<Probe tab={settled} visible={true} />));
+      expect(calls).toEqual(["wake_tab"]);
+    } finally {
+      await act(async () => root.unmount());
+      __setInvokeForTest(null);
+    }
+  }
+});
+
+it("settles a refused frozen concierge wake with plain words, no Restoring animation, and working retry", async () => {
+  const calls: string[] = [];
+  __setInvokeForTest(<T,>(command: string): Promise<T> => {
+    calls.push(command);
+    return Promise.resolve({} as T);
+  });
+  const friendshipId = "d".repeat(64);
+  const rawReason = "neighbor_restore_grant_required: missing receiver grant for friendship";
+  const sleeping: Tab = {
+    id: "concierge-refused-wake",
+    title: "Concierge 2",
+    tab_type: "Terminal",
+    pty_id: null,
+    cwd: "/repo",
+    frozen: true,
+    agent_booting: true,
+    boot_stage: "agent_launching",
+    backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "saved" },
+    agent_type: "fixture",
+    agent_session_id: "saved",
+    session_binding_nonce: "bound",
+    neighbor_authority: { uid: "owner", friendship_id: friendshipId, root_tab_id: null },
+  };
+  const refused: Tab = {
+    ...sleeping,
+    frozen: true,
+    agent_booting: false,
+    boot_stage: "spawn_failed",
+    boot_failure_reason: rawReason,
+  };
+  const latestWake: { current: ReturnType<typeof useWakeOnOpen> | null } = { current: null };
+  function Probe({ tab }: { tab: Tab }) {
+    const wake = useWakeOnOpen(tab, true);
+    latestWake.current = wake;
+    const view = restoreStageView(tab, wake);
+    const headerRestore = view.phase === "failed" ? null : headerRestoreStageView(tab, wake, view);
+    return (
+      <div>
+        <TabHeaderTitle tab={tab} restore={headerRestore} />
+        {view.phase === "failed" && (
+          <SessionResumeRecovery
+            tabId={tab.id}
+            tab={tab}
+            reason={view.detail}
+            readOnly={false}
+          />
+        )}
+      </div>
+    );
+  }
+  const opened = vi.fn();
+  window.addEventListener("codeterm:open-panel", opened);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    // 1. Opening triggers wake_tab once and shows Restoring while in flight.
+    await act(async () => root.render(<Probe tab={sleeping} />));
+    expect(calls).toEqual(["wake_tab"]);
+    expect(host.textContent).toContain("Restoring");
+
+    // 2. Daemon refuses wake before unfreezing -> frozen stays true, boot_stage becomes spawn_failed.
+    await act(async () => root.render(<Probe tab={refused} />));
+    expect(latestWake.current?.requested).toBe(false);
+    expect(host.textContent).not.toContain("Restoring");
+    expect(host.querySelector('.ct-busy-brand[data-active="true"]')).toBeNull();
+    expect(host.textContent).toContain("Waiting for neighbor permissions");
+    expect(host.textContent).toContain("This concierge waits for its neighbor's permission before it can start.");
+    expect(host.textContent).not.toContain("neighbor_restore_grant_required");
+    expect(describeError(rawReason).title).toBe("Waiting for neighbor permissions");
+
+    // 3. Primary action opens that neighbor's permissions page; Retry works on demand.
+    const review = host.querySelector<HTMLButtonElement>('[aria-label="Review concierge access"]')!;
+    await act(async () => review.click());
+    expect(takeNeighborFocus()).toEqual({ id: friendshipId, section: "permissions" });
+    expect(opened).toHaveBeenCalledOnce();
+
+    const retryButton = host.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!;
+    await act(async () => retryButton.click());
+    expect(calls).toEqual(["wake_tab", "restart_agent_tab"]);
+
+    await act(async () => { latestWake.current?.retry(); });
+    expect(calls).toEqual(["wake_tab", "restart_agent_tab", "wake_tab"]);
+  } finally {
+    window.removeEventListener("codeterm:open-panel", opened);
+    await act(async () => root.unmount());
+    host.remove();
+    __setInvokeForTest(null);
   }
 });

@@ -6,6 +6,7 @@ use crate::{
 use std::{collections::HashSet, path::Path, sync::LazyLock};
 
 pub(crate) mod bootstrap_origin;
+pub(crate) mod compact_origin;
 pub(crate) mod handoff_origin;
 mod projection;
 
@@ -56,6 +57,8 @@ impl StoredHistoryFailure {
 }
 
 const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
+/// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
+const SOURCE_END: u64 = (1 << 53) - 1;
 static STARTING: LazyLock<parking_lot::Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
 
@@ -81,11 +84,10 @@ fn start_runtime(svc: &ServiceContext, tab: &str, nonce: Option<&str>) {
         let current = svc.mux.read().get_tab(&starting.key.0).is_some_and(|tab| {
             !tab.frozen && tab.session_binding_nonce.as_deref() == Some(&starting.key.1)
         });
-        if current {
-            match crate::async_runtime::block_on(crate::service::agent_runtime::engine::ensure(
-                &svc,
-                &starting.key.0,
-            )) {
+        if current && !crate::service::agent_runtime::engine::person_stopped(&starting.key.0) {
+            match crate::async_runtime::block_on(
+                crate::service::agent_runtime::engine::ensure_if_not_stopped(&svc, &starting.key.0),
+            ) {
                 Ok(session) => {
                     if crate::service::agent_runtime::engine::validate_binding(&svc, &session)
                         .is_err()
@@ -157,6 +159,67 @@ fn read_window(path: &Path, before: Option<u64>) -> Result<(String, u64, u64), S
     Ok((records, start, page.end))
 }
 
+fn store_environment(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider_id: &str,
+) -> Option<std::sync::Arc<std::collections::BTreeMap<String, Option<String>>>> {
+    use crate::service::agent_runtime::session_store;
+    session_store::overlay_for_binding(
+        tab.restorable_launch
+            .session_store
+            .as_ref()
+            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
+    )
+    .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
+}
+
+/// Whether `session` has more than `bytes` of stored history; `None` when no file holds all of it.
+pub(crate) fn stores_more_than(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &str,
+    bytes: u64,
+) -> Option<bool> {
+    let tab = svc.mux.read().get_tab(tab_id).cloned()?;
+    let provider = svc
+        .agent_registry
+        .provider_arc(tab.agent_type.as_deref()?)?;
+    let cwd = tab.cwd.as_deref().unwrap_or_default();
+    let store_env = store_environment(svc, &tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            let path = provider.session_file_path_checked(cwd, session).ok()??;
+            let larger = std::fs::metadata(path).ok()?.len() > bytes;
+            // The file of a fork may hold only its own part, so a small one proves nothing alone.
+            (larger || provider.runtime_stored_history_available(cwd, session)).then_some(larger)
+        })
+    })
+}
+
+/// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
+/// relies on it: rows the cache leaves out stay reachable only through those pages.
+pub(crate) fn readable(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> bool {
+    let Some(tab) = svc.mux.read().get_tab(tab_id).cloned() else {
+        return false;
+    };
+    let store_env = store_environment(svc, &tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            provider.runtime_stored_history_available(cwd, session)
+                && provider
+                    .session_file_path_checked(cwd, session)
+                    .is_ok_and(|path| path.is_some_and(|path| path.is_file()))
+        })
+    })
+}
+
 fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Option<Window>, String> {
     let tab = svc
         .mux
@@ -181,18 +244,7 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     else {
         return Ok(None);
     };
-    let store_env = crate::service::agent_runtime::session_store::overlay_for_binding(
-        tab.restorable_launch
-            .session_store
-            .as_ref()
-            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
-    )
-    .or_else(|| {
-        crate::service::agent_runtime::session_store::default_overlay_for_provider(
-            svc,
-            provider.id(),
-        )
-    });
+    let store_env = store_environment(svc, &tab, provider.id());
     let Some(mut stored) =
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
             read_stored_window(
@@ -246,10 +298,13 @@ fn read_stored_window(
     before: Option<u64>,
     live_session_may_be_unmaterialized: bool,
 ) -> Result<Option<StoredWindow>, String> {
+    let started = std::time::Instant::now();
+    // An offset inside the source came from a page already read from it, so its head is not read again.
+    let continues = before.is_some_and(|offset| offset < SOURCE_END);
     if !provider
         .agent_runtime()
         .is_some_and(|capability| capability.stored_history)
-        || !provider.runtime_stored_history_available(cwd, session)
+        || !(continues || provider.runtime_stored_history_available(cwd, session))
     {
         return Ok(None);
     }
@@ -271,7 +326,7 @@ fn read_stored_window(
             )))
         };
     }
-    let started = std::time::Instant::now();
+    let reading = std::time::Instant::now();
     let input = if provider.record_source("storedHistory").is_some() {
         StoredInput::Records(
             super::jsonl_kernel::stored_window(provider, session, &path, before, WINDOW_BYTES)
@@ -282,7 +337,7 @@ fn read_stored_window(
             read_window(&path, before).map_err(StoredHistoryFailure::projection)?;
         StoredInput::Text(records, start, end)
     };
-    let read_us = started.elapsed().as_micros();
+    let read_us = reading.elapsed().as_micros();
     let projecting = std::time::Instant::now();
     let (mut messages, start, end) = match input {
         StoredInput::Text(records, start, end) => (
@@ -305,6 +360,7 @@ fn read_stored_window(
         bootstrap_origin::clear(row);
     }
     handoff_origin::restore(provider.id(), session, &mut messages);
+    compact_origin::restore(provider.id(), session, &mut messages);
     let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
     let projection_us = projecting.elapsed().as_micros();
     Ok(Some(StoredWindow {
@@ -324,6 +380,43 @@ fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
             row.runtime_source_item_id = Some(row.id.clone());
         }
     }
+}
+
+pub(crate) fn session_is_absent_or_empty(
+    svc: &ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session: &str,
+) -> bool {
+    let Some(provider) = svc.agent_registry.provider_arc(provider_id) else {
+        return false;
+    };
+    let Some(capability) = provider.agent_runtime() else {
+        return false;
+    };
+    if capability.stored_history {
+        return match read_stored_window(provider.as_ref(), cwd, session, None, true) {
+            Ok(Some(window)) => window.messages.is_empty(),
+            Ok(None) => match provider.session_file_path_checked(cwd, session) {
+                Ok(None) => true,
+                Ok(Some(path)) => matches!(path.try_exists(), Ok(false)),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+    }
+    if crate::service::agent_runtime::transcript::enabled(&capability) {
+        return match crate::service::agent_runtime::engine::retained_transcript(
+            provider_id,
+            session,
+            &capability,
+        ) {
+            Ok(None) => true,
+            Ok(Some(messages)) => messages.is_empty(),
+            Err(_) => false,
+        };
+    }
+    true
 }
 
 pub(super) fn archived_messages(
@@ -457,6 +550,7 @@ pub fn backfill(
             messages: window.messages,
             source_session_id: Some(window.session),
             session_binding_nonce: window.nonce,
+            older_lost: false,
         }),
     )
 }

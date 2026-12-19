@@ -13,5 +13,5 @@ export function useTabActivity(tabId: string | null | undefined, fallbackTab?: T
   return useMuxSelector(useCallback((state: ExtendedState) => tabActivity(
     (tabId ? state.tabs[tabId] : null) ?? fallbackTab,
     tabId ? state.tabStatuses[tabId] : null,
-  ), [tabId, fallbackTab]), sameActivity);
+  ), [tabId, fallbackTab]), sameActivity, { tabId });
 }

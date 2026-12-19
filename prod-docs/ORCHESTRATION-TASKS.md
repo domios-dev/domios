@@ -36,7 +36,7 @@ any open state → cancelled
   in-review task to a direct child QA with `domios plan review delegate`;
   that QA may accept or bounce only the handed task and must attach its
   evidence note. A QA cannot hold, dispatch, or transition any other task.
-  `plan task update --status cancelled` closes a review and returns its review credit. A Worker Partial report stays in progress; `plan review bounce` can return its note to that same bound Worker. `hold` preserves assignment and lane; `bounce` resumes the Worker when its
+  `plan task update --status cancelled` closes a review and returns its review credit. A Worker Partial report stays in progress; `plan review bounce` can return its note to that same bound Worker. `hold` preserves assignment and lane; `bounce` wakes a sleeping Worker in its own session (a failed wake records nothing; run it again) and resumes it when its
   continuation is available, or reopens a gone Worker task as pending while
   preserving the note, attempt history, and lane for redispatch.
 - `paused` is a system hold, never an agent verb: a decision gate (`gate:<id>:`
@@ -165,7 +165,7 @@ A provider access-loss incident sends a `[provider access lost]` system notice t
 
 Archive succeeds without a retrospective and reports the optional `plan.retrospective_unrecorded` advisory; record a durable note at wrap-up with `domios plan retrospective <plan> --body-file <pad-relative-path>`.
 
-<!-- revision: 23 -->
+<!-- revision: 24 -->
 
 Builtin Worker roles (`worker`, `qa`, `reviewer`, `release_manager`) remain available through `agent spawn --role` and `plan task dispatch --role` even when the Team omits them. Team registrations recommend specialists; unknown roles refuse. Respawn inherits the recorded role; override it with:
 
