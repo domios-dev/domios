@@ -140,7 +140,7 @@ test("uses a surviving visible row to absorb a collapse above it even when row h
   assert.deepEqual(matched, { index: 0, shift: -656 });
   const base = 800;
   const next = chatSpacerAfterLayout({ base, drift: 0, shift: matched!.shift, absorb: true,
-    viewportHeight: 600, scrollTop: 1555, currentOffset: base });
+    currentOffset: base });
   assert.equal(next.scrollBy, 0);
   assert.equal(after[0].contentTop + next.drift - 1555, before[1].contentTop! - 1600 + 45);
 });
