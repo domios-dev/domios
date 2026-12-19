@@ -109,3 +109,12 @@ export function unrecordedRowsAbove(rows: readonly ChatShiftAnchor[], heights: r
 export function chatShiftAnchorAt(rows: readonly ChatShiftAnchor[], heights: readonly number[], scrollTop: number): ChatShiftAnchor | null {
   return rows[chatVisibleAnchorIndex(rows.map((row, index) => ({ ...row, height: heights[index] })), scrollTop)] ?? null;
 }
+
+export function chatShiftAnchorsForViewport(
+  rows: readonly ChatShiftAnchor[], heights: readonly number[], scrollTop: number, viewportHeight: number,
+): ChatShiftAnchor[] {
+  const startsInView = rows.filter(row => row.top >= scrollTop && row.top < scrollTop + viewportHeight);
+  const intersecting = chatShiftAnchorAt(rows, heights, scrollTop);
+  if (intersecting && startsInView[0] !== intersecting) startsInView.push(intersecting);
+  return startsInView;
+}

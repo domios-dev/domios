@@ -186,6 +186,10 @@ describe("useMountedChatWindow spacer drift", () => {
     scroller!.scrollTop += correction;
     expect(anchor.getBoundingClientRect().top).toBe(before);
     expect(Number.parseFloat(spacer().style.height)).toBe(api.range.top);
+    userScrolling.current = true;
+    await scrollTo(scrollTop - 5);
+    expect(anchor.getBoundingClientRect().top).toBe(before + 5);
+    userScrolling.current = false;
     expect(api.foldDrift()).toBe(0);
   });
 
