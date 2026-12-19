@@ -58,7 +58,7 @@ const scrollTo = (top: number) => act(async () => {
 // The browser reports a resized row after layout and before paint.
 const resize = (...changed: Element[]) => act(() => { for (const observer of observers) observer.deliver(changed); });
 
-function Harness({ list = rows }: { list?: typeof rows }) {
+function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefixHeight?: number }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   api = useMountedChatWindow({ rows: list, scrollRef, active: true, followTailRef, sessionKey: "drift", userScrollingRef: userScrolling });
   return <div ref={(element) => {
@@ -71,6 +71,7 @@ function Harness({ list = rows }: { list?: typeof rows }) {
       scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { writes++; scrollTop = value; } },
     });
   }}>
+    {prefixHeight > 0 && <div data-testid="prefix" style={{ height: prefixHeight }} />}
     <div ref={api.topSpacerRef} data-testid="spacer" style={{ height: api.topSpacer }} />
     <div ref={api.rowsRef}>
     {rows.slice(api.range.start, api.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} />)}
@@ -113,6 +114,25 @@ afterEach(() => {
 });
 
 describe("useMountedChatWindow spacer drift", () => {
+  it("compensates a shrinking prefix before a scroll frame can replace the visible anchor", async () => {
+    userScrolling.current = false;
+    await act(async () => root.render(<Harness prefixHeight={656} />));
+    followTailRef.current = false;
+    await scrollTo(3000);
+    const anchor = mountedRows().find(row => row.getBoundingClientRect().top <= 0 && row.getBoundingClientRect().bottom > 0)!;
+    const before = anchor.getBoundingClientRect().top;
+    const prefix = host.querySelector<HTMLElement>('[data-testid="prefix"]')!;
+    userScrolling.current = true;
+    writes = 0;
+    prefix.style.height = "0px";
+    await scrollTo(2955);
+    expect(anchor.isConnected).toBe(true);
+    expect(anchor.getBoundingClientRect().top).toBe(before + 45);
+    resize(prefix);
+    expect(anchor.getBoundingClientRect().top).toBe(before + 45);
+    expect(writes).toBe(0);
+  });
+
   it("holds a growing row beyond spacer exhaustion without touching native scrollTop", async () => {
     userScrolling.current = false;
     await act(async () => root.render(<Harness />));
@@ -166,6 +186,10 @@ describe("useMountedChatWindow spacer drift", () => {
     scroller!.scrollTop += correction;
     expect(anchor.getBoundingClientRect().top).toBe(before);
     expect(Number.parseFloat(spacer().style.height)).toBe(api.range.top);
+    userScrolling.current = true;
+    await scrollTo(scrollTop - 5);
+    expect(anchor.getBoundingClientRect().top).toBe(before + 5);
+    userScrolling.current = false;
     expect(api.foldDrift()).toBe(0);
   });
 
