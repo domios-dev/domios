@@ -12,6 +12,7 @@ import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
 import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { TransientTabChatContext } from "./transientTabChat";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
@@ -353,6 +354,23 @@ function ChatComposerImpl({
       if (document.activeElement !== textareaRef.current) focus();
     });
   }, []);
+  const closeExpandedEditor = () => {
+    const expanded = textareaRef.current;
+    const selection = expanded && {
+      start: expanded.selectionStart,
+      end: expanded.selectionEnd,
+      direction: expanded.selectionDirection,
+      value: expanded.value,
+    };
+    // Keep focus restoration in the dismiss gesture on mobile.
+    flushSync(() => setExpandedEditor(false));
+    const compactEditor = textareaRef.current;
+    if (!isActiveRef.current || !compactEditor || compactEditor === expanded) return;
+    compactEditor.focus({ preventScroll: true });
+    if (selection && compactEditor.value === selection.value) {
+      compactEditor.setSelectionRange(selection.start, selection.end, selection.direction ?? "none");
+    }
+  };
   const returnedVoiceRef = useRef<string[]>([]);
   const restoreText = useLatestCallback((portable: string) => {
     const restored = capsules.fromPortable(portable);
@@ -1138,7 +1156,7 @@ function ChatComposerImpl({
         {expandedEditor && isActive
           ? <ExpandedComposer
               anchorRef={shellRef}
-              onClose={() => setExpandedEditor(false)}
+              onClose={closeExpandedEditor}
               headerStatus={dictation.phase !== "idle" ? <ExpandedDictationStatus phase={dictation.phase} /> : undefined}
             >
               {composerActions}
