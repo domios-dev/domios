@@ -1147,16 +1147,17 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
-  const { echoes, pending, outside } = sends.length > 0
-    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows))
-    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
-  // Sends are matched against every row first, so leaving a row out never changes a delivery.
   const unplaced = unplacedLiveRows(state, routedTwins);
   const unsettled = sends.filter(send => send.delivered !== true || send.unconfirmed === true);
-  const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !unplaced.has(providerSlots.get(row.id) ?? row.id)
-    || unsettled.some(send => row.id === send.id || row.id === send.hostSendId
+  const hiddenByWindow = (row: NormalizedChatMessage) => unplaced.has(providerSlots.get(row.id) ?? row.id)
+    && !unsettled.some(send => row.id === send.id || row.id === send.hostSendId
       || (send.correlationId != null && row.correlationId === send.correlationId)
-      || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow))));
+      || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow)));
+  // Match every claim before filtering so a hidden echo still settles its bubble.
+  const { echoes, pending, outside } = sends.length > 0
+    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows), hiddenByWindow)
+    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
+  const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !hiddenByWindow(row));
   const orderedCommittedRows = order === "source"
     ? shownRows
     : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));

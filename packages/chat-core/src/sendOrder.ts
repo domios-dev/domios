@@ -181,12 +181,15 @@ export function reconcileSends(
   authority: TranscriptAuthority | null = null,
   rowStarts: ReadonlyMap<string, number> = new Map(),
   windowStart: number | UnloadedHistoryWindow | null = null,
+  hiddenByWindow?: (row: NormalizedChatMessage) => boolean,
 ): { echoes: Map<string, SendEcho>; pending: ChatSend[]; outside: Set<string> } {
   const echoes = new Map<string, SendEcho>();
   const pending: ChatSend[] = [];
   const outside = new Set<string>();
   const claim = (send: ChatSend, index: number) => {
-    echoes.set(send.id, sendEchoOf(rows[index]));
+    const row = rows[index];
+    echoes.set(send.id, sendEchoOf(row));
+    if (send.delivered && !send.unconfirmed && hiddenByWindow?.(row)) outside.add(send.id);
   };
   const users = rows.flatMap((row, index) => (isUserAuthored(row) ? [index] : []));
   const recorded = new Set<number>();

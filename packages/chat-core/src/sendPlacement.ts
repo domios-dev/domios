@@ -89,6 +89,10 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
   return later < 0 ? committed.length : later;
 }
 
+function compareSendTimes(left: ChatSend, right: ChatSend): number {
+  return (left.flowAtMs ?? left.sentAtMs) - (right.flowAtMs ?? right.sentAtMs) || left.sentAtMs - right.sentAtMs;
+}
+
 export function placePendingSends(
   committed: readonly NormalizedChatMessage[],
   pending: readonly ChatSend[],
@@ -97,9 +101,17 @@ export function placePendingSends(
   const represented = committed.filter(row => row.inheritedFromSessionId == null && (row.type === "user" || row.type === "local_command"));
   const representedIds = new Set(represented.map(row => row.id));
   const representedTokens = new Set(represented.flatMap(row => row.correlationId ? [row.correlationId] : []));
-  const ordered = [...pending].sort((left, right) =>
-    (left.flowAtMs ?? left.sentAtMs) - (right.flowAtMs ?? right.sentAtMs) || left.sentAtMs - right.sentAtMs
-    || (left.id < right.id ? -1 : Number(left.id > right.id)));
+  const ordered = [...pending].sort(compareSendTimes);
+  for (let start = 0; start < ordered.length;) {
+    const first = ordered[start];
+    let end = start + 1;
+    while (first.routed && end < ordered.length && ordered[end].routed && compareSendTimes(first, ordered[end]) === 0) end += 1;
+    if (end - start > 1) {
+      const run = ordered.slice(start, end).sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      run.forEach((send, index) => { ordered[start + index] = send; });
+    }
+    start = end;
+  }
   const groups = new Map<string, number[]>();
   ordered.forEach((send, index) => {
     const source = send.matchedRow?.source;

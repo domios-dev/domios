@@ -107,6 +107,31 @@ test("a routed host twin cannot bring an unloaded provider row into the tail", (
     kind: "backfill", authority, range: { start: 0, end: 100 }, rows: [before, provider],
   }).state;
   assert.deepEqual(ids(paged), [before.id, host.id, tail.id]);
+
+  for (const delivery of ["held", "written"] as const) {
+    const projectionMemory = memory();
+    const accepted: DeliverySend = {
+      id: host.id, correlationId: host.id, content: host.content, sentAtMs: Number(at(32)),
+      status: { tab_id: "tab", send_id: host.id, correlationId: host.id, state: delivery, sequence: 1,
+        ledger_id: "ledger", retained_from: 1, error: null,
+        system_send: { content: host.content, sent_at_ms: Number(at(32)) } },
+    };
+    const render = (transcript: typeof live, receipt: DeliverySend) => {
+      const sends = deliveryProjectionSends([receipt]);
+      const projection = projectTranscript(transcript, sends, "source");
+      const entries = stableDeliveryEntries(projection.rows.map(entry), sends, projection.echoes, projectionMemory, projection.outside);
+      return { ids: entries.map(({ msg }) => msg.id), projection };
+    };
+    assert(render(snapshot, accepted).ids.includes(host.id));
+    assert(projectionMemory.pending.has(host.id));
+
+    const delivered: DeliverySend = { ...accepted, status: { ...accepted.status!, state: "delivered", sequence: 2 } };
+    const filtered = render(live, delivered);
+    assert.deepEqual(filtered.ids, [tail.id]);
+    assert.equal(filtered.projection.echoes.get(host.id)?.timestampMs, Number(at(32)));
+    assert(filtered.projection.outside.has(host.id));
+    assert.deepEqual(render(paged, delivered).ids, [before.id, host.id, tail.id]);
+  }
 });
 
 test("a queued send stays after the running output through turn end, while steering uses send time", () => {
