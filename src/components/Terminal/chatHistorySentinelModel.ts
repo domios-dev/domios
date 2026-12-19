@@ -45,7 +45,7 @@ export function browserHistorySentinelObserverFactory(
 export interface HistorySentinelController {
   update(config: ChatHistorySentinelConfig): void;
   /** Asks for a step if the top is near and the last reach has not had one. */
-  ask(): void;
+  ask(source?: "scroll"): void;
   dispose(): void;
 }
 
@@ -60,7 +60,7 @@ export function createHistorySentinelController({
   root: Element | null;
   target: Element;
   config: ChatHistorySentinelConfig;
-  onLoad: () => boolean | void;
+  onLoad: (source?: "scroll") => boolean | void;
   createObserver?: HistorySentinelObserverFactory;
 }): HistorySentinelController {
   let current = config;
@@ -73,11 +73,12 @@ export function createHistorySentinelController({
     observer = null;
     near = asked = false;
   };
-  const ask = () => {
-    if (!near) return;
+  const ask = (source?: "scroll") => {
+    if (!current.active || !current.hasMore) return;
+    if (!near && !(source === "scroll" && root && root.scrollTop <= 1)) return;
     if (current.focusSuspended) asked = true;
     if (asked || current.loading || current.paused || current.stalled) return;
-    asked = onLoad() !== false;
+    asked = onLoad(source) !== false;
   };
   const attach = () => {
     const instance = createObserver((isIntersecting) => {

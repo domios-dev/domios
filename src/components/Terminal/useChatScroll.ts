@@ -260,7 +260,7 @@ export function useChatScroll({
     const anchor = contentAnchorRef.current;
     const older = heightBefore != null;
     const unhandledUserScroll = shouldCaptureChatAnchor(lastViewportRef.current, el, userScrollingRef.current);
-    const target = !anchor || unhandledUserScroll ? null : chatScrollTopForAnchor(el, (older && anchor.below) || anchor);
+    const target = !anchor || unhandledUserScroll ? null : chatScrollTopForAnchor(el, anchor, older);
     if (target != null) writeScrollTop(el, chatLayoutScrollTarget("detached", el, target));
     else if (older) writeScrollTop(el, chatScrollTopAfterPrepend({ scrollHeight: heightBefore, scrollTop: el.scrollTop }, el.scrollHeight));
     if (target == null || anchor?.below) contentAnchorRef.current = captureChatContentAnchor(el);
