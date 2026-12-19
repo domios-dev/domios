@@ -288,7 +288,7 @@ it("ignores capsule beforeinput while composing, for composition input types, an
   expect(textarea.value).toBe(withCapsule);
 });
 
-it("keeps beforeinput capsule deletion working after opening and closing the expanded editor", async () => {
+it("returns focus and the image-chip caret to the compact editor on close", async () => {
   const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "scrollHeight");
   Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", { configurable: true, get: () => 260 });
   try {
@@ -310,14 +310,17 @@ it("keeps beforeinput capsule deletion working after opening and closing the exp
     expect(expandedTextarea.value).toBe("see  ");
 
     await act(async () => sink.current?.([{ path: SHOT_2, kind: "image" }]));
+    const chipEnd = expandedTextarea.value.trimEnd().length;
+    expandedTextarea.setSelectionRange(chipEnd, chipEnd);
     const closeButton = document.querySelector<HTMLButtonElement>('button[aria-label="Close expanded editor"]')!;
     expect(closeButton).not.toBeNull();
-    await act(async () => { closeButton.click(); });
+    await act(async () => { closeButton.focus(); closeButton.click(); });
 
     const collapsedTextarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
     expect(collapsedTextarea).not.toBe(expandedTextarea);
-    const collapsedEnd = collapsedTextarea.value.trimEnd().length;
-    collapsedTextarea.setSelectionRange(collapsedEnd, collapsedEnd);
+    expect(document.activeElement).toBe(collapsedTextarea);
+    expect(collapsedTextarea.selectionStart).toBe(chipEnd);
+    expect(collapsedTextarea.selectionEnd).toBe(chipEnd);
     await act(async () => {
       collapsedTextarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
     });
