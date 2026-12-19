@@ -80,9 +80,33 @@ test("switched provider routes keep their history slots through tail attach, pag
   const replay = { ...delta, rows: [{ ...provider, timestamp: at(70), sourceRecord: undefined }, reply, earlyRoute, host, tiedRoute] };
   assert.deepEqual(view(reduceTranscript(paged, replay).state, [newReceipt, oldReceipt], hosted), full);
 
-  const reloaded = withArchive(snapshot([first, tiedRoute, earlyRoute, olderReply, tail, provider, reply], 0, 300),
+  const reloaded = withArchive(snapshot([first, earlyRoute, tiedRoute, olderReply, tail, provider, reply], 0, 300),
     [old, oldReply, oldTail, boundary]);
   assert.deepEqual(view(reloaded, [newReceipt, oldReceipt], memory()), full);
+});
+
+test("a routed host twin cannot bring an unloaded provider row into the tail", () => {
+  const authority = { sourceSessionId: "codex-thread", sessionBindingNonce: "binding" };
+  const at = (second: number) => String(send.sentAtMs + second * 1000);
+  const provider: NormalizedChatMessage = {
+    id: "provider", type: "user", inboundKind: "tab", content: "opaque", timestamp: at(32), seq: 2,
+  };
+  const host = { ...provider, id: "host", runtimeSourceItemId: provider.id, timestamp: at(60), seq: 4 };
+  const before: NormalizedChatMessage = { id: "before", type: "assistant", content: "", timestamp: at(30), seq: 1 };
+  const tail: NormalizedChatMessage = { id: "tail", type: "assistant", content: "", timestamp: at(40), seq: 3 };
+  const snapshot = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 100, end: 200 }, rows: [tail],
+  }).state;
+  const live = reduceTranscript(snapshot, { kind: "delta", authority, range: null, rows: [provider, host] }).state;
+  const ids = (state: typeof live, sends: Parameters<typeof projectTranscript>[1] = []) =>
+    projectTranscript(state, sends, "source").rows.map(row => row.id);
+  assert.deepEqual(ids(live), [tail.id]);
+  assert.deepEqual(ids(live, [{ ...send, hostSendId: host.id, delivered: false }]), [host.id, tail.id]);
+
+  const paged = reduceTranscript(live, {
+    kind: "backfill", authority, range: { start: 0, end: 100 }, rows: [before, provider],
+  }).state;
+  assert.deepEqual(ids(paged), [before.id, host.id, tail.id]);
 });
 
 test("a queued send stays after the running output through turn end, while steering uses send time", () => {
@@ -178,7 +202,7 @@ test("an unlocated claim of an earlier session stays above a later session's row
   assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([claimed])).rows.map(item => item.id), ["old-work", "local", "new-work"]);
 });
 
-test("a routed send held for a tool boundary stays under the agent's newer output until it is delivered", () => {
+test("a routed receipt without a matched row uses its durable time after a hold and on reload", () => {
   const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
     rows: [{ id: "output", type: "assistant", content: "still working", timestamp: String(send.sentAtMs + 5000) }] }).state;
   const state = memory();
@@ -190,12 +214,13 @@ test("a routed send held for a tool boundary stays under the agent's newer outpu
     assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([held], null, queued)).rows.map(row => row.id), ["output", "local"]);
   }
   const delivered: DeliverySend = { ...held, status: { ...held.status!, state: "delivered", sequence: 2 } };
-  assert(!queuedDeliveryIds([delivered], true, state, send.sentAtMs + 8000).has(send.id));
-  // Delivered after the output it waited under: it stays below that output instead of jumping back to send time.
-  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set(), state.deliveredAt)).rows.map(row => row.id),
-    ["output", "local"]);
-  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set())).rows.map(row => row.id),
-    ["local", "output"], "without the delivery time it would sit at its send time");
+  for (const [projectionMemory, observedAt] of [[state, send.sentAtMs + 8000], [memory(), send.sentAtMs + 60_000]] as const) {
+    const queued = queuedDeliveryIds([delivered], true, projectionMemory, observedAt);
+    assert(!queued.has(send.id));
+    const projection = projectTranscript(transcript, deliveryProjectionSends([delivered], null, queued, projectionMemory.deliveredAt));
+    assert.deepEqual(projection.rows.map(row => row.id), ["local", "output"]);
+    assert.equal(projection.rows[0].timestamp, String(send.sentAtMs));
+  }
 });
 
 test("exact mid-turn image evidence releases tail placement while the agent keeps working", () => {

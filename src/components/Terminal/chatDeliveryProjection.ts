@@ -100,7 +100,7 @@ export function queuedDeliveryIds(
       memory.turnEnds.delete(send.id);
       memory.released.add(send.id);
       memory.releasedAttempt.set(send.id, attempt);
-      if (state === "delivered" && !staleWait) memory.deliveredAt.set(send.id, nowMs);
+      if (state === "delivered" && !staleWait && !systemSend) memory.deliveredAt.set(send.id, nowMs);
     } else memory.turnEnds.set(send.id, turnEnds);
   }
   memory.seen = current;

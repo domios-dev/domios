@@ -7,8 +7,9 @@ import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type Reconcil
 import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
-import { isRoutedInput } from "./routedPresentation";
+import { isRoutedInput, orderTiedRoutes } from "./routedPresentation";
 import { refillShedPage } from "./transcriptReading";
+import { indexTranscriptTimeSlots } from "./transcriptTimeSlots";
 import {
   collectUnsupersededLiveTail,
   dropStaleRunningOlderSegments,
@@ -311,7 +312,8 @@ function placeLiveRows(
   const held = segmentRowIds(segments.filter(segment => !isLiveSegment(segment)));
   const slots = new Map<string, number>();
   const results = new Map<string, number>();
-  const heldTimed: Array<{ slot: number; at: number; row: NormalizedChatMessage }> = [];
+  const heldTimed: Array<{ slot: number; at: number }> = [];
+  const activeTimes = new Map<string | undefined, typeof heldTimed>();
   let lastStoredUserSlot = -1;
   rows.forEach((row, slot) => {
     if (!held.has(row.id)) return;
@@ -319,13 +321,27 @@ function placeLiveRows(
     if (row.type === "user") lastStoredUserSlot = slot;
     if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
     const at = timestampMs(row.timestamp);
-    if (at !== null) heldTimed.push({ slot, at, row });
+    if (at === null) return;
+    const timedSlot = { slot, at };
+    heldTimed.push(timedSlot);
+    if (row.archivedSourceItemId != null) return;
+    const session = activeTimes.get(row.sourceSessionId);
+    if (session) session.push(timedSlot);
+    else activeTimes.set(row.sourceSessionId, [timedSlot]);
   });
+  const activeTimeIndexes = new Map<string | undefined, ReturnType<typeof indexTranscriptTimeSlots>>();
   const slotByTime = (row: NormalizedChatMessage, floor: number, routed: boolean): number => {
     const at = timestampMs(row.timestamp);
     if (at === null) return Number.POSITIVE_INFINITY;
+    if (routed) {
+      let index = activeTimeIndexes.get(row.sourceSessionId);
+      if (!index) {
+        index = indexTranscriptTimeSlots(activeTimes.get(row.sourceSessionId) ?? []);
+        activeTimeIndexes.set(row.sourceSessionId, index);
+      }
+      return index(floor, at);
+    }
     for (const entry of heldTimed) {
-      if (routed && (entry.row.archivedSourceItemId != null || entry.row.sourceSessionId !== row.sourceSessionId)) continue;
       if (entry.slot >= floor && entry.at > at) return entry.slot;
     }
     return Number.POSITIVE_INFINITY;
@@ -415,14 +431,17 @@ function placeLiveRows(
     const group = placed.get(slot);
     if (!group) return [row];
     const routes = group.filter(candidate => timedRoutes.has(candidate.id)).sort((left, right) =>
-      timedRoutes.get(left.id)! - timedRoutes.get(right.id)! || (left.id < right.id ? -1 : Number(left.id > right.id)));
+      timedRoutes.get(left.id)! - timedRoutes.get(right.id)!);
     let next = 0;
     return [...group.map(candidate => timedRoutes.has(candidate.id) ? routes[next++] : candidate), row];
   });
 }
 
 /** Live rows that stand among pages the window does not hold now: kept, but not shown until a page places them. */
-function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
+function unplacedLiveRows(
+  state: TranscriptState,
+  routedTwins: ReadonlyMap<string, NormalizedChatMessage>,
+): ReadonlySet<string> {
   const unplaced = new Set<string>();
   const cursor = transcriptBackfillCursor(state);
   const unloaded = cursor != null ? cursor > 0 || state.segments.some((segment) => segment.shed) : state.evictedOlder > 0;
@@ -459,7 +478,7 @@ function unplacedLiveRows(state: TranscriptState): ReadonlySet<string> {
       if (place && place.prev >= 0 && stored.has(place.order[place.prev])) continue;
       const heldOrd = place ? storedOrdinal.get(place.order[place.held]) : undefined;
       const placeFinished = heldOrd !== undefined && heldOrd < lastStoredUserOrd;
-      if (firstStoredTime !== null && (isRoutedInput(row) || isHistoricalDivider(row)
+      if (firstStoredTime !== null && (isRoutedInput(row) || routedTwins.has(row.id) || isHistoricalDivider(row)
         || isFinishedRuntimeNotice(row, segment, index, placeFinished))) {
         const at = timestampMs(row.timestamp);
         if (at !== null && at < firstStoredTime) unplaced.add(row.id);
@@ -1103,14 +1122,16 @@ export function projectTranscript(
     }
   }
   const retiredIds = new Set(sends.flatMap(send => send.retiredSendIds ?? []));
+  const providerSlots = new Map<string, string>();
   const committedRows = needsRewrite || retiredIds.size > 0
     ? loadedRows.flatMap(row => {
       if (retiredIds.has(row.id)) return [];
       if (!ownInput(row)) return [row];
       const routed = routedTwins.get(row.id);
       if (routed && !retiredIds.has(routed.id)) {
+        providerSlots.set(routed.id, row.id);
         return [{ ...routed, timestamp: row.timestamp ?? routed.timestamp, seq: row.seq,
-          sourceRecord: row.sourceRecord ?? routed.sourceRecord }];
+          sourceRecord: row.sourceRecord ?? routed.sourceRecord, toolFlowId: row.toolFlowId ?? routed.toolFlowId }];
       }
       if (providerIds.has(row.id)) return [];
       if (row.runtimeSourceItemId && routedTwins.get(row.runtimeSourceItemId) === row
@@ -1130,9 +1151,9 @@ export function projectTranscript(
     ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows))
     : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
   // Sends are matched against every row first, so leaving a row out never changes a delivery.
-  const unplaced = unplacedLiveRows(state);
+  const unplaced = unplacedLiveRows(state, routedTwins);
   const unsettled = sends.filter(send => send.delivered !== true || send.unconfirmed === true);
-  const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !unplaced.has(row.id)
+  const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !unplaced.has(providerSlots.get(row.id) ?? row.id)
     || unsettled.some(send => row.id === send.id || row.id === send.hostSendId
       || (send.correlationId != null && row.correlationId === send.correlationId)
       || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow))));
@@ -1141,7 +1162,7 @@ export function projectTranscript(
     : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
-    const projection = { rows: placePendingSends(projectedCommittedRows, pending), pending, echoes, outside };
+    const projection = { rows: placePendingSends(orderTiedRoutes(projectedCommittedRows), pending), pending, echoes, outside };
     rememberTranscriptProjection(state, sends, order, projection);
     return projection;
   }
@@ -1154,7 +1175,7 @@ export function projectTranscript(
   const orderedRows = placeQueuedRows(projectedCommittedRows, row => ownInput(row) && (
     structuredWindow || row.runtimeSourceItemId != null || structuredItems.has(row.id)
   ));
-  const projection = { rows: placePendingSends(orderedRows, pending), pending, echoes, outside };
+  const projection = { rows: placePendingSends(orderTiedRoutes(orderedRows), pending), pending, echoes, outside };
   rememberTranscriptProjection(state, sends, order, projection);
   return projection;
 }

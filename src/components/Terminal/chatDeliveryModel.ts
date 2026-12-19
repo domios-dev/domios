@@ -425,8 +425,8 @@ export function deliveryProjectionSends(
         echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        // A send that waited at the tail flows from where it was delivered or retried, not from an earlier send time.
-        flowAtMs: (send.matchedRow ? send.status?.system_send?.sent_at_ms : undefined)
+        // Routed receipts need the same fallback time in every window.
+        flowAtMs: send.status?.system_send?.sent_at_ms
           ?? Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
         // A voice note waits at the tail only while this window is still preparing it.
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
