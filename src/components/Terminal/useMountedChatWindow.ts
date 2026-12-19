@@ -17,7 +17,7 @@ import {
 } from "./chatMountedWindow";
 import { indexChatTranscript, indexedChatAnchor, type ChatTranscriptIndex } from "./chatMountedTranscript";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
-import { chatAnchorShift, chatRenderTopSpacer, chatShiftAnchorAt, chatSpacerAfterLayout, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight,
+import { chatRenderTopSpacer, chatShiftAnchorAt, chatSpacerAfterLayout, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight, matchChatShiftAnchor,
   chatSpacerTranslation, chatLayoutViewportTop, shouldAbsorbChatShift, unrecordedRowsAbove, type ChatShiftAnchor } from "./chatSpacerDrift";
 
 interface MountedRowTops { rows: ChatShiftAnchor[]; heights: number[]; elements: HTMLElement[] }
@@ -82,7 +82,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const renderedSpacerRef = useRef(0);
   const renderedTranslationRef = useRef(0);
   const lastBaseRef = useRef(0);
-  const shiftAnchorRef = useRef<ChatShiftAnchor | null>(null);
+  const shiftAnchorsRef = useRef<readonly ChatShiftAnchor[]>([]);
   const applyingHeightsRef = useRef(false);
   const velocityRef = useRef<ChatScrollVelocityState | null>(null);
   const flushingRef = useRef(false);
@@ -92,7 +92,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     renderedSpacerRef.current = 0;
     renderedTranslationRef.current = 0;
     lastBaseRef.current = 0;
-    shiftAnchorRef.current = null;
+    shiftAnchorsRef.current = [];
     velocityRef.current = null;
     heights.current.clear();
     transcriptRef.current = undefined;
@@ -170,7 +170,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   useLayoutEffect(() => {
     if (!DEV_BUILD || !active) return;
     return registerChatTraceProbe(sessionKey, () => {
-      const anchor = shiftAnchorRef.current;
+      const anchor = shiftAnchorsRef.current[0];
       const row = anchor && Array.from(scrollRef.current?.querySelectorAll<HTMLElement>("[data-chat-window-row]") ?? [])
         .find(row => row.dataset.chatWindowRow === anchor.id);
       return [driftRef.current, chatSpacerTranslation(live.current.range.top, driftRef.current), live.current.range.start,
@@ -191,18 +191,19 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     }
   }, []);
 
-  const captureShiftAnchor = useCallback(() => {
+  const captureShiftAnchor = useCallback((reconcilePosition = true) => {
     const el = scrollRef.current;
     if (!el) return null;
     const measuredRows = measureRows(el);
     const { rows: tops, heights: measured, elements } = measuredRows;
     const next = chatShiftAnchorAt(tops, measured, el.scrollTop);
-    // A resize above the anchor that its notification has not reported yet is absorbed against the old anchor first;
-    // taking the new anchor now would hide that shift for good. The rows were just measured, so this reads nothing more.
-    // Up to the previous anchor: a row that grew above it may now reach into the view and would be the new anchor itself.
-    const previous = shiftAnchorRef.current ? tops.findIndex((row) => row.id === shiftAnchorRef.current!.id) : -1;
-    const pending = unrecordedRowsAbove(tops, measured, Math.max(previous, next ? tops.indexOf(next) : -1), heights.current);
-    if (pending.length > 0 && !applyingHeightsRef.current) {
+    const nextIndex = next ? tops.indexOf(next) : -1;
+    const previous = matchChatShiftAnchor(shiftAnchorsRef.current, tops);
+    const pending = unrecordedRowsAbove(tops, measured, Math.max(previous?.index ?? -1, nextIndex), heights.current);
+    // A moving prefix can shift the rows before ResizeObserver runs, without changing any row height.
+    const positionChanged = reconcilePosition && !followTailRef.current && userScrollingRef?.current
+      && previous != null && Math.abs(previous.shift) > 0.5;
+    if ((pending.length > 0 || positionChanged) && !applyingHeightsRef.current) {
       applyingHeightsRef.current = true;
       try {
         applyHeightsRef.current(pending.map((index) => [elements[index], measured[index]] as const));
@@ -211,9 +212,13 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       }
       return null;
     }
-    shiftAnchorRef.current = next;
+    const viewportBottom = el.scrollTop + el.clientHeight;
+    shiftAnchorsRef.current = next == null ? [] : [
+      next,
+      ...tops.slice(nextIndex + 1).filter(row => row.top < viewportBottom),
+    ];
     return measuredRows;
-  }, [measureRows, scrollRef]);
+  }, [followTailRef, measureRows, scrollRef, userScrollingRef]);
 
   const writeSpacerLayout = useCallback((spacer: HTMLElement | null, base: number, drift: number) => {
     const heightPx = chatSpacerHeight(base, drift);
@@ -232,47 +237,47 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const el = scrollRef.current;
     const spacer = topSpacerRef.current;
     if (!el || !spacer || el.clientHeight === 0) return;
-    const anchor = shiftAnchorRef.current;
+    const anchors = shiftAnchorsRef.current;
     const base = live.current.range.top;
     if (followTailRef.current) {
       if (driftRef.current !== 0 || renderedSpacerRef.current !== base || renderedTranslationRef.current !== 0) {
         writeSpacerLayout(spacer, base, 0);
       }
-      if (DEV_BUILD && chatTraceActive(keyRef.current)) chatTraceEdge(keyRef.current, "absorb", [chatAnchorShift(anchor,
-        anchor ? measureRows(el).rows.find(row => row.id === anchor.id) : null), 0, driftRef.current]);
+      if (DEV_BUILD && chatTraceActive(keyRef.current)) chatTraceEdge(keyRef.current, "absorb",
+        [anchors.length ? matchChatShiftAnchor(anchors, measureRows(el).rows)?.shift ?? 0 : 0, 0, driftRef.current]);
       driftRef.current = 0;
-      shiftAnchorRef.current = null;
+      shiftAnchorsRef.current = [];
       anchorRef.current = null;
       return;
     }
     else {
       const prefix = spacerPrefix(el, spacer);
-      const absorb = anchor != null
+      const absorb = anchors.length > 0
         && shouldAbsorbChatShift({ pinned: false, userScrolling: userScrollingRef?.current ?? false });
       if (!absorb) {
         writeSpacerLayout(spacer, base, driftRef.current);
       }
       const currentSpacerHeight = Number.parseFloat(spacer.style.height) || 0;
       const currentOffset = currentSpacerHeight + renderedTranslationRef.current;
-      const measured = absorb ? measureRows(el).rows.find((row) => row.id === anchor.id) : null;
+      const match = absorb ? matchChatShiftAnchor(anchors, measureRows(el).rows) : null;
       if (DEV_BUILD && chatTraceActive(keyRef.current)) {
-        const traced = !absorb && anchor ? measureRows(el).rows.find(row => row.id === anchor.id) : measured;
-        chatTraceEdge(keyRef.current, "absorb", [chatAnchorShift(anchor, traced), Number(absorb), driftRef.current]);
+        const traced = !absorb && anchors.length ? matchChatShiftAnchor(anchors, measureRows(el).rows) : match;
+        chatTraceEdge(keyRef.current, "absorb", [traced?.shift ?? 0, Number(absorb), driftRef.current]);
       }
       const next = chatSpacerAfterLayout({
         base,
         drift: driftRef.current,
-        shift: chatAnchorShift(anchor, measured),
-        absorb: absorb && measured != null,
+        shift: match?.shift ?? 0,
+        absorb: match != null,
         viewportHeight: el.clientHeight,
         scrollTop: el.scrollTop,
         prefix,
-        currentOffset: absorb && measured != null ? currentOffset : undefined,
+        currentOffset: match != null ? currentOffset : undefined,
       });
       driftRef.current = next.drift;
     }
     writeSpacerLayout(spacer, base, driftRef.current);
-    captureShiftAnchor();
+    captureShiftAnchor(false);
   }, [captureShiftAnchor, followTailRef, measureRows, scrollRef, userScrollingRef, writeSpacerLayout]);
 
   const foldDrift = useCallback(() => {
@@ -341,8 +346,9 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       return;
     }
     const velocity = velocityRef.current?.velocity ?? 0;
+    const beforeClamp = skipShiftAnchor ? null : captureShiftAnchor();
     const { top, driftClamped } = clampTopSpacerDrift(el, spacer, current.range.top);
-    const captured = !skipShiftAnchor || driftClamped ? captureShiftAnchor() : null;
+    const captured = driftClamped ? captureShiftAnchor(false) : beforeClamp;
     if (!current.active) return;
     if (captureAnchor) {
       const measured = captured ?? measureRows(el);
@@ -388,7 +394,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     targetRef.current = null;
     driftRef.current = 0;
     velocityRef.current = null;
-    shiftAnchorRef.current = null;
+    shiftAnchorsRef.current = [];
     const height = el?.clientHeight || viewport.current.height;
     viewport.current = { top: 0, height };
     writeSpacerLayout(spacer, 0, 0);
@@ -410,7 +416,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     driftRef.current = 0;
     renderedTranslationRef.current = 0;
     velocityRef.current = null;
-    shiftAnchorRef.current = null;
+    shiftAnchorsRef.current = [];
     const height = el?.clientHeight || viewport.current.height;
     const current = live.current;
     const total = current.transcript.geometry.offset(current.transcript.geometry.count);

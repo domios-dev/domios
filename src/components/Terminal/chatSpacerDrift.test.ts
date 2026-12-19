@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
 import { chatAnchorShift, chatRenderTopSpacer, chatShiftAnchorAt, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight,
-  shouldAbsorbChatShift, chatSpacerTranslation, unrecordedRowsAbove } from "./chatSpacerDrift";
+  matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation, unrecordedRowsAbove } from "./chatSpacerDrift";
 
 test("a row above the anchor that grew before its resize notification landed is still owed its shift", () => {
   // A command card above the view grew 420px while the finger moved and new rows arrived below; its notification was
@@ -129,6 +129,18 @@ test("a day separator leaving the anchor row for a prepended page is absorbed as
   const before = { id: "a", top: 500, contentTop: 528 };
   const afterPrepend = { id: "a", top: 900, contentTop: 900 };
   assert.equal(chatAnchorShift(before, afterPrepend), 372);
+});
+
+test("uses a surviving visible row to absorb a collapse above it even when row heights did not change", () => {
+  const before = [{ id: "folded", top: 1540 }, { id: "survives", top: 1660, contentTop: 1680 }];
+  const after = [{ id: "survives", top: 1004, contentTop: 1024 }];
+  const matched = matchChatShiftAnchor(before, after);
+  assert.deepEqual(matched, { index: 0, shift: -656 });
+  const base = 800;
+  const next = chatSpacerAfterLayout({ base, drift: 0, shift: matched!.shift, absorb: true,
+    viewportHeight: 600, scrollTop: 1555, currentOffset: base });
+  assert.equal(next.scrollBy, 0);
+  assert.equal(after[0].contentTop + next.drift - 1555, before[1].contentTop - 1600 + 45);
 });
 
 test("mounting above during a user scroll holds the previous top spacer until layout measures the new rows", () => {
