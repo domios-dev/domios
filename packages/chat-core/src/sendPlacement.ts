@@ -98,7 +98,8 @@ export function placePendingSends(
   const representedIds = new Set(represented.map(row => row.id));
   const representedTokens = new Set(represented.flatMap(row => row.correlationId ? [row.correlationId] : []));
   const ordered = [...pending].sort((left, right) =>
-    (left.flowAtMs ?? left.sentAtMs) - (right.flowAtMs ?? right.sentAtMs) || left.sentAtMs - right.sentAtMs);
+    (left.flowAtMs ?? left.sentAtMs) - (right.flowAtMs ?? right.sentAtMs) || left.sentAtMs - right.sentAtMs
+    || (left.id < right.id ? -1 : Number(left.id > right.id)));
   const groups = new Map<string, number[]>();
   ordered.forEach((send, index) => {
     const source = send.matchedRow?.source;

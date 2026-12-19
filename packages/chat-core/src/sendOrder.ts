@@ -42,6 +42,7 @@ export interface ChatSend {
   correlationId?: string;
   /** The host ledger's id for this send, which also keys the user row the host writes for it. */
   hostSendId?: string;
+  routed?: boolean;
   echo?: SendEcho;
   matchedRow?: MatchedRow;
   delivered?: boolean;
@@ -75,7 +76,8 @@ export function matchesMatchedRow(row: NormalizedChatMessage, matchedRow: Matche
   }
   return record.kind === "structured"
     && record.thread_id === matchedRow.source.source_session_id
-    && (row.id === record.item_id || row.sourceMessageId === record.item_id || row.runtimeSourceItemId === record.item_id);
+    && (row.id === record.item_id || row.archivedSourceItemId === record.item_id
+      || row.sourceMessageId === record.item_id || row.runtimeSourceItemId === record.item_id);
 }
 
 /** The row lies where the claimed record's identity is comparable: its session and, for JSONL, its file incarnation. */
@@ -227,7 +229,12 @@ export function reconcileSends(
     }
     // Identity, not text: the host may rewrite an attachment's path or label in the row it records.
     const hostRow = send.hostSendId == null ? undefined
-      : users.find((candidate) => !recorded.has(candidate) && rows[candidate].id === send.hostSendId);
+      : users.find((candidate) => {
+        const row = rows[candidate];
+        return !recorded.has(candidate) && (row.id === send.hostSendId
+          || (send.routed && row.archivedSourceItemId === send.hostSendId
+            && (send.matchedRow == null || row.sourceSessionId === send.matchedRow.source.source_session_id)));
+      });
     if (hostRow != null) {
       recorded.add(hostRow);
       claim(send, hostRow);
@@ -248,6 +255,11 @@ export function reconcileSends(
       if (index != null) {
         recorded.add(index);
         claim(send, index);
+        continue;
+      }
+      if (send.routed && send.delivered && !send.unconfirmed
+        && authority?.sourceSessionId != null && send.matchedRow.source.source_session_id !== authority.sourceSessionId) {
+        outside.add(send.id);
         continue;
       }
       if (!send.unconfirmed && claimPrecedesWindow(send, authority, rows, windowStart, rowIndexById)) {

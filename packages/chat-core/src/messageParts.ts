@@ -109,7 +109,7 @@ export function projectTranscriptParts(
   return projected.map(row => {
     if (row.type !== "user" || row.correlationId != null || row.sourceSessionId == null || row.inheritedFromSessionId != null) return row;
     const session = row.sourceSessionId;
-    const send = routedClaims.get(structuredRouteKey(session, row.id))
+    const send = routedClaims.get(structuredRouteKey(session, row.archivedSourceItemId ?? row.id))
       ?? (row.runtimeSourceItemId == null ? undefined : routedClaims.get(structuredRouteKey(session, row.runtimeSourceItemId)))
       ?? (session === sourceSessionId ? routedSends.get(row.id) : undefined);
     if (!send || (send.matchedRow && !matchesMatchedRow(row, send.matchedRow))) return row;

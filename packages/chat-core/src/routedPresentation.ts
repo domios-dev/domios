@@ -5,6 +5,10 @@ import { userEchoBody } from "./userEchoBody";
 
 type Frame = Extract<MessageSegment, { type: "frame" }>;
 
+export function isRoutedInput(row: NormalizedChatMessage): boolean {
+  return row.type === "user" && (row.inboundKind != null || row.segments?.some(segment => segment.type === "frame") === true);
+}
+
 function canRetainRoutedPresentation(row: NormalizedChatMessage): boolean {
   return row.type === "user"
     && !row.segments?.some(segment => segment.type !== "text" && segment.type !== "paste" && segment.type !== "partial_frame");
