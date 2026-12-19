@@ -219,7 +219,7 @@ note = """
   const before = { numStartups: 3, projects: { "/work/app": { history: [1], mcpServers: { db: { type: "stdio", command: "db", args: ["--password", "hunter2"] } } } } };
   const box = machine({ [config]: JSON.stringify(before, null, 2) });
   const listed = ok(box.call(claudeMcpDialect, { op: "list" }), "list");
-  assert.equal(listed.toggle, false);
+  assert.equal(listed.toggle, true);
   assert.deepEqual(listed.servers.map((s) => [s.name, s.scope, s.args]), [["db", "local", ["--password", MASK]]]);
   assert.deepEqual(listed.files.map((f) => [f.scope, f.path, f.exists]), [["user", config, true], ["local", config, true], ["project", project, false]]);
 
@@ -241,10 +241,80 @@ note = """
   assert.equal(JSON.parse(box.files[project]).mcpServers.web.type, "http", "a file that did not exist is created");
   assert.ok(!box.locks.includes(project) && !box.locks.includes(config), "the settings file itself is never locked");
 
-  assert.match(refused(box.call(claudeMcpDialect, { op: "plan", change: { kind: "enable", scope: "project", name: "web", enabled: false } })), /cannot turn a server off/);
   const broken = machine({ [project]: "{ // note\n}" });
   assert.match(ok(broken.call(claudeMcpDialect, { op: "list" }), "list").files[2].error!, /not plain JSON/);
   assert.match(refused(broken.call(claudeMcpDialect, { op: "plan", change: { kind: "put", scope: "project", name: "x", create: true, command: "x" } })), /not plain JSON/);
+}
+
+{
+  const configHome = "/accounts/work";
+  const config = `${configHome}/.claude.json`;
+  const project = "/work/app/.mcp.json";
+  const projectText = '{"mcpServers":{"web":{"type":"http","url":"https://web.dev/mcp"}}}';
+  const before = {
+    numStartups: 1,
+    mcpServers: { user: { command: "user", env: { TOKEN: KEY } } },
+    projects: {
+      "/work/app": { disabledMcpServers: ["other"], mcpServers: { local: { command: "local" } } },
+      "/work/elsewhere": { disabledMcpServers: ["web"] },
+    },
+  };
+  const box = machine({ [config]: JSON.stringify(before), [project]: projectText });
+  const call = (request: Parameters<typeof box.call>[1]) => box.call(claudeMcpDialect, { ...request, configHome });
+  const entries = () => ok(call({ op: "list" }), "list").servers.map(({ name, enabled }) => [name, enabled]);
+  assert.deepEqual(entries(), [["user", true], ["local", true], ["web", true]]);
+  for (const [scope, name] of [["user", "user"], ["local", "local"], ["project", "web"]] as const) {
+    const change = { kind: "enable", scope, name, enabled: false } as const;
+    const plan = ok(call({ op: "plan", change }), "plan");
+    assert.equal(plan.path, config);
+    assert.deepEqual(JSON.parse(plan.before!), { [name]: { enabled: true } });
+    assert.deepEqual(JSON.parse(plan.after!), { [name]: { enabled: false } });
+    assert.ok(!JSON.stringify(plan).includes(KEY));
+    ok(call({ op: "apply", change, revision: plan.revision }), "apply");
+    assert.match(refused(call({ op: "apply", change, revision: plan.revision })), /changed since/);
+  }
+  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", false]]);
+  assert.deepEqual(box.writes, [config, config, config]);
+  assert.equal(box.files[project], projectText);
+  assert.deepEqual(JSON.parse(box.files[config]), {
+    ...before,
+    projects: {
+      ...before.projects,
+      "/work/app": { ...before.projects["/work/app"], disabledMcpServers: ["other", "user", "local", "web"] },
+    },
+  });
+
+  const repair = { kind: "put", scope: "user", name: "user", create: false, command: "repaired", env: [{ name: "TOKEN", value: null }] } as const;
+  const repairChange = { ...repair, env: [...repair.env] };
+  const repairPlan = ok(call({ op: "plan", change: repairChange }), "plan");
+  ok(call({ op: "apply", change: repairChange, revision: repairPlan.revision }), "apply");
+  assert.deepEqual(JSON.parse(box.files[config]).mcpServers.user, { type: "stdio", command: "repaired", args: [], env: { TOKEN: KEY } });
+  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", false]]);
+
+  const change = { kind: "enable", scope: "project", name: "web", enabled: true } as const;
+  const plan = ok(call({ op: "plan", change }), "plan");
+  box.files[project] = projectText.replace("web.dev", "repaired.dev");
+  assert.match(refused(call({ op: "apply", change, revision: plan.revision })), /changed since/);
+  const reviewed = ok(call({ op: "plan", change }), "plan");
+  box.files[config] = box.files[config].replace('"numStartups":1', '"numStartups":2');
+  ok(call({ op: "apply", change, revision: reviewed.revision }), "apply");
+  assert.deepEqual(entries(), [["user", false], ["local", false], ["web", true]]);
+  assert.equal(JSON.parse(box.files[config]).numStartups, 2);
+  assert.deepEqual(JSON.parse(box.files[config]).projects["/work/app"].disabledMcpServers, ["other", "user", "local"]);
+  assert.equal(box.files[project], projectText.replace("web.dev", "repaired.dev"));
+}
+
+{
+  const project = "/work/app/.mcp.json";
+  const projectText = '{"mcpServers":{"web":{"command":"web"}}}';
+  const box = machine({ [project]: projectText });
+  const change = { kind: "enable", scope: "project", name: "web", enabled: false } as const;
+  const plan = ok(box.call(claudeMcpDialect, { op: "plan", change }), "plan");
+  assert.equal(box.files[plan.path], undefined);
+  box.failWrites();
+  assert.match(refused(box.call(claudeMcpDialect, { op: "apply", change, revision: plan.revision })), /Nothing changed/);
+  assert.equal(box.files[plan.path], undefined);
+  assert.equal(box.files[project], projectText);
 }
 
 {

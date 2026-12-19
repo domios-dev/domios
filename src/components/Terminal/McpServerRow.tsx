@@ -36,7 +36,8 @@ export function McpServerRow({
   const statusLabel = status
     ? mcpStatusLabel(status)
     : mcp.snapshot?.available ? "Not loaded" : null;
-  const isDisabled = status === "disabled" || entry?.enabled === false;
+  const liveDisabled = live?.status === "disabled";
+  const fileDisabled = entry?.enabled === false;
   const meta = live ? mcpServerMeta(live) : entry ? `${mcpScopeLabel(entry.scope)}, ${entry.transport}` : null;
   const pending = mcp.pending && "serverName" in mcp.pending && mcp.pending.serverName === name ? mcp.pending.kind : null;
   // A harness that cannot restart one server can still read its settings again and restart them all.
@@ -88,8 +89,8 @@ export function McpServerRow({
           </Button>
         )}
         {live?.canToggle && (
-          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`${isDisabled ? "Enable" : "Disable"} ${name}`} onClick={() => mcp.toggle(name, isDisabled)}>
-            {pending === "toggle" ? "Updating..." : isDisabled ? "Enable" : "Disable"}
+          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`${liveDisabled ? "Enable" : "Disable"} ${name}`} onClick={() => mcp.toggle(name, liveDisabled)}>
+            {pending === "toggle" ? "Updating..." : liveDisabled ? "Enable" : "Disable"}
           </Button>
         )}
         {fileToggle && (
@@ -97,10 +98,10 @@ export function McpServerRow({
             variant="ghost"
             size="compact"
             disabled={config.busy}
-            aria-label={`${isDisabled ? "Enable" : "Disable"} ${name}`}
-            onClick={() => void config.preview({ kind: "enable", scope: fileToggle.scope, name, enabled: isDisabled })}
+            aria-label={`${fileDisabled ? "Enable" : "Disable"} ${name}`}
+            onClick={() => void config.preview({ kind: "enable", scope: fileToggle.scope, name, enabled: fileDisabled })}
           >
-            {isDisabled ? "Enable" : "Disable"}
+            {fileDisabled ? "Enable" : "Disable"}
           </Button>
         )}
         {entry && (
