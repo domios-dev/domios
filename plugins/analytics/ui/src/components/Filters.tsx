@@ -2,6 +2,12 @@ import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import type { AnalyticsModelKey } from "@codeterm/plugin-sdk";
 import { Segmented } from "../../../../../src/components/shared/Segmented";
+import {
+  COMPARE_DEFAULT_FILTERS,
+  FAIRNESS_OPTIONS,
+  type CompareFilterState,
+  type FairnessMode,
+} from "../model/compare";
 import { formatCount } from "../model/format";
 import {
   modelOptions,
@@ -11,12 +17,21 @@ import {
   type Catalog,
   type FilterOption,
 } from "../model/options";
-import { activeFilterCount, NO_FILTERS, sameModel, toggled, type FilterGroupId, type FilterState } from "../model/query";
+import {
+  activeFilterCount,
+  NO_FILTERS,
+  ROLE_FILTER_OPTIONS,
+  sameModel,
+  toggled,
+  type FilterGroupId,
+  type FilterState,
+} from "../model/query";
 import { RANGE_OPTIONS, type RangePreset } from "../model/range";
 
 export type OpenFilter = FilterGroupId | "sheet" | null;
 
 export const FILTER_GROUPS: Array<{ id: FilterGroupId; label: string }> = [
+  { id: "roles", label: "Role" },
   { id: "providers", label: "Harness" },
   { id: "models", label: "Model" },
   { id: "workspaces", label: "Workspace" },
@@ -24,8 +39,19 @@ export const FILTER_GROUPS: Array<{ id: FilterGroupId; label: string }> = [
   { id: "plans", label: "Plan" },
 ];
 
+function roleOptions(): FilterOption<string | null>[] {
+  return ROLE_FILTER_OPTIONS.map((option) => ({
+    id: option.value === null ? "role~none" : `role=${option.value}`,
+    value: option.value,
+    label: option.label,
+    unnamed: option.value === null,
+  }));
+}
+
 function optionsFor(group: FilterGroupId, catalog: Catalog): FilterOption<unknown>[] {
   switch (group) {
+    case "roles":
+      return roleOptions();
     case "providers":
       return providerOptions(catalog);
     case "models":
@@ -142,6 +168,80 @@ function FilterSheet({
   );
 }
 
+function CompareFilterControls({
+  preset,
+  onPreset,
+  compareFilters,
+  onCompareFilters,
+  rangeText,
+  narrow,
+}: {
+  preset: RangePreset;
+  onPreset: (preset: RangePreset) => void;
+  compareFilters: CompareFilterState;
+  onCompareFilters: (next: CompareFilterState) => void;
+  rangeText: string;
+  narrow: boolean;
+}) {
+  const defaultsActive = compareFilters.providers.length === 0 && compareFilters.roles.length === 0;
+
+  return (
+    <div className="analytics-filterbar" data-testid="analytics-compare-filters">
+      <Segmented
+        value={preset}
+        options={RANGE_OPTIONS}
+        onChange={onPreset}
+        aria-label="Range"
+        data-testid="analytics-range"
+        height={narrow ? 36 : 26}
+        className="analytics-range"
+      />
+      <Segmented
+        value={compareFilters.fairness}
+        options={FAIRNESS_OPTIONS}
+        onChange={(fairness: FairnessMode) => onCompareFilters({ ...compareFilters, fairness })}
+        aria-label="Fairness"
+        data-testid="analytics-compare-fairness"
+        height={narrow ? 36 : 26}
+        className="analytics-seg"
+      />
+      <span className="mc-board-chip" data-testid="analytics-compare-default-filters" aria-label="Default compare filters">
+        Role <b>all</b> · Provider <b>all</b>
+      </span>
+      {compareFilters.fairness === "same_task_class" && (
+        <label className="analytics-compare-class">
+          <span className="mc-board-caption">Task class tag</span>
+          <input
+            type="text"
+            data-testid="analytics-compare-class-tag"
+            className="analytics-compare-class-input"
+            value={compareFilters.taskClassTag}
+            placeholder="work:frontend"
+            onChange={(event) =>
+              onCompareFilters({
+                ...compareFilters,
+                taskClassTag: event.target.value,
+                taskClassSection: "",
+              })
+            }
+          />
+        </label>
+      )}
+      {!defaultsActive && (
+        <button
+          type="button"
+          data-testid="analytics-compare-reset-defaults"
+          className="mc-board-more"
+          onClick={() => onCompareFilters({ ...COMPARE_DEFAULT_FILTERS })}
+        >
+          Reset defaults
+        </button>
+      )}
+      <span className="mc-board-caption analytics-range-caption">{rangeText}</span>
+    </div>
+  );
+}
+
 export function FilterControls({
   preset,
   onPreset,
@@ -153,6 +253,9 @@ export function FilterControls({
   open,
   onOpen,
   turnsInView,
+  mode = "overview",
+  compareFilters,
+  onCompareFilters,
 }: {
   preset: RangePreset;
   onPreset: (preset: RangePreset) => void;
@@ -164,6 +267,9 @@ export function FilterControls({
   open: OpenFilter;
   onOpen: (open: OpenFilter) => void;
   turnsInView: number | null;
+  mode?: "overview" | "compare";
+  compareFilters?: CompareFilterState;
+  onCompareFilters?: (next: CompareFilterState) => void;
 }) {
   const panelBase = useId();
   const bar = useRef<HTMLDivElement>(null);
@@ -178,6 +284,19 @@ export function FilterControls({
     document.addEventListener("pointerdown", onPointer);
     return () => document.removeEventListener("pointerdown", onPointer);
   }, [open, onOpen]);
+
+  if (mode === "compare" && compareFilters && onCompareFilters) {
+    return (
+      <CompareFilterControls
+        preset={preset}
+        onPreset={onPreset}
+        compareFilters={compareFilters}
+        onCompareFilters={onCompareFilters}
+        rangeText={rangeText}
+        narrow={narrow}
+      />
+    );
+  }
 
   const range = (
     <Segmented
@@ -232,7 +351,7 @@ export function FilterControls({
               aria-controls={open === group.id ? panelId : undefined}
               onClick={() => onOpen(open === group.id ? null : group.id)}
             >
-              {group.label} <b>{selected > 0 ? selected : "All"}</b>
+              {group.label} <b>{selected > 0 ? selected : group.id === "roles" ? "all" : "All"}</b>
             </button>
             {open === group.id && (
               <div id={panelId} role="dialog" aria-label={`${group.label} filter`} data-panel={group.id} className="analytics-popover">

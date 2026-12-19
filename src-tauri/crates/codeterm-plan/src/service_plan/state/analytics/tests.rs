@@ -24,7 +24,19 @@ fn query(group_by: AnalyticsGroupBy) -> AnalyticsQuery {
         filters: AnalyticsFilters::default(),
         group_by,
         scope: None,
+        jev_split: false,
     }
+}
+
+#[test]
+fn jev_split_is_a_query_option_off_unless_the_caller_asks() {
+    let base = r#"{"range":{"from":"2026-09-01","to":"2026-09-03","tz":"UTC"},
+        "bucket":"day","group_by":"role"#;
+    let off: AnalyticsQuery = serde_json::from_str(&format!("{base}\"}}")).unwrap();
+    let on: AnalyticsQuery =
+        serde_json::from_str(&format!("{base}\",\"jev_split\":true}}")).unwrap();
+    assert!(!off.jev_split);
+    assert!(on.jev_split);
 }
 
 fn buckets() -> Vec<BucketBound> {
@@ -49,6 +61,13 @@ fn directory() -> ScopeDirectory {
         "pl-team".into(),
         DirectoryPlan {
             title: "Teamed".into(),
+            team_id: Some("team-1".into()),
+        },
+    );
+    directory.plans.insert(
+        "pl_h8v6b8".into(),
+        DirectoryPlan {
+            title: "Compare port".into(),
             team_id: Some("team-1".into()),
         },
     );
@@ -80,16 +99,63 @@ fn row(
     uncached: u64,
     output: u64,
 ) -> TokenAggregateRow {
+    row_with(
+        bucket, provider, model, workspace, plan, None, None, input, uncached, output,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row_with(
+    bucket: usize,
+    provider: &str,
+    model: Option<&str>,
+    workspace: Option<&str>,
+    plan: Option<&str>,
+    role: Option<&str>,
+    effort: Option<&str>,
+    input: u64,
+    uncached: u64,
+    output: u64,
+) -> TokenAggregateRow {
+    row_with_turns(
+        bucket, provider, model, workspace, plan, role, effort, input, uncached, output, 1,
+    )
+}
+
+fn row_with_turns(
+    bucket: usize,
+    provider: &str,
+    model: Option<&str>,
+    workspace: Option<&str>,
+    plan: Option<&str>,
+    role: Option<&str>,
+    effort: Option<&str>,
+    input: u64,
+    uncached: u64,
+    output: u64,
+    turns: u64,
+) -> TokenAggregateRow {
+    // Team comes from the row column (never plans.db). Mirror plan fixtures.
+    let team_id = match plan {
+        Some("pl-team") | Some("pl_h8v6b8") => Some("team-1".into()),
+        Some("pl-orphan-team") => Some("team-gone".into()),
+        Some("pl-solo") | Some("pl-gone") | None => None,
+        Some(_) => None,
+    };
     TokenAggregateRow {
         bucket,
         provider: provider.into(),
         model: model.map(str::to_string),
         workspace_id: workspace.map(str::to_string),
+        team_id,
         plan_id: plan.map(str::to_string),
-        turns: 1,
+        role: role.map(str::to_string),
+        effort: effort.map(str::to_string),
+        turns,
         input_tokens: input,
         uncached_input_tokens: uncached,
         output_tokens: output,
+        ..Default::default()
     }
 }
 
@@ -160,6 +226,7 @@ fn project_at(
         ledger,
         allowance: &[],
         now,
+        task_fold: None,
     })
 }
 
@@ -218,6 +285,20 @@ fn analytics_host_validation_refuses_malformed_ranges_filters_and_mesh_scope() {
         }),
         invalid
     );
+    assert_eq!(
+        refused(|q| q.filters.roles = Some(vec![Some(" worker".into())])),
+        invalid
+    );
+    assert_eq!(
+        refused(|q| {
+            q.filters.roles = Some(
+                (0..=MAX_FILTER_KEYS)
+                    .map(|i| Some(format!("r{i}")))
+                    .collect(),
+            )
+        }),
+        invalid
+    );
     let foreign = AnalyticsRefusalKind::ForeignScope;
     assert_eq!(
         refused(|q| {
@@ -272,6 +353,21 @@ fn analytics_host_validation_refuses_malformed_ranges_filters_and_mesh_scope() {
             provider: "prov-a".into(),
             model: None,
         }])
+    );
+    let with_effort: AnalyticsQuery = serde_json::from_value(serde_json::json!({
+        "range": range,
+        "bucket": "day",
+        "group_by": "provider_model",
+        "filters": {
+            "roles": [null, "worker"],
+            "providers": ["prov-a"]
+        }
+    }))
+    .unwrap();
+    assert_eq!(with_effort.group_by, AnalyticsGroupBy::ProviderModel);
+    assert_eq!(
+        with_effort.filters.roles,
+        Some(vec![None, Some("worker".to_string())])
     );
 }
 
@@ -439,12 +535,34 @@ fn analytics_host_groups_every_dimension_with_honest_null_keys() {
     assert_eq!(by_model.tokens.groups[2].label, None);
     let last = &by_model.tokens.series[2];
     assert_eq!(last.totals.map(|totals| totals.new_input), Some(7));
+    // Series segments are the group-by roots, the same keys as tokens.groups.
     assert_eq!(
         last.groups
             .iter()
-            .map(|group| (group.key.provider.as_deref(), group.key.id.as_deref()))
+            .map(|group| (
+                group.key.id.as_deref(),
+                group.key.dimension,
+                group.totals.new_input,
+            ))
             .collect::<Vec<_>>(),
-        vec![(Some("prov-b"), Some("m2")), (Some("prov-a"), Some("m1"))]
+        vec![
+            (Some("prov-b"), Dimension::Provider, 4),
+            (Some("prov-a"), Dimension::Provider, 3),
+        ]
+    );
+    let summed: u64 = last.groups.iter().map(|group| group.totals.new_input).sum();
+    assert_eq!(summed, last.totals.unwrap().new_input);
+    assert!(
+        by_model.tokens.groups.iter().all(|provider| {
+            provider.children.iter().all(|model| {
+                model.key.dimension == Dimension::Model
+                    && model
+                        .children
+                        .iter()
+                        .all(|effort| effort.key.dimension == Dimension::Effort)
+            })
+        }),
+        "ProviderModel nests model→effort"
     );
 
     let by_workspace = project(&query(AnalyticsGroupBy::Workspace), &ledger);
@@ -462,11 +580,18 @@ fn analytics_host_groups_every_dimension_with_honest_null_keys() {
         Some("Alpha")
     );
     assert_eq!(by_workspace.tokens.groups[2].label, None);
-    assert!(by_workspace
-        .tokens
-        .groups
-        .iter()
-        .all(|group| group.children.is_empty()));
+    assert!(
+        by_workspace.tokens.groups.iter().all(|workspace| {
+            workspace.children.iter().all(|model| {
+                model.key.dimension == Dimension::Model
+                    && model
+                        .children
+                        .iter()
+                        .all(|effort| effort.key.dimension == Dimension::Effort)
+            })
+        }),
+        "Workspace nests model→effort"
+    );
 
     let by_team = project(&query(AnalyticsGroupBy::Team), &ledger);
     assert_eq!(
@@ -474,12 +599,11 @@ fn analytics_host_groups_every_dimension_with_honest_null_keys() {
         vec![
             (None, Some(KeyReason::NoTeam)),
             (Some("team-1"), None),
-            (None, Some(KeyReason::PlanDeleted)),
             (Some("team-gone"), Some(KeyReason::TeamDeleted)),
         ]
     );
     assert_eq!(by_team.tokens.groups[1].label.as_deref(), Some("Red"));
-    assert_eq!(by_team.tokens.groups[3].label, None);
+    assert_eq!(by_team.tokens.groups[2].label, None);
 
     let by_plan = project(&query(AnalyticsGroupBy::Plan), &ledger);
     assert_eq!(
@@ -717,6 +841,7 @@ fn analytics_host_allowance_stays_account_level_and_money_is_never_recorded() {
         ledger: &LedgerRead::Disabled,
         allowance: &readings,
         now: NOW,
+        task_fold: None,
     })
     .unwrap();
     assert_eq!(snapshot.allowance.len(), 1);
@@ -728,5 +853,86 @@ fn analytics_host_allowance_stays_account_level_and_money_is_never_recorded() {
     assert_eq!(snapshot.money, MoneyBlock::NOT_RECORDED);
     let json = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(json["allowance"][0]["attribution"]["team"], "unavailable");
+    assert_eq!(json["allowance"][0]["attribution"]["effort"], "unavailable");
     assert!(json["money"].get("spend_cents").is_none());
 }
+
+#[test]
+fn analytics_host_roles_filter_selects_null_and_named_roles() {
+    let ledger = recorded(
+        coverage_from(Some(START), Some(START), Some(START)),
+        vec![
+            row_with(
+                0,
+                "prov-a",
+                Some("m1"),
+                Some("ws-1"),
+                Some("pl-team"),
+                Some("worker"),
+                Some("high"),
+                10,
+                10,
+                1,
+            ),
+            row_with(
+                0,
+                "prov-a",
+                Some("m1"),
+                Some("ws-1"),
+                Some("pl-team"),
+                Some("planner"),
+                Some("high"),
+                5,
+                5,
+                1,
+            ),
+            row_with(
+                0,
+                "prov-a",
+                Some("m1"),
+                Some("ws-1"),
+                Some("pl-team"),
+                None,
+                Some("low"),
+                2,
+                2,
+                1,
+            ),
+        ],
+        Vec::new(),
+    );
+    let new_input = |edit: fn(&mut AnalyticsFilters)| {
+        let mut filtered = query(AnalyticsGroupBy::ProviderModel);
+        edit(&mut filtered.filters);
+        project(&filtered, &ledger)
+            .tokens
+            .totals
+            .map(|totals| totals.new_input)
+    };
+    assert_eq!(
+        new_input(|f| f.roles = Some(vec![Some("worker".into())])),
+        Some(10)
+    );
+    assert_eq!(new_input(|f| f.roles = Some(vec![None])), Some(2));
+    assert_eq!(
+        new_input(|f| {
+            f.roles = Some(vec![Some("worker".into()), None]);
+        }),
+        Some(12)
+    );
+    assert_eq!(
+        new_input(|f| f.roles = Some(Vec::new())),
+        Some(17),
+        "an empty roles list is no filter"
+    );
+    let mut worker = query(AnalyticsGroupBy::ProviderModel);
+    worker.filters.roles = Some(vec![Some("worker".into())]);
+    let snapshot = project(&worker, &ledger);
+    assert_eq!(
+        keys(&snapshot.tokens.groups[0].children[0].children),
+        vec![(Some("high"), None)]
+    );
+}
+
+#[path = "overview_fold_tests.rs"]
+mod overview_fold_tests;

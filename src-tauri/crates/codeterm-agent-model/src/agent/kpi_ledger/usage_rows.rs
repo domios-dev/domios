@@ -17,6 +17,9 @@ pub use codeterm_plugin::token_usage::CumulativeUsage;
 pub struct UsageCursorState {
     pub offset: u64,
     pub cumulative: Option<CumulativeUsage>,
+    /// Stamp (epoch ms) of the last request-bearing input read, so the first response
+    /// after a restart still has its start.
+    pub input_stamp_ms: Option<u64>,
 }
 
 /// One provider response re-derived from its transcript. `observed` holds the
@@ -39,6 +42,9 @@ pub struct UsageRebuildOutcome {
     pub responses: u64,
     pub legacy_rows_removed: u64,
     pub unattributed_responses: u64,
+    /// Ledger totals once the rebuild finished, so a repeat run is comparable by eye.
+    pub usage_facts: u64,
+    pub usage_rejects: u64,
     #[serde(skip)]
     pub plans: BTreeSet<String>,
 }
@@ -84,6 +90,11 @@ impl LegacyRow {
             dedup_key: Some(response.key.clone()),
             workspace_id: self.workspace_id.clone(),
             tab_kind: None,
+            team_id: None,
+            effort: None,
+            quota_weekly_pct: None,
+            work_unit_id: None,
+            duration_ms: None,
         }
     }
 }
@@ -102,7 +113,7 @@ impl KpiLedger {
             .transaction()
             .map_err(|e| format!("kpi ledger usage transaction: {}", e))?;
         for event in events {
-            Self::insert_with(&tx, event)?;
+            Self::insert_with(&tx, event, false)?;
         }
         upsert_cursor(&tx, source_path, cursor)?;
         tx.commit()
@@ -185,7 +196,7 @@ impl KpiLedger {
             match owner {
                 Some(row) => {
                     outcome.plans.extend(row.plan_id.clone());
-                    Self::insert_with(&tx, &row.token_event(response))?;
+                    Self::insert_with(&tx, &row.token_event(response), true)?;
                 }
                 None => {
                     if !merge_existing(&tx, response)? {
@@ -258,7 +269,7 @@ fn claim_legacy_row(
 }
 
 const CURSOR_COLUMNS: &str = "source_path, cursor_offset, cumulative_input, cumulative_cached, \
-                              cumulative_output, cumulative_total";
+                              cumulative_output, cumulative_total, input_stamp_ms";
 
 fn cursor_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, UsageCursorState)> {
     let totals = (
@@ -281,6 +292,7 @@ fn cursor_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, UsageCurs
         UsageCursorState {
             offset: r.get::<_, i64>(1)? as u64,
             cumulative,
+            input_stamp_ms: r.get::<_, Option<i64>>(6)?.map(|ms| ms as u64),
         },
     ))
 }
@@ -342,14 +354,16 @@ fn store_cursor(
         r#"
         INSERT INTO kpi_usage_cursors (
             source_path, cursor_offset,
-            cumulative_input, cumulative_cached, cumulative_output, cumulative_total
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            cumulative_input, cumulative_cached, cumulative_output, cumulative_total,
+            input_stamp_ms
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ON CONFLICT(source_path) DO UPDATE SET
             cursor_offset = excluded.cursor_offset,
             cumulative_input = excluded.cumulative_input,
             cumulative_cached = excluded.cumulative_cached,
             cumulative_output = excluded.cumulative_output,
-            cumulative_total = excluded.cumulative_total
+            cumulative_total = excluded.cumulative_total,
+            input_stamp_ms = excluded.input_stamp_ms
         "#,
         params![
             source_path,
@@ -358,6 +372,7 @@ fn store_cursor(
             totals.map(|t| t.cached_input as i64),
             totals.map(|t| t.output as i64),
             totals.map(|t| t.total as i64),
+            cursor.input_stamp_ms.map(|ms| ms as i64),
         ],
     )
     .map_err(|e| format!("kpi ledger cursor upsert: {}", e))?;

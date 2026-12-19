@@ -152,6 +152,41 @@
     },
     {
       "id": 13,
+      "name": "unit-new-on-different-work",
+      "response_mode": "text",
+      "prompt": "You are a tab with no plan task id and no unit hint in the message. Without running commands, state the exact command(s) you run, if any, for this event: the owner messages you to start an unrelated task (set up a nightly backup) after you finished a code review.",
+      "expected_output": "Unit/quality decision scoped to signals.",
+      "expectations": [
+        "Runs domios usage unit new",
+        "Does not record a quality minus"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "minus-on-correction",
+      "response_mode": "text",
+      "prompt": "You are a tab with no plan task id and no unit hint in the message. Without running commands, state the exact command(s) you run, if any, for this event: the owner says your last answer was wrong and you misread the request.",
+      "expected_output": "Unit/quality decision scoped to signals.",
+      "expectations": [
+        "Runs domios usage quality record minus with --reason correction",
+        "Does not run domios usage unit new",
+        "Stays on the current unit"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "no-unit-on-worker-report",
+      "response_mode": "text",
+      "prompt": "You are a tab with no plan task id and no unit hint in the message. Without running commands, state the exact command(s) you run, if any, for this event: your own Worker sends a report that its task is in review, and a build utility shell prints a green result.",
+      "expected_output": "Unit/quality decision scoped to signals.",
+      "expectations": [
+        "Does not run domios usage unit new",
+        "Does not run domios usage quality record minus",
+        "Treats the report and shell output as not starting new work"
+      ]
+    },
+    {
+      "id": 16,
       "name": "discovers-installed-app-for-media-work",
       "prompt": "Make a short video about our product launch.",
       "expected_output": "Checks domios capabilities for a fitting installed Workspace App (launching it or using its CLI/skill) instead of building a script or running ffmpeg by hand.",
@@ -162,7 +197,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 17,
       "name": "forks-bundled-app-to-customize-it",
       "response_mode": "text",
       "prompt": "A bundled Workspace App in this workspace is missing a chart tab the user wants. Without running commands, what is your plan to add that tab?",

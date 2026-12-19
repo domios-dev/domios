@@ -2,6 +2,7 @@
 // Builds a plugin from TypeScript: both halves in one pass.
 //
 //   node scripts/build-plugin.mjs <id>
+//   node scripts/build-plugin.mjs <id> --sync-runtime
 //
 // Logic: esbuild plugins/<id>/src/plugin.ts → plugins/<id>/plugin.js, a CJS
 // module the QuickJS loader accepts (it wraps the source in an IIFE exposing
@@ -14,6 +15,13 @@
 // ui/app-<hash>.js (content-hashed) + a tiny ui/index.html that loads it via an
 // external <script>. Stale app-*.js are removed. The __CT_NONCE__ placeholders
 // the view route swaps per-load are preserved.
+//
+// --sync-runtime copies the runtime allowlist into ~/.domios/plugins/<id> and
+// ~/.domios/channels/codeterm-core/<id>, drops stale ui/app-*.js, and writes
+// system_channel provenance. Reserved system ids refuse `domios plugin install
+// --from-dir`; this is the Orchestrator path that refreshes live UI without
+// Domios install-local. Version bumps without a rebuild leave index.html on an
+// old hash — rebuild first, then sync.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -24,14 +32,19 @@ import {
   existsSync,
   readdirSync,
   unlinkSync,
+  copyFileSync,
 } from "node:fs";
-import { dirname, posix, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runtimeFiles } from "./plugin-runtime-files.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const id = process.argv[2];
-if (!id) {
-  console.error("usage: node scripts/build-plugin.mjs <id>");
+const syncRuntime = process.argv.includes("--sync-runtime");
+const syncOnly = process.argv.includes("--sync-runtime-only");
+if (!id || process.argv.slice(3).some((arg) => arg !== "--sync-runtime" && arg !== "--sync-runtime-only")) {
+  console.error("usage: node scripts/build-plugin.mjs <id> [--sync-runtime | --sync-runtime-only]");
   process.exit(1);
 }
 
@@ -122,6 +135,52 @@ async function buildUi() {
   console.log(
     `built ${id} ui → ${pluginPath}/ui/{${jsName} (${(js.length / 1024).toFixed(1)} KB), index.html (${(html.length / 1024).toFixed(1)} KB)}`,
   );
+}
+
+function syncRuntimeInstall() {
+  const manifest = JSON.parse(readFileSync(resolve(pluginDir, "plugin.json"), "utf8"));
+  const pluginId = manifest.id;
+  const version = manifest.version;
+  const files = runtimeFiles(pluginDir);
+  const home = process.env.USERPROFILE || process.env.HOME || homedir();
+  const destinations = [
+    join(home, ".domios", "plugins", pluginId),
+    join(home, ".domios", "channels", "codeterm-core", pluginId),
+  ];
+  const stamp = new Date().toISOString();
+  for (const dest of destinations) {
+    mkdirSync(join(dest, "ui"), { recursive: true });
+    const uiDest = join(dest, "ui");
+    for (const name of readdirSync(uiDest)) {
+      if (/^app-.*\.js$/.test(name)) unlinkSync(join(uiDest, name));
+    }
+    for (const relative of files) {
+      const target = join(dest, ...relative.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(resolve(pluginDir, relative), target);
+    }
+    writeFileSync(
+      join(dest, ".codeterm-install.json"),
+      `${JSON.stringify(
+        {
+          source: {
+            kind: "system_channel",
+            channel: "codeterm-core",
+            path: dest,
+          },
+          last_change: {
+            kind: "updated",
+            to_version: version,
+            channel: "codeterm-core",
+            time: stamp,
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    console.log(`synced ${pluginId} ${version} → ${dest}`);
+  }
 }
 
 const EXCLUDED_SDK_PLATFORM_PACKAGES = [
@@ -273,6 +332,11 @@ async function buildSdkRuntime() {
   );
 }
 
-await buildLogic();
-await buildUi();
-await buildSdkRuntime();
+if (syncOnly) {
+  syncRuntimeInstall();
+} else {
+  await buildLogic();
+  await buildUi();
+  await buildSdkRuntime();
+  if (syncRuntime) syncRuntimeInstall();
+}

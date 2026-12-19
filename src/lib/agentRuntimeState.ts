@@ -308,7 +308,7 @@ export function runtimeStateFromSnapshot(
 ): AgentRuntimeState | null {
   if (!next) return current?.state === "loaded" && current.history === "complete" ? current : null;
   if (current && next.epoch < current.epoch) return current;
-  if (current?.epoch === next.epoch) {
+  if (current && current.epoch === next.epoch) {
     if (current.notice && next.notice === undefined) next = { ...next, notice: current.notice };
     if (current.authAuthority !== undefined && next.authAuthority === undefined) {
       next = { ...next, authAuthority: current.authAuthority };

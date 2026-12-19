@@ -144,6 +144,17 @@ domios plan skill edit <slug>
 
 Keep the oracle immutable and record keep/discard/supersede honestly. Promote a generally reusable recipe only during retrospective.
 
+## Model and effort advice
+
+Before and after a wave, run skill `model-choice-from-overview`: it reads `domios plugin analytics cohorts` and you quote the verb's labels and advice; never recompute them.
+
+- A cohort `under-powered` on first-pass failure: propose higher effort or a stronger model.
+- Quality comparable at high cost (`overkill`): propose a cheaper or different model.
+- Propose only models in the connected catalog (`domios plugin list`, `domios model-provider list`).
+- An exploratory cohort gets a probe proposal only, never a ranking claim.
+- Run one probe task, then re-read the cohorts before the next.
+- The owner approves every change; never change a role's model or effort without it.
+
 ## Closeout
 
 An effort is complete only when:

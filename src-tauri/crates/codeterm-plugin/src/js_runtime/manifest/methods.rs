@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::provider::{ActionStyle, PathOpenKind, SettingField};
 
-use super::{IntegrationKind, PluginManifest};
+use super::{IntegrationKind, PluginManifest, ScheduleDecl, SignalHintDecl};
 
 impl PluginManifest {
     /// Parse a manifest from a `plugin.json` file on disk.
@@ -108,6 +108,8 @@ impl PluginManifest {
         {
             return Err("binaryTransfer limits exceed the host bounds".into());
         }
+        ScheduleDecl::validate_all(&manifest.schedules)?;
+        SignalHintDecl::validate_all(&manifest.signal_hints)?;
         manifest.capabilities.validate_tab_menu()?;
         manifest.capabilities.validate_surfaces()?;
         manifest.capabilities.validate_view_host_actions()?;

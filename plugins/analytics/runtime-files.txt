@@ -2,3 +2,5 @@ plugin.js
 plugin.json
 runtime-files.txt
 ui/
+settings.schema.json
+review-prompt.md

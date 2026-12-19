@@ -7,27 +7,42 @@ import { AllowanceCard } from "./components/AllowanceCard";
 import { Banner } from "./components/Banner";
 import { Breakdown } from "./components/Breakdown";
 import { ChartCard } from "./components/ChartCard";
+import { AdviceView } from "./components/AdviceView";
+import { CompareView } from "./components/CompareView";
 import { FilterControls, type OpenFilter } from "./components/Filters";
 import { Header } from "./components/Header";
 import { TotalsTiles } from "./components/Tiles";
 import type { Measure } from "./model/chart";
+import {
+  COMPARE_DEFAULT_FILTERS,
+  compareView,
+  type CompareFilterState,
+  type DashboardMode,
+} from "./model/compare";
+import { adviceView } from "./model/advice";
 import { groupLabels, toneMap } from "./model/keys";
-import { activeFilterCount, NO_FILTERS, type FilterState } from "./model/query";
+import { activeFilterCount, DEFAULT_GROUP_BY, NO_FILTERS, type FilterState } from "./model/query";
 import { rangeCaption, type RangePreset } from "./model/range";
 import { dashboardView } from "./model/view";
-import { useAnalytics } from "./useAnalytics";
+import { useAdvice } from "./useAdvice";
+import { useAnalytics, useCompareAnalytics } from "./useAnalytics";
 import { useNarrow } from "./useNarrow";
 
 export function Dashboard() {
   const narrow = useNarrow();
+  const [mode, setMode] = useState<DashboardMode>("overview");
   const [preset, setPreset] = useState<RangePreset>("7d");
-  const [groupBy, setGroupBy] = useState<AnalyticsGroupBy>("provider_model");
+  const [groupBy, setGroupBy] = useState<AnalyticsGroupBy>(DEFAULT_GROUP_BY);
   const [measure, setMeasure] = useState<Measure>("new_input");
   const [filters, setFilters] = useState<FilterState>(NO_FILTERS);
+  const [compareFilters, setCompareFilters] = useState<CompareFilterState>(COMPARE_DEFAULT_FILTERS);
   const [openFilter, setOpenFilter] = useState<OpenFilter>(null);
   const data = useAnalytics({ preset, groupBy, filters });
+  const compare = useCompareAnalytics({ preset, filters: compareFilters, enabled: mode === "compare" });
+  const advice = useAdvice(mode === "overview");
   const filterCount = activeFilterCount(filters);
   const view = dashboardView(data.outcome, filterCount > 0);
+  const compareState = compareView(compare.outcome);
   const snapshot = "snapshot" in view ? view.snapshot : null;
   const catalogGroups = data.catalog[groupBy]?.tokens.groups;
   const tones = useMemo(() => toneMap(catalogGroups ?? []), [catalogGroups]);
@@ -63,112 +78,133 @@ export function Dashboard() {
     </button>
   );
   const allowance = snapshot && <AllowanceCard snapshot={snapshot} catalog={data.catalog} filters={filters} />;
+  const busy = mode === "compare" ? compare.refreshing : data.refreshing;
 
   return (
     <main
       className="mc-board analytics"
       data-testid="analytics-dashboard"
       data-layout={narrow ? "narrow" : "wide"}
-      data-view={view.kind}
+      data-view={mode === "compare" ? compareState.kind : view.kind}
+      data-mode={mode}
       aria-labelledby="analytics-title"
-      aria-busy={data.refreshing}
+      aria-busy={busy}
     >
-      <Header snapshot={snapshot} filterCount={filterCount} />
+      <Header snapshot={snapshot} filterCount={filterCount} mode={mode} onMode={setMode} />
       <FilterControls
-        preset={preset}
-        onPreset={setPreset}
-        filters={filters}
-        onFilters={setFilters}
-        catalog={data.catalog}
-        rangeText={rangeCaption(data.range)}
-        narrow={narrow}
-        open={openFilter}
-        onOpen={(next) => (next === null ? closeFilter() : setOpenFilter(next))}
-        turnsInView={snapshot?.tokens.totals?.turns ?? null}
-      />
+          preset={preset}
+          onPreset={setPreset}
+          filters={filters}
+          onFilters={setFilters}
+          catalog={data.catalog}
+          rangeText={rangeCaption(mode === "compare" ? compare.range : data.range)}
+          narrow={narrow}
+          open={openFilter}
+          onOpen={(next) => (next === null ? closeFilter() : setOpenFilter(next))}
+          turnsInView={snapshot?.tokens.totals?.turns ?? null}
+          mode={mode}
+          compareFilters={compareFilters}
+          onCompareFilters={setCompareFilters}
+        />
 
-      {view.kind === "loading" && (
-        <DeferredLoader state="present" role="status" aria-label="Loading analytics" className="analytics-loading">
-          <div className="analytics-skeleton" />
-          <div className="analytics-skeleton" />
-          <div className="analytics-skeleton analytics-skeleton-tall" />
-        </DeferredLoader>
-      )}
-
-      {view.kind === "host_unavailable" && (
-        <Banner testId="analytics-host-unavailable" tone="error" title="Analytics didn't answer" action={retry}>
-          The host couldn't read this machine's analytics. Figures are hidden rather than shown as zero.
-        </Banner>
-      )}
-
-      {view.kind === "refused" && (
-        <Banner testId="analytics-refused" tone="error" title="This query was refused" action={filterCount > 0 ? clear : retry}>
-          {view.message}
-        </Banner>
-      )}
-
-      {view.kind === "ledger_unavailable" && (
+      {mode === "compare" ? (
         <>
-          <Banner testId="analytics-ledger-unavailable" tone="error" title="Can't read the KPI ledger" action={retry}>
-            {view.reason ?? "The host gave no reason"}. Figures are hidden rather than shown as zero.
-          </Banner>
-          <TotalsTiles snapshot={view.snapshot} unavailable />
+          <CompareView view={compareState} onRetry={compare.refresh} classMissing={compare.classMissing} />
           {allowance}
         </>
-      )}
-
-      {view.kind === "nothing_recorded" && (
+      ) : (
         <>
-          <BoardPanel testId="analytics-nothing-recorded" title="Nothing recorded yet">
-            <BoardPanelSection>
-              <p className="mc-board-note">
-                No turns are recorded on this machine yet. Recording is on; totals start with the first agent turn that reports token counts.
-              </p>
-            </BoardPanelSection>
-          </BoardPanel>
-          {allowance}
-        </>
-      )}
+          {view.kind === "loading" && (
+            <DeferredLoader state="present" role="status" aria-label="Loading analytics" className="analytics-loading">
+              <div className="analytics-skeleton" />
+              <div className="analytics-skeleton" />
+              <div className="analytics-skeleton analytics-skeleton-tall" />
+            </DeferredLoader>
+          )}
 
-      {view.kind === "no_match" && (
-        <>
-          <BoardPanel testId="analytics-no-match" title="No matches">
-            <BoardPanelSection>
-              <p className="mc-board-note">No turns match these filters in this range, and recording is on. Widen the range or clear the filters.</p>
-              {clear}
-            </BoardPanelSection>
-          </BoardPanel>
-          {allowance}
-        </>
-      )}
-
-      {view.kind === "data" && (
-        <>
-          {view.recordingOff && (
-            <Banner testId="analytics-recording-off" tone="warn" title="Recording is off">
-              Turns and tabs aren't recorded while {view.snapshot.recording.enable_setting ?? "KPI recording"} is off, so every bucket reads
-              as not recorded. Turn it on in Settings.
+          {view.kind === "host_unavailable" && (
+            <Banner testId="analytics-host-unavailable" tone="error" title="Analytics didn't answer" action={retry}>
+              The host couldn't read this machine's analytics. Figures are hidden rather than shown as zero.
             </Banner>
           )}
-          <TotalsTiles snapshot={view.snapshot} unavailable={false} />
-          {view.snapshot.money.state === "not_recorded" && (
-            <p className="mc-board-note">
-              <b>Tokens, not money.</b> Domios records token counts per turn and applies no prices.
-            </p>
+
+          {view.kind === "refused" && (
+            <Banner testId="analytics-refused" tone="error" title="This query was refused" action={filterCount > 0 ? clear : retry}>
+              {view.message}
+            </Banner>
           )}
-          <ChartCard
-            snapshot={view.snapshot}
-            tones={tones}
-            labels={labels}
-            measure={measure}
-            onMeasure={setMeasure}
-            nowMs={data.nowMs}
-            narrow={narrow}
+
+          {view.kind === "ledger_unavailable" && (
+            <>
+              <Banner testId="analytics-ledger-unavailable" tone="error" title="Can't read the KPI ledger" action={retry}>
+                {view.reason ?? "The host gave no reason"}. Figures are hidden rather than shown as zero.
+              </Banner>
+              <TotalsTiles snapshot={view.snapshot} unavailable />
+              {allowance}
+            </>
+          )}
+
+          {view.kind === "nothing_recorded" && (
+            <>
+              <BoardPanel testId="analytics-nothing-recorded" title="Nothing recorded yet">
+                <BoardPanelSection>
+                  <p className="mc-board-note">
+                    No turns are recorded on this machine yet. Recording is on; totals start with the first agent turn that reports token counts.
+                  </p>
+                </BoardPanelSection>
+              </BoardPanel>
+              {allowance}
+            </>
+          )}
+
+          {view.kind === "no_match" && (
+            <>
+              <BoardPanel testId="analytics-no-match" title="No matches">
+                <BoardPanelSection>
+                  <p className="mc-board-note">No turns match these filters in this range, and recording is on. Widen the range or clear the filters.</p>
+                  {clear}
+                </BoardPanelSection>
+              </BoardPanel>
+              {allowance}
+            </>
+          )}
+
+          {view.kind === "data" && (
+            <>
+              {view.recordingOff && (
+                <Banner testId="analytics-recording-off" tone="warn" title="Recording is off">
+                  Turns and tabs aren't recorded while {view.snapshot.recording.enable_setting ?? "KPI recording"} is off, so every bucket reads
+                  as not recorded. Turn it on in Settings.
+                </Banner>
+              )}
+              <TotalsTiles snapshot={view.snapshot} unavailable={false} />
+              {view.snapshot.money.state === "not_recorded" && (
+                <p className="mc-board-note">
+                  <b>Tokens, not money.</b> Domios records token counts per turn and applies no prices.
+                </p>
+              )}
+              <ChartCard
+                snapshot={view.snapshot}
+                tones={tones}
+                labels={labels}
+                measure={measure}
+                onMeasure={setMeasure}
+                nowMs={data.nowMs}
+                narrow={narrow}
+              />
+              <div className="analytics-columns">
+                <Breakdown snapshot={view.snapshot} tones={tones} groupBy={groupBy} onGroupBy={setGroupBy} narrow={narrow} roles={filters.roles} />
+                {allowance}
+              </div>
+            </>
+          )}
+          <AdviceView
+            view={adviceView(advice.outcome)}
+            starting={advice.starting}
+            startError={advice.startError}
+            onStart={advice.start}
+            onRetry={advice.refresh}
           />
-          <div className="analytics-columns">
-            <Breakdown snapshot={view.snapshot} tones={tones} groupBy={groupBy} onGroupBy={setGroupBy} narrow={narrow} />
-            {allowance}
-          </div>
         </>
       )}
 

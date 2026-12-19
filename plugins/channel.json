@@ -37,8 +37,8 @@
     {
       "id": "analytics",
       "path": "analytics",
-      "version": "1.10.25",
-      "minCodeterm": "1.19.0"
+      "version": "1.10.58",
+      "minCodeterm": "1.24.1"
     },
     {
       "id": "browser",
