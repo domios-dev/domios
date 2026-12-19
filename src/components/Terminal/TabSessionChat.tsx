@@ -80,7 +80,7 @@ import { ComposerApprovalDock } from "./ComposerApprovalDock";
 import { mergeRuntimePromptDetail } from "./composerModels";
 import { ManagedTabBar } from "./ManagedTabBar";
 import { managedTabPresentation } from "../../lib/managedTab";
-import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
+import { ChatHistoryTopSentinel, type ChatHistoryLoadSource } from "./ChatHistoryTopSentinel";
 import { PendingPromptCard } from "./PendingPromptCard";
 import { agentIdentity, AgentStateIndicator } from "./AgentStateIndicator";
 import { ComposerToolbarProvider } from "./composerToolbar";
@@ -485,8 +485,8 @@ function TabSessionChatBody({
   });
 
   useOlderRowsReveal({ olderRowsRead, revealReadRows }, gestureOwned);
-  const handleLoadOlder = useLatestCallback((source: "sentinel" | "manual") => {
-    if (source === "manual") detachScroll();
+  const handleLoadOlder = useLatestCallback((source: ChatHistoryLoadSource) => {
+    if (source !== "sentinel") detachScroll();
     return loadOlder(chatFollowTailRef.current) !== false;
   }, [tabId]);
 
@@ -1075,7 +1075,7 @@ function TabSessionChatBody({
           railsVisible={railsVisible}
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
-          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} userScrollingRef={chatUserScrollingRef} onReadUp={resumeOlder}
+          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} userScrollingRef={chatUserScrollingRef} gestureOwned={gestureOwned} onReadUp={resumeOlder}
           beginning={backfillNotice === "exhausted"} olderLost={backfillNotice === "lost"}
           olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}

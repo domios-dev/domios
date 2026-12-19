@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChatHistoryTopSentinel, type ChatHistoryTopSentinelProps } from "./ChatHistoryTopSentinel";
 import type { HistorySentinelObserverFactory } from "./chatHistorySentinelModel";
+import { chatSpacerFold } from "./chatSpacerDrift";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -117,6 +118,37 @@ describe("ChatHistoryTopSentinel", () => {
     expect(port.latest().disconnected).toBe(true);
     await act(async () => port.latest().deliver(true));
     expect(loads()).toBe(2);
+  });
+
+  it("requests the older page when an upward gesture settles at the top after folding drift", async () => {
+    const userScrollingRef = { current: true };
+    const requests: string[] = [];
+    const { port, render, scrollRef } = await mount({
+      gestureOwned: true,
+      userScrollingRef,
+      onLoadOlder: source => {
+        requests.push(source);
+        return source === "scroll";
+      },
+    });
+    const scroller = scrollRef.current!;
+    scroller.scrollTop = 90;
+    await act(async () => scroller.dispatchEvent(new Event("scroll")));
+    await act(async () => port.latest().deliver(true));
+    await act(async () => {
+      scroller.scrollTop = 60;
+      scroller.dispatchEvent(new Event("scroll"));
+      port.latest().deliver(false);
+    });
+    expect(requests).toEqual(["sentinel", "sentinel"]);
+
+    userScrollingRef.current = false;
+    scroller.scrollTop += chatSpacerFold(0, 60).scrollBy;
+    await render({ gestureOwned: false });
+    expect(scroller.scrollTop).toBe(0);
+    expect(requests).toEqual(["sentinel", "sentinel", "scroll"]);
+    await act(async () => port.latest().deliver(true));
+    expect(requests).toEqual(["sentinel", "sentinel", "scroll"]);
   });
 
   it("exposes a keyboard-reachable control with visible label-in-name and a single polite deferred loader", async () => {

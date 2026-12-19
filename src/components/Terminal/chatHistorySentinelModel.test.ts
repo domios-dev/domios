@@ -47,6 +47,30 @@ const baseConfig: ChatHistorySentinelConfig = {
 };
 
 describe("chatHistorySentinelModel", () => {
+  it("accepts an explicit upward reach at the top even before the observer reports it", () => {
+    const root = document.createElement("div");
+    const port = createFakeObserverPort();
+    const requests: (string | undefined)[] = [];
+    root.scrollTop = 90;
+    const controller = createHistorySentinelController({
+      root,
+      target: document.createElement("div"),
+      config: baseConfig,
+      onLoad: source => { requests.push(source); },
+      createObserver: port.createObserver,
+    });
+
+    controller.ask("scroll");
+    expect(requests).toEqual([]);
+    root.scrollTop = 0;
+    controller.ask();
+    expect(requests).toEqual([]);
+    controller.ask("scroll");
+    controller.ask("scroll");
+    expect(requests).toEqual(["scroll"]);
+    controller.dispose();
+  });
+
   it("triggers exactly one load per intersection reach and re-arms only after leaving", () => {
     const root = document.createElement("div");
     const target = document.createElement("div");
