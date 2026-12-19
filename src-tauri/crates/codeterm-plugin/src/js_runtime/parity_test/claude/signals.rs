@@ -13,7 +13,8 @@ fn parity_claude_mcp_config_lists_toggle_state_and_previews_project_repair() {
     std::fs::create_dir(&cwd).unwrap();
     std::fs::create_dir(&home).unwrap();
     let canonical = std::fs::canonicalize(&cwd).unwrap();
-    let key = codeterm_paths::strip_verbatim_prefix(&canonical.to_string_lossy()).replace('\\', "/");
+    let key =
+        codeterm_paths::strip_verbatim_prefix(&canonical.to_string_lossy()).replace('\\', "/");
     let config = home.join(".claude.json");
     std::fs::write(
         &config,
@@ -45,7 +46,8 @@ fn parity_claude_mcp_config_lists_toggle_state_and_previews_project_repair() {
         .unwrap()
         .unwrap();
     assert_eq!(preview["ok"], true, "{preview}");
-    let after: serde_json::Value = serde_json::from_str(preview["after"].as_str().unwrap()).unwrap();
+    let after: serde_json::Value =
+        serde_json::from_str(preview["after"].as_str().unwrap()).unwrap();
     assert_eq!(
         after,
         json!({ "fixture": { "type": "stdio", "command": "repaired", "args": [] } })
