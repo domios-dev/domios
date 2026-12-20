@@ -486,7 +486,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             }
             return Ok(UserDrain::Idle);
         }
-        None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
+        None => match crate::async_runtime::block_on(engine::ensure_if_not_stopped(svc, tab)) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]
@@ -500,6 +500,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     return Ok(UserDrain::Idle);
                 }
                 if degrade_ends_held_sends(&reason, published_state(svc, tab).as_deref()) {
+                    log::debug!("[delivery-stage] tab={tab} runtime failed before write: {reason}");
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
