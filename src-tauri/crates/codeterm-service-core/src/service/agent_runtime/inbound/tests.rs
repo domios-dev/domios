@@ -490,20 +490,51 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
 
 #[test]
 fn a_digest_never_folds_past_a_send_that_needs_its_own_prompt() {
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let (fixture, tab, peer, cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, next, _server) = blocking_turn_server(peer);
-    submit_busy_turn(svc, &tab);
+    let (release, next, server) = blocking_turn_server(peer);
+    let session = submit_busy_turn(svc, &tab);
+    let epoch = session.context.lock().epoch;
     hold_behind_turn(svc, &tab, "opaque first");
     let command = hold_behind_turn(svc, &tab, "/opaque-command");
 
     release.send(()).unwrap();
+    let first = await_next(next);
     assert_eq!(
-        await_next(next)["params"]["text"],
-        "opaque first",
+        first["params"]["text"], "opaque first",
         "a lone message keeps its own wire text"
     );
-    assert_eq!(queued(svc, &tab), [command.send_id]);
+    assert_eq!(queued(svc, &tab), [command.send_id.clone()]);
+
+    let mut peer = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut peer = server.await.unwrap();
+            let reply = json!({"id": first["id"], "result": {}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut line = String::new();
+            assert!(peer.read_line(&mut line).await.unwrap() > 0);
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["params"]["sendId"], command.send_id);
+            assert_eq!(request["params"]["text"], "/opaque-command");
+            let reply = json!({"id": request["id"], "result": {}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            peer
+        })
+        .await
+        .expect("both prompts complete on the original peer")
+    });
+    await_owner_idle(&fixture, &tab);
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut peer);
+    assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab).unwrap()));
+    assert_eq!(session.context.lock().epoch, epoch);
+    drop(cleanup);
 }
 
 fn claimed_head(
