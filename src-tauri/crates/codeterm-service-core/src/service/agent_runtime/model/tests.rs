@@ -1126,3 +1126,38 @@ fn requested_exit_unloads_cleanly_without_failure_code_or_reason() {
         Some(codeterm_plugin::agent_runtime::RuntimeFailureCode::ProcessUnavailable)
     );
 }
+#[test]
+fn degradation_diagnostic_is_emitted_once_per_transition_and_excludes_stderr() {
+    let mut state = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = state.begin();
+    let failure = RuntimeFailure::ProcessExited {
+        code: Some(17),
+        signal: None,
+        stderr: "opaque output".into(),
+        requested: false,
+    };
+
+    assert!(state.degrade(epoch, &failure));
+    assert!(state.take_degradation(epoch + 1).is_none());
+    let first = state.take_degradation(epoch).unwrap();
+    assert_eq!(
+        first.reason,
+        "process_exited exit_code=Some(17) signal=None"
+    );
+    assert_eq!(first.attempts, 0);
+    assert!(!first.exhausted);
+    assert!(state.degrade(epoch, &failure));
+    assert!(state.take_degradation(epoch).is_none());
+
+    assert!(state.degrade_budget_exhausted(epoch, 2, 2, &failure));
+    let exhausted = state.take_degradation(epoch).unwrap();
+    assert_eq!(exhausted.reason, first.reason);
+    assert_eq!(exhausted.attempts, 2);
+    assert!(exhausted.exhausted);
+    assert!(state.degrade_budget_exhausted(epoch, 2, 2, &failure));
+    assert!(state.take_degradation(epoch).is_none());
+
+    let next = state.begin();
+    assert!(state.degrade(next, &failure));
+    assert!(state.take_degradation(next).is_some());
+}

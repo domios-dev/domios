@@ -93,7 +93,7 @@ pub(super) fn send(
         serde_json::to_value(&status).unwrap_or_default(),
     );
     drop(reservation);
-    super::engine::clear_person_stop(tab);
+    super::engine::note_send_admission(tab);
     svc.drain_user_owner(tab)?;
     let status = svc
         .chat_send_ledger

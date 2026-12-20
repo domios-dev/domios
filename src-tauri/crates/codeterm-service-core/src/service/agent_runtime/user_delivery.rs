@@ -486,7 +486,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             }
             return Ok(UserDrain::Idle);
         }
-        None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
+        None => match crate::async_runtime::block_on(engine::ensure_if_not_stopped(svc, tab)) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]

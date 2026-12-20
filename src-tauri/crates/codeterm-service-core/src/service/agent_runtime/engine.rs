@@ -56,7 +56,7 @@ pub(crate) fn recovering(tab: &str) -> bool {
 pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
     for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop_session(&session))
 }
-pub(crate) use recovery::{clear_person_stop, is_person_stop, person_stopped};
+pub(crate) use recovery::{clear_person_stop, is_person_stop, note_send_admission, person_stopped};
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
     SESSIONS
         .lock()
