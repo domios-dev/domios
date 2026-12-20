@@ -259,6 +259,18 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             target.agent_booting = value["state"] == "loading";
         }
     }
+    let degradation = session.state.lock().take_degradation(context.epoch);
+    if let Some(degradation) = degradation {
+        log::warn!(
+            "[agent-runtime] degraded tab={tab} provider={} thread={:?} epoch={} recovery_attempts={} exhausted={} reason={}",
+            session.provider,
+            context.thread_id,
+            context.epoch,
+            degradation.attempts,
+            degradation.exhausted,
+            degradation.reason,
+        );
+    }
     if lifecycle && matches!(session.state.lock().phase, RuntimePhase::Degraded { .. }) {
         super::super::subscriber::release_lost_turn(svc, session);
     }

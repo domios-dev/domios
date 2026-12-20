@@ -500,7 +500,6 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     return Ok(UserDrain::Idle);
                 }
                 if degrade_ends_held_sends(&reason, published_state(svc, tab).as_deref()) {
-                    log::debug!("[delivery-stage] tab={tab} runtime failed before write: {reason}");
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
