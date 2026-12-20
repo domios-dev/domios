@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::routes::AppState;
 use codeterm_service_core::secrets::{
-    redact::bounded_reason, snapshot_store, ListFilter, SecretError, SecretItem, SecretRef, SecretString, UnlockCredentials,
+    redact::bounded_reason, snapshot_store, ListFilter, SecretError, SecretItem, SecretRef,
+    SecretString, UnlockCredentials,
 };
 use codeterm_service_core::service::secure_input::{
     emit_secrets_changed, is_always_owner_only_vault_slot, is_system_vault_slot, save_vault_secret,
@@ -292,8 +293,8 @@ pub async fn list_items(
             .map(|entry| {
                 let item = SecretItem::from(entry);
                 let always_owner_only = is_always_owner_only_vault_slot(&item.name);
-                let agent_usable = manage_access
-                    .then(|| !secure_input.is_protected_vault_slot(&item.name));
+                let agent_usable =
+                    manage_access.then(|| !secure_input.is_protected_vault_slot(&item.name));
                 ListedSecretItem {
                     item,
                     agent_usable,

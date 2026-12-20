@@ -106,9 +106,11 @@ impl codeterm_service_core::secrets::js_backend::PluginCalls for SyncedBitwarden
                 Ok(serde_json::json!({"ok": item}))
             }
             "secretGetItem" => Ok(serde_json::json!({"error": {"kind": "not_found"}})),
-            _ => Err(codeterm_service_core::plugin::js_runtime::VmError::MissingFunction(
-                method.to_owned(),
-            )),
+            _ => Err(
+                codeterm_service_core::plugin::js_runtime::VmError::MissingFunction(
+                    method.to_owned(),
+                ),
+            ),
         }
     }
 }

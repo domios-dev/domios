@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use crate::secrets::{
-    snapshot_store, SaveRequest, SecretError, SecretRef, SecretStore, SecretString as VaultSecretString,
-    SecretValue,
+    snapshot_store, SaveRequest, SecretError, SecretRef, SecretStore,
+    SecretString as VaultSecretString, SecretValue,
 };
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
