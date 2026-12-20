@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::routes::AppState;
 use codeterm_service_core::secrets::{
-    ListFilter, SecretError, SecretItem, SecretRef, SecretString, UnlockCredentials,
+    redact::bounded_reason, snapshot_store, ListFilter, SecretError, SecretItem, SecretRef, SecretString, UnlockCredentials,
 };
 use codeterm_service_core::service::secure_input::{
     emit_secrets_changed, is_always_owner_only_vault_slot, is_system_vault_slot, save_vault_secret,
-    SecureInputError, VaultSaveInput,
+    supports_vault_slot_agent_access, SecureInputError, VaultSaveInput,
 };
 
 // ── Error mapping ───────────────────────────────────────────────────
@@ -243,7 +243,8 @@ pub struct ListQuery {
 pub struct ListedSecretItem {
     #[serde(flatten)]
     pub item: SecretItem,
-    pub agent_usable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_usable: Option<bool>,
     pub always_owner_only: bool,
 }
 
@@ -258,7 +259,8 @@ pub async fn list_items(
     _headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<ItemsResponse>, (StatusCode, Json<serde_json::Value>)> {
-    let store = state.svc.secrets.read().await;
+    let store = snapshot_store(&state.svc.secrets).await;
+    let manage_access = supports_vault_slot_agent_access(store.id());
     let sort_recent = q.sort.as_deref() == Some("recent");
     let mut items = if let Some(query) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         store.search(query).await.map_err(map_error)?
@@ -290,8 +292,8 @@ pub async fn list_items(
             .map(|entry| {
                 let item = SecretItem::from(entry);
                 let always_owner_only = is_always_owner_only_vault_slot(&item.name);
-                let agent_usable =
-                    !always_owner_only && !secure_input.is_protected_vault_slot(&item.name);
+                let agent_usable = manage_access
+                    .then(|| !secure_input.is_protected_vault_slot(&item.name));
                 ListedSecretItem {
                     item,
                     agent_usable,
@@ -360,7 +362,9 @@ pub async fn reveal_value(
     Path(name): Path<String>,
 ) -> Result<Json<ValueResponse>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
-    if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
+    let store = snapshot_store(&state.svc.secrets).await;
+    let secure_input = state.svc.secure_input();
+    if !owner && secure_input.is_protected_vault_slot_in(store.id(), &name) {
         return Err(protected_secret_forbidden(&state, &name));
     }
     if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
@@ -382,9 +386,28 @@ pub async fn reveal_value(
             notes: v.notes,
         }));
     }
-    let store = state.svc.secrets.read().await.clone();
-    let v = store.get(&name).await.map_err(map_error)?;
-    if !owner && state.svc.secure_input().is_protected_vault_slot(&v.name) {
+    let v = store.get(&name).await.map_err(|error| {
+        if let SecretError::Ambiguous { candidates } = &error {
+            if !supports_vault_slot_agent_access(store.id()) && !candidates.is_empty() {
+                let short_name: String = name.chars().take(64).collect();
+                let short_name = bounded_reason(&short_name);
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({
+                        "error": {
+                            "kind": "ambiguous",
+                            "message": format!(
+                                "Bitwarden items named {short_name}: {} candidates shown. Use an item ID.",
+                                candidates.len()
+                            ),
+                        }
+                    })),
+                );
+            }
+        }
+        map_error(error)
+    })?;
+    if !owner && secure_input.is_protected_vault_slot_in(store.id(), &v.name) {
         return Err(protected_secret_forbidden(&state, &v.name));
     }
     Ok(Json(ValueResponse {
@@ -468,7 +491,12 @@ pub async fn set_item_agent_access(
     if is_system_vault_slot(&name) {
         return Err(system_secret_switch_forbidden());
     }
-    let store = state.svc.secrets.read().await.clone();
+    let store = snapshot_store(&state.svc.secrets).await;
+    if !supports_vault_slot_agent_access(store.id()) {
+        return Err(map_error(SecretError::BadRequest {
+            message: "Bitwarden entries do not have a per-key agent access setting.".into(),
+        }));
+    }
     let existing = store.get(&name).await.map_err(map_error)?;
     if is_system_vault_slot(&existing.name) {
         return Err(system_secret_switch_forbidden());
@@ -525,7 +553,13 @@ pub async fn save_item(
     Json(body): Json<SaveBody>,
 ) -> Result<Json<SecretRef>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
-    if !owner && state.svc.secure_input().is_protected_vault_slot(&body.name) {
+    let store = snapshot_store(&state.svc.secrets).await;
+    if !owner
+        && state
+            .svc
+            .secure_input()
+            .is_protected_vault_slot_in(store.id(), &body.name)
+    {
         return Err(protected_secret_forbidden(&state, &body.name));
     }
     let notes = if owner {
@@ -540,6 +574,7 @@ pub async fn save_item(
     };
     let r = save_vault_secret(
         &state.svc,
+        &*store,
         VaultSaveInput {
             name: body.name,
             value: SecretString::from(body.value),
@@ -561,7 +596,9 @@ pub async fn delete_item(
     Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let owner = is_local_owner(&state, &headers);
-    if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
+    let store = snapshot_store(&state.svc.secrets).await;
+    let secure_input = state.svc.secure_input();
+    if !owner && secure_input.is_protected_vault_slot_in(store.id(), &name) {
         return Err(protected_secret_forbidden(&state, &name));
     }
     if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
@@ -579,26 +616,21 @@ pub async fn delete_item(
         emit_secrets_changed(&state.svc);
         return Ok(Json(serde_json::json!({"ok": true, "name": name})));
     }
-    let store = state.svc.secrets.read().await.clone();
+    let manage_access = supports_vault_slot_agent_access(store.id());
     let resolved_name = match store.get(&name).await {
         Ok(existing) => {
-            if !owner
-                && state
-                    .svc
-                    .secure_input()
-                    .is_protected_vault_slot(&existing.name)
-            {
+            if !owner && secure_input.is_protected_vault_slot_in(store.id(), &existing.name) {
                 return Err(protected_secret_forbidden(&state, &existing.name));
             }
             existing.name
         }
+        Err(error) if !owner && !manage_access => return Err(map_error(error)),
         Err(_) => name.clone(),
     };
     store.delete(&name).await.map_err(map_error)?;
-    state
-        .svc
-        .secure_input()
-        .unmark_protected_vault_slot(&resolved_name);
+    if manage_access {
+        secure_input.unmark_protected_vault_slot(&resolved_name);
+    }
     emit_secrets_changed(&state.svc);
     Ok(Json(serde_json::json!({"ok": true, "name": name})))
 }

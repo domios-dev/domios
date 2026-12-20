@@ -751,6 +751,9 @@ async fn create_request(
         _ => None,
     };
 
+    let vault_access_managed_by_backend = !target_machine.is_remote
+        && matches!(&consumer, SecureInputConsumer::VaultSlot { .. })
+        && !secure_input::supports_vault_slot_agent_access(state.svc.secrets.read().await.id());
     let is_tab_requester = requester_tab_id.is_some();
     let view = state
         .svc
@@ -772,6 +775,7 @@ async fn create_request(
                 awaiting_owner_start: false,
                 owner_start_methods: None,
                 vault_destination,
+                vault_access_managed_by_backend,
             },
             secure_input::now_ms(),
         )
@@ -907,7 +911,11 @@ async fn submit_request(
     // Publish `Submitting` state immediately so any concurrent UI refresh stays locked.
     secure_input::emit_requests_changed(&state.svc);
 
-    let allow_agent_access = body.allow_agent_access && claimed.allow_agent_access_toggle;
+    let allow_agent_access = if claimed.allow_agent_access_toggle {
+        body.allow_agent_access
+    } else {
+        claimed.default_agent_access
+    };
     let delivery = if !claimed.is_remote {
         let own_id = state.mesh.lock().status().instance_id;
         secure_input::deliver_to_consumer(

@@ -21,6 +21,7 @@ fn create_params(
         awaiting_owner_start: false,
         owner_start_methods: None,
         vault_destination: None,
+        vault_access_managed_by_backend: false,
     }
 }
 
