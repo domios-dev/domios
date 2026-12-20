@@ -97,6 +97,9 @@ export function secureInputAssurance(
   request: SecureInputRequestView,
   allowAgentAccess?: boolean,
 ): string {
+  if (request.consumer.type === "vault_slot" && request.defaultAgentAccess && !request.allowAgentAccessToggle) {
+    return "Saved directly to Secrets. Agents on this computer can use it.";
+  }
   if (request.consumer.type === "vault_slot" && request.allowAgentAccessToggle) {
     const where = request.isRemote ? request.targetMachineName : "this computer";
     return allowAgentAccess !== false
