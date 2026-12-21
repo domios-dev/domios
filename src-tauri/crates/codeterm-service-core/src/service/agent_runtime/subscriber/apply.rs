@@ -350,6 +350,7 @@ async fn publish_with_origin(
         }
         if let RuntimeEvent::RateLimitsUpdated {
             rate_limits,
+            source,
             resets,
             account_credits,
             ..
@@ -359,6 +360,7 @@ async fn publish_with_origin(
                 svc,
                 session,
                 rate_limits.clone(),
+                *source,
                 resets.clone(),
                 account_credits.clone(),
                 at,

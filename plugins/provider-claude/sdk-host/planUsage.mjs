@@ -74,7 +74,7 @@ export function createPlanUsageReader({ emit, now = Date.now, timeoutMs = READ_T
         const threadId = currentThreadId();
         if (rateLimits === null) failure = "unexpected reply";
         else if (threadId && rateLimits.length > 0) {
-          emit(makeRpcNotification("rateLimits/updated", { threadId, rateLimits }));
+          emit(makeRpcNotification("rateLimits/updated", { threadId, rateLimits, source: "plan" }));
         }
       }
     } catch (error) {

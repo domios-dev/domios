@@ -89,6 +89,7 @@ pub enum RuntimeEvent {
     RateLimitsUpdated {
         thread_id: Option<String>,
         rate_limits: Vec<RuntimeRateLimit>,
+        source: Option<codeterm_plugin::agent_runtime::RuntimeQuotaSource>,
         resets: Option<codeterm_plugin::agent_runtime::ResetCredits>,
         account_credits: Option<RuntimeAccountCredits>,
     },
@@ -554,11 +555,13 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::RateLimits {
             thread_id,
             rate_limits,
+            source,
             resets,
             account_credits,
         } => RuntimeEvent::RateLimitsUpdated {
             thread_id: thread_id.clone(),
             rate_limits: rate_limits.clone(),
+            source: *source,
             resets: resets.clone(),
             account_credits: account_credits.clone(),
         },

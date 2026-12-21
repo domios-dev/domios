@@ -471,12 +471,15 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("84K of 200K used · 116K left");
   expect(details.textContent).toContain("Session");
   expect(details.textContent).toContain("Weekly");
-  expect(details.textContent).not.toContain("Full view");
-  expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history" || command === "usage_projection")).toBe(false);
+  expect(details.textContent).toContain("Full view");
+  expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history")).toBe(true);
 });
 
 describe("projection markers on weekly and session gauges", () => {
   const weeklyProj = (end_of_today_pct: number, end_of_cycle_pct: number) => ({
+    cycle_start_ms: 0,
+    cycle_end_ms: 604_800_000,
+    current_pct: 12,
     end_of_today_pct,
     end_of_cycle_pct,
     rate_per_min_recent: 0.01,

@@ -101,12 +101,14 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
     }
   };
 
-  const cycle = useMemo(() => activeWeeklyCycle(rows), [rows]);
   const { projection } = useUsageProjection({
     provider: snapshot.provider,
     accountId: snapshot.account_id,
     enabled: showHistory,
   });
+  const cycle = projection?.weekly
+    ? { start: projection.weekly.cycle_start_ms, end: projection.weekly.cycle_end_ms }
+    : activeWeeklyCycle(rows, now);
   const bucketProj = projection?.weekly
     ? {
         avgWeekdaySpend: projection.weekly.avg_weekday_spend,

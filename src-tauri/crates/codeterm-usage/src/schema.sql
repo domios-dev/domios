@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS usage_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   provider TEXT NOT NULL,
   account_id TEXT,
+  source INTEGER NOT NULL DEFAULT 0,
   captured_at INTEGER NOT NULL,
   parsed_ok INTEGER NOT NULL,
   billing_mode TEXT NOT NULL DEFAULT 'unknown',

@@ -831,6 +831,9 @@ pub enum AgentRuntimeEvent {
         rate_limits: Vec<RuntimeRateLimit>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
+        source: Option<RuntimeQuotaSource>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         resets: Option<ResetCredits>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -990,6 +993,13 @@ pub struct HostAgentRuntimeEvent {
     pub at: u64,
     #[serde(flatten)]
     pub event: AgentRuntimeEvent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeQuotaSource {
+    Plan,
+    Turn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

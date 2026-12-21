@@ -16,9 +16,10 @@ export interface BarHover {
 interface Props {
   hover: BarHover;
   showProjection: boolean;
+  insideChart?: boolean;
 }
 
-export function BarTooltip({ hover, showProjection }: Props) {
+export function BarTooltip({ hover, showProjection, insideChart }: Props) {
   const { bucket: b, x, y, cumEnd, isOverspendStart, isAfterOverspend } = hover;
   const date = new Date(b.start).toLocaleDateString(undefined, {
     weekday: "long",
@@ -31,14 +32,14 @@ export function BarTooltip({ hover, showProjection }: Props) {
   let body: React.ReactNode;
 
   if (b.current) {
-    const spent = b.pct == null ? 0 : b.pct;
+    const spent = b.pct;
     const plan = b.target;
-    const delta = plan == null ? null : spent - plan;
+    const delta = plan == null || spent == null ? null : spent - plan;
     title = "Today";
     body = (
       <>
         <div>
-          spent <b>{Math.round(spent)}%</b> so far
+          {spent == null ? "no samples recorded" : <>spent <b>{Math.round(spent)}%</b> so far</>}
           {plan != null && (
             <>
               {" "}
@@ -93,8 +94,7 @@ export function BarTooltip({ hover, showProjection }: Props) {
     );
   }
 
-  return (
-    <AnchoredPopover open anchor={{ x, y }} placement="top-center" gap={10} style={{ pointerEvents: "none" }}>
+  const content = (
     <div className="ct-usage-tip" role="tooltip">
       <div className="ct-usage-tip-title">{title}</div>
       <div className="ct-usage-tip-body">
@@ -102,6 +102,14 @@ export function BarTooltip({ hover, showProjection }: Props) {
         {body}
       </div>
     </div>
+  );
+  return insideChart ? (
+    <div className="ct-usage-chart-tip" style={{ left: `clamp(0px, ${x}% - 110px, 100% - 220px)` }}>
+      {content}
+    </div>
+  ) : (
+    <AnchoredPopover open anchor={{ x, y }} placement="top-center" gap={10} style={{ pointerEvents: "none" }}>
+      {content}
     </AnchoredPopover>
   );
 }

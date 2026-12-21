@@ -12,6 +12,7 @@ import {
   buildMonthBuckets,
   buildWeekBuckets,
   buildYearBuckets,
+  hasQuotaSample,
 } from "./cycle";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { scopedUsageArgs, useUsageMachine } from "../../hooks/usageMachine";
@@ -34,10 +35,16 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const peerId = useUsageMachine();
   const [range, setRange] = useState<Range>("week");
   const [refreshing, setRefreshing] = useState(false);
+  const [sampleLimit, setSampleLimit] = useState(20);
   const refreshStartRef = useRef<number>(0);
   const since = useMemo(() => Date.now() - RANGE_MS[range], [range]);
-  const limit = range === "week" ? 500 : range === "month" ? 2000 : 8000;
-  const { rows, refetch: readHistory } = useUsageHistory({ provider, accountId, sinceMs: since, limit });
+  const { rows: history, refetch: readHistory } = useUsageHistory({
+    provider, accountId, sinceMs: since, limit: sampleLimit,
+  });
+  const { rows: chartRows, refetch: readChartHistory } = useUsageHistory({
+    provider, accountId, sinceMs: since, limit: range === "month" ? 2000 : 5000, enabled: range !== "week",
+  });
+  const rows = useMemo(() => history.filter(hasQuotaSample), [history]);
   const { projection, refetch: readProjection } = useUsageProjection({ provider, accountId });
 
   useEffect(() => {
@@ -64,7 +71,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     refreshStartRef.current = Date.now();
     setRefreshing(true);
     try {
-      if (peerId) await Promise.all([readHistory(), readProjection()]);
+      if (peerId) await Promise.all([readHistory(), readProjection(), readChartHistory()]);
       else await invoke("usage_refresh", { provider, accountId: accountId ?? undefined, ...scopedUsageArgs(peerId) });
     } catch (e) {
       console.warn("usage_refresh failed", e);
@@ -74,25 +81,24 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     }
   };
 
-  const cycle = useMemo(() => activeWeeklyCycle(rows), [rows]);
-
-  const bucketProj = projection?.weekly
+  const now = Date.now();
+  const weeklyProjection = projection?.weekly;
+  const cycle = weeklyProjection
+    ? { start: weeklyProjection.cycle_start_ms, end: weeklyProjection.cycle_end_ms }
+    : activeWeeklyCycle([], now);
+  const currentPct = weeklyProjection?.current_pct ?? null;
+  const bucketProj = weeklyProjection
     ? {
-        avgWeekdaySpend: projection.weekly.avg_weekday_spend,
-        avgWeekendSpend: projection.weekly.avg_weekend_spend,
-        dowEstimates: projection.weekly.dow_estimates,
-        restOfTodayEst: projection.weekly.rest_of_today_est,
-        dayActuals: projection.weekly.day_actuals,
+        avgWeekdaySpend: weeklyProjection.avg_weekday_spend,
+        avgWeekendSpend: weeklyProjection.avg_weekend_spend,
+        dowEstimates: weeklyProjection.dow_estimates,
+        restOfTodayEst: weeklyProjection.rest_of_today_est,
+        dayActuals: weeklyProjection.day_actuals,
       }
     : null;
-  const buckets = useMemo(() => {
-    const now = Date.now();
-    if (range === "week") {
-      return buildWeekBuckets(rows, cycle.start, cycle.end, bucketProj);
-    }
-    if (range === "month") return buildMonthBuckets(rows, now);
-    return buildYearBuckets(rows, now);
-  }, [rows, range, bucketProj, cycle.start, cycle.end]);
+  const buckets = range === "week"
+    ? buildWeekBuckets([], cycle.start, cycle.end, bucketProj, now)
+    : range === "month" ? buildMonthBuckets(chartRows, now) : buildYearBuckets(chartRows, now);
 
   const rangeLabel = useMemo(() => {
     if (range === "week") {
@@ -106,7 +112,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   }, [cycle.start, cycle.end, range]);
 
   const summary = useMemo(() => computeSummary(rows), [rows]);
-  const showProjection = range === "week";
+  const showProjection = range === "week" && currentPct != null;
 
   const overlay = (
     <div className="ct-usage ct-usage-modal-overlay" onClick={onClose}>
@@ -125,7 +131,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               <span>Usage over time</span>
             </div>
             <div className="head-actions">
-              <RangeTabs range={range} onChange={setRange} />
+              <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
               <button
                 type="button"
                 className={`refresh-btn ${refreshing ? "spin" : ""}`}
@@ -140,9 +146,11 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
           </div>
 
           <div className="ct-usage-summary">
-            <Stat label="avg session usage" value={summary.avgSession} state={classify(summary.avgSession)} />
-            <Stat label="avg weekly used" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
-            <Stat label="current weekly usage" value={summary.latestWeekly} state={classify(summary.latestWeekly)} />
+            {summary.avgSession != null && (
+              <Stat label="avg session in samples" value={summary.avgSession} state={classify(summary.avgSession)} />
+            )}
+            <Stat label="avg weekly in samples" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
+            <Stat label="weekly cycle high-water mark" value={currentPct} state={classify(currentPct)} />
           </div>
 
           <UsageChart
@@ -151,7 +159,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             buckets={buckets}
             showProjection={showProjection}
             rangeLabel={rangeLabel}
-            resetsAt={range === "week" ? cycle.end : null}
+            resetsAt={range === "week" ? weeklyProjection?.cycle_end_ms ?? null : null}
           />
         </section>
 
@@ -165,7 +173,13 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               {summary.samples} samples
             </span>
           </div>
-          <UsageTable rows={rows} />
+          <UsageTable
+            rows={rows}
+            onLoadMore={history.length === sampleLimit && sampleLimit < 5000
+              ? () => setSampleLimit((limit) => Math.min(limit + 20, 5000))
+              : undefined}
+            pageSize={sampleLimit}
+          />
           <div className="ct-usage-foot-note">
             last refresh {summary.latestAt ? formatRelative(Date.now(), summary.latestAt) : "—"}
           </div>
@@ -219,46 +233,27 @@ function Stat({ label, value, state, sub }: StatProps) {
   );
 }
 
-interface Summary {
-  avgSession: number | null;
-  avgWeekly: number | null;
-  latestWeekly: number | null;
-  latestAt: number | null;
-  samples: number;
-}
-
-function computeSummary(rows: UsageSnapshot[]): Summary {
-  if (rows.length === 0) {
-    return { avgSession: null, avgWeekly: null, latestWeekly: null, latestAt: null, samples: 0 };
-  }
+function computeSummary(rows: UsageSnapshot[]) {
   let sessionSum = 0;
   let sessionCount = 0;
   let weeklySum = 0;
   let weeklyCount = 0;
-  let latestWeekly: number | null = null;
-  let latestAt = 0;
-  for (const r of rows) {
-    if (!r.parsed_ok) {
-      continue;
+  let latestAt: number | null = null;
+  for (const row of rows) {
+    if (row.session_pct != null) {
+      sessionSum += row.session_pct;
+      sessionCount++;
     }
-    if (r.session_pct != null) {
-      sessionSum += r.session_pct;
-      sessionCount += 1;
+    if (row.weekly_pct != null) {
+      weeklySum += row.weekly_pct;
+      weeklyCount++;
     }
-    if (r.weekly_pct != null) {
-      weeklySum += r.weekly_pct;
-      weeklyCount += 1;
-    }
-    if (r.captured_at >= latestAt) {
-      latestAt = r.captured_at;
-      latestWeekly = r.weekly_pct;
-    }
+    latestAt = Math.max(latestAt ?? row.captured_at, row.captured_at);
   }
   return {
     avgSession: sessionCount > 0 ? sessionSum / sessionCount : null,
     avgWeekly: weeklyCount > 0 ? weeklySum / weeklyCount : null,
-    latestWeekly,
-    latestAt: latestAt || null,
+    latestAt,
     samples: rows.length,
   };
 }
