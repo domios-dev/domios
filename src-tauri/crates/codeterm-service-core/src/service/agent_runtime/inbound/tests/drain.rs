@@ -3,19 +3,24 @@ use crate::service::agent_runtime::engine::test_support::runtime_fixture_with;
 
 #[test]
 fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let source = SOURCE.replace(
+        "return {kind:'complete',result:{kind:'turnAccepted'",
+        "if (reply.value.confirmed) events.unshift({kind:'sendEvidence',threadId:op.threadId,sendId:op.sendId,turnId:turn});\n    return {kind:'complete',result:{kind:'turnAccepted'",
+    );
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
     let svc = &fixture.service;
     let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
-    let first = format!("first {}", "\u{1}".repeat(360_000));
-    let second = format!("second {}", "\u{2}".repeat(360_000));
-    let third = "opaque third";
+    // The hook receives both the claim and operation, so a single must fit twice.
+    let first = format!("first {}", "\u{1}".repeat(235_000));
+    let second = format!("second {}", "\u{2}".repeat(235_000));
+    let third = format!("third {}", "\u{3}".repeat(235_000));
     let head = hold_behind_turn(svc, &tab, &first);
     let member = hold_behind_turn(svc, &tab, &second);
-    let last = hold_behind_turn(svc, &tab, third);
+    let last = hold_behind_turn(svc, &tab, &third);
     let combined = AgentInput::Framed(digest_frame(&[
         (head.clone(), first.clone()),
         (member.clone(), second.clone()),
-        (last.clone(), third.to_owned()),
+        (last.clone(), third.clone()),
     ]));
     let combined = super::super::super::transport::runtime_input(&combined).unwrap();
     assert!(combined.text.len() < DIGEST_BUDGET_BYTES);
@@ -30,14 +35,22 @@ fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
         queued(svc, &tab),
         [member.send_id.clone(), last.send_id.clone()]
     );
-    mock.accept(&request);
-    for (record, text) in [(&member, second.as_str()), (&last, third)] {
+    {
+        let maps = session.maps.lock();
+        assert!(maps.needs_individual_delivery(&member.send_id));
+        assert!(maps.needs_individual_delivery(&last.send_id));
+    }
+    mock.reply_with(&request, json!({"confirmed": true}));
+    for (record, text) in [(&member, &second), (&last, &third)] {
         let request = mock.next();
         assert_eq!(request["params"]["sendId"], record.send_id);
-        assert_eq!(request["params"]["text"].as_str(), Some(text));
-        mock.accept(&request);
+        assert_eq!(request["params"]["text"].as_str(), Some(text.as_str()));
+        mock.reply_with(&request, json!({"confirmed": true}));
     }
     mock.finish(&fixture, &tab, &session);
+    for record in [&head, &member, &last] {
+        assert_eq!(state(svc, record), ChatSendState::Sent);
+    }
 }
 
 #[test]
@@ -49,7 +62,7 @@ fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
       const threadId = op.threadId;
       return {kind:'complete',result:{kind:'turnAccepted',threadId,sendId:op.sendId,turnId:turn},events:[
         {kind:'sendEvidence',threadId,sendId:op.sendId,turnId:turn,itemId},
-        {kind:'chatItem',threadId,item:{id:itemId,kind:'user',content:reply.value.digestEcho}},
+        {kind:'chatItem',threadId,item:{id:itemId,type:'user',content:reply.value.digestEcho}},
         {kind:'turnState',threadId,turnId:turn,state:'idle'}
       ]};
     }
@@ -85,10 +98,15 @@ fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
 
 #[test]
 fn non_turn_scoped_runtime_drains_ordinary_owner_sends_individually_without_stop() {
-    let source = SOURCE.replace(
-        "sendId:op.sendId,text:op.input.text",
-        "sendId:op.sendId,text:op.input.text,activeTurnId:op.activeTurnId",
-    );
+    let source = SOURCE
+        .replace(
+            "sendId:op.sendId,text:op.input.text",
+            "sendId:op.sendId,text:op.input.text,activeTurnId:op.activeTurnId",
+        )
+        .replace(
+            "target:{threadId:op.threadId,turnId:turn}",
+            "target:{threadId:op.threadId,turnId:op.activeTurnId}",
+        );
     let (fixture, tab, peer, _cleanup) = runtime_fixture_with(&source);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
