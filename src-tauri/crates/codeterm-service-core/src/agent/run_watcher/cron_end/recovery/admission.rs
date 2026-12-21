@@ -2,6 +2,21 @@ use super::*;
 use crate::agent::run_watcher::RunWatcherRegistry;
 use crate::cron::store::{commit, CronCommitError, Prepared};
 
+struct TerminalRelease<'a> {
+    registry: &'a RunWatcherRegistry,
+    key: (String, String),
+}
+
+impl Drop for TerminalRelease<'_> {
+    fn drop(&mut self) {
+        self.registry
+            .cron_recovery
+            .lock()
+            .releasing
+            .remove(&self.key);
+    }
+}
+
 impl Record {
     pub(super) fn unspawned_on_recovery(&self) -> bool {
         self.owner.is_none()
@@ -157,12 +172,26 @@ impl RunWatcherRegistry {
         let Ok(_admission) = self.begin_cron_cancellation(job) else {
             return Ok(false);
         };
-        if !self
-            .cron_record(job, run)
-            .is_some_and(|current| current.revision == record.revision)
-        {
-            return Ok(false);
-        }
+        let _release = {
+            let key = (job.clone(), run.clone());
+            let mut recovery = self.cron_recovery.lock();
+            let current = recovery.records.get(&key);
+            let finalizing = self
+                .cron_finalizers
+                .lock()
+                .get(&key)
+                .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
+            if finalizing
+                || !current.is_some_and(|current| current.revision == record.revision)
+                || !recovery.releasing.insert(key.clone())
+            {
+                return Ok(false);
+            }
+            TerminalRelease {
+                registry: self,
+                key,
+            }
+        };
         let receipt = commit(cron, |store| {
             let proven = !store.scheduler_unavailable()
                 && store.get(job).is_some_and(|job| job.is_plan_control_loop())
@@ -175,12 +204,7 @@ impl RunWatcherRegistry {
         })
         .map_err(|error| error.to_string())?
         .value;
-        let finalizing = self
-            .cron_finalizers
-            .lock()
-            .get(&(job.clone(), run.clone()))
-            .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
-        if !receipt || finalizing || self.cron_allocation_pending(job, run) {
+        if !receipt || self.cron_allocation_pending(job, run) {
             return Ok(false);
         }
         let tab_present = svc.mux.read().get_tab(&owner.tab).is_some();
@@ -206,7 +230,7 @@ impl RunWatcherRegistry {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl RunWatcherRegistry {
     pub fn seed_curator_terminal_collision_for_test(
         &self,

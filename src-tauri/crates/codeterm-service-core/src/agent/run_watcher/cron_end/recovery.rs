@@ -55,6 +55,12 @@ pub(super) struct Record {
     projection_digest: String,
 }
 
+impl Phase {
+    pub(super) fn outcome_unknown(self, delivery_known: impl FnOnce() -> bool) -> bool {
+        self == Self::Unknown || (self == Self::DeliveryIntent && !delivery_known())
+    }
+}
+
 impl Record {
     fn cleanup_was_confirmed(&self) -> bool {
         let phase = if self.phase == Phase::Unknown {
@@ -139,6 +145,7 @@ pub(crate) struct Recovery {
     digest: Option<String>,
     pub(super) records: BTreeMap<(String, String), Record>,
     abandoned: BTreeSet<(String, String)>,
+    pub(super) releasing: BTreeSet<(String, String)>,
     incident: Option<String>,
     restored: bool,
     restoring: bool,
@@ -971,17 +978,24 @@ impl super::super::RunWatcherRegistry {
         {
             return true;
         }
-        self.cron_recovery.lock().records.values().any(|record| {
-            record.run == run
-                && (record.phase == Phase::Unknown
-                    || record.phase == Phase::DeliveryIntent
-                        && !live.as_ref().is_some_and(|finalizer| {
-                            finalizer
-                                .report
-                                .lock()
-                                .as_ref()
-                                .is_some_and(|(_, label)| !label.is_empty())
-                        }))
+        let phases: Vec<_> = self
+            .cron_recovery
+            .lock()
+            .records
+            .values()
+            .filter(|record| record.run == run)
+            .map(|record| record.phase)
+            .collect();
+        phases.into_iter().any(|phase| {
+            phase.outcome_unknown(|| {
+                live.as_ref().is_some_and(|finalizer| {
+                    finalizer
+                        .report
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|(_, label)| !label.is_empty())
+                })
+            })
         })
     }
 
