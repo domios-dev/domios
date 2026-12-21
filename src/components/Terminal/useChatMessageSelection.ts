@@ -85,13 +85,14 @@ interface Press {
   dragging: boolean;
 }
 
-export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, streamingMessageId, prepareMessage, contentVersion, visible = true, onCopyError }: {
+export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, streamingMessageId, prepareMessage, revealElement, contentVersion, visible = true, onCopyError }: {
   tabId: string;
   rows: readonly SelectableRow[];
   agent: string;
   surfaceRef: RefObject<HTMLElement | null>;
   streamingMessageId?: string | null;
   prepareMessage?: (id: string) => boolean;
+  revealElement?: (element: HTMLElement, alignment: "nearest") => void;
   contentVersion?: unknown;
   visible?: boolean;
   onCopyError?: (message: string) => void;
@@ -223,8 +224,9 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
     }
     focusCursor.current = false;
     element?.focus({ preventScroll: true });
-    element?.scrollIntoView?.({ block: "nearest" });
-  }, [state.cursor, state.selected, surfaceRef, prepareMessage, contentVersion]);
+    if (element && revealElement) revealElement(element, "nearest");
+    else element?.scrollIntoView?.({ block: "nearest" });
+  }, [state.cursor, state.selected, surfaceRef, prepareMessage, revealElement, contentVersion]);
 
   const active = selectionActive(state);
   useEffect(() => {

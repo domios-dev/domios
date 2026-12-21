@@ -29,7 +29,8 @@ let firstPaint: { top: number; maximum: number } | null;
 function extent(element: HTMLElement): number {
   if (element.dataset.height) return Number(element.dataset.height);
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
-  return Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0);
+  return Math.max(Number.parseFloat(element.style.minHeight) || 0,
+    Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0));
 }
 
 function offset(element: HTMLElement): number {
@@ -40,7 +41,7 @@ function offset(element: HTMLElement): number {
     if (sibling === element) break;
     top += extent(sibling as HTMLElement);
   }
-  return top;
+  return top + (Number.parseFloat(element.style.transform.slice(11)) || 0);
 }
 
 /** Raised when older rows join the top row, as its member count does in the chat. */
@@ -48,12 +49,14 @@ let topVersion = 0;
 function Harness({ active }: { active: boolean }) {
   renders += 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  mountApi = useMountedChatWindow({ rows, scrollRef, active, followTailRef: followTail, sessionKey: SESSION });
+  const prependVersion = `${rows[0]?.msg.id}:${topVersion}`;
+  mountApi = useMountedChatWindow({ rows, scrollRef, active, followTailRef: followTail, sessionKey: SESSION, prependVersion });
   firstRange ??= { start: mountApi.range.start, end: mountApi.range.end };
   const contentVersion = useMemo(() => ({ rows, range: mountApi.range, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
   scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active, loading,
-    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: `${rows[0]?.msg.id}:${topVersion}`, followTailRef: followTail });
+    reconcileDetachedLayout: mountApi.reconcileDetachedLayout, applyViewportIntent: mountApi.applyViewportIntent, readMountedAnchor: mountApi.readContentAnchor, finishLayoutGesture: mountApi.finishLayoutGesture,
+    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion, followTailRef: followTail });
   useLayoutEffect(() => {
     const el = scrollRef.current!;
     firstPaint ??= { top: el.scrollTop, maximum: el.scrollHeight - el.clientHeight };
@@ -69,15 +72,17 @@ function Harness({ active }: { active: boolean }) {
       scrollTop: { configurable: true, get: () => Math.min(top, max()), set: (value: number) => { top = Math.max(0, Math.min(value, max())); } },
     });
   }} onScroll={scrollApi.handleScroll}>
-    <div>
+    <div ref={mountApi.extentGuardRef}><div ref={mountApi.contentRef}>
       <div style={{ height: active ? prefixHeight : 0 }} />
-      <div ref={mountApi.topSpacerRef} style={{ height: mountApi.range.top }} />
+      <div ref={mountApi.topSpacerRef} />
+      <div ref={mountApi.rowsRef}>
       {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }, index) => <div key={msg.id} data-chat-window-row={msg.id} data-height={height}>
         <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}>{msg.id}</div>
       </div>)}
-      <div style={{ height: mountApi.range.bottom }} />
+      </div>
+      <div ref={mountApi.bottomSpacerRef} />
       <div style={{ height: bottomInset }} />
-    </div>
+    </div></div>
   </div>;
 }
 

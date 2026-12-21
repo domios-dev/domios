@@ -10,6 +10,34 @@ import { LocalArtifactScope } from "./LocalArtifactScope";
 import { configureLocalArtifactLoader, type LocalPreviewFile } from "./localArtifactLoader";
 import fixtureData from "../../../tests/fixtures/message-envelope.json";
 
+test("a Neighbor reply delegates to the transcript reveal handler", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const otherTranscript = document.createElement("div");
+  const fallback = vi.fn();
+  otherTranscript.dataset.neighborMessage = "earlier";
+  otherTranscript.scrollIntoView = fallback;
+  document.body.append(otherTranscript, host);
+  const reveal = vi.fn();
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MessageBubble
+      message={{ id: "reply", type: "user", content: "Opaque reply" }}
+      origin={{ kind: "neighbor", friendshipId: "friendship", message: "reply", inReplyTo: "earlier" }}
+      onRevealNeighborMessage={reveal}
+    />));
+    const link = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.includes("in reply to"));
+    expect(link).toBeDefined();
+    await act(async () => link!.click());
+    expect(reveal).toHaveBeenCalledWith("earlier");
+    expect(fallback).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    otherTranscript.remove();
+  }
+});
+
 for (const kind of ["tab"] as const) {
   test("queued and echoed routed tab message preserves its card header", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

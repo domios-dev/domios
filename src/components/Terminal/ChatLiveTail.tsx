@@ -1,7 +1,7 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { useVisibleSecondClock } from "@codeterm/chat-ui";
 import { ArrowUp } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type MouseEvent } from "react";
 import { formatDuration } from "../../lib/timeLabels";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { ActivityDots } from "../shared/ActivityDots";
@@ -15,13 +15,23 @@ export function liveTailSummary(message: NormalizedChatMessage): string | undefi
  * The still-running call, echoed at the transcript's tail once the agent wrote below it.
  * The call's own card stays in place; this line only says the turn is still waiting on it.
  */
-export function ChatLiveTail({ message }: { message: NormalizedChatMessage }) {
+export function ChatLiveTail({ message, revealElement }: {
+  message: NormalizedChatMessage;
+  revealElement?: (element: HTMLElement, alignment: "center") => void;
+}) {
   const reducedMotion = usePrefersReducedMotion();
   const started = message.toolStartedAtMs;
   const now = useVisibleSecondClock(started !== undefined);
   const { label, summary } = useMemo(() => chatLiveTailPresentation(message), [message]);
-  const reveal = () => document.querySelector(`[data-chat-window-row="${CSS.escape(message.id)}"]`)
-    ?.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+  const reveal = (event: MouseEvent<HTMLButtonElement>) => {
+    const surface = event.currentTarget.closest("[role=log]") ?? (revealElement ? null : document);
+    const row = surface?.querySelector<HTMLElement>(
+      `[data-chat-window-row="${CSS.escape(message.id)}"]`,
+    );
+    if (!row) return;
+    if (revealElement) revealElement(row, "center");
+    else row.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+  };
   return (
     <div className="ct-command-inline ct-chat-live-tail" data-live="true" data-testid="chat-live-tail"
       role="status" aria-label={chatLiveTailAriaLabel(label)}>

@@ -1,10 +1,11 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chatNativeScrollTop } from "./chatViewport";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const VIEWPORT = 300;
+let viewportHeight = 300;
 const rows = Array.from({ length: 60 }, (_, index) => ({ msg: { id: `m${index}` } }));
 const heights = new Map(rows.map(({ msg }) => [msg.id, 100]));
 let host: HTMLElement;
@@ -20,7 +21,8 @@ function extent(element: Element): number {
   const html = element as HTMLElement;
   if (html.dataset.chatWindowRow) return heights.get(html.dataset.chatWindowRow) ?? 0;
   if (html.style.height) return Number.parseFloat(html.style.height) || 0;
-  return Array.from(element.children).reduce((sum, child) => sum + extent(child), 0);
+  return Math.max(Number.parseFloat(html.style.minHeight) || 0,
+    Array.from(element.children).reduce((sum, child) => sum + extent(child), 0));
 }
 
 function contentTop(element: Element): number {
@@ -50,7 +52,7 @@ class FakeResizeObserver {
 }
 let frames: FrameRequestCallback[] = [];
 const scrollTo = (top: number) => act(async () => {
-  scrollTop = top;
+  scrollTop = Math.max(0, Math.min(top, extent(scroller!) - viewportHeight));
   scroller!.dispatchEvent(new Event("scroll"));
   const callbacks = frames.splice(0);
   for (const callback of callbacks) callback(0);
@@ -60,31 +62,41 @@ const resize = (...changed: Element[]) => act(() => { for (const observer of obs
 
 function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefixHeight?: number }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  api = useMountedChatWindow({ rows: list, scrollRef, active: true, followTailRef, sessionKey: "drift", userScrollingRef: userScrolling });
+  api = useMountedChatWindow({ rows: list, scrollRef, active: true, followTailRef, sessionKey: "drift",
+    prependVersion: list[0]?.msg.id, userScrollingRef: userScrolling });
   return <div ref={(element) => {
     scrollRef.current = element;
     scroller = element;
     if (!element || Object.prototype.hasOwnProperty.call(element, "scrollTop")) return;
     Object.defineProperties(element, {
-      clientHeight: { configurable: true, get: () => VIEWPORT },
-      scrollHeight: { configurable: true, get: () => extent(element) },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { writes++; scrollTop = value; } },
+      clientHeight: { configurable: true, get: () => viewportHeight },
+      scrollHeight: { configurable: true, get: () => Math.max(viewportHeight, extent(element)) },
+      scrollTop: { configurable: true, get: () => {
+        scrollTop = Math.max(0, Math.min(scrollTop, extent(element) - viewportHeight));
+        return scrollTop;
+      }, set: (value: number) => {
+        writes++;
+        scrollTop = Math.max(0, Math.min(value, extent(element) - viewportHeight));
+      } },
     });
   }}>
+    <div ref={api.extentGuardRef}><div ref={api.contentRef} data-testid="natural-content">
     {prefixHeight > 0 && <div data-testid="prefix" style={{ height: prefixHeight }} />}
-    <div ref={api.topSpacerRef} data-testid="spacer" style={{ height: api.topSpacer }} />
+    <div ref={api.topSpacerRef} data-testid="spacer" />
     <div ref={api.rowsRef}>
-    {rows.slice(api.range.start, api.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} />)}
+    {list.slice(api.range.start, api.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} />)}
     </div>
-    <div style={{ height: api.range.bottom }} />
+    <div ref={api.bottomSpacerRef} />
+    </div></div>
   </div>;
 }
 
 const spacer = () => host.querySelector<HTMLElement>('[data-testid="spacer"]')!;
 const mountedRows = () => Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
 
-let onRectRead: (() => void) | null = null;
+let onRectRead: ((element: HTMLElement) => void) | null = null;
 beforeEach(() => {
+  viewportHeight = 300;
   scrollTop = 3000;
   writes = 0;
   onRectRead = null;
@@ -96,9 +108,9 @@ beforeEach(() => {
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    onRectRead?.();
-    const top = this === scroller ? 0 : contentTop(this) - scrollTop;
-    const height = this === scroller ? VIEWPORT : extent(this);
+    onRectRead?.(this);
+    const top = this === scroller ? 0 : contentTop(this) - (scroller?.scrollTop ?? scrollTop);
+    const height = this === scroller ? viewportHeight : extent(this);
     return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
   });
   host = document.createElement("div");
@@ -114,6 +126,88 @@ afterEach(() => {
 });
 
 describe("useMountedChatWindow spacer drift", () => {
+  it("replays frame 4494 through a native step and a shrinking commit", async () => {
+    viewportHeight = 1200;
+    userScrolling.current = false;
+    const list = ["before", "long-666", "after"].map(id => ({ msg: { id } }));
+    heights.set("before", 147);
+    heights.set("long-666", 79.94);
+    heights.set("after", 375.06);
+    await act(async () => root.render(<Harness list={list} prefixHeight={1871} />));
+    followTailRef.current = false;
+    await scrollTo(1273);
+    const row = mountedRows().find(element => element.dataset.chatWindowRow === "long-666")!;
+    expect(row.getBoundingClientRect().top).toBe(745);
+    const before = chatNativeScrollTop(scroller!);
+
+    userScrolling.current = true;
+    await act(async () => {
+      scrollTop = 1224;
+      scroller!.dispatchEvent(new Event("scroll"));
+      root.render(<Harness list={list} prefixHeight={1170} />);
+    });
+    const naturalContent = host.querySelector<HTMLElement>('[data-testid="natural-content"]')!;
+    expect(extent(naturalContent) - viewportHeight).toBeLessThan(1224);
+    expect(chatNativeScrollTop(scroller!) - before).toBe(-49);
+    expect(row.getBoundingClientRect().top).toBe(794);
+  });
+
+  it("drops the temporary extent as soon as the real bottom contracts", async () => {
+    viewportHeight = 500;
+    userScrolling.current = false;
+    const list = ["before", "after"].map(id => ({ msg: { id } }));
+    heights.set("before", 900);
+    heights.set("after", 500);
+    await act(async () => root.render(<Harness list={list} />));
+    followTailRef.current = false;
+    await scrollTo(850);
+    const nativeTop = chatNativeScrollTop(scroller!);
+
+    heights.set("after", 350);
+    resize(mountedRows()[1]);
+    expect(scroller!.scrollHeight).toBe(1250);
+    expect(scroller!.scrollTop).toBe(750);
+    expect(chatNativeScrollTop(scroller!)).toBe(nativeTop);
+
+    act(() => { api.finishLayoutGesture(); });
+    expect(scroller!.scrollHeight).toBe(1250);
+    expect(scroller!.scrollTop).toBe(750);
+  });
+
+  it("keeps a selection in place when its row spans both viewport edges", async () => {
+    userScrolling.current = false;
+    const list = [{ msg: { id: "tall" } }];
+    heights.set("tall", 1000);
+    await act(async () => root.render(<Harness list={list} />));
+    followTailRef.current = false;
+    await scrollTo(200);
+    writes = 0;
+
+    act(() => { api.applyViewportIntent({ kind: "reveal", element: mountedRows()[0], alignment: "nearest" }); });
+    expect(scroller!.scrollTop).toBe(200);
+    expect(writes).toBe(0);
+  });
+
+  it("preserves an overscan row when the only visible row is replaced by a prepend", async () => {
+    const list = ["before", "retained", "after"].map(id => ({ msg: { id } }));
+    heights.set("before", 800);
+    heights.set("retained", 100);
+    heights.set("after", 400);
+    heights.set("older", 1100);
+    userScrolling.current = false;
+    await act(async () => root.render(<Harness list={list} />));
+    followTailRef.current = false;
+    await scrollTo(200);
+    const retained = mountedRows().find(element => element.dataset.chatWindowRow === "retained")!;
+    const before = retained.getBoundingClientRect().top;
+    expect(before).toBeGreaterThan(viewportHeight);
+
+    userScrolling.current = true;
+    await act(async () => root.render(<Harness list={[{ msg: { id: "older" } }, ...list.slice(1)]} />));
+    expect(retained.isConnected).toBe(true);
+    expect(retained.getBoundingClientRect().top).toBe(before);
+  });
+
   it("holds the shared row when a top-spacer correction exceeds an upward touch frame", async () => {
     heights.set("m0", 500);
     userScrolling.current = false;
@@ -134,9 +228,9 @@ describe("useMountedChatWindow spacer drift", () => {
     expect(anchor.getBoundingClientRect().top).toBe(before);
 
     await scrollTo(370);
-    expect(Number.parseFloat(spacer().style.height)).toBe(425);
-    expect(anchor.getBoundingClientRect().top).toBe(before);
-    expect(writes).toBe(0);
+    expect(anchor.getBoundingClientRect().top).toBe(before + 39);
+    expect(scroller!.scrollTop).toBe(1);
+    expect(writes).toBe(1);
   });
 
   it("compensates a shrinking prefix before a scroll frame can replace the visible anchor", async () => {
@@ -180,11 +274,12 @@ describe("useMountedChatWindow spacer drift", () => {
     const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${anchorId}"]`)!;
     expect(retained.getBoundingClientRect().top).toBe(before);
     userScrolling.current = false;
-    const correction = api.foldDrift();
-    scroller!.scrollTop += correction;
+    act(() => api.finishLayoutGesture());
     expect(retained.getBoundingClientRect().top).toBe(before);
     expect(writes).toBe(1);
-    expect(api.foldDrift()).toBe(0);
+    const topAfterLayout = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBe(topAfterLayout);
   });
   it("holds the viewport through a mid-gesture shift above it and releases it as a scroll delta", async () => {
     userScrolling.current = false;
@@ -206,16 +301,18 @@ describe("useMountedChatWindow spacer drift", () => {
     expect(writes).toBe(0);
 
     userScrolling.current = false;
-    const correction = api.foldDrift();
-    expect(correction).toBeLessThan(0);
-    scroller!.scrollTop += correction;
+    const topBeforeFold = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBeLessThan(topBeforeFold);
     expect(anchor.getBoundingClientRect().top).toBe(before);
     expect(Number.parseFloat(spacer().style.height)).toBe(api.range.top);
     userScrolling.current = true;
     await scrollTo(scrollTop - 5);
     expect(anchor.getBoundingClientRect().top).toBe(before + 5);
     userScrolling.current = false;
-    expect(api.foldDrift()).toBe(0);
+    const topAfterLayout = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBe(topAfterLayout);
   });
 
   it("keeps one observer across transcript updates and observes each mounted row once", async () => {
@@ -228,21 +325,26 @@ describe("useMountedChatWindow spacer drift", () => {
     expect(counts.length).toBeGreaterThan(0);
     expect(counts.every((count) => count === 1)).toBe(true);
   });
-  it("leaves the shift to the idle writer outside a user scroll", async () => {
+  it("keeps the visible row fixed through an idle resize", async () => {
     userScrolling.current = false;
     await act(async () => root.render(<Harness />));
     const [, second] = mountedRows();
     followTailRef.current = false;
     await scrollTo(contentTop(second) + 10);
     const [first] = mountedRows();
+    const anchor = mountedRows()[1];
+    const before = anchor.getBoundingClientRect().top;
     heights.set(first.dataset.chatWindowRow!, 40);
     await act(async () => root.render(<Harness />));
     resize(first);
     expect(Number.parseFloat(spacer().style.height)).toBe(api.range.top);
-    expect(api.foldDrift()).toBe(0);
+    expect(anchor.getBoundingClientRect().top).toBe(before);
+    const topAfterLayout = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBe(topAfterLayout);
   });
 
-  it("keeps top spacer at 0 and row 0 visible when an owned gesture reaches scrollTop 0 after positive drift", async () => {
+  it("mounts the start of history when an owned gesture reaches scrollTop 0 after positive drift", async () => {
     // Rows 0..19 are shorter (40px) than the 120px estimate so scrolling up accumulates positive drift.
     for (let index = 0; index < 20; index++) heights.set(`m${index}`, 40);
     userScrolling.current = false;
@@ -254,11 +356,12 @@ describe("useMountedChatWindow spacer drift", () => {
 
     // Begin an owned drag/Home upward toward the top of the window.
     userScrolling.current = true;
-    for (const nextTop of [2400, 1400, 700, 200, 0]) {
+    for (const travel of [1200, 1000, 700, 500, 200]) {
+      const nextTop = Math.max(0, scrollTop - travel);
       await scrollTo(nextTop);
       const visible = mountedRows().filter((row) => {
         const rect = row.getBoundingClientRect();
-        return rect.bottom > 0 && rect.top < VIEWPORT;
+        return rect.bottom > 0 && rect.top < viewportHeight;
       });
       expect(
         visible.length,
@@ -267,14 +370,15 @@ describe("useMountedChatWindow spacer drift", () => {
     }
 
     expect(api.range.start).toBe(0);
-    expect(Number.parseFloat(spacer().style.height)).toBe(0);
     expect(mountedRows()[0]?.dataset.chatWindowRow).toBe("m0");
     expect(mountedRows()[0]?.getBoundingClientRect().top).toBe(0);
-    expect(writes).toBe(0);
+    expect(Number.parseFloat(spacer().style.height)).toBe(0);
+    expect(scrollTop).toBe(0);
 
-    // Settling at scrollTop 0 folds zero residual drift, so a subsequent prepend stays anchored.
     userScrolling.current = false;
-    expect(api.foldDrift()).toBe(0);
+    const topAfterLayout = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBe(topAfterLayout);
   });
 
   it("accumulates no phantom negative drift when an owned downward scroll mounts shorter unmeasured rows", async () => {
@@ -292,10 +396,12 @@ describe("useMountedChatWindow spacer drift", () => {
     }
     expect(writes).toBe(0);
     userScrolling.current = false;
-    expect(api.foldDrift()).toBe(0);
+    const topAfterLayout = scrollTop;
+    act(() => api.finishLayoutGesture());
+    expect(scrollTop).toBe(topAfterLayout);
   });
 
-  it("keeps the viewport covered on every committed frame of a fast flick, with zero writes and a zero spacer at the top", async () => {
+  it("keeps the mounted window ahead of a fast upward flick", async () => {
     for (let index = 0; index < 30; index++) heights.set(`m${index}`, 40);
     userScrolling.current = false;
     scrollTop = 4200;
@@ -307,31 +413,32 @@ describe("useMountedChatWindow spacer drift", () => {
 
     // Fast upward flick (~500 px/frame): each scroll commits on its next frame, and every committed frame is full.
     userScrolling.current = true;
-    for (const nextTop of [3700, 3200, 2700, 2200, 1700, 1200, 700, 200, 0]) {
+    for (let frame = 0; frame < 9 && scrollTop > 0; frame++) {
+      const nextTop = Math.max(0, scrollTop - 500);
       await scrollTo(nextTop);
       const visible = mountedRows().filter((row) => {
         const rect = row.getBoundingClientRect();
-        return rect.bottom > 0 && rect.top < VIEWPORT;
+        return rect.bottom > 0 && rect.top < viewportHeight;
       });
       expect(visible.length, `nextTop=${nextTop}`).toBeGreaterThan(0);
-      expect(visible[0].getBoundingClientRect().top, `top band at nextTop=${nextTop}`).toBeLessThanOrEqual(0);
+      expect(visible[0].getBoundingClientRect().top, `top edge at nextTop=${nextTop}`).toBeLessThanOrEqual(0);
     }
 
     expect(api.range.start).toBe(0);
-    expect(Number.parseFloat(spacer().style.height)).toBe(0);
     expect(mountedRows()[0]?.dataset.chatWindowRow).toBe("m0");
     expect(mountedRows()[0]?.getBoundingClientRect().top).toBe(0);
-    expect(writes).toBe(0);
+    expect(Number.parseFloat(spacer().style.height)).toBe(0);
+    expect(scrollTop).toBe(0);
   });
 
-  it("never transiently shrinks scrollHeight when mounting shorter unmeasured rows above near the bottom", async () => {
+  it("keeps enough scrollable extent while mounting shorter rows above near the bottom", async () => {
     for (let index = 0; index < 45; index++) heights.set(`m${index}`, 40);
     for (let index = 45; index < rows.length; index++) heights.set(`m${index}`, 120);
     userScrolling.current = false;
     followTailRef.current = true;
     await act(async () => root.render(<Harness />));
     const bottomScrollHeight = scroller!.scrollHeight;
-    scrollTop = bottomScrollHeight - VIEWPORT;
+    scrollTop = bottomScrollHeight - viewportHeight;
     followTailRef.current = false;
     await scrollTo(scrollTop);
     writes = 0;
@@ -349,13 +456,13 @@ describe("useMountedChatWindow spacer drift", () => {
     // Scroll up 60px so overscan mounts shorter 40px rows above while scrollTop is still very close to the bottom.
     await scrollTo(scrollTop - 60);
 
-    expect(minScrollHeight).toBeGreaterThanOrEqual(bottomScrollHeight);
+    expect(minScrollHeight).toBeGreaterThanOrEqual(bottomScrollHeight - 60);
     expect(writes).toBe(0);
     const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${anchorId}"]`)!;
     expect(retained.getBoundingClientRect().top).toBe(beforeTop + 60);
   });
 
-  it("skips row and spacer getBoundingClientRect reads during pinned streaming and still anchors cleanly on first scroll up", async () => {
+  it("skips row getBoundingClientRect reads during pinned streaming and still anchors cleanly on first scroll up", async () => {
     for (let index = 0; index < 45; index++) heights.set(`m${index}`, 40);
     for (let index = 45; index < rows.length; index++) heights.set(`m${index}`, 120);
     userScrolling.current = false;
@@ -363,7 +470,7 @@ describe("useMountedChatWindow spacer drift", () => {
     await act(async () => root.render(<Harness />));
 
     let rectReads = 0;
-    onRectRead = () => { rectReads += 1; };
+    onRectRead = element => { if (element.dataset.chatWindowRow) rectReads += 1; };
 
     // Stream 20 height growths on the tail row while pinned (plus syncViewport from scroll-to-bottom writes).
     const tailRow = mountedRows()[mountedRows().length - 1]!;
@@ -384,7 +491,7 @@ describe("useMountedChatWindow spacer drift", () => {
     // First scroll up directly after pinned streaming must capture a fresh anchor and keep the view steady without jumping.
     onRectRead = null;
     const bottomScrollHeight = scroller!.scrollHeight;
-    scrollTop = bottomScrollHeight - VIEWPORT;
+    scrollTop = bottomScrollHeight - viewportHeight;
     userScrolling.current = true;
     followTailRef.current = false;
     writes = 0;

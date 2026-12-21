@@ -1,31 +1,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
-import { chatAnchorShift, chatRenderTopSpacer, chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight,
-  matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation, unrecordedRowsAbove } from "./chatSpacerDrift";
+import { chatAnchorShift, chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerFold, chatSpacerHeight,
+  matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
 
-test("a row above the anchor that grew before its resize notification landed is still owed its shift", () => {
-  // A command card above the view grew 420px while the finger moved and new rows arrived below; its notification was
-  // deferred a frame, and it now reaches into the view itself. Every row up to the previous anchor is checked.
-  const rows = [{ id: "a", top: 0 }, { id: "card", top: 100 }, { id: "anchor", top: 840 }, { id: "below", top: 1200 }];
-  const measured = [100, 740, 360, 200];
-  const recorded = new Map([["a", 100], ["card", 320], ["anchor", 360], ["below", 140]]);
-  assert.deepEqual(unrecordedRowsAbove(rows, measured, 2, recorded), [1], "the card's growth is pending, the row below the view is not");
-  assert.deepEqual(unrecordedRowsAbove(rows, measured, 1, recorded), [], "only rows above the given anchor count");
-  assert.deepEqual(unrecordedRowsAbove(rows, [100, 320, 360, 200], 2, recorded), [], "recorded heights owe nothing");
-  assert.deepEqual(unrecordedRowsAbove(rows, measured, 2, new Map()), [], "a row never measured is placed by its first measurement, not here");
+test("frame 4494 holds long-666 through a 701px spacer drop and 49px native upward motion", () => {
+  const beforeScrollTop = 1273;
+  const nativeScrollTop = 1224;
+  const before = { id: "long-666", top: 745 + beforeScrollTop };
+  const after = { id: "long-666", top: 93 + nativeScrollTop };
+  for (const userScrolling of [true, false]) {
+    const absorb = shouldAbsorbChatShift({ pinned: false });
+    const next = chatSpacerAfterLayout({ base: 1170, drift: 0, shift: chatAnchorShift(before, after),
+      absorb, currentOffset: 1170, foldAt: userScrolling ? undefined : nativeScrollTop });
+    const offset = chatSpacerHeight(1170, next.drift) + chatSpacerTranslation(1170, next.drift);
+    assert.equal(after.top + offset - 1170 - (nativeScrollTop + next.scrollBy), 794);
+  }
 });
 
-test("absorbs a detached owned scroll on every engine", () => {
-  assert.equal(shouldAbsorbChatShift({ pinned: false, userScrolling: true }), true);
-  assert.equal(shouldAbsorbChatShift({ pinned: true, userScrolling: true }), false);
-  assert.equal(shouldAbsorbChatShift({ pinned: false, userScrolling: false }), false);
+test("frame 4494 keeps the committed spacer when only the virtual estimate drops", () => {
+  const next = chatSpacerAfterLayout({
+    base: 1170, drift: 0, shift: 0, absorb: true,
+    currentOffset: 1871, foldAt: 1224, gestureOwned: true,
+  });
+  assert.equal(chatSpacerHeight(1170, next.drift), 1871);
+  assert.equal(next.scrollBy, 0);
+});
+
+test("an owned gesture at the first page exchanges reachable spacer for the same scroll distance", () => {
+  const next = chatSpacerAfterLayout({
+    base: 0, drift: 400, shift: 0, absorb: true,
+    currentOffset: 400, foldAt: 420, gestureOwned: true,
+  });
+  assert.equal(400 - 420, chatSpacerHeight(0, next.drift) - (420 + next.scrollBy));
+  assert.equal(chatSpacerHeight(0, next.drift), 0);
+  assert.equal(420 + next.scrollBy, 20);
+});
+
+test("an upward flick can reach the first row after a partial fold", () => {
+  const partial = chatSpacerAfterLayout({
+    base: 0, drift: 464, shift: 0, absorb: false, foldAt: 370, gestureOwned: true, upward: true,
+  });
+  assert.deepEqual(partial, { drift: 95, scrollBy: -369 });
+  assert.deepEqual(chatSpacerAfterLayout({
+    base: 0, drift: partial.drift, shift: 0, absorb: false, foldAt: 0, gestureOwned: true, upward: true,
+  }), { drift: 0, scrollBy: 0 });
+});
+
+test("only a pinned layout bypasses anchor compensation", () => {
+  assert.equal(shouldAbsorbChatShift({ pinned: false }), true);
+  assert.equal(shouldAbsorbChatShift({ pinned: true }), false);
 });
 
 test("activation with stick-to-bottom ignores the drift hold", () => {
   const bookmark = chatScrollBookmark({ mode: "pinned", scrollTop: 0 });
   const pinned = bookmark.mode === "pinned";
-  assert.equal(shouldAbsorbChatShift({ pinned, userScrolling: true }), false);
+  assert.equal(shouldAbsorbChatShift({ pinned }), false);
   const restored = chatScrollRestoreTarget(bookmark, 0, 24000 - 800);
   assert.deepEqual(restored, { mode: "pinned", top: 23200 });
   assert.equal(24000 - restored.top - 800, 0);
@@ -70,7 +100,7 @@ test("a layout pass absorbs an owned shift while the spacer has room", () => {
   assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: 0, shift: 300, absorb: true }), { drift: -300, scrollBy: 0 });
 });
 
-test("a layout pass leaves a shift it does not own to the idle writer", () => {
+test("a layout pass keeps drift when it has no shared anchor", () => {
   assert.deepEqual(chatSpacerAfterLayout({ base: 20000, drift: -100, shift: 300, absorb: false }), { drift: -100, scrollBy: 0 });
 });
 
@@ -85,24 +115,9 @@ test("a shift larger than the spacer stays held until the gesture ends", () => {
   assert.equal(chatSpacerFold(base, next.drift).scrollBy, 3600 + base - 2822);
 });
 
-test("an idle layout pass preserves drift until the gesture-end fold owns the write", () => {
-  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 400, shift: 0, absorb: false }), { drift: 400, scrollBy: 0 });
-});
-
-test("an upward touch only drains as much top spacer as the reader moves", () => {
-  const prefix = 103;
-  const beforeTop = 409;
-  const nextTop = 370;
-  const beforeSpacer = 464.19;
-  const nextSpacer = chatSpacerDriftForViewport({ base: 0, drift: beforeSpacer,
-    scrollTop: nextTop, prefix, upwardTravel: beforeTop - nextTop });
-  assert.equal(nextSpacer, 425.19);
-  assert.equal(prefix + nextSpacer - nextTop, prefix + beforeSpacer - beforeTop);
-
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 200, scrollTop: 0, prefix, upwardTravel: 200 }), 0);
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: 200, scrollTop: 0, prefix, upwardTravel: 0 }), 200);
-  assert.equal(chatSpacerDriftForViewport({ base: 0, drift: -500, scrollTop: 0, prefix, upwardTravel: 200 }), -500);
-  assert.equal(chatSpacerDriftForViewport({ base: 1200, drift: 200, scrollTop: 0, prefix, upwardTravel: 200 }), 200);
+test("folding only exchanges drift for scroll distance available above the viewport", () => {
+  assert.deepEqual(chatSpacerAfterLayout({ base: 0, drift: 400, shift: 0, absorb: false, foldAt: 350 }),
+    { drift: 50, scrollBy: -350 });
 });
 
 test("layout absorbs the whole collapse before any motion can spend drift", () => {
@@ -146,12 +161,12 @@ test("uses a surviving visible row to absorb a collapse above it even when row h
 });
 
 test("anchors below a partial leading row whose top stays put while it shrinks", () => {
-  const leading = { id: "leading", top: 100 };
+  const leading = { id: "leading", top: 100, height: 420 };
   const visible = { id: "visible", top: 520 };
   const before = [leading, visible];
   const anchors = chatShiftAnchorsForViewport(before, [420, 100], 460, 300);
-  assert.deepEqual(anchors, [visible, leading]);
-  const matched = matchChatShiftAnchor(anchors, [leading, { ...visible, top: 480 }]);
+  assert.deepEqual(anchors, [leading, visible]);
+  const matched = matchChatShiftAnchor(anchors, [{ ...leading, height: 380 }, { ...visible, top: 480 }]);
   assert.deepEqual(matched, { index: 1, shift: -40 });
   const { drift } = chatSpacerAfterLayout({ base: 100, drift: 0, shift: matched!.shift,
     absorb: true });
@@ -162,16 +177,6 @@ test("keeps the intersecting row as the anchor when it fills the whole viewport"
   const tall = { id: "tall", top: 100 };
   const below = { id: "below", top: 900 };
   assert.deepEqual(chatShiftAnchorsForViewport([tall, below], [800, 100], 460, 300), [tall]);
-});
-
-test("a user scroll holds the previous top spacer until layout measures the new rows", () => {
-  // Base drops by 1200px while mounting unmeasured rows above; holding previousSpacer prevents a transient scrollHeight shrink.
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false }), 1200);
-  // Outside an owned scroll or when pinned, the spacer follows base + drift directly.
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: false, pinned: false }), 0);
-  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: true }), 0);
-  assert.equal(chatRenderTopSpacer({ base: 78, drift: 0, previousSpacer: 374, userScrolling: true, pinned: false }), 374);
-  assert.equal(chatRenderTopSpacer({ base: 1600, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false }), 1600);
 });
 
 test("chatSpacerAfterLayout computes exact drift from a held currentOffset without intermediate shrink", () => {

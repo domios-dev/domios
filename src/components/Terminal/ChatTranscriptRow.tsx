@@ -54,6 +54,7 @@ export interface ChatTranscriptRowContext {
   onJumpToShellCommand?: MessageBubbleProps["onJumpToShellCommand"];
   onFocusTab: (tabRef: string) => void;
   onJumpToMessage: MessageBubbleProps["onJumpToMessage"];
+  onRevealNeighborMessage?: MessageBubbleProps["onRevealNeighborMessage"];
   onAnswerAsk: (id: string, label: string) => void;
   deleteSend: (sendId: string) => void;
   retrySend: (sendId: string) => void;
@@ -255,6 +256,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             onOriginClick={originProps?.onOriginClick}
             onFocusTab={context.onFocusTab}
             onJumpToMessage={context.onJumpToMessage}
+            onRevealNeighborMessage={context.onRevealNeighborMessage}
             onContinueTurn={canContinueTurn ? context.onContinueTurn : undefined}
             onRunCommand={context.onRunCommand}
           />

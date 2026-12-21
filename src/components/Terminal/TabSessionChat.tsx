@@ -440,8 +440,10 @@ function TabSessionChatBody({
     ),
     [agentActivity.kind, descriptor, effectiveChatBackend, renderedEnrichedMessages, tab?.backing, transcriptActivityAvailable],
   );
+  const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
+    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, prependVersion,
+    userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
     [enrichedMessages, mountedWindow.range.start, mountedWindow.range.end, mountedWindow.revision]);
@@ -455,11 +457,14 @@ function TabSessionChatBody({
     handleScroll,
     handleContentLayout,
     revealMessage,
+    revealElement, revealNeighborMessage,
   } = useChatScroll({
     scrollRef: sharedScrollRef,
     onViewportChange: mountedWindow.syncViewport,
     userScrollingRef: chatUserScrollingRef,
-    foldLayoutDrift: mountedWindow.foldDrift,
+    reconcileDetachedLayout: mountedWindow.reconcileDetachedLayout,
+    applyViewportIntent: mountedWindow.applyViewportIntent, readMountedAnchor: mountedWindow.readContentAnchor,
+    finishLayoutGesture: mountedWindow.finishLayoutGesture,
     onJumpToTop: mountedWindow.jumpToTop,
     onJumpToLatest: () => {
       flushTranscriptWindow(transcriptWindowKey(tabId, agentSessionId));
@@ -471,7 +476,7 @@ function TabSessionChatBody({
     loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
-    prependVersion: useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]),
+    prependVersion,
     followTailRef: chatFollowTailRef,
     onModeChange: (mode) => setHistoryReading(mode === "detached"),
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
@@ -664,7 +669,7 @@ function TabSessionChatBody({
     mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: agentSessionId, streamingId, turnActive: turnInProgress,
     readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
   }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]));
-  const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
+  const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, revealElement, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
   const jumpToQuoted = useLatestCallback((messageId: string) => { requestChatMessageReveal(tabId, messageId); }, [tabId]);
 
   // The rails are content, so they answer to the same authority the setup view
@@ -881,7 +886,7 @@ function TabSessionChatBody({
     onOpenJobs: openJobs,
     onJumpToShellCommand: onOpenTerminalFallback ? handleJumpToShellCommand : undefined,
     onFocusTab: resolveFocusTab,
-    onJumpToMessage: jumpToQuoted,
+    onJumpToMessage: jumpToQuoted, onRevealNeighborMessage: revealNeighborMessage,
     onAnswerAsk: answerNotification,
     deleteSend,
     retrySend: retryChatDelivery,
@@ -893,7 +898,7 @@ function TabSessionChatBody({
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
-    onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
+    onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, revealNeighborMessage, answerNotification, deleteSend, retryChatDelivery,
     forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, authBlocked, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
@@ -1057,11 +1062,12 @@ function TabSessionChatBody({
         data-selecting={messageSelection.active || undefined}
         className="ct-chat-surface absolute inset-0 overflow-y-auto overscroll-contain px-5 py-3 select-text outline-none"
         data-testid="tab-session-chat-messages"
-        role="log"
+        role="log" data-chat-viewport
         aria-label="Conversation"
         aria-live="polite"
       >
-        <div style={{ paddingBottom: floatingBottomInset }}>
+        <div ref={mountedWindow.extentGuardRef}>
+        <div ref={mountedWindow.contentRef} style={{ paddingBottom: floatingBottomInset }}>
         {touchMode && (
           <div
             aria-hidden="true"
@@ -1084,7 +1090,7 @@ function TabSessionChatBody({
         {isActive && (reportPlacement.afterIndex.get(-1) ?? []).map(renderOutboundReport)}
         {isActive && (askPlacement.afterIndex.get(-1) ?? []).map(renderAsk)}
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
-        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" style={{ height: mountedWindow.topSpacer }} />
+        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
         <div ref={mountedWindow.rowsRef}>
         <MountedChatRows
           visible={transcriptMounted}
@@ -1117,9 +1123,10 @@ function TabSessionChatBody({
           forkableMessages={forkableMessages}
           canRevertTurns={canRevertTurns}
           rowContext={rowContext}
+          revealElement={revealElement}
         />
         </div>
-        <div aria-hidden="true" style={{ height: mountedWindow.range.bottom }} />
+        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
         {!closedChatReadOnly && promptPart && <ChatMessageRow
           msg={{ id: promptPart.id, type: "assistant", content: promptPart.prompt.question }}
@@ -1142,6 +1149,7 @@ function TabSessionChatBody({
         <PtyChatReceipt tabId={tabId} visible={setupView.kind === "none"} />
         <PtyChatMidSessionCard tab={tab} providerName={provider?.displayName ?? "The agent"} onOpenTerminal={effectiveChatBackend ? undefined : (ptyActions?.onOpenTerminalView ?? onOpenTerminalFallback)} />
         {setupInLog && setupState}
+        </div>
         </div>
       </div>
       </CompactToolRowsProvider>

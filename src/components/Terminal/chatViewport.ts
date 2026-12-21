@@ -1,6 +1,6 @@
 import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged } from "./chatScrollDecisions";
 import { editFrontendScroll } from "../../lib/frontendUpdate/appState";
-import { ChatScrollMemory, type ChatScrollState } from "./chatScrollMemory";
+import { ChatScrollMemory, type ChatScrollBookmark, type ChatScrollState } from "./chatScrollMemory";
 import { apiHost, relayTarget } from "../../lib/webApi";
 export type { ChatScrollState } from "./chatScrollMemory";
 
@@ -10,20 +10,83 @@ export interface ChatViewportGeometry {
   clientHeight: number;
 }
 
-const programmaticScrollTargets = new WeakSet<HTMLElement>();
+export type ChatRevealAlignment = "start" | "center" | "nearest";
+export type ChatViewportIntent =
+  | { kind: "start" | "tail" }
+  | { kind: "restore"; bookmark: ChatScrollBookmark }
+  | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
+  | { kind: "position"; top: number };
 
-/** Marks a synchronous `scrollTop` write so scroll listeners fired synchronously by test mocks skip nested `flushSync`. */
-export function runProgrammaticScrollWrite(el: HTMLElement, write: () => void): void {
-  programmaticScrollTargets.add(el);
-  try {
-    write();
-  } finally {
-    programmaticScrollTargets.delete(el);
-  }
+interface ChatScrollCorrection {
+  delta: number;
+  expected: number | null;
+  writing: boolean;
 }
 
-export function isProgrammaticScrollWrite(el: HTMLElement): boolean {
-  return programmaticScrollTargets.has(el);
+const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
+const mountedScrollSamples = new WeakMap<HTMLElement, {
+  reconciled: ChatViewportGeometry;
+  eventTop: number;
+  clampFrom: number | null;
+}>();
+
+export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
+  if (reconciled) mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
+  else mountedScrollSamples.delete(el);
+}
+
+export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
+  before: number;
+  nativeBefore: number;
+  request?: number;
+}): number {
+  const before = placement?.before ?? el.scrollTop;
+  const nativeBefore = placement?.nativeBefore ?? before;
+  if (top === before && before === nativeBefore) return before;
+  const previous = scrollCorrections.get(el)?.delta ?? 0;
+  const sample: ChatScrollCorrection = {
+    delta: previous + top - nativeBefore, expected: top, writing: true,
+  };
+  scrollCorrections.set(el, sample);
+  try {
+    if (top !== before) el.scrollTop = placement?.request ?? top;
+  } finally {
+    sample.writing = false;
+  }
+  const actual = top === before ? before : el.scrollTop;
+  sample.delta = previous + actual - nativeBefore;
+  sample.expected = actual;
+  return actual;
+}
+
+export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {
+  const sample = scrollCorrections.get(el);
+  if (sample?.writing || sample?.expected === top) return true;
+  if (sample) sample.expected = null;
+  const mounted = mountedScrollSamples.get(el);
+  if (!mounted) return false;
+  const priorTop = mounted.eventTop;
+  mounted.eventTop = top;
+  mounted.clampFrom = null;
+  if (top >= priorTop) return false;
+  const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
+  const oldMaximum = Math.max(0, mounted.reconciled.scrollHeight - mounted.reconciled.clientHeight);
+  if (maximum < oldMaximum && priorTop > maximum && Math.abs(top - maximum) < CHAT_TAIL_TOLERANCE_PX) {
+    mounted.clampFrom = priorTop;
+    scrollCorrections.set(el, { delta: (sample?.delta ?? 0) + top - priorTop, expected: top, writing: false });
+    return true;
+  }
+  return false;
+}
+
+export function chatScrollAnchorTop(el: HTMLElement, top: number): number {
+  isProgrammaticScrollWrite(el, top);
+  return mountedScrollSamples.get(el)?.clampFrom ?? top;
+}
+
+export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
+  isProgrammaticScrollWrite(el, top);
+  return top - (scrollCorrections.get(el)?.delta ?? 0);
 }
 
 export type ChatViewportMode = "pinned" | "detached";
