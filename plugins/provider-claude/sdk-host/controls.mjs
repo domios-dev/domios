@@ -520,7 +520,10 @@ export function buildTurnQueryOptions({
     includePartialMessages: true,
     ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
     thinking: { type: "adaptive", display: "summarized" },
-    settings: { showThinkingSummaries: true },
+    settings: {
+      showThinkingSummaries: true,
+      ...(scopedEnv?.CLAUDE_CODE_ARTIFACT === "1" ? { enableArtifact: true } : {}),
+    },
     settingsDelivery: "argv",
     ...claudeExecutable(executablePath),
     env: scopedEnv,
