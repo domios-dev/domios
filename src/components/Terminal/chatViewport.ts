@@ -1,6 +1,6 @@
 import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged } from "./chatScrollDecisions";
 import { editFrontendScroll } from "../../lib/frontendUpdate/appState";
-import { ChatScrollMemory, type ChatScrollState } from "./chatScrollMemory";
+import { ChatScrollMemory, type ChatScrollBookmark, type ChatScrollState } from "./chatScrollMemory";
 import { apiHost, relayTarget } from "../../lib/webApi";
 export type { ChatScrollState } from "./chatScrollMemory";
 
@@ -10,26 +10,57 @@ export interface ChatViewportGeometry {
   clientHeight: number;
 }
 
-const programmaticScrollTargets = new WeakSet<HTMLElement>();
-const programmaticScrollPositions = new WeakMap<HTMLElement, number>();
+export type ChatRevealAlignment = "start" | "center" | "nearest";
+export type ChatViewportIntent =
+  | { kind: "start" | "tail" }
+  | { kind: "restore"; bookmark: ChatScrollBookmark }
+  | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
+  | { kind: "position"; top: number };
 
-export function writeChatScrollPosition(el: HTMLElement, top: number): void {
-  const before = el.scrollTop;
-  if (top === before) return;
-  programmaticScrollTargets.add(el);
-  try {
-    el.scrollTop = top;
-    if (el.scrollTop !== before) programmaticScrollPositions.set(el, el.scrollTop);
-  } finally {
-    programmaticScrollTargets.delete(el);
-  }
+interface ChatScrollCorrection {
+  delta: number;
+  expected: number | null;
+  writing: boolean;
 }
 
-export function isProgrammaticScrollWrite(el: HTMLElement): boolean {
-  if (programmaticScrollTargets.has(el)) return true;
-  if (programmaticScrollPositions.get(el) === el.scrollTop) return true;
-  programmaticScrollPositions.delete(el);
+const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
+
+export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
+  before: number;
+  nativeBefore: number;
+  request?: number;
+}): number {
+  const before = placement?.before ?? el.scrollTop;
+  const nativeBefore = placement?.nativeBefore ?? before;
+  if (top === before && before === nativeBefore) return before;
+  const previous = scrollCorrections.get(el)?.delta ?? 0;
+  const sample: ChatScrollCorrection = {
+    delta: previous + top - nativeBefore, expected: top, writing: true,
+  };
+  scrollCorrections.set(el, sample);
+  try {
+    if (top !== before) el.scrollTop = placement?.request ?? top;
+  } finally {
+    sample.writing = false;
+  }
+  const actual = top === before ? before : el.scrollTop;
+  sample.delta = previous + actual - nativeBefore;
+  sample.expected = actual;
+  return actual;
+}
+
+export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {
+  const sample = scrollCorrections.get(el);
+  if (!sample) return false;
+  if (sample.writing) return true;
+  if (sample.expected === top) return true;
+  sample.expected = null;
   return false;
+}
+
+export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
+  isProgrammaticScrollWrite(el, top);
+  return top - (scrollCorrections.get(el)?.delta ?? 0);
 }
 
 export type ChatViewportMode = "pinned" | "detached";

@@ -37,6 +37,16 @@ test("an owned gesture at the first page exchanges reachable spacer for the same
   assert.equal(420 + next.scrollBy, 20);
 });
 
+test("an upward flick can reach the first row after a partial fold", () => {
+  const partial = chatSpacerAfterLayout({
+    base: 0, drift: 464, shift: 0, absorb: false, foldAt: 370, gestureOwned: true, upward: true,
+  });
+  assert.deepEqual(partial, { drift: 95, scrollBy: -369 });
+  assert.deepEqual(chatSpacerAfterLayout({
+    base: 0, drift: partial.drift, shift: 0, absorb: false, foldAt: 0, gestureOwned: true, upward: true,
+  }), { drift: 0, scrollBy: 0 });
+});
+
 test("only a pinned layout bypasses anchor compensation", () => {
   assert.equal(shouldAbsorbChatShift({ pinned: false }), true);
   assert.equal(shouldAbsorbChatShift({ pinned: true }), false);

@@ -11,6 +11,7 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
+import { chatNativeScrollTop, isProgrammaticScrollWrite } from "./chatViewport";
 import { chatScrollKeyDirection } from "./chatScrollGesture";
 
 /** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
@@ -106,11 +107,12 @@ function useChatHistorySentinel({
     });
     controllerRef.current = controller;
     const scroller = scrollRef.current;
-    let top = scroller?.scrollTop ?? 0;
+    let top = scroller ? chatNativeScrollTop(scroller) : 0;
     let touch: { id: number; y: number } | null = null;
     const onScroll = () => {
-      const up = scroller!.scrollTop < top;
-      top = scroller!.scrollTop;
+      const nativeTop = chatNativeScrollTop(scroller!);
+      const up = !isProgrammaticScrollWrite(scroller!) && nativeTop < top;
+      top = nativeTop;
       if (up && userScrollingRef?.current) {
         readUpDuringGestureRef.current = true;
         readUp();

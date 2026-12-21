@@ -457,11 +457,13 @@ function TabSessionChatBody({
     handleScroll,
     handleContentLayout,
     revealMessage,
+    revealElement,
   } = useChatScroll({
     scrollRef: sharedScrollRef,
     onViewportChange: mountedWindow.syncViewport,
     userScrollingRef: chatUserScrollingRef,
     reconcileDetachedLayout: mountedWindow.reconcileDetachedLayout,
+    applyViewportIntent: mountedWindow.applyViewportIntent, readMountedAnchor: mountedWindow.readContentAnchor,
     finishLayoutGesture: mountedWindow.finishLayoutGesture,
     onJumpToTop: mountedWindow.jumpToTop,
     onJumpToLatest: () => {
@@ -667,7 +669,7 @@ function TabSessionChatBody({
     mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: agentSessionId, streamingId, turnActive: turnInProgress,
     readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
   }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]));
-  const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
+  const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, revealElement, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
   const jumpToQuoted = useLatestCallback((messageId: string) => { requestChatMessageReveal(tabId, messageId); }, [tabId]);
 
   // The rails are content, so they answer to the same authority the setup view
@@ -1060,11 +1062,12 @@ function TabSessionChatBody({
         data-selecting={messageSelection.active || undefined}
         className="ct-chat-surface absolute inset-0 overflow-y-auto overscroll-contain px-5 py-3 select-text outline-none"
         data-testid="tab-session-chat-messages"
-        role="log"
+        role="log" data-chat-viewport
         aria-label="Conversation"
         aria-live="polite"
       >
-        <div style={{ paddingBottom: floatingBottomInset }}>
+        <div ref={mountedWindow.extentGuardRef}>
+        <div ref={mountedWindow.contentRef} style={{ paddingBottom: floatingBottomInset }}>
         {touchMode && (
           <div
             aria-hidden="true"
@@ -1120,9 +1123,10 @@ function TabSessionChatBody({
           forkableMessages={forkableMessages}
           canRevertTurns={canRevertTurns}
           rowContext={rowContext}
+          revealElement={revealElement}
         />
         </div>
-        <div aria-hidden="true" style={{ height: mountedWindow.range.bottom }} />
+        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
         {!closedChatReadOnly && promptPart && <ChatMessageRow
           msg={{ id: promptPart.id, type: "assistant", content: promptPart.prompt.question }}
@@ -1145,6 +1149,7 @@ function TabSessionChatBody({
         <PtyChatReceipt tabId={tabId} visible={setupView.kind === "none"} />
         <PtyChatMidSessionCard tab={tab} providerName={provider?.displayName ?? "The agent"} onOpenTerminal={effectiveChatBackend ? undefined : (ptyActions?.onOpenTerminalView ?? onOpenTerminalFallback)} />
         {setupInLog && setupState}
+        </div>
         </div>
       </div>
       </CompactToolRowsProvider>

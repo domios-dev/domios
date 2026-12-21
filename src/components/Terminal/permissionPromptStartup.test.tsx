@@ -25,7 +25,8 @@ function extent(element: HTMLElement): number {
   if (element.dataset.height) return Number(element.dataset.height);
   if (element.dataset.testid === "tab-pending-prompt") return 900;
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
-  return Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0);
+  return Math.max(Number.parseFloat(element.style.minHeight) || 0,
+    Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0));
 }
 const scroller = () => host.querySelector<HTMLDivElement>('[role="log"]')!;
 function offset(element: HTMLElement): number {
@@ -36,7 +37,7 @@ function offset(element: HTMLElement): number {
     if (sibling === element) break;
     top += extent(sibling as HTMLElement);
   }
-  return top;
+  return top + (Number.parseFloat(element.style.transform.slice(11)) || 0);
 }
 
 function Harness({ state }: { state: State }) {
@@ -45,7 +46,7 @@ function Harness({ state }: { state: State }) {
   const mount = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
   const contentVersion = useMemo(() => ({ revision: mount.revision, state }), [mount.revision, state]);
   const scroll = useChatScroll({ scrollRef, sessionKey: SESSION, active: true, loading: false, messageCount: rows.length,
-    contentVersion, prependVersion: rows[0].msg.id, followTailRef: followTail, reconcileDetachedLayout: mount.reconcileDetachedLayout, finishLayoutGesture: mount.finishLayoutGesture,
+    contentVersion, prependVersion: rows[0].msg.id, followTailRef: followTail, reconcileDetachedLayout: mount.reconcileDetachedLayout, applyViewportIntent: mount.applyViewportIntent, readMountedAnchor: mount.readContentAnchor, finishLayoutGesture: mount.finishLayoutGesture,
     onViewportChange: mount.syncViewport });
   const part = promptMessagePart({ supports_prompt_answers: true, supports_structured_prompts: true }, manualPendingPrompt(state));
   return <div role="log" onScroll={scroll.handleScroll} ref={element => {
@@ -63,7 +64,7 @@ function Harness({ state }: { state: State }) {
       } },
     });
   }}>
-    <div>
+    <div ref={mount.extentGuardRef}><div ref={mount.contentRef}>
       <div ref={mount.topSpacerRef} />
       <div ref={mount.rowsRef}>
         {rows.slice(mount.range.start, mount.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} data-height="100">
@@ -73,9 +74,9 @@ function Harness({ state }: { state: State }) {
           </div>
         </div>)}
       </div>
-      <div style={{ height: mount.range.bottom }} />
+      <div ref={mount.bottomSpacerRef} />
       {part && <PendingPromptCard key={part.id} pendingPrompt={part.prompt} onRespond={value => responses.push(value)} />}
-    </div>
+    </div></div>
   </div>;
 }
 

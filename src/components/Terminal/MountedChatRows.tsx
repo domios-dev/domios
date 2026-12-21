@@ -63,6 +63,7 @@ export interface MountedChatRowsProps {
   forkableMessages: ReadonlySet<string>;
   canRevertTurns: boolean;
   rowContext: ChatTranscriptRowContext;
+  revealElement?: (element: HTMLElement, alignment: "center") => void;
 }
 
 /** Memoized mounted-window slice: range shifts re-render only entering/leaving rows because each row keeps its key and stable props. */
@@ -102,6 +103,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   forkableMessages,
   canRevertTurns,
   rowContext,
+  revealElement,
 }: MountedChatRowsProps) {
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
@@ -177,9 +179,9 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
-        return buriedTool && queue[0] === msg.id ? [<ChatLiveTail key="chat-live-tail" message={buriedTool} />, row] : [row];
+        return buriedTool && queue[0] === msg.id ? [<ChatLiveTail key="chat-live-tail" message={buriedTool} revealElement={revealElement} />, row] : [row];
       })}
-      {buriedTool && !queue.length && end === rows.length && <ChatLiveTail key="chat-live-tail" message={buriedTool} />}
+      {buriedTool && !queue.length && end === rows.length && <ChatLiveTail key="chat-live-tail" message={buriedTool} revealElement={revealElement} />}
     </HoldWhileHidden>
   );
 });

@@ -6,6 +6,8 @@ export interface ChatShiftAnchor {
   top: number;
   contentTop?: number;
   height?: number;
+  sourceKey?: string;
+  sourceOrdinal?: string;
 }
 
 export interface ChatShiftContext {
@@ -40,14 +42,21 @@ export function chatSpacerFold(_base: number, drift: number, scrollTop = Infinit
   return { drift: drift - removed, scrollBy: removed === 0 ? 0 : -removed };
 }
 
-export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false }: {
-  base: number; drift: number; shift: number; absorb: boolean; currentOffset?: number; foldAt?: number; gestureOwned?: boolean;
+export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false, upward = false }: {
+  base: number; drift: number; shift: number; absorb: boolean; currentOffset?: number; foldAt?: number;
+  gestureOwned?: boolean; upward?: boolean;
 }): { drift: number; scrollBy: number } {
   const next = absorb && currentOffset != null && Number.isFinite(currentOffset)
     ? (Number.isFinite(shift) ? currentOffset - shift - base : currentOffset - base)
     : chatSpacerDriftAfterShift(drift, base, absorb && Number.isFinite(shift) ? shift : 0);
-  const canFold = foldAt != null && (!gestureOwned || (base === 0 && next > 0 && next <= foldAt));
-  return canFold ? chatSpacerFold(base, next, foldAt) : { drift: next, scrollBy: 0 };
+  if (foldAt == null) return { drift: next, scrollBy: 0 };
+  if (base === 0 && foldAt <= 0 && (next > 0 || upward)) return { drift: 0, scrollBy: 0 };
+  if (gestureOwned && (base !== 0 || next <= 0)) return { drift: next, scrollBy: 0 };
+  if (gestureOwned && next > foldAt) {
+    // Keep an upward native step available to reach the start after a partial fold.
+    return upward ? chatSpacerFold(base, next, Math.max(0, foldAt - 1)) : { drift: next, scrollBy: 0 };
+  }
+  return chatSpacerFold(base, next, foldAt);
 }
 
 function shiftTop(row: ChatShiftAnchor): number {
@@ -60,8 +69,10 @@ export function chatAnchorShift(anchor: ChatShiftAnchor | null, measured: ChatSh
 
 export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: readonly ChatShiftAnchor[], viewportTop = Infinity) {
   let resized: { index: number; shift: number } | null = null;
+  const byId = new Map(rows.map((row, index) => [row.id, index]));
   for (const anchor of anchors) {
-    const index = rows.findIndex(row => row.id === anchor.id);
+    const index = byId.get(anchor.id) ?? (anchor.sourceKey == null || anchor.sourceOrdinal == null ? -1
+      : rows.findIndex(row => row.sourceKey === anchor.sourceKey && row.sourceOrdinal === anchor.sourceOrdinal));
     if (index < 0) continue;
     const row = rows[index];
     const match = { index, shift: chatAnchorShift(anchor, row) };
