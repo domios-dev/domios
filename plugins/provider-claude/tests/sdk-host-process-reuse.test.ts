@@ -292,7 +292,10 @@ try {
     // After background work ends, typed /compact runs as before.
     t.live.emit({ type: "system", subtype: "task_notification", task_id: "render-1", status: "completed", summary: "done" });
     await tick();
-    const compactPromise = t.mgr.handle("session/compact", { typed: true, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    const compactId = "confirmed-compact";
+    const compactPromise = t.mgr.handle("session/compact", {
+      typed: true, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostCompactOperationId: compactId,
+    });
     await tick();
     const compactQuery = t.queries.at(-1);
     assert.equal(t.queries.length, 2, "standalone compaction runs once background work has ended");
@@ -300,6 +303,8 @@ try {
     const compacted = await compactPromise;
     assert.equal(compacted.compacted, true);
     assert.equal(compactQuery.closed, true);
+    assert.deepEqual(t.events.filter((e) => e.params?.hostCompactOperationId === compactId).map((e) => e.method),
+      ["compaction/completed", "context/updated", "item/completed", "item/completed"]);
 
     const stalled = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
     const rejected = assert.rejects(stalled, /session closed or changed/);
@@ -311,6 +316,49 @@ try {
     await rejected;
     assert.equal(stalledQuery.options.abortController.signal.aborted, true);
     assert.equal(stalledQuery.closed, true);
+  }
+
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.ownResult();
+    await t.turn;
+    const manager = t.mgr as any;
+    manager.authState = null;
+    let probing!: () => void;
+    const probeStarted = new Promise<void>((resolve) => { probing = resolve; });
+    let closing!: () => void;
+    const closeStarted = new Promise<void>((resolve) => { closing = resolve; });
+    let finishClose!: () => void;
+    const closeReceipt = new Promise<void>((resolve) => { finishClose = resolve; });
+    let probeSignal!: AbortSignal;
+    manager.sdk.query = ({ options }: any) => {
+      assert.equal(options.persistSession, false);
+      probeSignal = options.abortController.signal;
+      return {
+        accountInfo() { probing(); return new Promise(() => {}); },
+        close() { closing(); return closeReceipt; },
+      };
+    };
+    const initialEvents = t.events.length;
+    const id = "target-compact";
+    const request = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN, hostCompactOperationId: id });
+    const refused = assert.rejects(request, /Domios cancelled the compaction request/);
+    await probeStarted;
+    await t.mgr.handle("session/cancelCompact", { hostCompactOperationId: "other-compact" });
+    assert.equal(probeSignal.aborted, false);
+    await t.mgr.handle("session/cancelCompact", { hostCompactOperationId: id });
+    await closeStarted;
+    await refused;
+    assert.equal(probeSignal.aborted, true);
+    let stopped = false;
+    const shutdown = t.mgr.close().then(() => { stopped = true; });
+    await tick();
+    assert.equal(stopped, false);
+    finishClose();
+    await shutdown;
+    assert.equal(t.events.slice(initialEvents).some((event) => event.method === "account/updated"), false);
+    assert.equal(manager.authState, null);
   }
 
   console.log("sdk-host-process-reuse.test.ts: all assertions passed");

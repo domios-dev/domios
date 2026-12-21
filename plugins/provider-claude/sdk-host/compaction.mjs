@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import { compactionFailure } from "./claudeNotices.mjs";
 import { buildTurnQueryOptions } from "./controls.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
@@ -55,7 +56,7 @@ async function readStoredCompactionSummary(scopedEnv, session, sessionId, bounda
 /** Settles on the first own-session boundary or terminal result, even if the SDK keeps its stream open. */
 export async function runCompaction({
   sdk, session, executablePath, scopedEnv, prepare, streamContext, fail, typed = false,
-  lifecycle = new AbortController().signal, timeoutMs = 29_500,
+  lifecycle = new AbortController().signal, timeoutMs = 29_500, ownCleanup = () => {},
 }) {
   const controller = new AbortController();
   const startedAt = new Date().toISOString();
@@ -69,19 +70,24 @@ export async function runCompaction({
   let admitted = false;
   let outcome = "stream_ended";
   let reason = "";
+  let commandReason = "";
   let summaryText = "";
+  let closing;
 
   const stopQuery = () => {
     controller.abort();
     const query = compactQuery;
     compactQuery = undefined;
     if (typeof query?.close === "function") {
-      try { void Promise.resolve(query.close()).catch(() => {}); } catch {}
+      closing = Promise.resolve().then(() => query.close()).catch(() => {});
+      ownCleanup(closing);
     }
+    return closing;
   };
   let settleCancellation;
   const cancelled = new Promise((resolve) => { settleCancellation = resolve; });
-  const sessionEnded = () => settleCancellation("session_ended");
+  const lifecycleOutcome = () => lifecycle.reason === "request_cancelled" ? "request_cancelled" : "session_ended";
+  const sessionEnded = () => settleCancellation(lifecycleOutcome());
   lifecycle.addEventListener("abort", sessionEnded, { once: true });
   const timer = setTimeout(() => settleCancellation("deadline"), timeoutMs);
   const diagnostic = (code) => ({
@@ -92,8 +98,15 @@ export async function runCompaction({
     compactBoundarySeen: Boolean(boundary),
   });
 
+  const insufficientHistory = (text) =>
+    typeof text === "string" && /^Not enough messages to compact[.!]?$/i.test(text.trim());
+
   async function consume() {
-    if (prepare) scopedEnv = await prepare();
+    if (prepare) {
+      const preparing = prepare(controller.signal);
+      ownCleanup(preparing);
+      scopedEnv = await preparing;
+    }
     if (controller.signal.aborted || lifecycle.aborted) return;
     admitted = true;
     compactQuery = sdk.query({
@@ -133,12 +146,17 @@ export async function runCompaction({
         reason = msg.compact_error || reason;
         return;
       } else if (msg.type === "system" && msg.subtype === "local_command_output" && typeof msg.content === "string") {
-        reason = msg.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").trim() || reason;
+        const output = msg.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").trim();
+        if (insufficientHistory(output)) {
+          reason = output;
+          return;
+        }
+        commandReason = output || commandReason;
       } else if (msg.type === "result") {
         const failed = msg.is_error === true || (msg.subtype && msg.subtype !== "success");
         outcome = failed ? "result_error" : (sawAssistant ? "assistant_without_boundary" : "result_without_boundary");
         reason = msg.errors?.[0] || (!sawAssistant || failed ? msg.result : "") || reason;
-        return;
+        if (insufficientHistory(reason)) return;
       }
     }
   }
@@ -146,23 +164,33 @@ export async function runCompaction({
   try {
     let cancellation;
     try {
-      cancellation = lifecycle.aborted ? "session_ended" : await Promise.race([consume(), cancelled]);
+      cancellation = lifecycle.aborted ? lifecycleOutcome() : await Promise.race([
+        consume().finally(() => { stopQuery(); }),
+        cancelled,
+      ]);
     } catch (error) {
       if (!admitted) throw error;
-      fail(RPC_ERROR.INTERNAL_ERROR, redactText(error?.message ?? error, streamContext.secrets), diagnostic("sdk_error"));
+      if (outcome === "stream_ended" && !commandReason) {
+        fail(RPC_ERROR.INTERNAL_ERROR, redactText(error?.message ?? error, streamContext.secrets), diagnostic("sdk_error"));
+      }
     }
     if (lifecycle.aborted) {
-      fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "The Claude session closed or changed during compaction.", diagnostic("session_ended"));
+      const code = lifecycleOutcome();
+      const message = code === "request_cancelled"
+        ? "Domios cancelled the compaction request."
+        : "The Claude session closed or changed during compaction.";
+      fail(RPC_ERROR.RUNTIME_UNAVAILABLE, message, diagnostic(code));
     }
     if (!boundary) {
-      if (typeof reason === "string" && /^Not enough messages to compact[.!]?$/i.test(reason.trim())) {
+      reason = reason || commandReason;
+      if (insufficientHistory(reason)) {
         outcome = "insufficient_history";
       }
-      const message = cancellation === "deadline"
+      const message = reason ? compactionFailure(reason) : cancellation === "deadline"
         ? "Claude did not confirm compaction before the request timed out."
-        : reason ? compactionFailure(reason)
         : "Claude ended the compaction request without confirming that the context was compacted.";
-      fail(RPC_ERROR.INTERNAL_ERROR, redactText(message, streamContext.secrets), diagnostic(cancellation ?? outcome));
+      fail(RPC_ERROR.INTERNAL_ERROR, redactText(message, streamContext.secrets),
+        diagnostic(reason ? outcome : (cancellation ?? outcome)));
     }
 
     if (typed) {
@@ -192,4 +220,78 @@ export async function runCompaction({
     lifecycle.removeEventListener("abort", sessionEnded);
     stopQuery();
   }
+}
+
+export function startSessionCompaction({
+  params, session, sdk, executablePath, getOperation, setOperation, isBusy, streamContext, fail,
+  settingsQueue, getAccount, authorize, closeIdleQuery, turnEnv,
+}) {
+  const refuse = (code, message, diagnostic) => fail(code, message, { diagnostic, compactAdmitted: false });
+  if (!session || (params.threadId && params.threadId !== session.sessionId)) {
+    refuse(RPC_ERROR.INVALID_PARAMS, "No matching Claude SDK session", "binding_mismatch");
+  }
+  if (!session.persisted) {
+    refuse(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn", "unpersisted");
+  }
+  if (getOperation()) {
+    refuse(RPC_ERROR.BACKPRESSURE, "Context compaction is already in progress", "already_running");
+  }
+  const requireIdle = () => {
+    if (isBusy()) refuse(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session", "busy");
+    if (hasLiveBackgroundTasks(session)) {
+      refuse(RPC_ERROR.BACKPRESSURE,
+        "Compacting now would stop Claude's background work. Wait for it to finish or stop it, then try again.",
+        "background_work");
+    }
+  };
+  requireIdle();
+  const controller = new AbortController();
+  const operation = {
+    controller,
+    id: typeof params.hostCompactOperationId === "string" ? params.hostCompactOperationId : null,
+    cleanup: new Set(),
+    done: null,
+  };
+  setOperation(operation);
+  const result = runCompaction({
+    sdk, session, executablePath,
+    prepare: async (signal) => {
+      await settingsQueue;
+      signal.throwIfAborted();
+      requireIdle();
+      const auth = await getAccount(signal);
+      signal.throwIfAborted();
+      try {
+        authorize(auth);
+      } catch (error) {
+        refuse(error.rpcCode ?? RPC_ERROR.INTERNAL_ERROR, error.message, "authority_refused");
+      }
+      requireIdle();
+      await closeIdleQuery();
+      signal.throwIfAborted();
+      return turnEnv(auth);
+    },
+    streamContext: operation.id ? {
+      ...streamContext,
+      emit: (frame) => streamContext.emit({
+        ...frame, params: { ...frame.params, hostCompactOperationId: operation.id },
+      }),
+    } : streamContext,
+    lifecycle: controller.signal,
+    ownCleanup: (work) => {
+      operation.cleanup.add(work);
+      const clear = () => operation.cleanup.delete(work);
+      void work.then(clear, clear);
+    },
+    timeoutMs: Number.isSafeInteger(params.hostCompactTimeoutMs) && params.hostCompactTimeoutMs > 0
+      ? Math.min(params.hostCompactTimeoutMs, 299_500) : undefined,
+    fail, typed: params.typed === true,
+  });
+  const settle = async () => {
+    controller.abort();
+    if (operation.cleanup.size) await Promise.allSettled(operation.cleanup);
+    if (getOperation() === operation) setOperation(null);
+  };
+  operation.done = result.then(settle, settle);
+  return result;
 }

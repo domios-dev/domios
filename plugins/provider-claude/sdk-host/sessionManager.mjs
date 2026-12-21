@@ -78,7 +78,7 @@ import {
   readHistoryPage,
 } from "./transcriptWindow.mjs";
 import { createNoticeLedger } from "./claudeNotices.mjs";
-import { runCompaction } from "./compaction.mjs";
+import { startSessionCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
 import { loadPinnedSdk, requireRecordedSession } from "./sessionStartup.mjs";
@@ -141,7 +141,7 @@ export class ClaudeSdkSessionManager {
     this.pendingControls = new Map();
     this.unattended = false;
     this.closed = false;
-    this.compactionController = null;
+    this.compaction = null;
     this.reusableQuery = null;
     this.sessionGeneration = 0;
     this.settingsTimeoutMs = SETTINGS_TIMEOUT_MS;
@@ -216,7 +216,7 @@ export class ClaudeSdkSessionManager {
     switch (method) {
       case "initialize": return this.initialize(params);
       // In order too: a check must not change the account between a turn's own check and its start.
-      case "account/read": return this.#inOrder(() => this.readAccount(params));
+      case "account/read": return this.#inOrder(() => this.readAccount({ sharedCheck: params.sharedCheck }));
       case "commands/list": return this.listCommands();
       case "session/start": return this.startSession(params);
       case "session/resume": return this.resumeSession(params);
@@ -233,6 +233,11 @@ export class ClaudeSdkSessionManager {
       case "session/stopTask": return this.#handleBackgroundControl("stop", params);
       case "session/taskOutput": return this.#handleBackgroundControl("output", params);
       case "session/compact": return this.compactSession(params);
+      case "session/cancelCompact": {
+        const operation = this.compaction;
+        if (operation?.id && params.hostCompactOperationId === operation.id) operation.controller.abort("request_cancelled");
+        return {};
+      }
       case "session/close": return this.close();
       default:
         this.#fail(RPC_ERROR.METHOD_NOT_FOUND, `Unsupported Claude SDK method: ${method}`);
@@ -271,7 +276,7 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async #probeQueryAccountAndCommands(useSubscription = this.launchScope.useSubscription) {
+  async #probeQueryAccountAndCommands(useSubscription = this.launchScope.useSubscription, signal, isCurrent = () => true) {
     const activeQuery = this.activeTurn?.query || null;
     return probeQueryAccountAndCommands({
       sdk: this.sdk,
@@ -281,36 +286,50 @@ export class ClaudeSdkSessionManager {
       scopedEnv: buildScopedSdkEnv(this.env, { ...this.launchScope, useSubscription }),
       timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       withTimeout,
+      signal,
       normalizeCommandsList,
       emptyPromptStream,
       hasCachedCommands: () => this.cachedCommands.length > 0,
-      setCommands: (cmds) => { this.cachedCommands = cmds; },
-      setModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
+      setCommands: (cmds) => { if (isCurrent()) this.cachedCommands = cmds; },
+      setModels: (raw) => { if (isCurrent()) this.liveModels = readLiveModels(raw) ?? this.liveModels; },
     });
   }
 
-  async readAccount({ sharedCheck = null } = {}) {
+  async readAccount({ sharedCheck = null, signal } = {}) {
     this.#requireInitialized();
     const sessionBefore = this.session;
+    const bindingBefore = sessionBefore?.sessionId;
     const reusableBefore = this.reusableQuery;
+    const isCurrent = () => !this.closed && !signal?.aborted
+      && this.session === sessionBefore && this.session?.sessionId === bindingBefore;
+    const requireCurrent = () => {
+      signal?.throwIfAborted();
+      if (!isCurrent()) this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude session changed during account check");
+    };
+    requireCurrent();
     let choice = null;
     try {
       if (this.activeTurn) {
-        const info = await this.#probeQueryAccountAndCommands();
+        const info = await this.#probeQueryAccountAndCommands(undefined, signal, isCurrent);
         choice = info ? { ...this.accountChoice, ...classifyAccountProbe(info, true) } : null;
       } else {
         const shared = adoptSharedCheck({ env: this.env, scope: this.launchScope, shared: sharedCheck });
         if (shared && this.cachedCommands.length === 0) this.cachedCommands = shared.commands;
         choice = shared !== undefined ? shared : await resolveAccountChoice({
           env: this.env, scope: this.launchScope, fsPort: this.fsPort,
-          probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription),
+          probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription, signal, isCurrent),
+          signal,
         });
-        if (choice) this.accountChoice = choice;
-        if (choice) this.launchScope.useSubscription = choice.useSubscription;
+        requireCurrent();
+        if (choice) {
+          this.accountChoice = choice;
+          this.launchScope.useSubscription = choice.useSubscription;
+        }
       }
     } catch {
       choice = null;
     }
+    requireCurrent();
 
     const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = choice ?? classifyAccountProbe(null, false);
     this.authState = evaluateAuthAndEntitlement({
@@ -326,6 +345,7 @@ export class ClaudeSdkSessionManager {
     if (!this.authState.allowedForInference && !this.#keepsTurnWhileAccountUnknown() && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
       await this.#cancelSuggestionTail("authority_lost");
     }
+    requireCurrent();
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
     return { ...this.authState, shared: sharedCheckFields(this.env, this.launchScope, this.cachedCommands) };
   }
@@ -361,7 +381,7 @@ export class ClaudeSdkSessionManager {
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
     this.#cancelSuggestionTail();
-    this.compactionController?.abort();
+    this.compaction?.controller.abort();
     this.sessionGeneration += 1;
     const sessionId = this.allocateSessionId();
     this.session = this.#createSessionRecord({
@@ -416,7 +436,7 @@ export class ClaudeSdkSessionManager {
     // A turn may have started while the transcript was read.
     if (this.#runsTurnFor(threadId)) return this.#sessionView();
     this.#cancelSuggestionTail();
-    this.compactionController?.abort();
+    this.compaction?.controller.abort();
     this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
       sessionId: threadId,
@@ -588,7 +608,7 @@ export class ClaudeSdkSessionManager {
     if (this.activeTurn) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     }
-    if (this.compactionController) {
+    if (this.compaction) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "Context compaction is still in progress");
     }
     if (starting.stopped) return cancelBeforeWrite();
@@ -1073,59 +1093,20 @@ export class ClaudeSdkSessionManager {
 
   async compactSession(params = {}) {
     this.#requireInitialized();
-    const session = this.session;
-    const refuse = (code, message, diagnostic) => this.#fail(code, message, { diagnostic, compactAdmitted: false });
-    if (!session || (params.threadId && params.threadId !== session.sessionId)) {
-      refuse(RPC_ERROR.INVALID_PARAMS, "No matching Claude SDK session", "binding_mismatch");
-    }
-    if (!session.persisted) {
-      refuse(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn", "unpersisted");
-    }
-    if (this.compactionController) {
-      refuse(RPC_ERROR.BACKPRESSURE, "Context compaction is already in progress", "already_running");
-    }
-    const typed = params?.typed === true;
-    const requireIdle = () => {
-      if (this.activeTurn) refuse(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session", "busy");
-      if (hasLiveBackgroundTasks(session)) {
-        refuse(RPC_ERROR.BACKPRESSURE,
-          "Compacting now would stop Claude's background work. Wait for it to finish or stop it, then try again.",
-          "background_work");
-      }
-    };
-    requireIdle();
     const origin = params.hostControlOrigin ?? params.hostTurnOrigin;
-    const controller = new AbortController();
-    this.compactionController = controller;
-    try {
-      return await runCompaction({
-        sdk: this.sdk, session, executablePath: this.executablePath,
-        prepare: async () => {
-          await this.settingsQueue;
-          if (controller.signal.aborted) return;
-          requireIdle();
-          const auth = this.authState || (await this.readAccount());
-          if (controller.signal.aborted) return;
-          try {
-            this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority");
-          } catch (error) {
-            refuse(error.rpcCode ?? RPC_ERROR.INTERNAL_ERROR, error.message, "authority_refused");
-          }
-          requireIdle();
-          announceLostBackgroundWork(this.emit, session, this.reusableQuery, "compact");
-          await this.#cancelSuggestionTail();
-          if (!controller.signal.aborted) return this.#turnEnv(auth, origin);
-        },
-        streamContext: this.#streamContext(),
-        lifecycle: controller.signal,
-        timeoutMs: Number.isSafeInteger(params.hostCompactTimeoutMs) && params.hostCompactTimeoutMs > 0
-          ? Math.min(params.hostCompactTimeoutMs, 299_500) : undefined,
-        fail: (code, message, data) => this.#fail(code, message, data), typed,
-      });
-    } finally {
-      controller.abort();
-      this.compactionController = null;
-    }
+    return startSessionCompaction({
+      params, session: this.session, sdk: this.sdk, executablePath: this.executablePath,
+      getOperation: () => this.compaction, setOperation: (operation) => { this.compaction = operation; },
+      isBusy: () => Boolean(this.activeTurn), streamContext: this.#streamContext(),
+      fail: (code, message, data) => this.#fail(code, message, data),
+      settingsQueue: this.settingsQueue, getAccount: (signal) => this.authState || this.readAccount({ signal }),
+      authorize: (auth) => this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority"),
+      closeIdleQuery: () => {
+        announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, "compact");
+        return this.#cancelSuggestionTail();
+      },
+      turnEnv: (auth) => this.#turnEnv(auth, origin),
+    });
   }
 
   #getOwnedLiveHandle(requireDirectOwner = false) {
@@ -1192,9 +1173,13 @@ export class ClaudeSdkSessionManager {
   }
 
   async close() {
-    if (this.closed) return { closed: true };
+    if (this.closed) {
+      await this.compaction?.done;
+      return { closed: true };
+    }
     this.closed = true;
-    this.compactionController?.abort();
+    const compaction = this.compaction;
+    compaction?.controller.abort();
     this.startingTurns.stopAll();
     this.sessionGeneration += 1;
     await this.#cancelSuggestionTail();
@@ -1209,6 +1194,7 @@ export class ClaudeSdkSessionManager {
       }
       this.activeTurn = null;
     }
+    await compaction?.done;
     return { closed: true };
   }
 }

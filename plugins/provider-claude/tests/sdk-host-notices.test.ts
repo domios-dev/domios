@@ -97,6 +97,23 @@ for (const result of [undefined, "Not enough messages to compact."]) {
   });
 }
 
+for (const resultFirst of [true, false]) {
+  const result = { type: "result", subtype: "success", session_id: SID, result: "Command finished" };
+  const refusal = {
+    type: "system", subtype: "local_command_output", session_id: SID,
+    content: "<local-command-stderr>Not enough messages to compact.</local-command-stderr>",
+  };
+  await assert.rejects(runCompaction({
+    sdk: { query: () => (async function* () {
+      yield* (resultFirst ? [result, refusal] : [refusal, result]);
+    })() },
+    session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+    executablePath: "claude",
+    streamContext: { emit: () => assert.fail("A refusal must not publish compaction"), secrets: [] },
+    fail: (_code: number, message: string) => { throw new Error(message); },
+  } as any), /Not enough messages to compact/);
+}
+
 // A read and teardown which never settle must leave the request bounded by its deadline or session close.
 for (const cancelledByClose of [false, true]) {
   const lifecycle = new AbortController();

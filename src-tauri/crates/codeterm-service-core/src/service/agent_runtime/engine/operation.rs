@@ -4,6 +4,7 @@ use crate::service::messenger::WorkOrigin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
+mod compact;
 pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
 #[cfg(any(debug_assertions, test))]
@@ -121,18 +122,20 @@ async fn run_tracked(
     handed_off: &AtomicBool,
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    let limit = session.recovery.opening_limit();
+    let deadline = tokio::time::Instant::now() + session.recovery.opening_limit();
+    let mut compact = compact::Call::new(deadline);
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
-        tokio::time::timeout(
-            limit,
-            run_inner(svc, session, process, &mut guard.0, handed_off, authority),
+        tokio::time::timeout_at(
+            deadline,
+            run_inner(svc, session, process, &mut guard.0, handed_off, authority, &mut compact),
         )
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
     })
     .await;
+    let result = compact.finish(result, session);
     crate::service::provider_accounts::runtime_boundary(svc, session);
     result
 }
@@ -144,6 +147,7 @@ async fn run_inner(
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
     mut authority: OperationAuthority<'_>,
+    compact: &mut compact::Call,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let origin = authority.origin;
     let direct_local_owner = origin.is_direct_owner();
@@ -358,6 +362,7 @@ async fn run_inner(
                     obj.remove("hostSuggestionDiagnostics");
                     obj.remove("hostUnattended");
                     obj.remove("hostCompactTimeoutMs");
+                    obj.remove("hostCompactOperationId");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -689,27 +694,13 @@ async fn run_inner(
                     RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
                     _ => session.recovery.reply_limit(rpc::REPLY_LIMIT),
                 };
-                let mut compact_call;
-                let call = if capability.sdk_runtime.is_some()
+                let reply = if capability.sdk_runtime.is_some()
                     && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
                 {
-                    compact_call = call.clone();
-                    if let Some(params) = compact_call.params.as_object_mut() {
-                        // Leave time for the SDK host's cancellation reply to reach the daemon.
-                        let host_limit = limit.saturating_sub(std::time::Duration::from_millis(500));
-                        params.insert(
-                            "hostCompactTimeoutMs".into(),
-                            Value::from(host_limit.as_millis() as u64),
-                        );
-                    }
-                    &compact_call
+                    compact.request(&process.client, call, guard, limit, &context.tab_id).await
                 } else {
-                    call
+                    process.client.request_within(call, Some(guard), limit).await
                 };
-                let reply = process
-                    .client
-                    .request_within(call, Some(guard), limit)
-                    .await;
                 if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
                     if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
                         svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
@@ -771,51 +762,6 @@ async fn run_inner(
                 Ok(Value::Null)
             }
         };
-        if capability.sdk_runtime.is_some()
-            && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
-        {
-            match &reply {
-                Ok(value) => log::debug!(
-                    "[runtime-compact] tab={} admission={} command_advertised={:?} boundary={}",
-                    context.tab_id,
-                    value["compactAdmitted"].as_bool().unwrap_or(false),
-                    value["compactCommandAdvertised"].as_bool(),
-                    value["compactBoundarySeen"].as_bool().unwrap_or(false),
-                ),
-                Err(error) => {
-                    let data = error.data.as_ref().unwrap_or(&Value::Null);
-                    let outcome = match data["diagnostic"].as_str() {
-                        Some(
-                            code @ ("binding_mismatch"
-                            | "unpersisted"
-                            | "already_running"
-                            | "busy"
-                            | "background_work"
-                            | "authority_refused"
-                            | "deadline"
-                            | "session_ended"
-                            | "sdk_error"
-                            | "status_failed"
-                            | "result_error"
-                            | "result_without_boundary"
-                            | "assistant_without_boundary"
-                            | "stream_ended"
-                            | "insufficient_history"),
-                        ) => code,
-                        _ => "unknown",
-                    };
-                    log::warn!(
-                        "[runtime-compact] tab={} admission={:?} command_advertised={:?} assistant_seen={:?} outcome={} boundary={:?}",
-                        context.tab_id,
-                        data["compactAdmitted"].as_bool(),
-                        data["compactCommandAdvertised"].as_bool(),
-                        data["compactAssistantSeen"].as_bool(),
-                        outcome,
-                        data["compactBoundarySeen"].as_bool(),
-                    );
-                }
-            }
-        }
         let refused = reply.is_err();
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },

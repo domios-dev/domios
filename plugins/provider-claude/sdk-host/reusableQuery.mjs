@@ -26,14 +26,23 @@ export function emptyPromptStream(signal) {
   };
 }
 
-export function withTimeout(promise, ms, label) {
+export function withTimeout(promise, ms, label, signal) {
   let timer;
+  let abort;
   return Promise.race([
     promise,
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { timedOut: true })), ms);
+      if (signal) {
+        abort = () => reject(signal.reason);
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort, { once: true });
+      }
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
+  });
 }
 
 // The CLI answers finished background work without a prompt. A subagent's frames name their parent tool.
