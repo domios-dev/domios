@@ -306,24 +306,22 @@ fn a_queued_reply_proves_the_write_and_only_later_evidence_the_delivery() {
     for evidence in [true, false] {
         let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
         let svc = &fixture.service;
-        let (release, joined, _next, _server) = steering_turn_server(peer, json!("injected"));
-        let session = submit_busy_turn(svc, &tab);
+        let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+        mock.expect_steer("injected");
         {
             let mut state = session.state.lock();
             state.mid_turn_input = true;
             state.mid_turn_reply = RuntimeMidTurnReply::Queued;
         }
         let record = join(svc, &tab, "opaque queued");
-        crate::async_runtime::block_on(joined).unwrap();
+        mock.joined();
         assert!(open(&session, &record));
         if evidence {
             prove(svc, &session, &record);
             assert_eq!(state(svc, &record), ChatSendState::Sent);
         }
-        release.send(()).unwrap();
-        until(&session, "the turn end settles the queued input", || {
-            session.turn_requests.lock().is_empty()
-        });
+        mock.end_busy();
+        mock.finish(&fixture, &tab, &session);
         let status = svc.chat_send_ledger.status(&record.send_id).unwrap();
         assert_eq!(
             status.state,
@@ -342,15 +340,15 @@ fn a_queued_reply_proves_the_write_and_only_later_evidence_the_delivery() {
 fn input_the_agent_gave_back_unread_fails_durably_and_is_not_resent() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, joined, _next, _server) = steering_turn_server(peer, json!("injected"));
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    mock.expect_steer("injected");
     {
         let mut state = session.state.lock();
         state.mid_turn_input = true;
         state.mid_turn_reply = RuntimeMidTurnReply::Queued;
     }
     let record = join(svc, &tab, "opaque withdrawn");
-    crate::async_runtime::block_on(joined).unwrap();
+    mock.joined();
     let (thread, epoch) = {
         let context = session.context.lock();
         (context.thread_id.clone().unwrap(), context.epoch)
@@ -367,12 +365,8 @@ fn input_the_agent_gave_back_unread_fails_durably_and_is_not_resent() {
         now(),
     ))
     .unwrap();
-    release.send(()).unwrap();
-    until(
-        &session,
-        "the turn end leaves the withdrawn send alone",
-        || session.turn_requests.lock().is_empty(),
-    );
+    mock.end_busy();
+    mock.finish(&fixture, &tab, &session);
     let status = svc.chat_send_ledger.status(&record.send_id).unwrap();
     assert_eq!(status.state, ChatSendState::Failed);
     assert_eq!(status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
@@ -407,6 +401,7 @@ fn queued_input_joins_a_turn_the_agent_started_itself_and_that_turns_end_settles
         }
         publish_turn(svc, &session, "busy", RuntimeTurnState::Working);
         assert!(session.turn_requests.lock().is_empty());
+        mock_turn::track_turn_tasks(&fixture);
         let server = crate::async_runtime::spawn(async move {
             let mut peer = BufReader::new(peer);
             let mut line = String::new();
@@ -426,9 +421,7 @@ fn queued_input_joins_a_turn_the_agent_started_itself_and_that_turns_end_settles
             prove(svc, &session, &record);
         }
         publish_turn(svc, &session, "busy", RuntimeTurnState::Idle);
-        until(&session, "the turn end settles the input", || {
-            session.turn_requests.lock().is_empty()
-        });
+        mock_turn::settle_turn_tasks(&fixture, &tab, &session);
         assert_eq!(
             state(svc, &record),
             if evidence {

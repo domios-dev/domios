@@ -11,6 +11,8 @@ use std::{
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
 mod joined_input;
+mod mock_turn;
+use mock_turn::MockTurn;
 
 const SOURCE: &str = r#"
 module.exports = {
@@ -356,36 +358,6 @@ fn a_new_turn_in_the_same_launch_cannot_keep_an_old_tool_claim_alive() {
     assert_nothing_written(&mut peer);
 }
 
-fn blocking_turn_server(
-    peer: DuplexStream,
-) -> (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::task::JoinHandle<BufReader<DuplexStream>>,
-) {
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let (next_written, next) = tokio::sync::oneshot::channel::<Value>();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let busy: Value = serde_json::from_str(&line).unwrap();
-        released.await.unwrap();
-        let reply = json!({"id":busy["id"],"result":{"stopReason":"end_turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        next_written
-            .send(serde_json::from_str(&line).unwrap())
-            .unwrap();
-        peer
-    });
-    (release, next, server)
-}
-
 fn submit_busy_turn(svc: &ServiceContext, tab: &str) -> Arc<Session> {
     svc.bind_user_send_owner();
     let session = engine::for_tab(tab).unwrap();
@@ -419,25 +391,16 @@ fn hold_behind_turn(svc: &ServiceContext, tab: &str, text: &str) -> UserSendReco
     record
 }
 
-fn await_next(next: tokio::sync::oneshot::Receiver<Value>) -> Value {
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), next).await
-    })
-    .expect("the next prompt is written once its turn settles")
-    .unwrap()
-}
-
 #[test]
 fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_together() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, next, server) = blocking_turn_server(peer);
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     let held = ["opaque first", "opaque second", "opaque third"]
         .map(|text| hold_behind_turn(svc, &tab, text));
 
-    release.send(()).unwrap();
-    let digest = await_next(next);
+    mock.end_busy();
+    let digest = mock.next();
     assert_eq!(digest["params"]["sendId"], held[0].send_id.as_str());
     let wire = digest["params"]["text"].as_str().unwrap();
     let frame = codeterm_wire::domios::parse_message(wire).expect("one complete leading frame");
@@ -454,9 +417,6 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
         assert!(from <= id && id < body, "arrival order is preserved");
         from = body;
     }
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
-
     let (thread, epoch) = {
         let context = session.context.lock();
         (context.thread_id.clone().unwrap(), context.epoch)
@@ -474,64 +434,36 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
         now(),
     ))
     .unwrap();
-    let owner = svc.pending_delivery_payloads.user_sends.tab(&tab);
-    crate::async_runtime::block_on(async {
-        let _settled = tokio::time::timeout(Duration::from_secs(5), owner.runtime_drain.acquire())
-            .await
-            .expect("the digest drain finishes after head evidence")
-            .unwrap();
-    });
+    mock.accept(&digest);
+    mock.finish(&fixture, &tab, &session);
     assert_eq!(state(svc, &held[0]), ChatSendState::Sent);
     assert_delivered_row(svc, &session, &held[1], "opaque second");
     assert_delivered_row(svc, &session, &held[2], "opaque third");
-    assert!(queued(svc, &tab).is_empty());
-    assert_nothing_written(&mut peer);
 }
 
 #[test]
 fn a_digest_never_folds_past_a_send_that_needs_its_own_prompt() {
     let (fixture, tab, peer, cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, next, server) = blocking_turn_server(peer);
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     let epoch = session.context.lock().epoch;
     hold_behind_turn(svc, &tab, "opaque first");
     let command = hold_behind_turn(svc, &tab, "/opaque-command");
 
-    release.send(()).unwrap();
-    let first = await_next(next);
+    mock.end_busy();
+    let first = mock.next();
     assert_eq!(
         first["params"]["text"], "opaque first",
         "a lone message keeps its own wire text"
     );
     assert_eq!(queued(svc, &tab), [command.send_id.clone()]);
 
-    let mut peer = crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let mut peer = server.await.unwrap();
-            let reply = json!({"id": first["id"], "result": {}});
-            peer.get_mut()
-                .write_all(format!("{reply}\n").as_bytes())
-                .await
-                .unwrap();
-            let mut line = String::new();
-            assert!(peer.read_line(&mut line).await.unwrap() > 0);
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["params"]["sendId"], command.send_id);
-            assert_eq!(request["params"]["text"], "/opaque-command");
-            let reply = json!({"id": request["id"], "result": {}});
-            peer.get_mut()
-                .write_all(format!("{reply}\n").as_bytes())
-                .await
-                .unwrap();
-            peer
-        })
-        .await
-        .expect("both prompts complete on the original peer")
-    });
-    await_owner_idle(&fixture, &tab);
-    assert!(queued(svc, &tab).is_empty());
-    assert_nothing_written(&mut peer);
+    mock.accept(&first);
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], command.send_id);
+    assert_eq!(request["params"]["text"], "/opaque-command");
+    mock.accept(&request);
+    mock.finish(&fixture, &tab, &session);
     assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab).unwrap()));
     assert_eq!(session.context.lock().epoch, epoch);
     drop(cleanup);
@@ -591,56 +523,12 @@ fn a_digest_with_an_uncertain_write_leaves_every_member_uncertain_and_never_repl
     assert_eq!(state(svc, &member), ChatSendState::Unknown);
 }
 
-fn steering_turn_server(
-    peer: DuplexStream,
-    outcome: Value,
-) -> (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::task::JoinHandle<BufReader<DuplexStream>>,
-) {
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let (joined_written, joined) = tokio::sync::oneshot::channel::<Value>();
-    let (next_written, next) = tokio::sync::oneshot::channel::<Value>();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let busy: Value = serde_json::from_str(&line).unwrap();
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let steer: Value = serde_json::from_str(&line).unwrap();
-        let reply = json!({"id":steer["id"],"result":{"outcome":outcome}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        joined_written.send(steer).unwrap();
-        released.await.unwrap();
-        let reply = json!({"id":busy["id"],"result":{"stopReason":"end_turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        line.clear();
-        if outcome == "promptRequired" {
-            peer.read_line(&mut line).await.unwrap();
-            next_written
-                .send(serde_json::from_str(&line).unwrap())
-                .unwrap();
-        }
-        peer
-    });
-    (release, joined, next, server)
-}
-
 #[test]
 fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_for_the_end() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, joined, _next, server) = steering_turn_server(peer, json!("injected"));
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    mock.expect_steer("injected");
     session.state.lock().mid_turn_input = true;
 
     let record = admit(svc, &tab, "opaque steer");
@@ -648,11 +536,7 @@ fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_
         user_delivery::drain(svc, &tab).unwrap(),
         UserDrain::Idle
     ));
-    let steer = crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), joined).await
-    })
-    .expect("the send is written while the turn is still running")
-    .unwrap();
+    let steer = mock.joined();
     assert_eq!(steer["params"]["sendId"], record.send_id.as_str());
     assert_eq!(state(svc, &record), ChatSendState::Sent);
     assert!(queued(svc, &tab).is_empty());
@@ -663,17 +547,16 @@ fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_
     );
     assert!(!session.turn_requests.lock().contains_key(&record.send_id));
 
-    release.send(()).unwrap();
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
+    mock.end_busy();
+    mock.finish(&fixture, &tab, &session);
 }
 
 #[test]
 fn input_the_agent_declined_stays_held_and_is_written_once_when_the_turn_ends() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, joined, next, server) = steering_turn_server(peer, json!("promptRequired"));
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    mock.expect_steer("promptRequired");
     session.state.lock().mid_turn_input = true;
 
     let record = admit(svc, &tab, "opaque declined");
@@ -681,28 +564,23 @@ fn input_the_agent_declined_stays_held_and_is_written_once_when_the_turn_ends() 
         user_delivery::drain(svc, &tab).unwrap(),
         UserDrain::ZeroWriteRefusal { .. }
     ));
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), joined).await
-    })
-    .unwrap()
-    .unwrap();
+    mock.joined();
     assert_eq!(state(svc, &record), ChatSendState::Pending);
     assert_eq!(queued(svc, &tab), [record.send_id.clone()]);
     assert!(!svc.chat_send_ledger.has_rpc_handoff(&record.send_id));
 
-    release.send(()).unwrap();
-    let prompt = await_next(next);
+    mock.end_busy();
+    let prompt = mock.next();
     assert_eq!(prompt["params"]["sendId"], record.send_id.as_str());
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
+    mock.accept(&prompt);
+    mock.finish(&fixture, &tab, &session);
 }
 
 #[test]
 fn a_command_waits_for_the_turn_even_when_the_agent_takes_input_into_it() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (_release, _next, _server) = blocking_turn_server(peer);
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     session.state.lock().mid_turn_input = true;
 
     let command = hold_behind_turn(svc, &tab, "/opaque-command");
@@ -714,7 +592,12 @@ fn a_command_waits_for_the_turn_even_when_the_agent_takes_input_into_it() {
             .as_deref(),
         Some(turn_requests::ACTIVE_TURN_HOLD)
     );
-    assert_eq!(queued(svc, &tab), [command.send_id]);
+    assert_eq!(queued(svc, &tab), [command.send_id.clone()]);
+    mock.end_busy();
+    let prompt = mock.next();
+    assert_eq!(prompt["params"]["sendId"], command.send_id);
+    mock.accept(&prompt);
+    mock.finish(&fixture, &tab, &session);
 }
 
 fn persist_trace(
@@ -924,6 +807,7 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
         m_requeued.send_id.clone(),
         env2.send_id.clone(),
     );
+    mock_turn::track_turn_tasks(&fixture);
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut seen = Vec::new();
@@ -955,7 +839,7 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
             .expect("timed out waiting for FIFO drain server")
             .unwrap()
     });
-    await_owner_idle(&fixture, &tab);
+    mock_turn::settle_turn_tasks(&fixture, &tab, &session);
     assert_eq!(
         seen,
         vec![
@@ -1002,6 +886,7 @@ fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
         Some("runtime-envelope:cli-2"),
     );
 
+    mock_turn::track_turn_tasks(&fixture);
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut line = String::new();
@@ -1026,7 +911,7 @@ fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
             .expect("timed out waiting for digest server")
             .unwrap()
     });
-    await_owner_idle(&fixture, &tab);
+    mock_turn::settle_turn_tasks(&fixture, &tab, &session);
     assert_eq!(req["params"]["sendId"], head.send_id);
     assert!(req["params"]["text"]
         .as_str()
