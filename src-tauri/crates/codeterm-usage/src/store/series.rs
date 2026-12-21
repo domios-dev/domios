@@ -121,6 +121,72 @@ pub(crate) fn head(
         .or_else(|| heads.into_iter().max_by_key(|head| (head.at, head.id))))
 }
 
+fn carries_details_across_partial_events(source: UsageSource) -> bool {
+    matches!(source, UsageSource::Runtime | UsageSource::Turn)
+}
+
+// Complete-snapshot sources clear stale usage_details on a newer accepted row without details;
+// partial-event streams (Runtime, Turn) emit windows separately and retain their last details row.
+pub(super) fn current_details_head(
+    conn: &Connection,
+    provider: &str,
+    account: Option<&str>,
+    now: i64,
+) -> Result<Option<Head>, String> {
+    let mut latest_row = conn
+        .prepare_cached(
+            "SELECT id, captured_at, usage_details IS NOT NULL FROM usage_snapshots
+             WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND captured_at <= ?4
+               AND parsed_ok = 1
+             ORDER BY captured_at DESC, id DESC LIMIT 1",
+        )
+        .map_err(|error| error.to_string())?;
+    let mut partial_details = conn
+        .prepare_cached(
+            "SELECT id, captured_at FROM usage_snapshots
+             WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND captured_at <= ?4
+               AND parsed_ok = 1 AND usage_details IS NOT NULL
+             ORDER BY captured_at DESC, id DESC LIMIT 1",
+        )
+        .map_err(|error| error.to_string())?;
+    let mut heads = Vec::with_capacity(SOURCES.len());
+    for source in SOURCES {
+        let head = if carries_details_across_partial_events(source) {
+            partial_details
+                .query_row(params![provider, account, source as i64, now], |row| {
+                    Ok(Head {
+                        id: row.get(0)?,
+                        source: source as i64,
+                        at: row.get(1)?,
+                        reset: None,
+                    })
+                })
+                .optional()
+                .map_err(|error| error.to_string())?
+        } else {
+            latest_row
+                .query_row(params![provider, account, source as i64, now], |row| {
+                    Ok((
+                        Head {
+                            id: row.get(0)?,
+                            source: source as i64,
+                            at: row.get(1)?,
+                            reset: None,
+                        },
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                })
+                .optional()
+                .map_err(|error| error.to_string())?
+                .and_then(|(head, has_details)| has_details.then_some(head))
+        };
+        if let Some(head) = head {
+            heads.push(head);
+        }
+    }
+    Ok(heads.into_iter().max_by_key(|head| (head.at, head.id)))
+}
+
 pub(super) fn selected_row(
     conn: &Connection,
     selected: Option<Head>,

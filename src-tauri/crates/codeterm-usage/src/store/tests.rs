@@ -541,13 +541,14 @@ fn trim_to_cap_keeps_only_last_n() {
 fn prune_older_than_removes_old_rows() {
     let store = UsageStore::open_in_memory().unwrap();
     let s1 = make_snapshot(1_000_000_000_000);
-    let s2 = make_snapshot(2_000_000_000_000);
+    let s2 = make_snapshot(1_500_000_000_000);
     store.insert_snapshot(&s1).unwrap();
     store.insert_snapshot(&s2).unwrap();
-    let n = store.prune_older_than(1_500_000_000_000).unwrap();
+    let n = store.prune_older_than(1_250_000_000_000).unwrap();
     assert_eq!(n, 1);
     let hist = store.get_history("claude", 0, 10, None).unwrap();
     assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].captured_at, s2.captured_at_ms);
 }
 #[test]
 fn validated_runtime_snapshots_accept_extremes_without_text_probe_heuristics() {

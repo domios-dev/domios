@@ -30,7 +30,7 @@ pub enum UsageSource {
 
 mod reset_times;
 pub(crate) mod series;
-use series::{head, selected_row, Metric};
+use series::{current_details_head, head, selected_row, Metric};
 
 // Keep up to a 90-day baseline (~30 samples/day) per provider.
 // Storage is small (~80B per row).
@@ -543,7 +543,7 @@ fn current_row(
 ) -> Result<(Option<UsageSnapshotRow>, Option<i64>), String> {
     let session_head = head(conn, provider, account, Metric::Session, now)?;
     let weekly_head = head(conn, provider, account, Metric::Weekly, now)?;
-    let details_head = head(conn, provider, account, Metric::Details, now)?;
+    let details_head = current_details_head(conn, provider, account, now)?;
     let spend_head = head(conn, provider, account, Metric::Spend, now)?;
     let newest = [session_head, weekly_head, details_head, spend_head]
         .into_iter()
