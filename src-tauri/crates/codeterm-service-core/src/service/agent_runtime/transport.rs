@@ -15,6 +15,9 @@ use image_input::prepare_image_input;
 
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 
+#[cfg(test)]
+pub(in crate::service::agent_runtime) struct TestSerializedInputLimit(pub usize);
+
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
 pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
     matches!(
@@ -416,7 +419,12 @@ pub(crate) async fn submit_loaded(
             RuntimeFailure::Refused("Runtime outstanding claim limit".into()),
         ));
     }
-    if serde_json::to_vec(&input).map_or(true, |value| value.len() > MAX_RUNTIME_VALUE_BYTES) {
+    let input_limit = MAX_RUNTIME_VALUE_BYTES;
+    #[cfg(test)]
+    let input_limit = svc
+        .try_ext::<TestSerializedInputLimit>()
+        .map_or(input_limit, |limit| limit.0);
+    if serde_json::to_vec(&input).map_or(true, |value| value.len() > input_limit) {
         return Err(DeliveryError::TabBusyRefused {
             tab: tab.into(),
             detail: format!(

@@ -304,6 +304,7 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
     assert_eq!(stop["stopped"], json!(true));
 
     let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
     let s1 = fixture
         .service
         .chat_send_ledger

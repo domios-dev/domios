@@ -1,25 +1,29 @@
 use super::*;
-use crate::service::agent_runtime::engine::test_support::runtime_fixture_with;
+use crate::service::agent_runtime::{engine::test_support::runtime_fixture, transport};
 
 #[test]
 fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
     let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
-    let first = format!("first {}", "\u{1}".repeat(360_000));
-    let second = format!("second {}", "\u{2}".repeat(360_000));
-    let third = "opaque third";
+    let first = format!("first {}", "\u{1}".repeat(64));
+    let second = format!("second {}", "\u{2}".repeat(64));
+    let third = format!("third {}", "\u{3}".repeat(64));
     let head = hold_behind_turn(svc, &tab, &first);
     let member = hold_behind_turn(svc, &tab, &second);
-    let last = hold_behind_turn(svc, &tab, third);
-    let combined = AgentInput::Framed(digest_frame(&[
+    let last = hold_behind_turn(svc, &tab, &third);
+    let entries = [
         (head.clone(), first.clone()),
         (member.clone(), second.clone()),
-        (last.clone(), third.to_owned()),
-    ]));
-    let combined = super::super::super::transport::runtime_input(&combined).unwrap();
-    assert!(combined.text.len() < DIGEST_BUDGET_BYTES);
-    assert!(serde_json::to_vec(&combined).unwrap().len() > MAX_RUNTIME_VALUE_BYTES);
+        (last.clone(), third.clone()),
+    ];
+    let input =
+        |entries| transport::runtime_input(&AgentInput::Framed(digest_frame(entries))).unwrap();
+    let limit = serde_json::to_vec(&input(&entries[1..])).unwrap().len();
+    let combined = input(entries.as_slice());
+    assert!(combined.text.len() < limit);
+    assert!(serde_json::to_vec(&combined).unwrap().len() > limit);
+    svc.ext_or_init(|| transport::TestSerializedInputLimit(limit));
 
     mock.end_busy();
     let request = mock.next();
@@ -30,32 +34,24 @@ fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
         queued(svc, &tab),
         [member.send_id.clone(), last.send_id.clone()]
     );
+    {
+        let maps = session.maps.lock();
+        assert!(maps.needs_individual_delivery(&member.send_id));
+        assert!(maps.needs_individual_delivery(&last.send_id));
+    }
     mock.accept(&request);
-    for (record, text) in [(&member, second.as_str()), (&last, third)] {
+    for (record, text) in [(&member, &second), (&last, &third)] {
         let request = mock.next();
         assert_eq!(request["params"]["sendId"], record.send_id);
-        assert_eq!(request["params"]["text"].as_str(), Some(text));
+        assert_eq!(request["params"]["text"].as_str(), Some(text.as_str()));
         mock.accept(&request);
     }
     mock.finish(&fixture, &tab, &session);
 }
 
 #[test]
-fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
-    let source = SOURCE.replace(
-        "const events = reply.value.outcome ? [] :",
-        r#"if (reply.value.digestEcho) {
-      const itemId = "provider-row";
-      const threadId = op.threadId;
-      return {kind:'complete',result:{kind:'turnAccepted',threadId,sendId:op.sendId,turnId:turn},events:[
-        {kind:'sendEvidence',threadId,sendId:op.sendId,turnId:turn,itemId},
-        {kind:'chatItem',threadId,item:{id:itemId,kind:'user',content:reply.value.digestEcho}},
-        {kind:'turnState',threadId,turnId:turn,state:'idle'}
-      ]};
-    }
-    const events = reply.value.outcome ? [] :"#,
-    );
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+fn raw_digest_live_evidence_confirms_the_projected_head_and_members() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
     let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     let head = hold_behind_turn(svc, &tab, "opaque first");
@@ -66,7 +62,34 @@ fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
     assert_eq!(request["params"]["sendId"], head.send_id);
     let wire = request["params"]["text"].as_str().unwrap();
     assert!(wire.contains("opaque first") && wire.contains("opaque second"));
-    mock.reply_with(&request, json!({"digestEcho": wire}));
+    let context = session.context.lock().clone();
+    let thread_id = context.thread_id.clone().unwrap();
+    let item_id = "provider-row";
+    crate::async_runtime::block_on(subscriber::publish_live_events(
+        svc,
+        &session,
+        context.epoch,
+        vec![
+            AgentRuntimeEvent::SendEvidence {
+                thread_id: thread_id.clone(),
+                send_id: head.send_id.clone(),
+                turn_id: head.send_id.clone(),
+                item_id: Some(item_id.into()),
+            },
+            AgentRuntimeEvent::ChatItem {
+                thread_id,
+                item: ChatMsg {
+                    id: item_id.into(),
+                    kind: "user".into(),
+                    content: wire.into(),
+                    ..Default::default()
+                },
+            },
+        ],
+        now(),
+    ))
+    .unwrap();
+    mock.accept(&request);
     mock.finish(&fixture, &tab, &session);
 
     assert_delivered_row(svc, &session, &head, "opaque first");
@@ -85,11 +108,7 @@ fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
 
 #[test]
 fn non_turn_scoped_runtime_drains_ordinary_owner_sends_individually_without_stop() {
-    let source = SOURCE.replace(
-        "sendId:op.sendId,text:op.input.text",
-        "sendId:op.sendId,text:op.input.text,activeTurnId:op.activeTurnId",
-    );
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with(&source);
+    let (fixture, tab, peer, _cleanup) = runtime_fixture();
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let first = admit(svc, &tab, "opaque first");
@@ -98,17 +117,22 @@ fn non_turn_scoped_runtime_drains_ordinary_owner_sends_individually_without_stop
     let second_id = second.send_id.clone();
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
+        let turn = first_id.as_str();
         for (send_id, text, active) in [
             (first_id.as_str(), "opaque first", None),
             (second_id.as_str(), "opaque second", Some(first_id.as_str())),
         ] {
             let mut line = String::new();
-            peer.read_line(&mut line).await.unwrap();
+            assert!(
+                peer.read_line(&mut line).await.unwrap() > 0,
+                "peer closed before {send_id} reached the writer"
+            );
             let request: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(request["params"]["sendId"], send_id);
-            assert_eq!(request["params"]["text"], text);
+            assert_eq!(request["method"], "fixture/submit");
+            assert_eq!(request["params"]["input"]["text"], text);
             assert_eq!(request["params"]["activeTurnId"].as_str(), active);
-            let reply = json!({"id":request["id"], "result":{"outcome":"accepted"}});
+            let reply = json!({"id":request["id"], "result":{"turnId":turn}});
             peer.get_mut()
                 .write_all(format!("{reply}\n").as_bytes())
                 .await
@@ -116,12 +140,13 @@ fn non_turn_scoped_runtime_drains_ordinary_owner_sends_individually_without_stop
         }
         peer
     });
-    user_delivery::drain(svc, &tab).unwrap();
+    svc.wake_user_owner_on_state_change(&tab);
     let mut peer = crate::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(5), server).await
     })
     .expect("both ordinary submits reached the peer")
     .unwrap();
+    await_owner_idle(&fixture, &tab);
     assert!(queued(svc, &tab).is_empty());
     assert_nothing_written(&mut peer);
 }
