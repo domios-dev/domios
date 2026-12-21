@@ -78,7 +78,7 @@ impl From<String> for CuratorFireError {
         Self {
             reason: CuratorFailure::LaunchFailed,
             read_failure: false,
-            cause: None,
+            cause: Some(detail.clone()),
             detail,
         }
     }
@@ -180,6 +180,12 @@ pub(super) fn curator_seat_occupied(service: &ServiceContext, team_id: &Option<S
     })
 }
 
+pub(super) fn failure_delay(state: &ControlLoop) -> u64 {
+    let minimum = state.delay(None);
+    let exponent = state.consecutive_failures.saturating_sub(1).min(2);
+    state.delay(Some(minimum << exponent))
+}
+
 fn reconcile_idle_loop(
     state: &mut ControlLoop,
     mirror_failure: Option<CuratorFailure>,
@@ -198,6 +204,7 @@ fn reconcile_idle_loop(
     }
     // An occupied seat only re-defers the round; the seat's tab events re-run this reconcile.
     if !seat_occupied
+        && state.fallback_reason.is_none()
         && group_close.is_some_and(|at| {
             state
                 .last_synthesis_group_close_at
@@ -209,10 +216,16 @@ fn reconcile_idle_loop(
     }
     let window = state.window();
     let bound = now.saturating_add(window.delay(Some(u64::MAX)) * 1000);
-    let first = now.saturating_add(window.delay(None) * 1000);
+    let recovering = state.fallback_reason.is_some();
+    let delay = if recovering {
+        failure_delay(state)
+    } else {
+        window.delay(None)
+    };
+    let first = now.saturating_add(delay * 1000);
     let next = state
         .next_at
-        .filter(|next| state.manual_run_requested || *next > now)
+        .filter(|next| state.manual_run_requested || recovering || *next > now)
         .unwrap_or(first)
         .min(bound);
     state.next_at = Some(next);
@@ -261,6 +274,7 @@ impl CuratorSchedulingExt for ServiceContext {
             ..mirror
         })
     }
+    #[cfg(test)]
     fn curator_fire_failed(
         &self,
         plan_id: &str,
@@ -292,7 +306,7 @@ impl CuratorSchedulingExt for ServiceContext {
             .plan_store
             .edit_curator_round(plan_id, now, |plan| {
                 let state = &mut plan.control_loop;
-                state.consecutive_failures += 1;
+                state.consecutive_failures = state.consecutive_failures.saturating_add(1);
                 state.fallback_reason = Some(reason);
                 let number = state
                     .running
@@ -306,9 +320,13 @@ impl CuratorSchedulingExt for ServiceContext {
                     started_at: now,
                     ended_at: now,
                     outcome: codeterm_types::plan::CuratorOutcome::Fallback,
-                    summary: cause.unwrap_or(reason.as_str()).into(),
+                    summary: cause
+                        .unwrap_or(reason.as_str())
+                        .chars()
+                        .take(MAX_MIRROR_CAUSE_CHARS)
+                        .collect(),
                     reason: reason.as_str().into(),
-                    next_delay_secs: state.delay(None),
+                    next_delay_secs: failure_delay(state),
                     ..Default::default()
                 };
                 plan.append_round(round.clone());
@@ -316,6 +334,9 @@ impl CuratorSchedulingExt for ServiceContext {
             })
             .map_err(|e| e.to_string())?;
         self.journal_curator(plan_id, &round);
+        self.emit_committed_plan_changed(plan_id);
+        self.events
+            .publish_internal("curator-reconcile", json!({"plan_id":plan_id}));
         Ok(())
     }
 
@@ -394,7 +415,7 @@ impl CuratorSchedulingExt for ServiceContext {
                 } else {
                     "run_ended_without_finish"
                 };
-                let round = CuratorRound {
+                let mut round = CuratorRound {
                     number: run.number,
                     run_id: run.run_id.clone(),
                     tab_id: run.tab_id.clone(),
@@ -422,11 +443,13 @@ impl CuratorSchedulingExt for ServiceContext {
                 }
                 loop_state.running = None;
                 if !restart_reconcile {
-                    loop_state.consecutive_failures += 1;
+                    loop_state.consecutive_failures =
+                        loop_state.consecutive_failures.saturating_add(1);
                     loop_state.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
+                    round.next_delay_secs = failure_delay(&loop_state);
                 }
                 loop_state.last_real_round_at = Some(now);
-                let next = now.saturating_add(loop_state.delay(None) * 1000);
+                let next = now.saturating_add(round.next_delay_secs * 1000);
                 loop_state.next_at = Some(next);
                 let applied = self
                     .plan_store
@@ -776,7 +799,10 @@ impl CuratorSchedulingExt for ServiceContext {
             .build_digest_with_runtime(&header, &rows, digest::MAX_DIGEST_BYTES, Some(&notices))
             .map_err(CuratorFireError::from)?;
         let action = curator::due_action(
-            digest.activity || group_close.is_some() || plan.manual_run_requested,
+            digest.activity
+                || group_close.is_some()
+                || plan.manual_run_requested
+                || plan.consecutive_failures > 0,
             read.has_actionable().map_err(CuratorFireError::from)?,
             plan.last_real_round_at.or(Some(plan.created_at)),
             now,
@@ -917,6 +943,7 @@ impl CuratorSchedulingExt for ServiceContext {
 pub trait CuratorSchedulingExt {
     fn wake_curator_schedule(&self);
     fn available_mirror(&self, mirror: Mirror) -> Result<Mirror, MirrorRefusal>;
+    #[cfg(test)]
     fn curator_fire_failed(
         &self,
         plan_id: &str,

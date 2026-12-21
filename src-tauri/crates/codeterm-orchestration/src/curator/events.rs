@@ -192,6 +192,7 @@ impl CuratorEventsExt for ServiceContext {
                         .0
                         .lock()
                         .contains(&tab.id)
+                    && !self.run_watcher.owns_cron_cleanup_for_tab(tab)
                     && super::recovery::is_orphan(plan.control_loop.running.as_ref(), &tab.id)
             })
             .map(|tab| tab.id.clone())

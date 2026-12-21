@@ -199,3 +199,140 @@ fn exact_cancel_releases_retained_unknown_provisional_owner_without_active_run()
         assert_released_without_replay(&run, svc);
     }
 }
+
+#[test]
+fn curator_terminal_recovery_excludes_second_completion_through_archival() {
+    use crate::cron::store::{finish_run_with_summary, CronChange, Prepared};
+    use crate::service::tab::RuntimeStopOverride;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct CloseFence {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    fn hold_shutdown(svc: &ServiceContext, _: &str) -> Result<(), String> {
+        let fence = svc.host_extension::<CloseFence>().unwrap();
+        fence.entered.send(()).map_err(|error| error.to_string())?;
+        fence
+            .release
+            .lock()
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    let run = oneshot_run(None);
+    let svc = &run.fixture.service;
+    let job = &run.job_id;
+    let old_run = "collision-run";
+    let tab_id = {
+        let mut mux = svc.mux.write();
+        let workspace = mux.list_workspaces()[0].id.clone();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.role_profile = Some("curator".into());
+        tab.session_binding_nonce = Some(NONCE.into());
+        id
+    };
+    commit(&run.cron, |store| {
+        let mut definition = store.get(job).unwrap().clone();
+        definition.protected = true;
+        definition.role = Some("curator".into());
+        Ok(Prepared::new(CronChange::Patch(definition), ()))
+    })
+    .unwrap();
+    let mut recorded = run
+        .cron
+        .lock()
+        .run_receipt(job, &run.run_id)
+        .unwrap()
+        .clone();
+    recorded.run_id = old_run.into();
+    recorded.tab_id = Some(tab_id.clone());
+    commit(&run.cron, |store| {
+        store.prepare_record_run(job, recorded.clone())
+    })
+    .unwrap();
+    svc.run_watcher
+        .seed_curator_terminal_collision_for_test(svc, &run.cron, job, old_run, &tab_id)
+        .unwrap();
+    finish_run_with_summary(
+        &run.cron,
+        job,
+        old_run,
+        CronRunStatus::Success,
+        "First receipt",
+        None,
+    )
+    .unwrap();
+    let original = run.cron.lock().run_receipt(job, old_run).unwrap().clone();
+    let owner = CronRunAuthority {
+        tab_id: tab_id.clone(),
+        job_id: job.clone(),
+        run_id: old_run.into(),
+        binding_nonce: Some(NONCE.into()),
+        pty_id: None,
+    };
+    let (entered, closing) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    assert!(svc
+        .register_host_extension(Arc::new(CloseFence {
+            entered,
+            release: Mutex::new(resume),
+        }))
+        .is_ok());
+    assert!(svc
+        .register_host_extension(Arc::new(RuntimeStopOverride(hold_shutdown)))
+        .is_ok());
+    let complete_again = || {
+        finish(
+            svc,
+            EndedCronRun {
+                tab_id: &tab_id,
+                job_id: job,
+                run_id: old_run,
+                success: true,
+                summary: "Second completion".into(),
+                raw_output: "",
+                session_id: None,
+                cwd: None,
+                binding_nonce: Some(NONCE),
+                pty_id: None,
+                failed_start_epoch: None,
+            },
+        )
+    };
+
+    std::thread::scope(|scope| {
+        let recovery = scope.spawn(|| svc.run_watcher.recover_curator_close(svc, &owner));
+        closing.recv_timeout(Duration::from_secs(5)).unwrap();
+        let key = (job.clone(), old_run.into());
+        assert!(svc
+            .run_watcher
+            .cron_recovery
+            .lock()
+            .releasing
+            .contains(&key));
+        assert!(complete_again().is_none());
+        assert!(svc.run_watcher.cron_record(job, old_run).is_some());
+        release.send(()).unwrap();
+        assert!(recovery.join().unwrap().unwrap());
+        assert!(complete_again().is_none());
+        assert!(!svc
+            .run_watcher
+            .cron_recovery
+            .lock()
+            .releasing
+            .contains(&key));
+    });
+
+    assert!(svc.mux.read().get_tab(&tab_id).is_none());
+    assert!(svc.run_watcher.cron_record(job, old_run).is_none());
+    assert_eq!(run.cron.lock().run_receipt(job, old_run), Some(&original));
+    assert!(!svc.run_watcher.cron_job_finalizing(job));
+    svc.run_watcher
+        .reserve_cron_slot(svc, &run.cron, job, "next-occurrence")
+        .unwrap();
+}
