@@ -74,10 +74,11 @@ function Harness({ inset = 0 }: { inset?: number }) {
   const contentVersion = useMemo(() => ({ rows, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
   scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active: true, loading: false,
+    reconcileDetachedLayout: mountApi.reconcileDetachedLayout, finishLayoutGesture: mountApi.finishLayoutGesture,
     onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: rows[0]?.msg.id, followTailRef: followTail });
   return <div data-testid="scroller" ref={(element) => { scrollRef.current = element; if (element) attachGeometry(element); }} onScroll={scrollApi.handleScroll}>
     <div data-testid="content" style={{ paddingBottom: inset }}>
-      <div ref={mountApi.topSpacerRef} style={{ height: mountApi.range.top }} />
+      <div ref={mountApi.topSpacerRef} />
       {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }) => <div key={msg.id} data-chat-window-row={msg.id}>
         <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-height={height}>{msg.id}</div>
       </div>)}

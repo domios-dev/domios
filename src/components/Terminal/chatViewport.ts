@@ -11,19 +11,25 @@ export interface ChatViewportGeometry {
 }
 
 const programmaticScrollTargets = new WeakSet<HTMLElement>();
+const programmaticScrollPositions = new WeakMap<HTMLElement, number>();
 
-/** Marks a synchronous `scrollTop` write so scroll listeners fired synchronously by test mocks skip nested `flushSync`. */
-export function runProgrammaticScrollWrite(el: HTMLElement, write: () => void): void {
+export function writeChatScrollPosition(el: HTMLElement, top: number): void {
+  const before = el.scrollTop;
+  if (top === before) return;
   programmaticScrollTargets.add(el);
   try {
-    write();
+    el.scrollTop = top;
+    if (el.scrollTop !== before) programmaticScrollPositions.set(el, el.scrollTop);
   } finally {
     programmaticScrollTargets.delete(el);
   }
 }
 
 export function isProgrammaticScrollWrite(el: HTMLElement): boolean {
-  return programmaticScrollTargets.has(el);
+  if (programmaticScrollTargets.has(el)) return true;
+  if (programmaticScrollPositions.get(el) === el.scrollTop) return true;
+  programmaticScrollPositions.delete(el);
+  return false;
 }
 
 export type ChatViewportMode = "pinned" | "detached";

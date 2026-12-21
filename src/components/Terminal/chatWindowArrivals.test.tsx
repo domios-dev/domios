@@ -223,6 +223,7 @@ function WiredHarness({ active, loading }: { active: boolean; loading: boolean }
     contentVersion,
     prependVersion: viewApi.enrichedMessages[0]?.msg.id ?? null,
     followTailRef: followTail,
+    reconcileDetachedLayout: mounted.reconcileDetachedLayout, finishLayoutGesture: mounted.finishLayoutGesture,
     onViewportChange: mounted.syncViewport,
     onModeChange: (mode) => viewApi.setHistoryReading(mode === "detached"),
     newerCount: viewApi.newerMessageCount,
@@ -249,7 +250,7 @@ function WiredHarness({ active, loading }: { active: boolean; loading: boolean }
       onScroll={scrollApi.handleScroll}
     >
       <div>
-        <div ref={mounted.topSpacerRef} style={{ height: mounted.topSpacer }} />
+        <div ref={mounted.topSpacerRef} />
         <div ref={mounted.rowsRef}>
           {viewApi.enrichedMessages.slice(mounted.range.start, mounted.range.end).map(({ msg }, index) => (
             <div key={msg.id} data-chat-window-row={msg.id} data-height={ROW_HEIGHT}>

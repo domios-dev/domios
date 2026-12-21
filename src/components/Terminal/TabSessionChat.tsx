@@ -440,8 +440,10 @@ function TabSessionChatBody({
     ),
     [agentActivity.kind, descriptor, effectiveChatBackend, renderedEnrichedMessages, tab?.backing, transcriptActivityAvailable],
   );
+  const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
+    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, prependVersion,
+    userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
     [enrichedMessages, mountedWindow.range.start, mountedWindow.range.end, mountedWindow.revision]);
@@ -459,7 +461,8 @@ function TabSessionChatBody({
     scrollRef: sharedScrollRef,
     onViewportChange: mountedWindow.syncViewport,
     userScrollingRef: chatUserScrollingRef,
-    foldLayoutDrift: mountedWindow.foldDrift,
+    reconcileDetachedLayout: mountedWindow.reconcileDetachedLayout,
+    finishLayoutGesture: mountedWindow.finishLayoutGesture,
     onJumpToTop: mountedWindow.jumpToTop,
     onJumpToLatest: () => {
       flushTranscriptWindow(transcriptWindowKey(tabId, agentSessionId));
@@ -471,7 +474,7 @@ function TabSessionChatBody({
     loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
-    prependVersion: useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]),
+    prependVersion,
     followTailRef: chatFollowTailRef,
     onModeChange: (mode) => setHistoryReading(mode === "detached"),
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
@@ -1084,7 +1087,7 @@ function TabSessionChatBody({
         {isActive && (reportPlacement.afterIndex.get(-1) ?? []).map(renderOutboundReport)}
         {isActive && (askPlacement.afterIndex.get(-1) ?? []).map(renderAsk)}
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
-        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" style={{ height: mountedWindow.topSpacer }} />
+        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
         <div ref={mountedWindow.rowsRef}>
         <MountedChatRows
           visible={transcriptMounted}

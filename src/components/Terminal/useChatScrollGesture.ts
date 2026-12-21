@@ -4,7 +4,7 @@ import { packGesture } from "./chatGestureTrace";
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
 import { chatInnerScrollConsumesWheel, chatUserScrollChanged } from "./chatScrollDecisions";
-import { isChatViewportAtBottom, type ChatViewportGeometry } from "./chatViewport";
+import { isChatViewportAtBottom, isProgrammaticScrollWrite, type ChatViewportGeometry } from "./chatViewport";
 import {
   chatInstantScrollKey,
   chatScrollGestureAfterEvent,
@@ -102,7 +102,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     const observeMotion = () => {
       frame = null;
       if (!shouldObserveChatScrollMotion(gesture.current, supportsScrollEnd.current)) return;
-      transition("frame", el.scrollTop !== frameTop);
+      transition("frame", el.scrollTop !== frameTop && !isProgrammaticScrollWrite(el));
       watchMotion();
     };
     const transition = (

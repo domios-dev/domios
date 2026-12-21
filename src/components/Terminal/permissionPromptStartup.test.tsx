@@ -45,7 +45,8 @@ function Harness({ state }: { state: State }) {
   const mount = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
   const contentVersion = useMemo(() => ({ revision: mount.revision, state }), [mount.revision, state]);
   const scroll = useChatScroll({ scrollRef, sessionKey: SESSION, active: true, loading: false, messageCount: rows.length,
-    contentVersion, prependVersion: rows[0].msg.id, followTailRef: followTail, onViewportChange: mount.syncViewport });
+    contentVersion, prependVersion: rows[0].msg.id, followTailRef: followTail, reconcileDetachedLayout: mount.reconcileDetachedLayout, finishLayoutGesture: mount.finishLayoutGesture,
+    onViewportChange: mount.syncViewport });
   const part = promptMessagePart({ supports_prompt_answers: true, supports_structured_prompts: true }, manualPendingPrompt(state));
   return <div role="log" onScroll={scroll.handleScroll} ref={element => {
     scrollRef.current = element;
@@ -63,7 +64,7 @@ function Harness({ state }: { state: State }) {
     });
   }}>
     <div>
-      <div ref={mount.topSpacerRef} style={{ height: mount.topSpacer }} />
+      <div ref={mount.topSpacerRef} />
       <div ref={mount.rowsRef}>
         {rows.slice(mount.range.start, mount.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} data-height="100">
           <div data-message-id={msg.id}>

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ScrollToLatestButton } from "./ScrollToLatestButton";
-import { clearPersistedChatScrollState } from "./chatViewport";
+import { clearPersistedChatScrollState, writeChatScrollPosition } from "./chatViewport";
 import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
 import { CHAT_TAP_MS } from "./useChatScrollGesture";
 
@@ -57,7 +57,12 @@ function Fixture({ active, revision, firstId = "first" }: { active: boolean; rev
     onNewerEdge: () => { newerReveals++; onNewerRevealHook?.(); return true; },
     onJumpToTop: () => { jumpTopCalls++; },
     onJumpToLatest: () => { jumpLatestCalls++; newerCount = 0; },
-    foldLayoutDrift: () => { foldLayout(); const value = drift; drift = 0; return value; } });
+    finishLayoutGesture: (el) => {
+      const top = el.scrollTop;
+      foldLayout();
+      if (drift !== 0) writeChatScrollPosition(el, top + drift);
+      drift = 0;
+    } });
   return <><div ref={hook.scrollRef} tabIndex={-1} onScroll={hook.handleScroll} />
     <ScrollToLatestButton testId="latest" gestureOwned={hook.gestureOwned} userScrollingRef={userScrolling} onClick={hook.scrollToBottom} />
   </>;

@@ -48,12 +48,14 @@ let topVersion = 0;
 function Harness({ active }: { active: boolean }) {
   renders += 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  mountApi = useMountedChatWindow({ rows, scrollRef, active, followTailRef: followTail, sessionKey: SESSION });
+  const prependVersion = `${rows[0]?.msg.id}:${topVersion}`;
+  mountApi = useMountedChatWindow({ rows, scrollRef, active, followTailRef: followTail, sessionKey: SESSION, prependVersion });
   firstRange ??= { start: mountApi.range.start, end: mountApi.range.end };
   const contentVersion = useMemo(() => ({ rows, range: mountApi.range, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
   scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active, loading,
-    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: `${rows[0]?.msg.id}:${topVersion}`, followTailRef: followTail });
+    reconcileDetachedLayout: mountApi.reconcileDetachedLayout, finishLayoutGesture: mountApi.finishLayoutGesture,
+    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion, followTailRef: followTail });
   useLayoutEffect(() => {
     const el = scrollRef.current!;
     firstPaint ??= { top: el.scrollTop, maximum: el.scrollHeight - el.clientHeight };
@@ -71,10 +73,12 @@ function Harness({ active }: { active: boolean }) {
   }} onScroll={scrollApi.handleScroll}>
     <div>
       <div style={{ height: active ? prefixHeight : 0 }} />
-      <div ref={mountApi.topSpacerRef} style={{ height: mountApi.range.top }} />
+      <div ref={mountApi.topSpacerRef} />
+      <div ref={mountApi.rowsRef}>
       {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }, index) => <div key={msg.id} data-chat-window-row={msg.id} data-height={height}>
         <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}>{msg.id}</div>
       </div>)}
+      </div>
       <div style={{ height: mountApi.range.bottom }} />
       <div style={{ height: bottomInset }} />
     </div>
