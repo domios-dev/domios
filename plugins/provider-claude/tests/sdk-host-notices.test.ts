@@ -70,6 +70,25 @@ const failed = runCompaction({
 await assert.rejects(failed, /Not enough messages to compact\. Nothing was lost/);
 assert.equal(failedEvents.filter((e) => e.method === "item/completed").length, 0);
 
+// A successful RPC result can also follow a local command that never compacted.
+for (const output of [null, "<local-command-stderr>Not enough messages to compact.</local-command-stderr>"]) {
+  const events: any[] = [];
+  await assert.rejects(runCompaction({
+    sdk: { query: () => (async function* () {
+      yield { type: "system", subtype: "compact_boundary", session_id: "other-session", compact_metadata: { post_tokens: 100 } };
+      if (output) yield { type: "system", subtype: "local_command_output", session_id: SID, content: output };
+      yield { type: "result", subtype: "success", is_error: false, session_id: SID };
+    })() },
+    session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
+    executablePath: "claude", scopedEnv: {},
+    streamContext: { emit: (frame: any) => events.push(frame), secrets: [] },
+    isClosed: () => false,
+    fail: (_code: number, message: string) => { throw new Error(message); },
+    typed: true,
+  } as any), output ? /Not enough messages to compact/ : /without confirming/);
+  assert.deepEqual(events, []);
+}
+
 // Automatic or button compaction (typed: false) emits ONLY the context_compaction row, never a fake /compact user row.
 const autoEvents: any[] = [];
 await runCompaction({

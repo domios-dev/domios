@@ -20,25 +20,19 @@ function extractSummaryText(record) {
 }
 
 async function readStoredCompactionSummary(scopedEnv, session, sessionId, boundaryId, secrets) {
-  if (!session?.cwd) return "";
+  if (!session?.cwd || !boundaryId) return "";
   let handle = null;
   try {
     const file = await findTranscript(scopedEnv ?? {}, { cwd: session.cwd, sessionId });
     if (!file) return "";
     handle = await fs.promises.open(file, "r");
     const { records } = await readWindow(handle, null);
-    let startIndex = 0;
-    if (boundaryId) {
-      for (let i = records.length - 1; i >= 0; i -= 1) {
-        if (records[i]?.record?.uuid === boundaryId) {
-          startIndex = i + 1;
-          break;
-        }
-      }
-    }
-    for (let i = records.length - 1; i >= startIndex; i -= 1) {
-      const rec = records[i]?.record;
-      if (!rec || rec.type !== "user") continue;
+    const boundaryIndex = records.findLastIndex(({ record }) =>
+      record.type === "system" && record.subtype === "compact_boundary" && record.uuid === boundaryId);
+    if (boundaryIndex < 0) return "";
+    for (const { record: rec } of records.slice(boundaryIndex + 1)) {
+      if (rec.type === "system" && rec.subtype === "compact_boundary") break;
+      if (rec.type !== "user") continue;
       if (rec.isCompactSummary === true || rec.is_compact_summary === true) {
         const text = extractSummaryText(rec);
         if (text) return redactText(text, secrets);
@@ -80,80 +74,76 @@ export async function runCompaction({
   });
 
   const expectedSessionId = session.sessionId;
-  let sawBoundary = false;
-  let boundaryId = `${compactTurnId}:compact`;
+  let boundary = null;
   let summaryText = "";
-  let sawOwnResult = false;
   let failure = null;
-  let refused = false;
+  let commandOutput = null;
   try {
     for await (const msg of compactQuery) {
       if (isClosed()) break;
       const msgSessionId = extractMsgSessionId(msg);
       if (msgSessionId !== expectedSessionId) continue;
       if (msg?.type === "system" && msg.subtype === "compact_boundary") {
-        sawBoundary = true;
-        if (typeof msg.uuid === "string" && msg.uuid) boundaryId = msg.uuid;
-        handleSystemMessage(streamContext, expectedSessionId, compactTurnId, msg);
+        boundary = msg;
       } else if (msg?.type === "user" && (msg.isCompactSummary === true || msg.is_compact_summary === true)) {
         const text = extractSummaryText(msg);
         if (text) summaryText = redactText(text, streamContext.secrets);
-      } else if (msg?.type === "result" && msg.is_error !== true && (!msg.subtype || msg.subtype === "success")) {
-        sawOwnResult = true;
-      } else if (msg?.type === "result") {
+      } else if (msg?.type === "result" && (msg.is_error === true || (msg.subtype && msg.subtype !== "success"))) {
         failure ??= msg.errors?.[0] ?? msg.result ?? null;
       } else if (msg?.type === "system" && msg.subtype === "status" && msg.compact_result === "failed") {
-        failure = msg.compact_error ?? null;
-        refused = true;
+        failure = msg.compact_error || failure;
+      } else if (msg?.type === "system" && msg.subtype === "local_command_output" && typeof msg.content === "string") {
+        commandOutput = msg.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").trim() || commandOutput;
       }
     }
-    if (!isClosed() && !sawBoundary && (refused || !sawOwnResult)) {
-      fail(RPC_ERROR.INTERNAL_ERROR, redactText(compactionFailure(failure), streamContext.secrets));
+    if (isClosed()) {
+      fail(RPC_ERROR.INTERNAL_ERROR, "The Claude session closed before compaction was confirmed.");
     }
-    if (!isClosed()) {
-      if (!summaryText) {
-        summaryText = await readStoredCompactionSummary(
-          scopedEnv,
-          session,
-          expectedSessionId,
-          sawBoundary ? boundaryId : null,
-          streamContext.secrets,
-        );
-      }
-      const completedAt = new Date().toISOString();
-      if (typed) {
-        streamContext.emit(makeRpcNotification("item/completed", {
-          threadId: expectedSessionId,
-          turnId: compactTurnId,
-          item: {
-            id: `${compactTurnId}:user`,
-            type: "user",
-            content: "/compact",
-            timestamp: startedAt,
-          },
-        }));
-      }
+    if (!boundary) {
+      const reason = failure || commandOutput;
+      const message = reason
+        ? compactionFailure(reason)
+        : "Claude ended the compaction request without confirming that the context was compacted.";
+      fail(RPC_ERROR.INTERNAL_ERROR, redactText(message, streamContext.secrets));
+    }
+
+    const storedBoundaryId = typeof boundary.uuid === "string" && boundary.uuid ? boundary.uuid : null;
+    const boundaryId = storedBoundaryId ?? `${compactTurnId}:compact`;
+    if (!summaryText) {
+      summaryText = await readStoredCompactionSummary(
+        scopedEnv, session, expectedSessionId, storedBoundaryId, streamContext.secrets,
+      );
+    }
+    if (isClosed()) {
+      fail(RPC_ERROR.INTERNAL_ERROR, "The Claude session closed before the compaction result could be published.");
+    }
+    handleSystemMessage(streamContext, expectedSessionId, compactTurnId, boundary);
+    if (typed) {
       streamContext.emit(makeRpcNotification("item/completed", {
         threadId: expectedSessionId,
         turnId: compactTurnId,
         item: {
-          id: boundaryId,
-          type: "system",
-          systemSubtype: "compact_boundary",
-          timelineMarker: { kind: "context_compaction" },
-          content: summaryText || "Context compacted",
-          ...(summaryText ? { isCompactSummary: true, collapsed: true } : {}),
-          ...(!typed ? { fromContext: "auto_compact" } : {}),
-          timestamp: completedAt,
+          id: `${compactTurnId}:user`,
+          type: "user",
+          content: "/compact",
+          timestamp: startedAt,
         },
       }));
-      if (!sawBoundary) {
-        streamContext.emit(makeRpcNotification("compaction/completed", {
-          threadId: expectedSessionId,
-          itemId: boundaryId,
-        }));
-      }
     }
+    streamContext.emit(makeRpcNotification("item/completed", {
+      threadId: expectedSessionId,
+      turnId: compactTurnId,
+      item: {
+        id: boundaryId,
+        type: "system",
+        systemSubtype: "compact_boundary",
+        timelineMarker: { kind: "context_compaction" },
+        content: summaryText || "Context compacted",
+        ...(summaryText ? { isCompactSummary: true, collapsed: true } : {}),
+        ...(!typed ? { fromContext: "auto_compact" } : {}),
+        timestamp: new Date().toISOString(),
+      },
+    }));
     return { ok: true, compacted: true };
   } finally {
     if (typeof compactQuery?.close === "function") {
