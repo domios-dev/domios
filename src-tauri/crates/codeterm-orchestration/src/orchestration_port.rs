@@ -208,9 +208,16 @@ impl OrchestrationPort for OrchestrationPortImpl {
             }
         }
     }
-    fn curator_policy_launch_failed(&self, job: &CronJob, now: u64) -> Result<(), String> {
+    fn curator_policy_launch_failed(
+        &self,
+        job: &CronJob,
+        cause: &str,
+        now: u64,
+    ) -> Result<(), String> {
         let service = self.svc();
-        service.curator_fire_failed(&job.task, CuratorFailure::LaunchFailed, now)
+        service.with_curator_plan_gate(&job.task, || {
+            service.curator_fire_refused(&job.task, CuratorFailure::LaunchFailed, Some(cause), now)
+        })
     }
     fn curator_policy_spawned(
         &self,

@@ -20,6 +20,11 @@ pub use codeterm_agent_model::cron::CronState;
 pub type CronWake = Arc<super::wake::CronWakeSignal>;
 const FAILURE_DEADLINE_MS: u64 = 60_000;
 
+mod admission;
+use admission::settle_prepared_cron;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
 /// Start the cron scheduler in a background thread.
 pub fn start(cron_state: CronState, cron_wake: CronWake, service: ServiceState) {
     codeterm_util::named_thread::spawn("cron-scheduler", move || {
@@ -36,7 +41,11 @@ pub fn start(cron_state: CronState, cron_wake: CronWake, service: ServiceState) 
         }
         loop {
             let observed = cron_wake.observe();
-            let wait = tick(&cron_state, &service);
+            let wait = tick(&cron_state, &service, |spec| {
+                service
+                    .spawn_tab(spec)
+                    .map_err(crate::service::provider_accounts::refusal::readable)
+            });
             match wait {
                 TickWait::Until(wait_ms) => {
                     cron_wake.wait_after(observed, Duration::from_millis(wait_ms));
@@ -112,10 +121,19 @@ enum TickWait {
     Unavailable,
 }
 
-fn tick(cron_state: &CronState, service: &ServiceState) -> TickWait {
+fn tick(
+    cron_state: &CronState,
+    service: &ServiceState,
+    mut spawn: impl FnMut(
+        crate::service::spawn::SpawnTabSpec,
+    ) -> Result<crate::service::spawn::TabHandle, String>,
+) -> TickWait {
+    if let Some(wait) = admission::settle_pending(cron_state, service) {
+        return wait;
+    }
     tick_with(
         cron_state,
-        |spec| fire_job(cron_state, service, spec),
+        |spec| fire_job(cron_state, service, spec, &mut spawn),
         || service.emit_cron_changed(),
     )
 }
@@ -239,45 +257,24 @@ impl std::ops::Not for FireStart {
     }
 }
 
-fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> FireStart {
+fn fire_job(
+    cron_state: &CronState,
+    service: &ServiceState,
+    spec: &FireSpec,
+    spawn: impl FnOnce(
+        crate::service::spawn::SpawnTabSpec,
+    ) -> Result<crate::service::spawn::TabHandle, String>,
+) -> FireStart {
     let Some(policy) = crate::service::role_policy::resolve(spec.role.as_deref()) else {
-        return fire_job_with_spawn(cron_state, service, spec, |spec| {
-            service
-                .spawn_tab(spec)
-                .map_err(crate::service::provider_accounts::refusal::readable)
-        });
+        return fire_job_with_spawn(cron_state, service, spec, spawn);
     };
     let Some(job) = cron_state.lock().get(&spec.job_id).cloned() else {
         return FireStart::Refused;
     };
     let now = cron_state.lock().now_ms();
     settle_prepared_cron(&job.id, policy.prepare_cron(service, &job, now), |launch| {
-        fire_job_with_spawn(
-            cron_state,
-            service,
-            &role_launch_spec(spec, launch),
-            |spec| {
-                service
-                    .spawn_tab(spec)
-                    .map_err(crate::service::provider_accounts::refusal::readable)
-            },
-        )
+        fire_job_with_spawn(cron_state, service, &role_launch_spec(spec, launch), spawn)
     })
-}
-
-fn settle_prepared_cron<T>(
-    job_id: &str,
-    prepared: Result<Option<T>, String>,
-    spawn: impl FnOnce(T) -> FireStart,
-) -> FireStart {
-    match prepared {
-        Ok(Some(launch)) => spawn(launch),
-        Ok(None) => FireStart::Deferred,
-        Err(error) => {
-            log::debug!("[cron] prepare {job_id}: {error}");
-            FireStart::Refused
-        }
-    }
 }
 
 fn role_launch_spec(spec: &FireSpec, launch: crate::service::role_policy::CronLaunch) -> FireSpec {
@@ -392,9 +389,10 @@ fn fire_job_with_spawn(
     {
         service.log_system_notice(
             "Cron launch admission refused".into(),
-            Some(error),
+            Some(error.clone()),
             Some("error"),
         );
+        report_role_launch_failure(service, cron_state, spec, &error);
         return FireStart::Refused;
     }
     let fired_at = cron_state.lock().now_ms();
@@ -408,7 +406,15 @@ fn fire_job_with_spawn(
         || !service.run_watcher.cron_job_finalizing(job_id),
     ) {
         FireStart::Recorded => {}
-        outcome => return outcome,
+        outcome => {
+            report_role_launch_failure(
+                service,
+                cron_state,
+                spec,
+                "Cron could not record the scheduled occurrence",
+            );
+            return admission::settle_unspawned(cron_state, service, job_id, &run_id, outcome);
+        }
     }
     log::info!(
         "Cron fired: job={job_id}, run={run_id}, scheduled_at={}, fired_at={fired_at}",
@@ -488,10 +494,20 @@ fn fire_job_with_spawn(
                         log::debug!("[cron] launch hook {}: {error}", job.id);
                         service.log_system_notice(
                             format!("Cron launch failed: {}", job.id),
-                            Some(error),
+                            Some(error.clone()),
                             Some("error"),
                         );
-                        record_role_launch_failure(service, cron_state, &job, &run_id, now);
+                        report_role_launch_failure(service, cron_state, spec, &error);
+                        if let Err(cleanup) = service
+                            .run_watcher
+                            .settle_cron_spawn_refusal(service, cron_state, job_id, &run_id, &error)
+                        {
+                            service.log_system_notice(
+                                "Cron role launch cleanup requires recovery".into(),
+                                Some(cleanup),
+                                Some("error"),
+                            );
+                        }
                         return FireStart::Recorded;
                     }
                 }
@@ -501,11 +517,7 @@ fn fire_job_with_spawn(
         }
         Err(e) => {
             log::error!("Cron agent spawn failed: job={}, error={}", job_id, e);
-            let job = { cron_state.lock().get(job_id).cloned() };
-            if let Some(job) = job {
-                let now = cron_state.lock().now_ms();
-                record_role_launch_failure(service, cron_state, &job, &run_id, now);
-            }
+            report_role_launch_failure(service, cron_state, spec, &e);
 
             if let Err(error) = service
                 .run_watcher
@@ -523,36 +535,27 @@ fn fire_job_with_spawn(
     FireStart::Recorded
 }
 
-fn record_role_launch_failure(
+fn report_role_launch_failure(
     service: &ServiceState,
     cron: &CronState,
-    job: &CronJob,
-    run_id: &str,
-    now: u64,
+    spec: &FireSpec,
+    cause: &str,
 ) {
-    let Some(policy) = crate::service::role_policy::resolve(job.role.as_deref()) else {
+    let Some(policy) = crate::service::role_policy::resolve(spec.role.as_deref()) else {
         return;
     };
-    if let Err(error) = policy.launch_failed(service, job, now) {
-        log::error!("[cron] roll back launch {}: {error}", job.id);
+    let (job, now) = {
+        let store = cron.lock();
+        (store.get(&spec.job_id).cloned(), store.now_ms())
+    };
+    if let Some(job) = job {
+        if let Err(error) = policy.launch_failed(service, &job, cause, now) {
+            log::error!("[cron] roll back launch {}: {error}", job.id);
+        }
     }
-    if let Err(error) = service.run_watcher.settle_cron_spawn_refusal(
-        service,
-        cron,
-        &job.id,
-        run_id,
-        "Role launch failed",
-    ) {
-        service.log_system_notice(
-            "Cron role launch cleanup requires recovery".into(),
-            Some(error),
-            Some("error"),
-        );
-    }
-    service.emit_cron_changed();
 }
-/// `launched_provider` is the concrete provider a role launch resolved; the job's own
-/// `agent` may be a launch alias the provider registry does not know.
+
+/// Keep the concrete provider because a role job can store a launch alias.
 fn run_to_record(
     store: &super::store::CronStore,
     job_id: &str,

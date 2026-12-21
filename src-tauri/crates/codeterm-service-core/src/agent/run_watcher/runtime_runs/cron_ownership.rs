@@ -175,6 +175,66 @@ impl RunWatcherRegistry {
         )
     }
 
+    pub fn owns_cron_cleanup_for_tab(&self, tab: &crate::multiplexer::types::Tab) -> bool {
+        self.cron_cleanup_owner_for_tab(tab).is_some()
+    }
+
+    pub(crate) fn cron_cleanup_owner_for_tab(
+        &self,
+        tab: &crate::multiplexer::types::Tab,
+    ) -> Option<CronRunAuthority> {
+        self.cron_cleanup
+            .lock()
+            .values()
+            .find(|entry| {
+                entry.owner.tab_id == tab.id
+                    && entry.owner.binding_nonce == tab.session_binding_nonce
+                    && (tab.pty_id.is_none() || entry.owner.pty_id == tab.pty_id)
+            })
+            .map(|entry| entry.owner.clone())
+    }
+
+    pub fn settle_closed_role_cron(
+        &self,
+        svc: &ServiceContext,
+        job: &str,
+        run: &str,
+        tab: &str,
+        success: bool,
+        summary: &str,
+    ) {
+        let Some(cron) = svc.try_ext::<crate::CronState>() else {
+            return;
+        };
+        if !cron.lock().run_is_active(job, run) {
+            return;
+        }
+        let Some(owner) = self
+            .cron_cleanup_owners(job)
+            .into_iter()
+            .find(|owner| owner.run_id() == run && owner.tab_id() == tab)
+        else {
+            return;
+        };
+        let _ = cron_end::finish_projected(
+            svc,
+            cron_end::EndedCronRun {
+                tab_id: tab,
+                job_id: job,
+                run_id: run,
+                success,
+                summary: summary.into(),
+                raw_output: "",
+                session_id: None,
+                cwd: None,
+                binding_nonce: owner.nonce(),
+                pty_id: owner.pty_id(),
+                failed_start_epoch: None,
+            },
+            false,
+        );
+    }
+
     pub(crate) fn begin_cron_cancellation(
         &self,
         job: &str,

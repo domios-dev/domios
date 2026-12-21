@@ -126,3 +126,25 @@ fn reconcile_idle_loop_recomputes_past_next_at_and_preserves_manual_run() {
     reconcile_idle_loop(&mut state, None, None, false, now);
     assert_eq!(state.next_at, Some(now));
 }
+
+#[test]
+fn persisted_failure_rearms_with_capped_backoff_without_postponing_a_due_retry() {
+    const NOW: u64 = 1_700_000_000_000;
+    let clock = codeterm_service_core::cron::clock::MockClock::starting_at(NOW);
+    for (failures, delay_secs) in [(1, 2_700), (2, 5_400), (76, 7_200), (u32::MAX, 7_200)] {
+        let now = clock.advance_ms(1);
+        let mut state = ControlLoop {
+            consecutive_failures: failures,
+            fallback_reason: Some(CuratorFailure::ConsecutiveFailures),
+            ..Default::default()
+        };
+        assert_eq!(failure_delay(&state), delay_secs);
+        reconcile_idle_loop(&mut state, None, Some(now), false, now);
+        let retry = now + delay_secs * 1000;
+        assert_eq!(state.next_at, Some(retry));
+        let due = clock.advance_ms(delay_secs * 1000);
+        reconcile_idle_loop(&mut state, None, Some(now), false, due);
+        assert_eq!(state.next_at, Some(retry));
+        assert!(state.owner_heartbeat());
+    }
+}

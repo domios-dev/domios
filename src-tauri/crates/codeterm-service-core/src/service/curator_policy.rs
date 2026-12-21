@@ -68,11 +68,12 @@ impl RolePolicy for CuratorPolicy {
         &self,
         service: &ServiceContext,
         job: &CronJob,
+        cause: &str,
         now: u64,
     ) -> Result<(), String> {
         service
             .orchestration()
-            .curator_policy_launch_failed(job, now)
+            .curator_policy_launch_failed(job, cause, now)
     }
     fn spawned(
         &self,
