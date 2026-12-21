@@ -352,7 +352,7 @@ pub(in crate::service::agent_runtime) fn await_evidence(
         pending.observed.store(true, Ordering::Release);
     }
     let (owner, runtime, process) = (svc.clone(), session.clone(), process.clone());
-    tokio::spawn(async move {
+    spawn_turn_task(svc, &context.tab_id, async move {
         settle_at_turn_end(&owner, &runtime, &process, &pending, false).await;
         release(&owner, &runtime, &pending);
     });
