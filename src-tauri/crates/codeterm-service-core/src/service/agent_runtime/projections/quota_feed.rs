@@ -484,10 +484,16 @@ pub(crate) fn ingest_statusline_quota_at(
         spend_resets_at_ms: None,
         raw_text: String::new(),
     };
-    let Ok(snapshot_id) = svc
-        .usage_store
-        .insert_snapshot_from(&sample, codeterm_usage::store::UsageSource::Statusline)
-    else {
+    let source = if account
+        .as_deref()
+        .and_then(limits_source::profile_from_balance_account_key)
+        .is_some()
+    {
+        codeterm_usage::store::UsageSource::Profile
+    } else {
+        codeterm_usage::store::UsageSource::Statusline
+    };
+    let Ok(snapshot_id) = svc.usage_store.insert_snapshot_from(&sample, source) else {
         return false;
     };
     crate::usage::projection::invalidate_cache(&provider, account.as_deref());

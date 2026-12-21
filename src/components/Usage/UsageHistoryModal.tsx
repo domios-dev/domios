@@ -13,8 +13,6 @@ import {
   buildWeekBuckets,
   buildYearBuckets,
   hasQuotaSample,
-  weekDayWindows,
-  weeklyActuals,
 } from "./cycle";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { scopedUsageArgs, useUsageMachine } from "../../hooks/usageMachine";
@@ -37,10 +35,15 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const peerId = useUsageMachine();
   const [range, setRange] = useState<Range>("week");
   const [refreshing, setRefreshing] = useState(false);
+  const [sampleLimit, setSampleLimit] = useState(20);
   const refreshStartRef = useRef<number>(0);
   const since = useMemo(() => Date.now() - RANGE_MS[range], [range]);
-  const limit = range === "week" ? 500 : range === "month" ? 2000 : 8000;
-  const { rows: history, refetch: readHistory } = useUsageHistory({ provider, accountId, sinceMs: since, limit });
+  const { rows: history, refetch: readHistory } = useUsageHistory({
+    provider, accountId, sinceMs: since, limit: sampleLimit,
+  });
+  const { rows: chartRows, refetch: readChartHistory } = useUsageHistory({
+    provider, accountId, sinceMs: since, limit: range === "month" ? 2000 : 5000, enabled: range !== "week",
+  });
   const rows = useMemo(() => history.filter(hasQuotaSample), [history]);
   const { projection, refetch: readProjection } = useUsageProjection({ provider, accountId });
 
@@ -68,7 +71,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     refreshStartRef.current = Date.now();
     setRefreshing(true);
     try {
-      if (peerId) await Promise.all([readHistory(), readProjection()]);
+      if (peerId) await Promise.all([readHistory(), readProjection(), readChartHistory()]);
       else await invoke("usage_refresh", { provider, accountId: accountId ?? undefined, ...scopedUsageArgs(peerId) });
     } catch (e) {
       console.warn("usage_refresh failed", e);
@@ -79,23 +82,23 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   };
 
   const now = Date.now();
-  const cycle = activeWeeklyCycle(rows, now);
-  const { currentPct, dayActuals } = weeklyActuals(
-    rows, weekDayWindows(cycle.start, cycle.end), cycle.start, cycle.end, now,
-  );
   const weeklyProjection = projection?.weekly;
-  const bucketProj = weeklyProjection && currentPct != null
+  const cycle = weeklyProjection
+    ? { start: weeklyProjection.cycle_start_ms, end: weeklyProjection.cycle_end_ms }
+    : activeWeeklyCycle([], now);
+  const currentPct = weeklyProjection?.current_pct ?? null;
+  const bucketProj = weeklyProjection
     ? {
         avgWeekdaySpend: weeklyProjection.avg_weekday_spend,
         avgWeekendSpend: weeklyProjection.avg_weekend_spend,
         dowEstimates: weeklyProjection.dow_estimates,
         restOfTodayEst: weeklyProjection.rest_of_today_est,
-        dayActuals,
+        dayActuals: weeklyProjection.day_actuals,
       }
     : null;
   const buckets = range === "week"
-    ? buildWeekBuckets(rows, cycle.start, cycle.end, bucketProj, now)
-    : range === "month" ? buildMonthBuckets(rows, now) : buildYearBuckets(rows, now);
+    ? buildWeekBuckets([], cycle.start, cycle.end, bucketProj, now)
+    : range === "month" ? buildMonthBuckets(chartRows, now) : buildYearBuckets(chartRows, now);
 
   const rangeLabel = useMemo(() => {
     if (range === "week") {
@@ -128,7 +131,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               <span>Usage over time</span>
             </div>
             <div className="head-actions">
-              <RangeTabs range={range} onChange={setRange} />
+              <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
               <button
                 type="button"
                 className={`refresh-btn ${refreshing ? "spin" : ""}`}
@@ -144,10 +147,10 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
 
           <div className="ct-usage-summary">
             {summary.avgSession != null && (
-              <Stat label="avg session usage" value={summary.avgSession} state={classify(summary.avgSession)} />
+              <Stat label="avg session in samples" value={summary.avgSession} state={classify(summary.avgSession)} />
             )}
-            <Stat label="avg weekly used" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
-            <Stat label="current weekly usage" value={currentPct} state={classify(currentPct)} />
+            <Stat label="avg weekly in samples" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
+            <Stat label="weekly cycle high-water mark" value={currentPct} state={classify(currentPct)} />
           </div>
 
           <UsageChart
@@ -156,7 +159,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             buckets={buckets}
             showProjection={showProjection}
             rangeLabel={rangeLabel}
-            resetsAt={range === "week" ? cycle.end : null}
+            resetsAt={range === "week" ? weeklyProjection?.cycle_end_ms ?? null : null}
           />
         </section>
 
@@ -170,7 +173,13 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               {summary.samples} samples
             </span>
           </div>
-          <UsageTable rows={rows} />
+          <UsageTable
+            rows={rows}
+            onLoadMore={history.length === sampleLimit && sampleLimit < 5000
+              ? () => setSampleLimit((limit) => Math.min(limit + 20, 5000))
+              : undefined}
+            pageSize={sampleLimit}
+          />
           <div className="ct-usage-foot-note">
             last refresh {summary.latestAt ? formatRelative(Date.now(), summary.latestAt) : "—"}
           </div>

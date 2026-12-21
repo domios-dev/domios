@@ -6,17 +6,18 @@ import { formatRelative } from "./format";
 interface UsageTableProps {
   rows: UsageSnapshot[];
   pageSize?: number;
+  onLoadMore?: () => void;
 }
 
-export function UsageTable({ rows, pageSize = 5 }: UsageTableProps) {
+export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) {
   const sorted = useMemo(
     () => rows.filter(hasQuotaSample).sort((a, b) => b.captured_at - a.captured_at),
     [rows],
   );
   const [visible, setVisible] = useState(pageSize);
-  const recent = sorted.slice(0, visible);
+  const recent = sorted.slice(0, Math.max(pageSize, visible));
   const showSession = sorted.some((row) => row.session_pct != null);
-  const hasMore = visible < sorted.length;
+  const hasMore = recent.length < sorted.length;
   const now = Date.now();
   return (
     <div className="ct-usage-table-wrap">
@@ -25,7 +26,7 @@ export function UsageTable({ rows, pageSize = 5 }: UsageTableProps) {
           <tr>
             <th style={{ width: "20%" }}>When</th>
             {showSession && <th style={{ width: "28%" }}>Session</th>}
-            <th style={{ width: "22%" }}>Weekly</th>
+            <th style={{ width: "22%" }}>Weekly reading</th>
             <th style={{ width: "16%", textAlign: "right" }}>Status</th>
           </tr>
         </thead>
@@ -40,13 +41,13 @@ export function UsageTable({ rows, pageSize = 5 }: UsageTableProps) {
           ))}
         </tbody>
       </table>
-      {hasMore && (
+      {(hasMore || onLoadMore) && (
         <div className="ct-usage-loadmore">
           <button
             type="button"
-            onClick={() => setVisible((v) => v + pageSize)}
+            onClick={onLoadMore ?? (() => setVisible((v) => v + pageSize))}
           >
-            load more ({sorted.length - visible} remaining)
+            Load more{hasMore && ` (${sorted.length - recent.length} remaining)`}
           </button>
         </div>
       )}

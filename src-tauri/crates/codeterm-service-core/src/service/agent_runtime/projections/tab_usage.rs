@@ -212,10 +212,9 @@ fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
 
 /// The merge `latestUsageSnapshot` makes once it has a reading: a newer good subscription row speaks, otherwise the reading.
 fn merged_view(snapshot: &Value, reading: &Value) -> Value {
-    let limits_at = reading["rate_limits"]["captured_at"].as_i64().unwrap_or(0);
     let row_speaks = reading["billing_mode"] == "subscription"
         && snapshot["parsed_ok"] == true
-        && snapshot["captured_at"].as_i64().unwrap_or(0) >= limits_at;
+        && (!snapshot["session_pct"].is_null() || !snapshot["weekly_pct"].is_null());
     let mut view = if row_speaks {
         snapshot.clone()
     } else {

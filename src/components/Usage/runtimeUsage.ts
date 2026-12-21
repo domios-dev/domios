@@ -22,7 +22,7 @@ export function latestUsageSnapshot(snapshot: UsageLatestView | null, tabId?: st
   const runtime = ownRuntimeUsage(snapshot, tabId, threadId);
   if (!runtime) return snapshot.runtime_usage || snapshot.parsed_ok === undefined ? null : snapshot;
   const own = runtimeLimitsSnapshot(snapshot, runtime);
-  if ((snapshot.account_id ?? null) !== (runtime.account_id ?? null) || runtime.billing_mode !== "subscription" || !snapshot.parsed_ok || snapshot.captured_at < (runtime.rate_limits?.captured_at ?? 0)) return own;
+  if ((snapshot.account_id ?? null) !== (runtime.account_id ?? null) || runtime.billing_mode !== "subscription" || !snapshot.parsed_ok || (snapshot.session_pct == null && snapshot.weekly_pct == null)) return own;
   return {...snapshot, resets: own.resets};
 }
 

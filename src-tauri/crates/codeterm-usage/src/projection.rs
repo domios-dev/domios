@@ -11,14 +11,18 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::store::{active_source, UsageStoreHandle};
+use super::store::{
+    series::{head, Head, Metric},
+    UsageStoreHandle,
+};
 
 mod calendar;
 mod cycle;
 use calendar::Calendar;
+pub use cycle::WeeklyEnvelope;
 use cycle::{cycle_actuals, cycle_samples, same_reset, WeeklySample};
 
 const DAY_MS: i64 = 86_400_000;
@@ -62,6 +66,9 @@ pub enum Confidence {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct WeeklyProjection {
+    pub cycle_start_ms: i64,
+    pub cycle_end_ms: i64,
+    pub current_pct: f64,
     pub end_of_today_pct: f64,
     pub end_of_cycle_pct: f64,
     pub avg_weekday_spend: f64,
@@ -156,9 +163,14 @@ pub fn compute(
     account_id: Option<&str>,
     now_ms: i64,
 ) -> Result<ProjectionResponse, String> {
-    let source = store.with_conn(|conn| active_source(conn, provider, account_id))?;
-    let session = compute_session(store, provider, account_id, source, now_ms)?;
-    let weekly = compute_weekly(store, provider, account_id, source, now_ms)?;
+    let (session_source, weekly_source) = store.with_conn(|conn| -> Result<_, String> {
+        Ok((
+            head(conn, provider, account_id, Metric::Session, now_ms)?,
+            head(conn, provider, account_id, Metric::Weekly, now_ms)?.map(|head| head.source),
+        ))
+    })?;
+    let session = compute_session(store, provider, account_id, session_source, now_ms)?;
+    let weekly = compute_weekly(store, provider, account_id, weekly_source, now_ms)?;
     Ok(ProjectionResponse { session, weekly })
 }
 
@@ -166,39 +178,29 @@ fn compute_session(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
-    source: Option<i64>,
+    selected: Option<Head>,
     now_ms: i64,
 ) -> Result<Option<SessionProjection>, String> {
+    let Some((selected, resets_at)) =
+        selected.and_then(|head| head.reset.map(|reset| (head, reset)))
+    else {
+        return Ok(None);
+    };
+    if resets_at <= now_ms {
+        return Ok(None);
+    }
     store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT captured_at, session_pct, session_resets_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at <= ?3
-                       AND source = ?4
-                       AND session_pct IS NOT NULL
-                       AND session_resets_at IS NOT NULL
-                     ORDER BY captured_at DESC
-                     LIMIT 1"#,
+        let current_pct = conn
+            .query_row(
+                "SELECT session_pct FROM usage_snapshots WHERE id = ?1",
+                [selected.id],
+                |row| row.get::<_, f64>(0),
             )
-            .map_err(|e| format!("prepare latest: {}", e))?;
-        let latest: Option<(i64, f64, i64)> = stmt
-            .query_row(params![provider, account_id, now_ms, source], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
-            .ok();
-        let (_, current_pct, resets_at) = match latest {
-            Some(t) => t,
-            None => return Ok(None),
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let Some(current_pct) = current_pct else {
+            return Ok(None);
         };
-
         let mut window_stmt = conn
             .prepare(
                 r#"SELECT captured_at, session_pct
@@ -208,14 +210,20 @@ fn compute_session(
                        AND account_id IS ?2
                        AND captured_at <= ?3
                        AND source = ?5
-                       AND ABS(session_resets_at - ?4) <= 60000
+                       AND (ABS(session_resets_at - ?4) <= 60000 OR (
+                         session_resets_at IS NULL AND captured_at >= (
+                           SELECT MIN(captured_at) FROM usage_snapshots
+                           WHERE provider = ?1 AND account_id IS ?2 AND source = ?5 AND parsed_ok = 1
+                             AND session_pct IS NOT NULL AND ABS(session_resets_at - ?4) <= 60000
+                         )
+                       ))
                        AND session_pct IS NOT NULL
                      ORDER BY captured_at ASC"#,
             )
             .map_err(|e| format!("prepare session window: {}", e))?;
         let rows: Vec<(i64, f64)> = window_stmt
             .query_map(
-                params![provider, account_id, now_ms, resets_at, source],
+                params![provider, account_id, now_ms, resets_at, selected.source],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
             )
             .map_err(|e| format!("query session window: {}", e))?
@@ -351,6 +359,9 @@ fn compute_weekly(
         end_of_today + calendar.future_spend(now_ms, cycle_end_ms, &dow_estimates)?;
 
     Ok(Some(WeeklyProjection {
+        cycle_start_ms: cycle_start,
+        cycle_end_ms,
+        current_pct,
         end_of_today_pct: end_of_today.min(200.0),
         end_of_cycle_pct: end_of_cycle.min(200.0),
         avg_weekday_spend: est_wd_total,
@@ -390,11 +401,13 @@ fn active_weekly_samples<Tz: TimeZone>(
         let Some(latest) = samples.last() else {
             return Ok(None);
         };
-        let reset = samples
-            .iter()
-            .rev()
-            .filter(|sample| sample.pct.is_finite())
-            .find_map(|sample| sample.reset);
+        let reset = cycle::stable_reset(
+            samples
+                .iter()
+                .filter(|sample| sample.pct.is_finite())
+                .rev()
+                .filter_map(|sample| sample.reset),
+        );
         let (start, end) = match reset {
             Some(reset) if reset > now_ms => (reset - 7 * DAY_MS, reset),
             Some(reset) if latest.at < reset => return Ok(None),

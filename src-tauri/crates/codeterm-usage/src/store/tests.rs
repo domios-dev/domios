@@ -318,8 +318,12 @@ fn a_reading_newer_than_the_last_failure_is_not_marked_stale() {
             None,
         )
         .unwrap();
+    store.with_conn(|conn| {
+        conn.execute("UPDATE usage_snapshots SET captured_at = ?1", [now - 1000])
+            .unwrap();
+    });
     store
-        .insert_snapshot(&guarded_snapshot(now + 3_600_000, 12.0, 7.0, 0, 0))
+        .insert_snapshot(&guarded_snapshot(now, 12.0, 7.0, 0, 0))
         .unwrap();
 
     let row = store
@@ -641,5 +645,57 @@ fn weekly_pct_at_uses_the_latest_parsed_row_at_or_before() {
     assert_eq!(
         store.weekly_pct_at("fixture-a", None, 2_500).unwrap(),
         Some(10.0)
+    );
+}
+
+#[test]
+fn real_observations_select_separate_meter_sources_and_fall_back_after_reset() {
+    let store = UsageStore::open_in_memory().unwrap();
+    let mut turn = UsageSample::empty("fixture", "", 100);
+    turn.weekly_pct = Some(8.0);
+    turn.weekly_resets_at_ms = Some(500);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    assert_eq!(
+        store
+            .latest_at("fixture", None, 100)
+            .unwrap()
+            .unwrap()
+            .weekly_pct,
+        Some(8.0)
+    );
+
+    let mut plan = turn.clone();
+    plan.captured_at_ms = 200;
+    plan.weekly_pct = Some(9.0);
+    store
+        .insert_snapshot_from(&plan, UsageSource::Plan)
+        .unwrap();
+    turn.captured_at_ms = 300;
+    turn.session_pct = Some(45.0);
+    turn.session_resets_at_ms = Some(550);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    let current = store.latest_at("fixture", None, 300).unwrap().unwrap();
+    assert_eq!(
+        (current.session_pct, current.weekly_pct),
+        (Some(45.0), Some(9.0))
+    );
+
+    turn.captured_at_ms = 501;
+    turn.weekly_pct = Some(2.0);
+    turn.weekly_resets_at_ms = Some(1000);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    assert_eq!(
+        store
+            .latest_at("fixture", None, 501)
+            .unwrap()
+            .unwrap()
+            .weekly_pct,
+        Some(2.0)
     );
 }

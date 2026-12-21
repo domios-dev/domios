@@ -20,7 +20,6 @@ const MAX_ID_CHARS: usize = 256;
 const USAGE_HISTORY_LIMIT: i64 = 5_000;
 /// Snapshots read before the range so its first day has a baseline to count from.
 const WEEKLY_BASELINE_DAYS: i64 = 7;
-const RESET_JITTER_MS: i64 = 60_000;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct TeamSpendQuery {
@@ -435,7 +434,9 @@ fn weekly_limit_points_from_rows(
 ) -> Vec<WeeklyLimitPoint> {
     let mut latest_by_account = BTreeMap::<(String, Option<String>), UsageSnapshotRow>::new();
     for row in rows.into_iter().filter(|row| {
-        row.parsed_ok && snapshot_day(row.captured_at).is_some_and(|day| range.contains(day))
+        row.parsed_ok
+            && row.weekly_pct.is_some()
+            && snapshot_day(row.captured_at).is_some_and(|day| range.contains(day))
     }) {
         latest_by_account
             .entry((row.provider.clone(), row.account_id.clone()))
@@ -486,69 +487,57 @@ fn scope_of(provider: &str, account_id: Option<&str>) -> WeeklyLimitScope {
     }
 }
 
-fn same_weekly_cycle(a: Option<i64>, b: Option<i64>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => (a - b).abs() <= RESET_JITTER_MS,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-/// Points used per account per day: the day's last reading less the previous day's,
-/// or the whole reading after a reset. A day with no earlier reading is left out.
 fn weekly_limit_days_from_rows(
     rows: &[UsageSnapshotRow],
     range: SpendRange,
 ) -> Vec<WeeklyLimitDay> {
-    let mut latest = BTreeMap::<(String, Option<String>, NaiveDate), &UsageSnapshotRow>::new();
+    use codeterm_service_core::usage::projection::WeeklyEnvelope;
+
+    let mut readings = BTreeMap::<(&str, Option<&str>), Vec<&UsageSnapshotRow>>::new();
     for row in rows
         .iter()
         .filter(|row| row.parsed_ok && row.weekly_pct.is_some())
     {
-        let Some(day) = snapshot_day(row.captured_at) else {
-            continue;
-        };
-        latest
-            .entry((row.provider.clone(), row.account_id.clone(), day))
-            .and_modify(|kept| {
-                if row.captured_at > kept.captured_at {
-                    *kept = row;
-                }
-            })
-            .or_insert(row);
+        readings
+            .entry((&row.provider, row.account_id.as_deref()))
+            .or_default()
+            .push(row);
     }
-
     let mut days = Vec::new();
-    let mut previous: Option<(String, Option<String>, &UsageSnapshotRow)> = None;
-    for ((provider, account_id, day), row) in latest {
-        let baseline = previous
-            .as_ref()
-            .filter(|(p, a, _)| *p == provider && *a == account_id)
-            .map(|(_, _, row)| *row);
-        if let (true, Some(base), Some(reading), Some(base_reading)) = (
-            range.contains(day),
-            baseline,
-            row.weekly_pct,
-            baseline.and_then(|base| base.weekly_pct),
-        ) {
-            let reset = !same_weekly_cycle(row.weekly_resets_at, base.weekly_resets_at)
-                || reading < base_reading;
-            days.push(WeeklyLimitDay {
-                day: day.format("%Y-%m-%d").to_string(),
-                provider: provider.clone(),
-                account_id: account_id.clone(),
-                points_used: if reset {
-                    reading
-                } else {
-                    reading - base_reading
-                },
-                weekly_limit_points: reading,
-                scope: scope_of(&provider, account_id.as_deref()),
-                team_attribution: "unavailable",
-                model_attribution: "unavailable",
-            });
+    for ((provider, account_id), mut readings) in readings {
+        readings.sort_unstable_by_key(|row| (row.captured_at, row.id));
+        let mut envelope = WeeklyEnvelope::default();
+        let mut daily = BTreeMap::<NaiveDate, (f64, f64)>::new();
+        for row in readings {
+            let (Some(day), Some(pct)) = (snapshot_day(row.captured_at), row.weekly_pct) else {
+                continue;
+            };
+            let had_baseline = envelope.peak().is_some();
+            let Some(rise) =
+                envelope.observe(row.captured_at, f64::from(pct), row.weekly_resets_at)
+            else {
+                continue;
+            };
+            if had_baseline && range.contains(day) {
+                let (spend, close) = daily.entry(day).or_default();
+                *spend += rise;
+                *close = envelope.peak().unwrap_or_default();
+            }
         }
-        previous = Some((provider, account_id, row));
+        days.extend(
+            daily
+                .into_iter()
+                .map(|(day, (spent, close))| WeeklyLimitDay {
+                    day: day.format("%Y-%m-%d").to_string(),
+                    provider: provider.to_owned(),
+                    account_id: account_id.map(str::to_owned),
+                    points_used: spent as f32,
+                    weekly_limit_points: close as f32,
+                    scope: scope_of(provider, account_id),
+                    team_attribution: "unavailable",
+                    model_attribution: "unavailable",
+                }),
+        );
     }
     days
 }
@@ -563,7 +552,12 @@ fn usage_rows(svc: &ServiceContext, range: SpendRange) -> Result<Vec<UsageSnapsh
     for provider in svc.agent_registry.provider_ids() {
         let reports_usage = svc
             .agent_registry
-            .with_provider(&provider, |registered| registered.usage_parser().is_some())
+            .with_provider(&provider, |registered| {
+                registered.usage_parser().is_some()
+                    || registered
+                        .agent_runtime()
+                        .is_some_and(|runtime| runtime.usage)
+            })
             .unwrap_or(false);
         if !reports_usage
             || !codeterm_service_core::config::usage_tracking_enabled_from(

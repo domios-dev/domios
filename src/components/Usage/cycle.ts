@@ -216,7 +216,7 @@ export function weeklyActuals(
       const value = Math.max(0, Math.min(100, row.weekly_pct!));
       const before = peak ?? value;
       const next = Math.max(before, value);
-      const attributable = pct != null || (previousAt != null && day.start - previousAt <= midnightBridge);
+      const attributable = pct != null || (previousAt != null && row.captured_at - previousAt <= midnightBridge);
       pct = (pct ?? 0) + (attributable ? next - before : 0);
       peak = next;
       previousAt = row.captured_at;
@@ -316,12 +316,17 @@ export function zeroExpiredResets(snap: UsageSnapshot, nowMs: number): UsageSnap
 }
 
 export function activeWeeklyCycle(rows: UsageSnapshot[], now = Date.now()): { start: number; end: number } {
-  const latestReset = rows
+  const resets = rows
     .filter((row) => row.parsed_ok && Number.isFinite(row.weekly_pct)
       && row.weekly_resets_at != null && row.captured_at <= now && row.captured_at >= now - 8 * DAY)
-    .reduce<UsageSnapshot | null>((latest, row) =>
-      latest == null || row.captured_at > latest.captured_at ? row : latest, null
-    )?.weekly_resets_at;
+    .sort((a, b) => b.captured_at - a.captured_at || b.id - a.id)
+    .map((row) => row.weekly_resets_at!);
+  const newestReset = resets[0];
+  let latestReset = newestReset;
+  for (const reset of resets) {
+    if (!sameReset(reset, newestReset)) break;
+    latestReset = reset;
+  }
   const week = 7 * DAY;
   if (latestReset != null) {
     const start = latestReset > now

@@ -76,5 +76,21 @@
       [957600000, null, 1123200000, 3, "work", true],
       [961200000, 8, 1123200000, 3, "work", true]
     ]
+  },
+  {
+    "name": "late first observation misses the midnight bridge",
+    "start": 864000000,
+    "end": 1123200000,
+    "account": null,
+    "source": 3,
+    "current": 16,
+    "actuals": [1, 1, null],
+    "history": [16, 15, 9, 8],
+    "samples": [
+      [943200000, 8, 1123200000, 3, null, true],
+      [946800000, 9, 1123200000, 3, null, true],
+      [990000000, 15, 1123200000, 3, null, true],
+      [993600000, 16, 1123200000, 3, null, true]
+    ]
   }
 ]

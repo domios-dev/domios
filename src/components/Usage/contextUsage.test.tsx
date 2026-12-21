@@ -477,6 +477,9 @@ it("keeps context remaining, reported session and weekly values in one trigger a
 
 describe("projection markers on weekly and session gauges", () => {
   const weeklyProj = (end_of_today_pct: number, end_of_cycle_pct: number) => ({
+    cycle_start_ms: 0,
+    cycle_end_ms: 604_800_000,
+    current_pct: 12,
     end_of_today_pct,
     end_of_cycle_pct,
     rate_per_min_recent: 0.01,

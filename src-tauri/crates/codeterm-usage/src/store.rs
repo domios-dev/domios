@@ -24,52 +24,13 @@ pub enum UsageSource {
     Probe = 2,
     Runtime = 3,
     Profile = 4,
-}
-
-const HAS_READING: &str = "session_pct IS NOT NULL OR weekly_pct IS NOT NULL
-    OR spend_cents IS NOT NULL OR spend_limit_cents IS NOT NULL OR spend_remaining_cents IS NOT NULL
-    OR usage_details IS NOT NULL";
-
-const SERIES_HANDOFF_MS: i64 = 24 * 60 * 60 * 1000;
-
-fn series_cte(scope: &str) -> String {
-    format!(
-        "WITH candidates AS (
-            SELECT account_id, source, MAX(captured_at) AS last_seen
-            FROM usage_snapshots
-            WHERE provider = ?1 AND ({scope}) AND parsed_ok = 1 AND source > 0 AND ({HAS_READING})
-            GROUP BY account_id, source
-         ), ranked AS (
-            SELECT *, MAX(last_seen) OVER (PARTITION BY account_id) AS newest FROM candidates
-         ), selected AS (
-            SELECT account_id AS selected_account, MAX(source) AS selected_source FROM ranked
-            WHERE last_seen >= newest - {SERIES_HANDOFF_MS}
-            GROUP BY account_id
-         )"
-    )
-}
-
-pub(crate) fn active_source(
-    conn: &Connection,
-    provider: &str,
-    account_id: Option<&str>,
-) -> Result<Option<i64>, String> {
-    let cte = series_cte("account_id IS ?2");
-    conn.query_row(
-        &format!(
-            "{cte} SELECT COALESCE(
-                (SELECT selected_source FROM selected),
-                (SELECT source FROM usage_snapshots WHERE provider = ?1 AND account_id IS ?2 AND source > 0
-                 ORDER BY parsed_ok DESC, captured_at DESC, id DESC LIMIT 1)
-             )"
-        ),
-        params![provider, account_id],
-        |row| row.get(0),
-    )
-    .map_err(|error| format!("select usage source: {error}"))
+    Plan = 5,
+    Turn = 6,
 }
 
 mod reset_times;
+pub(crate) mod series;
+use series::{head, selected_row, Metric};
 
 // Keep up to a 90-day baseline (~30 samples/day) per provider.
 // Storage is small (~80B per row).
@@ -137,6 +98,7 @@ impl UsageStore {
             .map_err(|e| format!("init usage schema: {}", e))?;
         add_missing_columns(&conn)?;
         drop_legacy_columns(&conn)?;
+        series::create_indexes(&conn)?;
         Ok(Arc::new(Self {
             conn: Mutex::new(conn),
             db_path,
@@ -154,6 +116,7 @@ impl UsageStore {
         let conn = Connection::open_in_memory().map_err(|e| format!("open :memory:: {}", e))?;
         conn.execute_batch(SCHEMA)
             .map_err(|e| format!("init usage schema: {}", e))?;
+        series::create_indexes(&conn)?;
         Ok(Arc::new(Self {
             conn: Mutex::new(conn),
             db_path: PathBuf::from(":memory:"),
@@ -168,6 +131,7 @@ impl UsageStore {
         memory
             .execute_batch(SCHEMA)
             .map_err(|e| format!("init usage schema: {}", e))?;
+        series::create_indexes(&memory)?;
         // Dropping a connection ignores a failed close, which would keep the file open.
         let file = std::mem::replace(&mut *self.conn.lock(), memory);
         file.close()
@@ -292,8 +256,33 @@ impl UsageStore {
         account_id: Option<&str>,
     ) -> Result<Option<UsageSnapshotRow>, String> {
         let conn = self.conn.lock();
-        let source = active_source(&conn, provider, account_id)?;
-        latest_row(&conn, provider, account_id, source, true)
+        current_row(
+            &conn,
+            provider,
+            account_id,
+            chrono::Utc::now().timestamp_millis(),
+            false,
+        )
+        .map(|(row, _)| row)
+    }
+
+    pub fn get_latest_probe(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+    ) -> Result<Option<UsageSnapshotRow>, String> {
+        self.conn
+            .lock()
+            .query_row(
+                &format!(
+                    "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND source = ?3
+                      AND parsed_ok = 1 ORDER BY captured_at DESC, id DESC LIMIT 1"
+                ),
+                params![provider, account_id, UsageSource::Probe as i64],
+                row_to_header,
+            )
+            .optional()
+            .map_err(|error| error.to_string())
     }
 
     #[cfg(test)]
@@ -303,13 +292,7 @@ impl UsageStore {
         account_id: Option<&str>,
         now: i64,
     ) -> Result<Option<UsageSnapshotRow>, String> {
-        let conn = self.conn.lock();
-        let source = active_source(&conn, provider, account_id)?;
-        let mut row = latest_row(&conn, provider, account_id, source, true)?;
-        if let Some(row) = &mut row {
-            reset_times::apply(&conn, row, now, source)?;
-        }
-        Ok(row)
+        current_row(&self.conn.lock(), provider, account_id, now, true).map(|(row, _)| row)
     }
 
     pub fn get_latest_with_stale_reason(
@@ -335,18 +318,12 @@ impl UsageStore {
         include_failure: bool,
     ) -> Result<Option<UsageSnapshotRow>, String> {
         let conn = self.conn.lock();
-        let source = active_source(&conn, provider, account_id)?;
-        let latest = latest_row(&conn, provider, account_id, source, true)?;
-        let failure = latest_row(&conn, provider, account_id, source, false)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let (latest, source) = current_row(&conn, provider, account_id, now, true)?;
+        let failure = latest_failure(&conn, provider, account_id, source)?;
         let Some(mut latest) = latest else {
             return Ok(failure.filter(|_| include_failure));
         };
-        reset_times::apply(
-            &conn,
-            &mut latest,
-            chrono::Utc::now().timestamp_millis(),
-            source,
-        )?;
         if let Some(failure) = failure.filter(|row| row.captured_at > latest.captured_at) {
             latest.failure_reason = failure.failure_reason;
         }
@@ -360,19 +337,38 @@ impl UsageStore {
         limit: i64,
         account_id: Option<&str>,
     ) -> Result<Vec<UsageSnapshotRow>, String> {
-        self.history(provider, since_ms, limit, account_id, false)
+        let conn = self.conn.lock();
+        let now = chrono::Utc::now().timestamp_millis();
+        history(&conn, provider, account_id, since_ms, limit, now, false)
     }
+
     pub fn get_provider_history(
         &self,
         provider: &str,
         since_ms: i64,
         limit: i64,
     ) -> Result<Vec<UsageSnapshotRow>, String> {
-        self.history(provider, since_ms, limit, None, true)
+        let conn = self.conn.lock();
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut rows = Vec::new();
+        for account in account_keys(&conn, provider)? {
+            rows.extend(history(
+                &conn,
+                provider,
+                account.as_deref(),
+                since_ms,
+                limit,
+                now,
+                true,
+            )?);
+        }
+        rows.sort_unstable_by_key(|row| std::cmp::Reverse((row.captured_at, row.id)));
+        rows.truncate(limit.max(0) as usize);
+        Ok(rows)
     }
 
-    /// Latest parsed weekly percent at or before `at_ms`.
-    /// `account_id: None` accepts any account of the provider.
+    /// The latest selected weekly reading at or before the fact.
+    /// An absent account accepts any account of the provider.
     pub fn weekly_pct_at(
         &self,
         provider: &str,
@@ -380,51 +376,23 @@ impl UsageStore {
         at_ms: i64,
     ) -> Result<Option<f64>, String> {
         let conn = self.conn.lock();
-        let any_account = account_id.is_none();
-        let cte = series_cte("captured_at <= ?2 AND (?3 OR account_id IS ?4)");
-        let sql = format!(
-            "{cte}
-             SELECT sample.weekly_pct FROM usage_snapshots AS sample JOIN selected
-               ON sample.account_id IS selected_account AND sample.source = selected_source
-             WHERE provider = ?1 AND parsed_ok = 1 AND sample.weekly_pct IS NOT NULL AND captured_at <= ?2
-             ORDER BY captured_at DESC, id DESC LIMIT 1"
-        );
-        conn.query_row(
-            &sql,
-            params![provider, at_ms, any_account, account_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| format!("weekly_pct_at: {error}"))
-    }
-
-    fn history(
-        &self,
-        provider: &str,
-        since_ms: i64,
-        limit: i64,
-        account_id: Option<&str>,
-        all_accounts: bool,
-    ) -> Result<Vec<UsageSnapshotRow>, String> {
-        let conn = self.conn.lock();
-        let cte = series_cte("?5 OR account_id IS ?3");
-        let sql = format!(
-            "{cte} {SELECT_HEADER} JOIN selected
-               ON account_id IS selected_account AND source = selected_source
-             WHERE provider = ?1 AND captured_at >= ?2 AND parsed_ok = 1 AND ({HAS_READING})
-             ORDER BY captured_at DESC, id DESC LIMIT ?4"
-        );
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|e| format!("prepare get_history: {e}"))?;
-        let rows = stmt
-            .query_map(
-                params![provider, since_ms, account_id, limit, all_accounts],
-                row_to_header,
-            )
-            .map_err(|e| format!("query history: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("read history: {e}"))
+        let accounts = if let Some(account) = account_id {
+            vec![Some(account.to_owned())]
+        } else {
+            account_keys(&conn, provider)?
+        };
+        let mut latest = None;
+        for account in accounts {
+            let selected = head(&conn, provider, account.as_deref(), Metric::Weekly, at_ms)?;
+            if let Some(row) = selected_row(&conn, selected)? {
+                if latest.as_ref().is_none_or(|latest: &UsageSnapshotRow| {
+                    (row.captured_at, row.id) > (latest.captured_at, latest.id)
+                }) {
+                    latest = Some(row);
+                }
+            }
+        }
+        Ok(latest.and_then(|row| row.weekly_pct).map(f64::from))
     }
 
     pub fn get_daily_rollup(
@@ -434,27 +402,36 @@ impl UsageStore {
         account_id: Option<&str>,
     ) -> Result<Vec<DailyRollup>, String> {
         let conn = self.conn.lock();
-        let source = active_source(&conn, provider, account_id)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let session =
+            head(&conn, provider, account_id, Metric::Session, now)?.map(|head| head.source);
+        let weekly =
+            head(&conn, provider, account_id, Metric::Weekly, now)?.map(|head| head.source);
         let mut stmt = conn
             .prepare(
                 r#"SELECT date(captured_at/1000,'unixepoch','localtime') AS day,
-                          AVG(session_pct), MAX(session_pct), MAX(weekly_pct)
+                          AVG(CASE WHEN source = ?4 THEN session_pct END),
+                          MAX(CASE WHEN source = ?4 THEN session_pct END),
+                          MAX(CASE WHEN source = ?5 THEN weekly_pct END)
                    FROM usage_snapshots
-                   WHERE provider = ?1 AND captured_at >= ?2 AND parsed_ok = 1 AND account_id IS ?3 AND source = ?4
-                     AND (weekly_pct IS NOT NULL OR session_pct IS NOT NULL)
+                   WHERE provider = ?1 AND captured_at >= ?2 AND parsed_ok = 1 AND account_id IS ?3
+                     AND ((source = ?4 AND session_pct IS NOT NULL) OR (source = ?5 AND weekly_pct IS NOT NULL))
                    GROUP BY day
                    ORDER BY day"#,
             )
             .map_err(|e| format!("prepare rollup: {}", e))?;
         let out: Vec<DailyRollup> = stmt
-            .query_map(params![provider, since_ms, account_id, source], |r| {
-                Ok(DailyRollup {
-                    day: r.get(0)?,
-                    avg_session_pct: r.get::<_, Option<f64>>(1)?.map(|v| v as f32),
-                    max_session_pct: r.get::<_, Option<f64>>(2)?.map(|v| v as f32),
-                    max_weekly_pct: r.get::<_, Option<f64>>(3)?.map(|v| v as f32),
-                })
-            })
+            .query_map(
+                params![provider, since_ms, account_id, session, weekly],
+                |r| {
+                    Ok(DailyRollup {
+                        day: r.get(0)?,
+                        avg_session_pct: r.get::<_, Option<f64>>(1)?.map(|v| v as f32),
+                        max_session_pct: r.get::<_, Option<f64>>(2)?.map(|v| v as f32),
+                        max_weekly_pct: r.get::<_, Option<f64>>(3)?.map(|v| v as f32),
+                    })
+                },
+            )
             .map_err(|e| format!("query rollup: {}", e))?
             .filter_map(Result::ok)
             .collect();
@@ -477,27 +454,162 @@ const SELECT_HEADER: &str = r#"SELECT id, provider, account_id, captured_at, par
         session_pct, session_resets_at,
         weekly_pct, weekly_resets_at,
         spend_cents, spend_limit_cents, spend_remaining_cents, spend_resets_at,
-        failure_reason, probe_command, raw_excerpt, debug_json, billing_mode, limits_reported, usage_details
+        failure_reason, probe_command, raw_excerpt, debug_json, billing_mode, limits_reported, usage_details, source
         FROM usage_snapshots"#;
 
-fn latest_row(
+fn account_keys(conn: &Connection, provider: &str) -> Result<Vec<Option<String>>, String> {
+    let mut statement = conn
+        .prepare_cached("SELECT DISTINCT account_id FROM usage_snapshots WHERE provider = ?1")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([provider], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn history(
     conn: &Connection,
     provider: &str,
-    account_id: Option<&str>,
-    source: Option<i64>,
-    parsed_ok: bool,
-) -> Result<Option<UsageSnapshotRow>, String> {
+    account: Option<&str>,
+    since: i64,
+    limit: i64,
+    now: i64,
+    weekly_only: bool,
+) -> Result<Vec<UsageSnapshotRow>, String> {
+    let weekly = head(conn, provider, account, Metric::Weekly, now)?.map(|head| head.source);
+    let session = if weekly_only {
+        None
+    } else {
+        head(conn, provider, account, Metric::Session, now)?.map(|head| head.source)
+    };
+    let details = if weekly_only {
+        None
+    } else {
+        head(conn, provider, account, Metric::Details, now)?.map(|head| head.source)
+    };
+    let spend = if weekly_only {
+        None
+    } else {
+        head(conn, provider, account, Metric::Spend, now)?.map(|head| head.source)
+    };
     let sql = format!(
-        "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = ?4
-         ORDER BY (parsed_ok AND ({HAS_READING})) DESC, captured_at DESC, id DESC LIMIT 1"
+        "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND captured_at >= ?3 AND captured_at <= ?9 AND parsed_ok = 1
+         AND ((source = ?4 AND session_pct IS NOT NULL) OR (source = ?5 AND weekly_pct IS NOT NULL)
+           OR (source = ?6 AND usage_details IS NOT NULL) OR (source = ?7 AND ({})))
+         ORDER BY captured_at DESC, id DESC LIMIT ?8",
+        Metric::Spend.predicate(),
     );
+    let mut statement = conn
+        .prepare_cached(&sql)
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(
+            params![provider, account, since, session, weekly, details, spend, limit, now],
+            |row| {
+                let source = Some(row.get::<_, i64>(20)?);
+                let mut snapshot = row_to_header(row)?;
+                if source != session {
+                    snapshot.session_pct = None;
+                    snapshot.session_resets_at = None;
+                }
+                if source != weekly {
+                    snapshot.weekly_pct = None;
+                    snapshot.weekly_resets_at = None;
+                }
+                if source != details {
+                    snapshot.usage_details = None;
+                }
+                if source != spend {
+                    snapshot.spend_cents = None;
+                    snapshot.spend_limit_cents = None;
+                    snapshot.spend_remaining_cents = None;
+                    snapshot.spend_resets_at = None;
+                }
+                Ok(snapshot)
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn current_row(
+    conn: &Connection,
+    provider: &str,
+    account: Option<&str>,
+    now: i64,
+    apply_resets: bool,
+) -> Result<(Option<UsageSnapshotRow>, Option<i64>), String> {
+    let session_head = head(conn, provider, account, Metric::Session, now)?;
+    let weekly_head = head(conn, provider, account, Metric::Weekly, now)?;
+    let details_head = head(conn, provider, account, Metric::Details, now)?;
+    let spend_head = head(conn, provider, account, Metric::Spend, now)?;
+    let newest = [session_head, weekly_head, details_head, spend_head]
+        .into_iter()
+        .flatten()
+        .max_by_key(|head| (head.at, head.id));
+    let Some(mut row) = selected_row(conn, newest)? else {
+        return conn
+            .query_row(
+                &format!(
+                    "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND captured_at <= ?3
+                     AND source > 0 AND parsed_ok = 1 AND billing_mode != 'unknown'
+                     ORDER BY captured_at DESC, id DESC LIMIT 1"
+                ),
+                params![provider, account, now],
+                |row| Ok((Some(row_to_header(row)?), Some(row.get(20)?))),
+            )
+            .optional()
+            .map(|row| row.unwrap_or((None, None)))
+            .map_err(|error| error.to_string());
+    };
+    let mut session = selected_row(conn, session_head)?;
+    let mut weekly = selected_row(conn, weekly_head)?;
+    if apply_resets {
+        if let Some(session) = &mut session {
+            reset_times::apply(conn, session, now, session_head.map(|head| head.source))?;
+        }
+        if let Some(weekly) = &mut weekly {
+            reset_times::apply(conn, weekly, now, weekly_head.map(|head| head.source))?;
+        }
+    }
+    row.session_pct = session.as_ref().and_then(|row| row.session_pct);
+    row.session_resets_at = session.and_then(|row| row.session_resets_at);
+    row.weekly_pct = weekly.as_ref().and_then(|row| row.weekly_pct);
+    row.weekly_resets_at = weekly.and_then(|row| row.weekly_resets_at);
+    row.limits_reported |= row.session_pct.is_some() || row.weekly_pct.is_some();
+    row.usage_details = selected_row(conn, details_head)?.and_then(|details| details.usage_details);
+    if let Some(spend) = selected_row(conn, spend_head)? {
+        row.spend_cents = spend.spend_cents;
+        row.spend_limit_cents = spend.spend_limit_cents;
+        row.spend_remaining_cents = spend.spend_remaining_cents;
+        row.spend_resets_at = spend.spend_resets_at;
+    }
+    Ok((Some(row), newest.map(|head| head.source)))
+}
+
+fn latest_failure(
+    conn: &Connection,
+    provider: &str,
+    account: Option<&str>,
+    source: Option<i64>,
+) -> Result<Option<UsageSnapshotRow>, String> {
+    let scope = if source.is_some() {
+        "source = ?3"
+    } else {
+        "?3 IS NULL AND source > 0"
+    };
     conn.query_row(
-        &sql,
-        params![provider, account_id, source, parsed_ok],
+        &format!(
+            "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND parsed_ok = 0 AND {scope}
+                 ORDER BY captured_at DESC, id DESC LIMIT 1"
+        ),
+        params![provider, account, source],
         row_to_header,
     )
     .optional()
-    .map_err(|error| format!("read current usage: {error}"))
+    .map_err(|error| error.to_string())
 }
 
 fn row_to_header(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageSnapshotRow> {

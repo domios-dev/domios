@@ -510,7 +510,7 @@ fn compute_handles_all_nans_gracefully() {
 fn from_yest_used_when_near_midnight() {
     let p = unique_provider("yest-near");
     let s = store();
-    let now = now_at_hour(10);
+    let now = now_at_hour(1);
     let today_start_ms = local_start_of_day_ms(now);
     let near_midnight = today_start_ms - 60 * 60 * 1000;
     insert(&s, &p, near_midnight, Some(30.0), Some(RESETS_A));
@@ -594,7 +594,7 @@ fn day_actuals_sparse_history_attributes_only_observed_spend() {
     // Cycle started 7 days ago. Only days 3–today have polling data. The first two empty days must stay None (not inherit cumulative).
     let p = unique_provider("actuals-sparse");
     let s = store();
-    let now = now_at_hour(15);
+    let now = now_at_hour(1);
     let today_start = local_start_of_day_ms(now);
     let cycle_end = today_start + DAY_MS;
     insert(
@@ -625,14 +625,8 @@ fn day_actuals_sparse_history_attributes_only_observed_spend() {
         Some(14.0),
         Some(cycle_end),
     );
-    // Today: 14 (last yesterday EOD-ish) → 22 now. yest 22:00 = 14.
-    insert(
-        &s,
-        &p,
-        today_start - 2 * 3_600_000,
-        Some(14.0),
-        Some(cycle_end),
-    );
+    // Today: 14 (last yesterday EOD-ish) → 22 now. yest 23:00 = 14.
+    insert(&s, &p, today_start - 3_600_000, Some(14.0), Some(cycle_end));
     insert(&s, &p, now, Some(22.0), Some(cycle_end));
     let actuals = compute_day_actuals(&s, &p, None, cycle_end, &Calendar(Local)).unwrap();
     // Today bucket is the LAST one (day_start_ms == today_start).
@@ -696,7 +690,7 @@ fn day_actuals_skip_other_cycle_rows() {
 fn day_actuals_match_a_reset_restamped_with_millisecond_jitter() {
     let p = unique_provider("actuals-jitter");
     let s = store();
-    let now = now_at_hour(15);
+    let now = now_at_hour(1);
     let today_start = local_start_of_day_ms(now);
     let cycle_end = today_start + DAY_MS;
     insert(
@@ -1048,7 +1042,9 @@ fn shared_cycle_actuals_fixtures() {
             }
         });
         let (source, samples) = store.with_conn(|conn| {
-            let source = active_source(conn, &provider, account).unwrap();
+            let source = head(conn, &provider, account, Metric::Weekly, fixture.end)
+                .unwrap()
+                .map(|head| head.source);
             let samples =
                 weekly_samples(conn, &provider, account, source, fixture.start, fixture.end)
                     .unwrap();
@@ -1082,4 +1078,38 @@ fn shared_cycle_actuals_fixtures() {
             history.first().map(|row| row.captured_at),
         );
     }
+}
+
+#[test]
+fn production_cycle_bounds_keep_first_stamp_and_skip_late_bridge() {
+    let store = store();
+    let provider = unique_provider("production-cycle");
+    let today = now_at_hour(0);
+    let midnight = local_start_of_day_ms(today);
+    let reset = midnight + 2 * DAY_MS;
+    let now = midnight + 12 * 3_600_000;
+    for (at, pct, stamp) in [
+        (midnight - 3_600_000, 8.0, reset),
+        (midnight - 60_000, 9.0, reset + 250),
+        (now - 3_600_000, 15.0, reset + 1_000),
+        (now, 16.0, reset - 500),
+    ] {
+        insert(&store, &provider, at, Some(pct), Some(stamp));
+    }
+    let weekly = compute(&store, &provider, None, now)
+        .unwrap()
+        .weekly
+        .unwrap();
+    assert_eq!(weekly.cycle_start_ms, reset - 7 * DAY_MS);
+    assert_eq!(weekly.cycle_end_ms, reset);
+    assert_eq!(weekly.current_pct, 16.0);
+    assert_eq!(weekly.today_so_far, 1.0);
+    assert_eq!(
+        weekly
+            .day_actuals
+            .iter()
+            .filter_map(|day| day.pct)
+            .sum::<f64>(),
+        2.0
+    );
 }

@@ -2,7 +2,7 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert";
 import { readFileSync } from "node:fs";
-import { nextResetAt, weeklyActuals, zeroExpiredResets } from "./cycle";
+import { activeWeeklyCycle, nextResetAt, weeklyActuals, zeroExpiredResets } from "./cycle";
 import type { UsageSnapshot } from "../../types/usage";
 
 let failed = 0;
@@ -92,6 +92,16 @@ test("zeroExpiredResets leaves null pct null (no fabricated zero)", () => {
   const out = zeroExpiredResets(s, NOW);
   assert(out.session_pct === null, "null stays null");
   assert(out.session_resets_at === null, "timer still cleared");
+});
+
+test("active weekly cycle keeps its first reset stamp through jitter", () => {
+  const end = NOW + 100_000;
+  const rows = [
+    snap({ captured_at: NOW, weekly_pct: 9, weekly_resets_at: end - 500 }),
+    snap({ captured_at: NOW - 1_000, weekly_pct: 8, weekly_resets_at: end + 250 }),
+    snap({ captured_at: NOW - 2_000, weekly_pct: 8, weekly_resets_at: end }),
+  ];
+  strictEqual(activeWeeklyCycle(rows, NOW).end, end);
 });
 
 interface CycleFixture {
