@@ -137,10 +137,10 @@ fn oversized_row(row: &ChatMsg) -> ChatMsg {
     }
 }
 
-fn gap(id: &str, cursor: String, before: u64) -> ChatMsg {
+fn gap(id: &str, token: String, before: u64) -> ChatMsg {
     let mut gap = history_gap::marker(ChatHistorySource::ProviderSession, id, before);
     if let Some(ChatTimelineMarker::HistoryGap { cursor, .. }) = &mut gap.timeline_marker {
-        *cursor = Some(cursor);
+        *cursor = Some(token);
     }
     gap
 }

@@ -7,7 +7,7 @@ use super::resume_cursor::{
     plan_resume, ChatEpoch, ResumeCursor, ResumePlan, ResumeResetReason, ResumeSourceKind,
 };
 use crate::agent::registry::AgentRegistry;
-use crate::service::ServiceState;
+use crate::service::{ServiceContext, ServiceState};
 
 pub const RESUME_PAGE_BYTES: u64 = 1024 * 1024;
 
@@ -237,7 +237,7 @@ pub fn resume(svc: &ServiceState, tab_id: &str, token: &str) -> Result<ChatResum
 }
 
 pub fn history_window(
-    svc: &ServiceState,
+    svc: &ServiceContext,
     tab_id: &str,
     token: &str,
     start: u64,
