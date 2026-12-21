@@ -24,7 +24,7 @@ interface GapStep {
 }
 
 const ARCHIVED_VISIT_CURSOR = "archived_visit";
-const REMOTE_SNAPSHOT_CURSOR = "remote_snapshot";
+const isRemoteSnapshotCursor = (cursor?: string | null) => cursor?.startsWith("remote_snapshot:") === true;
 
 type PageLoader = (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>;
 
@@ -32,7 +32,7 @@ export function isDeferredHistoryGap(message: NormalizedChatMessage): boolean {
   const marker = message.timelineMarker;
   return marker?.kind === "history_gap"
     && (marker.source === "backend_log" || marker.cursor === ARCHIVED_VISIT_CURSOR
-      || marker.cursor === REMOTE_SNAPSHOT_CURSOR);
+      || isRemoteSnapshotCursor(marker.cursor));
 }
 
 async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signal: AbortSignal): Promise<GapStep> {
@@ -47,8 +47,10 @@ async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signa
 
 /** Bytes an older page consumed; throws when the next gap does not move past the previous one. */
 export function gapProgress(before: GapMarker, after: GapMarker): number {
-  if (before.cursor === REMOTE_SNAPSHOT_CURSOR || after.cursor === REMOTE_SNAPSHOT_CURSOR) {
-    if (before.cursor !== after.cursor || before.session_id !== after.session_id) return 0;
+  const beforeRemote = isRemoteSnapshotCursor(before.cursor);
+  const afterRemote = isRemoteSnapshotCursor(after.cursor);
+  if (beforeRemote || afterRemote) {
+    if (!beforeRemote || !afterRemote || before.session_id !== after.session_id) return 0;
     if (after.before_offset >= before.before_offset) throw new Error("Older history cursor did not advance");
     return 0;
   }

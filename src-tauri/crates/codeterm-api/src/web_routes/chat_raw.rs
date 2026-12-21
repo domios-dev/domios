@@ -86,7 +86,7 @@ pub async fn chat_raw_start(
             result.is_ok()
         );
         match binding {
-            Some(binding) => remote_page::snapshot(&svc, binding, result?),
+            Some(binding) => remote_page::snapshot(binding, result?),
             None => serde_json::to_vec(&result?).map_err(|error| error.to_string()),
         }
     })

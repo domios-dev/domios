@@ -235,3 +235,73 @@ pub fn resume(svc: &ServiceState, tab_id: &str, token: &str) -> Result<ChatResum
         reset(ResumeResetReason::EpochChanged)
     })
 }
+
+pub fn history_window(
+    svc: &ServiceState,
+    tab_id: &str,
+    token: &str,
+    start: u64,
+    end: u64,
+) -> Option<Vec<crate::agent::chat_types::ChatMsg>> {
+    let ResumeCursor::Bytes {
+        epoch,
+        incarnation,
+        offset,
+    } = ResumeCursor::decode(token).ok()?
+    else {
+        return None;
+    };
+    if offset != end || end.checked_sub(start)? > super::session_window::SNAPSHOT_WINDOW_BYTES {
+        return None;
+    }
+    let tab = svc.mux.read().get_tab(tab_id).cloned()?;
+    let owns = |tab: &crate::multiplexer::types::Tab| {
+        tab.agent_session_id.as_deref() == Some(epoch.source_session_id.as_str())
+            && tab.session_binding_nonce == epoch.session_binding_nonce
+    };
+    if !owns(&tab) {
+        return None;
+    }
+    let provider_id = tab.agent_type.as_deref()?;
+    let cwd = tab.cwd.as_deref().unwrap_or_default();
+    let rows = if incarnation.contains("|t:") {
+        super::runtime_stored::history_window::read(svc, &tab, &epoch, &incarnation, start, end)?
+    } else {
+        let path = svc
+            .agent_registry
+            .with_provider(provider_id, |provider| {
+                (!provider.uses_structured_chat())
+                    .then(|| provider.session_jsonl_path(cwd, &epoch.source_session_id))
+                    .flatten()
+            })
+            .flatten()?;
+        let source = svc.chat_registry.jsonl_source(tab_id);
+        let held = capture_incarnation(&source, &epoch, &path, end, None)?;
+        if held.id.as_ref() != incarnation.as_str()
+            || !boundary(&path, start).ok()?
+            || !boundary(&path, end).ok()?
+        {
+            return None;
+        }
+        let (rich, scanned) = super::session_window::try_parse_window(
+            &svc.agent_registry,
+            provider_id,
+            &path,
+            start,
+            end,
+        )
+        .ok()?;
+        if scanned != end || capture_incarnation(&source, &epoch, &path, end, Some(&held))? != held
+        {
+            return None;
+        }
+        let mut rows = super::rich_rows_to_chat_msgs(&rich, start);
+        super::stamp_record_incarnation(&mut rows, &incarnation);
+        rows
+    };
+    svc.mux
+        .read()
+        .get_tab(tab_id)
+        .is_some_and(owns)
+        .then_some(rows)
+}

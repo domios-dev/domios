@@ -1,79 +1,131 @@
 use super::*;
 use codeterm_service_core::{
     multiplexer::state::MultiplexerState,
-    service::{
-        tab_chat::results::{ChatOffsetKind, ChatStartKind, ChatStartResult},
-        test_fixture::ServiceFixture,
-    },
+    service::{tab_chat::results::ChatStartKind, test_fixture::ServiceFixture},
 };
 use serde_json::Value;
 
-#[test]
-fn structured_snapshot_and_continuations_fit_wire_budget_and_keep_older_rows() {
-    let (mut mux, tab) = MultiplexerState::new();
-    let workspace = mux.list_workspaces()[0].id.clone();
-    let other = mux.create_tab(&workspace).unwrap();
-    let fixture = ServiceFixture::new(mux);
-    let svc = &fixture.service;
-    let binding = Binding::read(svc, &tab).unwrap();
-    let rows = (0..5)
-        .map(|i| ChatMsg {
-            id: i.to_string(),
+fn rows() -> Vec<ChatMsg> {
+    (0..5)
+        .map(|id| ChatMsg {
+            id: id.to_string(),
             kind: "assistant".into(),
             content: "\n".repeat(80_000),
+            runtime_source_item_id: Some(id.to_string()),
             ..Default::default()
         })
-        .collect();
-    let result = ChatStartResult {
+        .collect()
+}
+
+fn start(cursor: Option<String>, end: u64) -> ChatStartResult {
+    ChatStartResult {
         kind: ChatStartKind::Snapshot,
         file_length: None,
         text: String::new(),
         offset_kind: ChatOffsetKind::Bytes,
         start_offset: 0,
-        offset: 0,
+        offset: end,
         pending: false,
-        messages: Some(rows),
+        messages: Some(rows()),
         archived_messages: None,
-        cursor: Some("live-cursor".into()),
+        cursor,
         source_session_id: None,
         session_binding_nonce: None,
-        subscription_id: Some("subscriber".into()),
+        subscription_id: Some("subscription".into()),
         source_missing: false,
-    };
-    let mut bytes = snapshot(svc, binding, result).unwrap();
+    }
+}
+
+#[test]
+fn structured_snapshot_fits_wire_budget_and_marks_unavailable_older_rows() {
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let binding = Binding::read(&fixture.service, &tab).unwrap();
+    let bytes = snapshot(binding, start(Some("structured-live-cursor".into()), 0)).unwrap();
     assert!(bytes.len() <= WIRE_BYTES);
-    let initial: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(initial["cursor"], "live-cursor");
+    let response: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(response["cursor"], "structured-live-cursor");
+    assert_eq!(
+        response["messages"][0]["content"],
+        "Older rows unavailable remotely."
+    );
+    assert!(response["messages"][0]["timelineMarker"].is_null());
+    assert_eq!(response["messages"][1]["id"], "4");
+}
+
+#[test]
+fn stateless_pages_walk_older_rows_within_the_same_wire_budget() {
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let binding = Binding::read(svc, &tab).unwrap();
+    let mut bytes = snapshot(binding, start(Some("native-cursor".into()), 500)).unwrap();
     let mut seen = Vec::new();
-    let mut first_cursor = None;
     loop {
         assert!(bytes.len() <= WIRE_BYTES);
         let payload: Value = serde_json::from_slice(&bytes).unwrap();
-        let rows = payload["messages"].as_array().unwrap();
+        let page = payload["messages"].as_array().unwrap();
         seen.extend(
-            rows.iter()
+            page.iter()
                 .rev()
                 .filter(|row| row["type"] == "assistant")
                 .map(|row| row["id"].as_str().unwrap().to_owned()),
         );
-        let marker = &rows[0]["timelineMarker"];
-        if marker["cursor"] != CURSOR {
+        let Some(token) = page[0]["timelineMarker"]["cursor"].as_str() else {
             break;
-        }
-        let id = marker["session_id"].as_str().unwrap();
-        let before = marker["before_offset"].as_u64().unwrap();
-        assert!(continuation(svc, &other, id, before).is_err());
-        first_cursor.get_or_insert_with(|| (id.to_owned(), before));
-        bytes = continuation(svc, &tab, id, before).unwrap();
+        };
+        let continuation: Cursor =
+            serde_json::from_str(token.strip_prefix(PREFIX).unwrap()).unwrap();
+        let mut replayed = rows();
+        seek_prefix(&mut replayed, continuation.cut).unwrap();
+        bytes = history_with_replay(continuation.binding, continuation.replay, replayed).unwrap();
     }
     assert_eq!(seen, ["4", "3", "2", "1", "0"]);
-    let (id, before) = first_cursor.unwrap();
+}
+
+#[test]
+fn different_tab_refuses_the_cursor_and_rebinding_requires_a_fresh_snapshot() {
+    let (mut mux, tab) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let other = mux.create_tab(&workspace).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let payload: Value = serde_json::from_slice(
+        &snapshot(
+            Binding::read(svc, &tab).unwrap(),
+            start(Some("native-cursor".into()), 500),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let marker = &payload["messages"][0]["timelineMarker"];
+    let id = marker["session_id"].as_str().unwrap();
+    let before = marker["before_offset"].as_u64().unwrap();
+    let token = marker["cursor"].as_str().unwrap();
+    assert!(continuation(svc, &other, id, before, token).is_err());
     svc.mux
         .write()
         .get_tab_mut(&tab)
         .unwrap()
         .session_binding_nonce = Some("new-binding".into());
-    assert!(continuation(svc, &tab, &id, before).is_err());
+    let reply: Value =
+        serde_json::from_slice(&continuation(svc, &tab, id, before, token).unwrap()).unwrap();
+    assert_eq!(reply["reset_required"], true);
+}
+
+#[test]
+fn changed_history_prefix_refuses_to_continue() {
+    let mut replayed = rows();
+    let fingerprint = fingerprint(&replayed[..2]).unwrap();
+    replayed[1].content = "replacement".into();
+    assert!(seek_prefix(
+        &mut replayed,
+        Cut::Prefix {
+            count: 2,
+            fingerprint
+        }
+    )
+    .is_none());
 }
 
 #[test]

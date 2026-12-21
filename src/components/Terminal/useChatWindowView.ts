@@ -96,6 +96,7 @@ export function useChatWindowView({
   transcript,
   attachedAuthority = null,
   attachmentGeneration = 0,
+  historyRevision = 0,
   historyReady = true,
   localAttempt,
   anchorKey,
@@ -121,6 +122,7 @@ export function useChatWindowView({
   transcript: TranscriptState;
   attachedAuthority?: TranscriptAuthority | null;
   attachmentGeneration?: number;
+  historyRevision?: number;
   historyReady?: boolean;
   localAttempt?: DeliverySend["localAttempt"];
   anchorKey: string | null;
@@ -230,7 +232,7 @@ export function useChatWindowView({
   const [historyEnrichRevision, setHistoryEnrichRevision] = useState(0);
   // Built only when an older page arrives, never on the stream path.
   const transcriptIds = useLatestCallback(() => new Set(allMessages.map(row => row.id)), [windowKey]);
-  const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd, transcriptIds);
+  const gaps = useChatHistoryGaps(JSON.stringify([windowKey, historyRevision]), loadHistoryPage, cwd, transcriptIds);
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;

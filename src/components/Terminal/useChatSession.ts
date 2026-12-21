@@ -608,21 +608,29 @@ export function useChatSession({
     }
   }, [commitBatch, isCurrentOlderRead, tabId]);
 
+  const [historyRevision, setHistoryRevision] = useState(0);
   const loadHistoryPage = useCallback(async (message: ChatMessage, signal: AbortSignal) => {
     const marker = message.timelineMarker;
     if (marker?.kind !== "history_gap") return null;
     const generationAtRequest = attachmentRef.current.generation;
     if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
     try {
-      const res = await invoke<{ messages?: ChatMessage[] }>("chat_history_page", {
+      const res = await invoke<{ messages?: ChatMessage[]; reset_required?: boolean }>("chat_history_page", {
         tabId, source: marker.source, sessionId: marker.session_id, beforeOffset: marker.before_offset, cursor: marker.cursor, signal,
       });
-      return isCurrentOlderRead(generationAtRequest, signal) ? res.messages ?? [] : null;
+      if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
+      if (res.reset_required) {
+        resetTranscriptWindow(windowKeyRef.current, true);
+        setHistoryRevision(revision => revision + 1);
+        requestRecoveryAttach(true, "history_source_changed");
+        return null;
+      }
+      return res.messages ?? [];
     } catch (e) {
       if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
       throw e;
     }
-  }, [isCurrentOlderRead, tabId]);
+  }, [isCurrentOlderRead, requestRecoveryAttach, tabId]);
 
   const historyRef = useRef(history);
   const historySettled = runtimeHistorySettled(historyRef.current, history);
@@ -650,6 +658,7 @@ export function useChatSession({
     attachedAuthority: snapshotReady
       ? { sourceSessionId: agentSessionId, sessionBindingNonce: sessionBindingNonce ?? null } : null,
     attachmentGeneration: generation,
+    historyRevision,
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
     anchorKey,
     followTailRef,

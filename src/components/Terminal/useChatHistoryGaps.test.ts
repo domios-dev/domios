@@ -20,8 +20,8 @@ test("paging joins the tail, earlier rows, and the previous archived visit", () 
 });
 
 test("a serialized page cursor makes progress back to the original archive cursor", () => {
-  const first: HistoryGap = { ...archive("stage", 10), cursor: "remote_snapshot" };
-  const next = { ...first, before_offset: 4 };
+  const first: HistoryGap = { ...archive("source", 10), cursor: "remote_snapshot:first" };
+  const next = { ...first, before_offset: 4, cursor: "remote_snapshot:next" };
   assert.equal(gapProgress(first, next), 0);
   assert.equal(gapProgress(next, archive("visit", 120)), 0);
   assert.throws(() => gapProgress(first, first), /did not advance/);
