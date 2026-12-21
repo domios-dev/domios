@@ -215,6 +215,7 @@ impl UserSendStore {
         &self,
         tab_id: &str,
         allowed: &HashSet<String>,
+        admitted_at_press: impl Fn(&UserSendRecord) -> bool,
     ) -> Result<Option<IdleStopQueue>, String> {
         if allowed.is_empty() || !self.has_unsettled(tab_id) {
             return Ok(None);
@@ -249,6 +250,7 @@ impl UserSendStore {
                         && !next.queue_claimed
                         && next.is_person_message()
                         && next.authority == record.authority
+                        && admitted_at_press(next)
                 }))
         {
             return Ok(Some(IdleStopQueue::Preserve));

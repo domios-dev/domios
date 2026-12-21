@@ -363,9 +363,14 @@ fn interrupt_pressed(
         let before_first = before_first_turn(svc, &session, &context);
         let had_turn = !target.turns.is_empty() || before_first;
         if !had_turn && idle_queued_sends_active(svc, tab) {
-            if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
+            if let Some(at_press) = press.as_ref() {
                 let store = &svc.pending_delivery_payloads.user_sends;
-                match store.stop_idle_queue(tab, allowed) {
+                match store.stop_idle_queue(tab, &at_press.sends, |record| {
+                    at_press
+                        .admissions
+                        .as_ref()
+                        .is_some_and(|admissions| admissions.includes(record))
+                }) {
                     Ok(Some(decision)) => {
                         if session.state.lock().mid_turn_input {
                             for held_id in

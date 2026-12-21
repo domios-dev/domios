@@ -1,8 +1,76 @@
 use super::*;
 use crate::service::{
-    chat_send_transaction::ChatSendState,
+    chat_send_transaction::{ChatSendState, RPC_WITHDRAWN_UNREAD},
     parked_user_delivery::test_support::{await_owner_idle, owner_wake_counts},
 };
+
+#[test]
+fn idle_stop_withdraws_its_lone_head_even_when_a_follower_arrives_before_the_gate() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
+    let svc = &fixture.service;
+    set_idle(svc, &tab);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let authority = svc.user_send_authority(&tab).unwrap();
+    let admit = |text, sequence| {
+        let reservation = store
+            .reserve(authority.clone(), None, || {
+                (uuid::Uuid::new_v4().to_string(), sequence)
+            })
+            .unwrap();
+        let record = store.admit(&reservation, text, text, None).unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        record
+    };
+    let head = admit("opaque head", 1);
+    let (_gate_hook, entered, release) = BeforeGateAcquireGuard::install(&tab);
+    let stop = crate::async_runtime::spawn(crate::service::stop_execution::stop_agent_turn(
+        svc.clone(),
+        tab.clone(),
+    ));
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+    });
+
+    let queued = store.queued(&tab).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].send_id, head.send_id);
+    let follower = admit("opaque follower", 2);
+    assert_eq!(owner_wake_counts(svc, &tab), (0, 0));
+    release.send(()).unwrap();
+
+    let mut peer = BufReader::new(peer);
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut line = String::new();
+            assert!(peer.read_line(&mut line).await.unwrap() > 0);
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "fixture/submit");
+            assert_eq!(request["params"]["sendId"], follower.send_id);
+            assert_eq!(request["params"]["input"]["text"], "opaque follower");
+            let reply = json!({"id": request["id"], "result": {"turnId": "follower-turn"}});
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(stop.await.unwrap().unwrap()["stopped"], true);
+        })
+        .await
+        .unwrap();
+    });
+    await_owner_idle(&fixture, &tab);
+    assert!(store.queued(&tab).unwrap().is_empty());
+    let status = svc.chat_send_ledger.status(&head.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert_eq!(status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+}
 
 #[test]
 fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {

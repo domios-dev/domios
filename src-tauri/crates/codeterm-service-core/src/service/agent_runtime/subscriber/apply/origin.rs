@@ -1,14 +1,47 @@
 use super::{publish_with_origin, AgentRuntimeEvent, RuntimeFailure, ServiceContext, Session};
 use crate::service::agent_runtime::events::{RuntimeEvent, RuntimeMaps};
-use codeterm_plugin::agent_runtime::ClaimedSend;
+use crate::service::agent_runtime::turn_requests::PendingTurn;
+use codeterm_plugin::agent_runtime::{ClaimedSend, RuntimeContext};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) enum PublishOrigin<'a> {
     RuntimeReply,
-    TurnReply(&'a str),
+    TurnReply {
+        request: &'a PendingTurn,
+        settles: bool,
+    },
     RuntimeNotification,
     HostRows,
+}
+
+impl<'a> PublishOrigin<'a> {
+    pub(super) fn reply_claim<'context>(
+        self,
+        context: &'context RuntimeContext,
+        provider: &str,
+    ) -> Option<&'context ClaimedSend> {
+        let Self::TurnReply { request, .. } = self else {
+            return None;
+        };
+        let send_id = request.send_id();
+        if super::bootstrap_origin::defer_response_projection(context, provider, send_id) {
+            return None;
+        }
+        context.claimed_sends.iter().find(|claim| {
+            claim.send_id == send_id && Some(&claim.thread_id) == context.thread_id.as_ref()
+        })
+    }
+
+    pub(super) fn settling_request(self) -> Option<&'a PendingTurn> {
+        match self {
+            Self::TurnReply {
+                request,
+                settles: true,
+            } => Some(request),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn project_reply_item(
@@ -43,7 +76,8 @@ pub(in crate::service::agent_runtime) async fn publish_turn_reply(
     svc: &ServiceContext,
     session: &Arc<Session>,
     epoch: u64,
-    send_id: &str,
+    request: &PendingTurn,
+    settles: bool,
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
@@ -53,7 +87,7 @@ pub(in crate::service::agent_runtime) async fn publish_turn_reply(
         epoch,
         events,
         at,
-        PublishOrigin::TurnReply(send_id),
+        PublishOrigin::TurnReply { request, settles },
     )
     .await
 }

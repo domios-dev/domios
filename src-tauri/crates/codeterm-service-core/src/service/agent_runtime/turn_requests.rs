@@ -54,6 +54,12 @@ pub(super) struct PendingTurn {
     cancelled: watch::Sender<bool>,
 }
 
+impl PendingTurn {
+    pub(super) fn send_id(&self) -> &str {
+        &self.send_id
+    }
+}
+
 pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> RuntimeStreamWindow {
     let context = session.context.lock().clone();
     let pending = session
@@ -124,6 +130,16 @@ pub(super) fn is_joined_input(session: &Session, send: &str) -> bool {
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
+    evidence_with_reply(session, send, thread, turn, None)
+}
+
+pub(super) fn evidence_with_reply(
+    session: &Session,
+    send: &str,
+    thread: &str,
+    turn: &str,
+    settling: Option<&PendingTurn>,
+) -> bool {
     if let Some(accepted) = late::evidence(session, send, thread, turn) {
         return accepted;
     }
@@ -136,12 +152,16 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
         || pending.input_only
             && (current.active_turn_id.as_deref() == Some(turn)
                 || session.completions.lock().contains(thread, turn));
+    let settles_this_request =
+        settling.is_some_and(|request| std::ptr::eq(request, pending.as_ref()));
     if pending.context.thread_id.as_deref() != Some(thread)
         || !attributed_turn
         || current.epoch != pending.context.epoch
         || current.binding_nonce != pending.context.binding_nonce
         || current.thread_id != pending.context.thread_id
-        || pending.settled.load(Ordering::Acquire) && !pending.refused.load(Ordering::Acquire)
+        || pending.settled.load(Ordering::Acquire)
+            && !pending.refused.load(Ordering::Acquire)
+            && !settles_this_request
         || !pending.witness.written() && !pending.witness.handed_off()
     {
         return false;
@@ -729,7 +749,8 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    if !completes_with_events(session) && pending.settled.swap(true, Ordering::AcqRel) {
+    let settles = !completes_with_events(session);
+    if settles && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
     if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
@@ -740,7 +761,8 @@ async fn await_reply(
         svc,
         session,
         pending.context.epoch,
-        &pending.send_id,
+        pending,
+        settles,
         events,
         now(),
     )

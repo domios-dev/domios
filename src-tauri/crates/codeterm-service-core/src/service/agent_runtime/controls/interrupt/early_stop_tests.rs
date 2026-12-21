@@ -385,7 +385,9 @@ fn idle_stop_decision_preserves_two_unwritten_owner_sends() {
     fixture.service.chat_send_ledger.admit_user(&m2);
 
     assert!(matches!(
-        store.stop_idle_queue(&tab, &HashSet::from([m1.send_id.clone()])),
+        store.stop_idle_queue(&tab, &HashSet::from([m1.send_id.clone()]), |record| {
+            record.send_id == m2.send_id
+        }),
         Ok(Some(IdleStopQueue::Preserve))
     ));
     let ids = store

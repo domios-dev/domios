@@ -186,7 +186,7 @@ async fn publish_with_origin(
     at: u64,
     origin: PublishOrigin<'_>,
 ) -> Result<(), RuntimeFailure> {
-    let live = origin == PublishOrigin::RuntimeNotification;
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch {
         return Err(RuntimeFailure::Superseded);
@@ -201,16 +201,7 @@ async fn publish_with_origin(
     }
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
-    let reply_claim = match origin {
-        PublishOrigin::TurnReply(send)
-            if !bootstrap_origin::defer_response_projection(&context, &session.provider, send) =>
-        {
-            context.claimed_sends.iter().find(|claim| {
-                claim.send_id == send && Some(&claim.thread_id) == context.thread_id.as_ref()
-            })
-        }
-        _ => None,
-    };
+    let reply_claim = origin.reply_claim(&context, &session.provider);
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -248,7 +239,13 @@ async fn publish_with_origin(
             ..
         } = &event.event
         {
-            if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+            if !super::super::turn_requests::evidence_with_reply(
+                session,
+                send_id,
+                thread_id,
+                turn_id,
+                origin.settling_request(),
+            ) {
                 continue;
             }
         }
@@ -577,7 +574,7 @@ fn apply(
     origin: PublishOrigin<'_>,
     evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
-    let live = origin == PublishOrigin::RuntimeNotification;
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
         return;
@@ -683,7 +680,7 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
-            if origin != PublishOrigin::HostRows {
+            if !matches!(origin, PublishOrigin::HostRows) {
                 super::super::turn_requests::observe_item(session, &context, &item);
             }
             if item.tool_name.as_deref() == Some("update_plan") {
