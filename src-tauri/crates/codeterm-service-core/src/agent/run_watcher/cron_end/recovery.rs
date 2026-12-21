@@ -1,11 +1,9 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::PathBuf;
-
-mod admission;
 
 pub(super) const MAX_OWNERS: usize = 64;
 pub(super) const MAX_SUMMARY: usize = 16 * 1024;
@@ -16,7 +14,6 @@ const MAX_JOURNAL: usize = MAX_OWNERS * MAX_RECORD + 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     Planned,
-    Unspawned,
     Allocating,
     Provisional,
     FinishPending,
@@ -53,12 +50,6 @@ pub(super) struct Record {
     pub(super) delivery: Option<String>,
     input_bytes: Option<u64>,
     projection_digest: String,
-}
-
-impl Phase {
-    pub(super) fn outcome_unknown(self, delivery_known: impl FnOnce() -> bool) -> bool {
-        self == Self::Unknown || (self == Self::DeliveryIntent && !delivery_known())
-    }
 }
 
 impl Record {
@@ -144,8 +135,6 @@ pub(crate) struct Recovery {
     root: Option<PathBuf>,
     digest: Option<String>,
     pub(super) records: BTreeMap<(String, String), Record>,
-    abandoned: BTreeSet<(String, String)>,
-    pub(super) releasing: BTreeSet<(String, String)>,
     incident: Option<String>,
     restored: bool,
     restoring: bool,
@@ -328,7 +317,6 @@ impl Recovery {
             .save(&bytes)?;
         self.digest = Some(digest(bytes.as_bytes()));
         self.records = next;
-        self.abandoned.retain(|key| self.records.contains_key(key));
         Ok(())
     }
 }
@@ -515,14 +503,6 @@ impl super::super::RunWatcherRegistry {
         };
         let result = (|| {
             for mut record in records {
-                if record.unspawned_on_recovery() {
-                    self.settle_unspawned_cron(cron, &record)
-                        .map_err(|error| error.to_string())?;
-                    continue;
-                }
-                if self.release_curator_terminal_collision(svc, cron, &record)? {
-                    continue;
-                }
                 if record.acknowledged_uncaptured_allocation() {
                     svc.log_system_notice("Cron uncaptured allocation remains owned".into(), Some(format!("job={} run={}; effects were acknowledged, original tab identity was not durably captured; its per-job admission barrier and global capacity remain reserved and no resource close is authorized", record.job, record.run)), Some("error"));
                     continue;
@@ -656,16 +636,6 @@ impl super::super::RunWatcherRegistry {
         run: &str,
     ) -> Result<(), String> {
         self.ensure_cron_recovery(svc, cron)?;
-        let retained = self
-            .cron_recovery
-            .lock()
-            .records
-            .values()
-            .find(|record| record.job == job && record.phase == Phase::Unknown)
-            .cloned();
-        if let Some(record) = retained {
-            self.release_curator_terminal_collision(svc, cron, &record)?;
-        }
         let identity = key(job, run)?;
         {
             let store = cron.lock();
@@ -679,7 +649,7 @@ impl super::super::RunWatcherRegistry {
             return Err("Cron cancellation owns admission; no new occurrence was reserved".into());
         }
         if let Some(record) = recovery.records.get(&identity) {
-            return if record.phase == Phase::Planned && !recovery.abandoned.contains(&identity) {
+            return if record.phase == Phase::Planned {
                 Ok(())
             } else {
                 Err("The original launch already owns this occurrence; replacement allocation is refused".into())
@@ -719,8 +689,8 @@ impl super::super::RunWatcherRegistry {
         let record = next
             .get_mut(&identity)
             .ok_or("Cron allocation has no original reservation")?;
-        if record.phase != Phase::Planned || recovery.abandoned.contains(&identity) {
-            return Err("Cron allocation reservation is no longer available".into());
+        if record.phase != Phase::Planned {
+            return Err("Cron allocation already has an original owner".into());
         }
         record.phase = Phase::Allocating;
         record.revision = record
@@ -978,24 +948,17 @@ impl super::super::RunWatcherRegistry {
         {
             return true;
         }
-        let phases: Vec<_> = self
-            .cron_recovery
-            .lock()
-            .records
-            .values()
-            .filter(|record| record.run == run)
-            .map(|record| record.phase)
-            .collect();
-        phases.into_iter().any(|phase| {
-            phase.outcome_unknown(|| {
-                live.as_ref().is_some_and(|finalizer| {
-                    finalizer
-                        .report
-                        .lock()
-                        .as_ref()
-                        .is_some_and(|(_, label)| !label.is_empty())
-                })
-            })
+        self.cron_recovery.lock().records.values().any(|record| {
+            record.run == run
+                && (record.phase == Phase::Unknown
+                    || record.phase == Phase::DeliveryIntent
+                        && !live.as_ref().is_some_and(|finalizer| {
+                            finalizer
+                                .report
+                                .lock()
+                                .as_ref()
+                                .is_some_and(|(_, label)| !label.is_empty())
+                        }))
         })
     }
 

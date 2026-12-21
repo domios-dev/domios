@@ -286,33 +286,11 @@ fn start_gated(
         binding_nonce: run.binding_nonce.map(str::to_string),
         pty_id: run.pty_id.map(str::to_string),
     };
+    if svc.run_watcher.unknown_cron_outcome(run.run_id) {
+        return None;
+    }
     let finalizer = {
-        // Recovery uses the same journal lock to exclude new finalizers through archival.
-        let recovery = {
-            let store = cron.lock();
-            let recovery = svc.run_watcher.cron_recovery.lock();
-            if recovery.releasing.contains(&key)
-                || (!recovery.records.contains_key(&key) && !store.run_is_active(&key.0, &key.1))
-            {
-                return None;
-            }
-            recovery
-        };
         let mut owners = svc.run_watcher.cron_finalizers.lock();
-        let existing = owners.get(&key);
-        if existing.is_some_and(|finalizer| finalizer.unknown.load(Ordering::Acquire))
-            || recovery.records.get(&key).is_some_and(|record| {
-                record.phase.outcome_unknown(|| {
-                    existing.is_some_and(|finalizer| {
-                        finalizer.report.try_lock().is_some_and(|report| {
-                            report.as_ref().is_some_and(|(_, label)| !label.is_empty())
-                        })
-                    })
-                })
-            })
-        {
-            return None;
-        }
         if owners.len() >= recovery::MAX_OWNERS && !owners.contains_key(&key) {
             log::error!("Cron terminal owner capacity reached; original launch remains owned for explicit cancellation");
             return None;

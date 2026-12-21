@@ -19,7 +19,6 @@ pub struct CuratorDigestScope {
     pub running: bool,
     pub last_round: Option<CuratorRoundCursorRead>,
     pub manual_run_requested: bool,
-    pub consecutive_failures: u32,
     pub last_real_round_at: Option<u64>,
     pub last_synthesis_group_close_at: Option<u64>,
     pub owner_turn_cursor: Option<String>,

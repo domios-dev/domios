@@ -75,23 +75,32 @@ impl CuratorCompletionExt for ServiceContext {
             .run_id
             .as_deref()
             .ok_or("Curator closed without a run identity")?;
-        if let Some(job) = self
-            .try_ext::<codeterm_service_core::CronState>()
-            .and_then(|cron| cron.lock().get_tab_owner(tab).map(|(job, _)| job.clone()))
-        {
-            self.run_watcher.settle_closed_role_cron(
-                self,
-                &job,
-                run_id,
-                tab,
-                matches!(
+        if let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() {
+            let job = { cron.lock().get_tab_owner(tab).map(|(job, _)| job.clone()) };
+            if let Some(job) = job {
+                let status = if matches!(
                     round.outcome,
                     codeterm_types::plan::CuratorOutcome::Done
                         | codeterm_types::plan::CuratorOutcome::ModeChanged
-                ),
-                &round.summary,
-            );
+                ) {
+                    CronRunStatus::Success
+                } else {
+                    CronRunStatus::Failed
+                };
+                codeterm_service_core::cron::store::finish_run_with_summary(
+                    cron,
+                    &job,
+                    run_id,
+                    status,
+                    &round.outcome.to_string(),
+                    None,
+                )
+                .map_err(|error| error.to_string())?;
+                cron.lock().unregister_tab(tab);
+                self.emit_cron_changed();
+            }
         }
+        self.run_watcher.mark_tab_completed_externally(tab);
         index.0.write().remove(tab);
         Ok(())
     }
@@ -130,7 +139,7 @@ impl CuratorCompletionExt for ServiceContext {
                 let closed = matches!(end, RunEnd::TabClosed);
                 let access_lost = matches!(end, RunEnd::ProviderAccessLost);
                 let deadline = !closed && now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS;
-                let mut round = CuratorRound {
+                let round = CuratorRound {
                     run_id: run.run_id.clone(),
                     tab_id: run.tab_id.clone(),
                     number: run.number,
@@ -174,10 +183,8 @@ impl CuratorCompletionExt for ServiceContext {
                 plan.control_loop.running = None;
                 plan.control_loop.last_real_round_at = Some(now);
                 if !closed {
-                    plan.control_loop.consecutive_failures =
-                        plan.control_loop.consecutive_failures.saturating_add(1);
+                    plan.control_loop.consecutive_failures += 1;
                     plan.control_loop.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
-                    round.next_delay_secs = super::scheduling::failure_delay(&plan.control_loop);
                 }
                 plan.append_round(round.clone());
                 Ok((round, true))

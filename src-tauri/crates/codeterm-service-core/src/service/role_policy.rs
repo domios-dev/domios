@@ -123,7 +123,6 @@ pub trait RolePolicy: Send + Sync {
         &self,
         service: &ServiceContext,
         job: &CronJob,
-        cause: &str,
         now: u64,
     ) -> Result<(), String>;
     fn spawned(

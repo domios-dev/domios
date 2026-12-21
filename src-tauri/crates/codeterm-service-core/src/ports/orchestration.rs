@@ -84,12 +84,7 @@ pub trait OrchestrationPort: Send + Sync {
         job: &CronJob,
         now: u64,
     ) -> Result<Option<CronLaunch>, String>;
-    fn curator_policy_launch_failed(
-        &self,
-        job: &CronJob,
-        cause: &str,
-        now: u64,
-    ) -> Result<(), String>;
+    fn curator_policy_launch_failed(&self, job: &CronJob, now: u64) -> Result<(), String>;
     fn curator_policy_spawned(
         &self,
         job: &CronJob,

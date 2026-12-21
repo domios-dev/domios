@@ -153,13 +153,8 @@ impl OrchestrationPort for RecordingOrchestration {
         self.calls.lock().push("curator_policy_prepare_cron");
         Ok(None)
     }
-    fn curator_policy_launch_failed(
-        &self,
-        job: &CronJob,
-        cause: &str,
-        now: u64,
-    ) -> Result<(), String> {
-        let _ = (job, cause, now);
+    fn curator_policy_launch_failed(&self, job: &CronJob, now: u64) -> Result<(), String> {
+        let _ = (job, now);
         self.calls.lock().push("curator_policy_launch_failed");
         Ok(())
     }

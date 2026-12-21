@@ -39,7 +39,6 @@ pub(super) fn open(
                     'number',json(coalesce(header_json->'$.control_loop.last_round.number','0')),
                     'ended_at',json(coalesce(header_json->'$.control_loop.last_round.ended_at','0')))
                 ELSE json('invalid curator round cursor') END,
-            'consecutive_failures',json(coalesce(header_json->'$.control_loop.consecutive_failures','0')),
             'manual_run_requested',json(CASE WHEN json_type(header_json,'$.control_loop.manual_run_requested') IS NULL THEN 'false'
                 WHEN json_type(header_json,'$.control_loop.manual_run_requested') IN ('true','false') THEN header_json->'$.control_loop.manual_run_requested'
                 ELSE json('invalid manual curator request') END),
