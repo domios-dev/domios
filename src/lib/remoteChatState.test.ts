@@ -10,6 +10,7 @@ import {
 } from "./remoteChatState";
 import { MuxAdmissionError, OutcomeUnknown, RetryableMuxError } from "./streamMux";
 import { TransportError } from "./transportClient";
+import { readRemoteChatStatus, recoverRemoteChatRoute, resetRemoteChatStatus, setRemoteChatFailure } from "./remoteChatStatus";
 
 const relay = (status: number, code?: string, bytesWritten?: boolean) =>
   remoteChatFailure(new PeerTabRelayError(status, "/api/mesh/relay-to", "opaque", code, bytesWritten), 1);
@@ -47,6 +48,22 @@ describe("remote chat state", () => {
     expect(remoteChatState("signed-out")).toBe("signed-out");
     expect(remoteChatState("online")).toBe(null);
     expect(remoteChatState()).toBe(null);
+  });
+  it("holds an explicit route failure through deadlines until fresh route evidence", () => {
+    const tab = "mesh:peer/tab";
+    resetRemoteChatStatus();
+    try {
+      setRemoteChatFailure(tab, relay(503, "peer_unroutable"));
+      setRemoteChatFailure(tab, remoteChatFailure(new Error("request timed out"), 2));
+      expect(readRemoteChatStatus(tab, "peer").state).toBe("unreachable");
+      recoverRemoteChatRoute(tab);
+      expect(readRemoteChatStatus(tab, "peer").state).toBe(null);
+      setRemoteChatFailure(tab, remoteChatFailure(new Error("request timed out"), 3));
+      recoverRemoteChatRoute(tab);
+      expect(readRemoteChatStatus(tab, "peer").state).toBe("generic");
+    } finally {
+      resetRemoteChatStatus();
+    }
   });
   it("only trusts evidence that no write happened", () => {
     expect(relay(504, "mesh_transport_submit_unconfirmed").neverWritten).toBe(false);

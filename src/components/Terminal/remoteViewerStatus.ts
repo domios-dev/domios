@@ -40,7 +40,6 @@ export function remoteViewerConnectionState(
 ): RemoteViewerConnectionState | null {
   if (availability === "offline" || availability === "signed-out") return availability;
   if (availability === "update-required") return "too-old";
-  if (chatChannel === "available" && chatState === "unreachable") return "generic";
   if (chatState) return chatState;
   if (chatChannel === "available") return null;
   if (chatChannel === "unavailable" || chatChannel === "reconnecting"

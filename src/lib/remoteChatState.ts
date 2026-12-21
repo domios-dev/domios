@@ -19,6 +19,10 @@ const UNREACHABLE_CODES = new Set([
   "peer_local_api_unreachable",
 ]);
 
+export function isPeerRouteFailure(failure?: RemoteChatFailure): boolean {
+  return failure?.code !== undefined && UNREACHABLE_CODES.has(failure.code);
+}
+
 export function isMeshDisabledError(error: unknown): boolean {
   const status = (error as { status?: number } | null)?.status;
   const body = (error as { body?: string } | null)?.body ?? "";
@@ -51,7 +55,7 @@ export function remoteChatState(presence?: RemoteChatPresence, failure?: RemoteC
   if (status === 403) return "refused";
   if (status === 426 || code === "version_unsupported" || code === "peer_relay_protocol_mismatch") return "too-old";
   if (status === 401 && fromPeer) return "signed-out";
-  if (code !== undefined && UNREACHABLE_CODES.has(code)) return "unreachable";
+  if (isPeerRouteFailure(failure)) return "unreachable";
   return "generic";
 }
 
