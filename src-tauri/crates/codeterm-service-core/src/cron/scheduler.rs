@@ -20,6 +20,11 @@ pub use codeterm_agent_model::cron::CronState;
 pub type CronWake = Arc<super::wake::CronWakeSignal>;
 const FAILURE_DEADLINE_MS: u64 = 60_000;
 
+mod admission;
+use admission::settle_prepared_cron;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
 /// Start the cron scheduler in a background thread.
 pub fn start(cron_state: CronState, cron_wake: CronWake, service: ServiceState) {
     codeterm_util::named_thread::spawn("cron-scheduler", move || {
@@ -36,7 +41,11 @@ pub fn start(cron_state: CronState, cron_wake: CronWake, service: ServiceState) 
         }
         loop {
             let observed = cron_wake.observe();
-            let wait = tick(&cron_state, &service);
+            let wait = tick(&cron_state, &service, |spec| {
+                service
+                    .spawn_tab(spec)
+                    .map_err(crate::service::provider_accounts::refusal::readable)
+            });
             match wait {
                 TickWait::Until(wait_ms) => {
                     cron_wake.wait_after(observed, Duration::from_millis(wait_ms));
@@ -112,10 +121,19 @@ enum TickWait {
     Unavailable,
 }
 
-fn tick(cron_state: &CronState, service: &ServiceState) -> TickWait {
+fn tick(
+    cron_state: &CronState,
+    service: &ServiceState,
+    mut spawn: impl FnMut(
+        crate::service::spawn::SpawnTabSpec,
+    ) -> Result<crate::service::spawn::TabHandle, String>,
+) -> TickWait {
+    if let Some(wait) = admission::settle_pending(cron_state, service) {
+        return wait;
+    }
     tick_with(
         cron_state,
-        |spec| fire_job(cron_state, service, spec),
+        |spec| fire_job(cron_state, service, spec, &mut spawn),
         || service.emit_cron_changed(),
     )
 }
@@ -239,45 +257,24 @@ impl std::ops::Not for FireStart {
     }
 }
 
-fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> FireStart {
+fn fire_job(
+    cron_state: &CronState,
+    service: &ServiceState,
+    spec: &FireSpec,
+    spawn: impl FnOnce(
+        crate::service::spawn::SpawnTabSpec,
+    ) -> Result<crate::service::spawn::TabHandle, String>,
+) -> FireStart {
     let Some(policy) = crate::service::role_policy::resolve(spec.role.as_deref()) else {
-        return fire_job_with_spawn(cron_state, service, spec, |spec| {
-            service
-                .spawn_tab(spec)
-                .map_err(crate::service::provider_accounts::refusal::readable)
-        });
+        return fire_job_with_spawn(cron_state, service, spec, spawn);
     };
     let Some(job) = cron_state.lock().get(&spec.job_id).cloned() else {
         return FireStart::Refused;
     };
     let now = cron_state.lock().now_ms();
     settle_prepared_cron(&job.id, policy.prepare_cron(service, &job, now), |launch| {
-        fire_job_with_spawn(
-            cron_state,
-            service,
-            &role_launch_spec(spec, launch),
-            |spec| {
-                service
-                    .spawn_tab(spec)
-                    .map_err(crate::service::provider_accounts::refusal::readable)
-            },
-        )
+        fire_job_with_spawn(cron_state, service, &role_launch_spec(spec, launch), spawn)
     })
-}
-
-fn settle_prepared_cron<T>(
-    job_id: &str,
-    prepared: Result<Option<T>, String>,
-    spawn: impl FnOnce(T) -> FireStart,
-) -> FireStart {
-    match prepared {
-        Ok(Some(launch)) => spawn(launch),
-        Ok(None) => FireStart::Deferred,
-        Err(error) => {
-            log::debug!("[cron] prepare {job_id}: {error}");
-            FireStart::Refused
-        }
-    }
 }
 
 fn role_launch_spec(spec: &FireSpec, launch: crate::service::role_policy::CronLaunch) -> FireSpec {
@@ -410,21 +407,13 @@ fn fire_job_with_spawn(
     ) {
         FireStart::Recorded => {}
         outcome => {
-            if matches!(outcome, FireStart::Refused | FireStart::Missed) {
-                if let Err(error) = service
-                    .run_watcher
-                    .release_unfired_cron_slot(cron_state, job_id, &run_id)
-                {
-                    log::error!("[cron] unfired reservation retained {job_id}/{run_id}: {error}");
-                }
-            }
             report_role_launch_failure(
                 service,
                 cron_state,
                 spec,
                 "Cron could not record the scheduled occurrence",
             );
-            return outcome;
+            return admission::settle_unspawned(cron_state, service, job_id, &run_id, outcome);
         }
     }
     log::info!(

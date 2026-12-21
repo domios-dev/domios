@@ -397,9 +397,6 @@ impl ServiceContext {
         ) -> Result<(), String>,
         cleanup: TabCloseCleanup,
     ) -> Result<(), String> {
-        // Hookless providers can still be appending usage when the tab goes away.
-        self.read_bound_usage_to_eof(tab_id);
-        self.disarm_usage_follow(tab_id);
         let (pre_focus, reservation, provider_id, canonical_tab_id, session_id) = {
             let mut mux = self.mux.write();
             let canonical_tab_id = tab_id.to_string();
@@ -408,14 +405,31 @@ impl ServiceContext {
             let tab = mux.get_tab(&canonical_tab_id);
             let provider_id = tab.and_then(|tab| tab.agent_type.clone());
             let session_id = tab.and_then(|tab| tab.agent_session_id.clone());
+            let cron_owned = cleanup != TabCloseCleanup::KeepPad
+                && tab.is_some_and(|tab| {
+                    tab.role_profile.as_deref() == Some("curator")
+                        && self.run_watcher.owns_cron_cleanup_for_tab(tab)
+                });
+            let reservation = reserve(&mut mux, &canonical_tab_id)?;
+            if cron_owned {
+                mux.abort_tab_close(&reservation);
+                drop(mux);
+                if let Some(policy) = self.role_policy_for_tab(&canonical_tab_id) {
+                    return policy.tab_closed(self, &canonical_tab_id);
+                }
+                return Ok(());
+            }
             (
                 mux.get_focused_tab_id().map(str::to_string),
-                reserve(&mut mux, &canonical_tab_id)?,
+                reservation,
                 provider_id,
                 canonical_tab_id,
                 session_id,
             )
         };
+        // Hookless providers can still be appending usage when the tab goes away.
+        self.read_bound_usage_to_eof(tab_id);
+        self.disarm_usage_follow(tab_id);
         let role_policy = self.role_policy_for_tab(&canonical_tab_id);
         let _neighbor_mutation = match self
             .neighbors()

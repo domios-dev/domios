@@ -16,6 +16,8 @@ use std::time::Duration;
 const NOW: u64 = 1_700_000_000_000;
 const DEADLINE: Duration = Duration::from_secs(3);
 
+mod scheduler_recovery;
+
 #[test]
 fn session_owned_access_loss_ends_visible_round_and_rearms_its_cron() {
     use codeterm_provider_signals::{ApiErrorKind, SessionObservations};
@@ -146,9 +148,9 @@ fn session_owned_access_loss_ends_visible_round_and_rearms_its_cron() {
         watched,
         "the visible lifecycle PTY must own a watcher even without the hidden-run map"
     );
+    receipt.recv_timeout(DEADLINE).unwrap();
     assert!(service.mux.read().get_tab(&tab).is_none());
     assert!(service.mux.read().get_tab(&owner).is_some());
-    receipt.recv_timeout(DEADLINE).unwrap();
     fixture.ui.unlisten(listener);
     assert!(cron.lock().get_tab_owner(&tab).is_none());
     assert_eq!(
@@ -254,10 +256,19 @@ fn restored_orchestrator_recovers_unbound_fallback_only_while_runtime_is_live() 
 }
 
 fn fixture(running_cron: bool) -> (ServiceFixture, String, codeterm_service_core::CronState) {
+    fixture_with_clock(
+        running_cron,
+        codeterm_service_core::cron::clock::MockClock::starting_at(NOW),
+    )
+}
+
+fn fixture_with_clock(
+    running_cron: bool,
+    clock: Arc<codeterm_service_core::cron::clock::MockClock>,
+) -> (ServiceFixture, String, codeterm_service_core::CronState) {
     let (fixture, id, _, owner) = crate::test_fixture::plan_authority_fixture();
     let service = &fixture.service;
     let owner = owner.tab_id.unwrap();
-    let clock = codeterm_service_core::cron::clock::MockClock::starting_at(NOW);
     let cron = Arc::new(Mutex::new(CronStore::new_with_path_and_clock(
         fixture.temp.path().join("crons.json"),
         clock,

@@ -179,15 +179,6 @@ impl CuratorEventsExt for ServiceContext {
             Err(error) => return Err(error),
         };
         let plan = read.metadata();
-        // The plan finish can arrive before Cron captures the final transcript.
-        let active_cron_tab = plan.control_loop.cron_id.as_deref().and_then(|id| {
-            let store = cron.lock();
-            let run = store.get(id)?.last_run.as_ref()?;
-            store
-                .run_is_active(id, &run.run_id)
-                .then(|| run.tab_id.clone())
-                .flatten()
-        });
         let orphans: Vec<String> = self
             .mux
             .read()
@@ -201,7 +192,7 @@ impl CuratorEventsExt for ServiceContext {
                         .0
                         .lock()
                         .contains(&tab.id)
-                    && active_cron_tab.as_deref() != Some(tab.id.as_str())
+                    && !self.run_watcher.owns_cron_cleanup_for_tab(tab)
                     && super::recovery::is_orphan(plan.control_loop.running.as_ref(), &tab.id)
             })
             .map(|tab| tab.id.clone())

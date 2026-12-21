@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::PathBuf;
 
+mod admission;
+
 pub(super) const MAX_OWNERS: usize = 64;
 pub(super) const MAX_SUMMARY: usize = 16 * 1024;
 pub(super) const MAX_TAIL: usize = 8 * 1024;
@@ -14,6 +16,7 @@ const MAX_JOURNAL: usize = MAX_OWNERS * MAX_RECORD + 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     Planned,
+    Unspawned,
     Allocating,
     Provisional,
     FinishPending,
@@ -411,26 +414,6 @@ impl super::super::RunWatcherRegistry {
         result
     }
 
-    pub(crate) fn release_unfired_cron_slot(
-        &self,
-        cron: &crate::CronState,
-        job: &str,
-        run: &str,
-    ) -> Result<(), String> {
-        let settled = {
-            let store = cron.lock();
-            !store.scheduler_unavailable() && !store.run_is_active(job, run)
-        };
-        if settled
-            && self
-                .cron_record(job, run)
-                .is_some_and(|record| record.phase == Phase::Planned)
-        {
-            self.archive_cron_record(cron, job, run, true)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn settle_cron_spawn_refusal(
         &self,
         svc: &ServiceContext,
@@ -523,6 +506,14 @@ impl super::super::RunWatcherRegistry {
         };
         let result = (|| {
             for mut record in records {
+                if record.unspawned_on_recovery() {
+                    self.settle_unspawned_cron(cron, &record)
+                        .map_err(|error| error.to_string())?;
+                    continue;
+                }
+                if self.release_curator_terminal_collision(svc, cron, &record)? {
+                    continue;
+                }
                 if record.acknowledged_uncaptured_allocation() {
                     svc.log_system_notice("Cron uncaptured allocation remains owned".into(), Some(format!("job={} run={}; effects were acknowledged, original tab identity was not durably captured; its per-job admission barrier and global capacity remain reserved and no resource close is authorized", record.job, record.run)), Some("error"));
                     continue;
@@ -656,6 +647,16 @@ impl super::super::RunWatcherRegistry {
         run: &str,
     ) -> Result<(), String> {
         self.ensure_cron_recovery(svc, cron)?;
+        let retained = self
+            .cron_recovery
+            .lock()
+            .records
+            .values()
+            .find(|record| record.job == job && record.phase == Phase::Unknown)
+            .cloned();
+        if let Some(record) = retained {
+            self.release_curator_terminal_collision(svc, cron, &record)?;
+        }
         let identity = key(job, run)?;
         {
             let store = cron.lock();
