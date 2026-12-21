@@ -43,6 +43,7 @@ const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 
 export interface UseChatScrollOptions {
   scrollRef?: RefObject<HTMLDivElement | null>;
+  contentRef?: RefObject<HTMLDivElement | null>;
   sessionKey: string;
   active: boolean;
   loading: boolean;
@@ -86,6 +87,7 @@ export interface UseChatScrollResult {
 
 export function useChatScroll({
   scrollRef: externalScrollRef,
+  contentRef,
   sessionKey,
   active,
   loading,
@@ -368,7 +370,9 @@ export function useChatScroll({
     chatScrollDiagnostic(sessionKeyRef.current, "scroll", { fromHookWrite, userScrolling, layoutChanged, previous: lastViewportRef.current,
       modeBefore: modeRef.current, modeAfter: mode, scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
     if (mode === "detached" && layoutChanged && !userScrolling) holdContentAnchor(el);
-    if (mode === "pinned" && !fromHookWrite && !isChatViewportAtBottom(el)) moveViewport(el, { kind: "tail" });
+    if (mode === "pinned" && (!fromHookWrite || layoutChanged) && !isChatViewportAtBottom(el)) {
+      moveViewport(el, { kind: "tail" });
+    }
     lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
     if (fromHookWrite || (layoutChanged && !userScrolling)) persist(el);
     else if (!userScrolling || mode !== modeRef.current) setMode(mode, el, "scroll");
@@ -409,6 +413,7 @@ export function useChatScroll({
     if (!observer) return;
     const observed = observedRef.current;
     const children = new Set<Element>([...Array.from(el.children), ...Array.from(el.querySelectorAll("[data-chat-window-row]"))]);
+    if (contentRef?.current) children.add(contentRef.current);
     for (const child of observed) {
       if (children.has(child)) continue;
       observer.unobserve(child);
@@ -419,7 +424,7 @@ export function useChatScroll({
       observer.observe(child, { box: "border-box" });
       observed.add(child);
     }
-  }, []);
+  }, [contentRef]);
 
   // Geometry outside React commits reaches the writer only here: scroller box, content border box (insets) and rows.
   useLayoutEffect(() => {

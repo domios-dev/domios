@@ -74,7 +74,7 @@ function Harness({ inset = 0 }: { inset?: number }) {
   const mountApi = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
   const contentVersion = useMemo(() => ({ rows, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
-  scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active: true, loading: false,
+  scrollApi = useChatScroll({ scrollRef, contentRef: mountApi.contentRef, sessionKey: SESSION, active: true, loading: false,
     reconcileDetachedLayout: mountApi.reconcileDetachedLayout, applyViewportIntent: mountApi.applyViewportIntent, readMountedAnchor: mountApi.readContentAnchor, finishLayoutGesture: mountApi.finishLayoutGesture,
     onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: rows[0]?.msg.id, followTailRef: followTail });
   return <div data-testid="scroller" ref={(element) => { scrollRef.current = element; if (element) attachGeometry(element); }} onScroll={scrollApi.handleScroll}>
