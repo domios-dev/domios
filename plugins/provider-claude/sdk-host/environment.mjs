@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export const PINNED_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
@@ -286,21 +287,24 @@ function readEnvPromptSuggestionToggle(env) {
   return toggle;
 }
 
-function readSettingsPromptSuggestionToggle(filePath, fsPort) {
+function readClaudeSettings(filePath, fsPort) {
   if (!filePath || typeof fsPort?.readFileSync !== "function") return null;
   try {
     const raw = fsPort.readFileSync(filePath, "utf8");
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    let toggle = parsePromptSuggestionToggle(parsed.promptSuggestionEnabled);
-    if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
-      const envToggle = readEnvPromptSuggestionToggle(parsed.env);
-      if (envToggle !== null) toggle = envToggle;
-    }
-    return toggle;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+function readSettingsPromptSuggestionToggle(filePath, fsPort) {
+  const settings = readClaudeSettings(filePath, fsPort);
+  const env = settings?.env;
+  const envToggle = env && typeof env === "object" && !Array.isArray(env)
+    ? readEnvPromptSuggestionToggle(env)
+    : null;
+  return envToggle ?? parsePromptSuggestionToggle(settings?.promptSuggestionEnabled);
 }
 
 function resolveUserClaudeConfigDir(env) {
@@ -322,6 +326,76 @@ function resolveManagedClaudeSettingsPath(env, platform) {
     return "/Library/Application Support/ClaudeCode/managed-settings.json";
   }
   return "/etc/claude-code/managed-settings.json";
+}
+
+function repositoryLocalSettings(cwd, home, fsPort, platform) {
+  if (!cwd || platform === "win32" || typeof fsPort.lstatSync !== "function") return null;
+  const uid = process.getuid?.();
+  for (let dir = path.resolve(cwd); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (dir === home) return null;
+    const gitEntry = path.join(dir, ".git");
+    let git;
+    try {
+      git = fsPort.lstatSync(gitEntry, { throwIfNoEntry: false });
+    } catch {
+      return null;
+    }
+    if (!git) continue;
+    try {
+      if (git.uid !== uid || fsPort.lstatSync(dir).uid !== uid) return null;
+      let root = dir;
+      if (git.isFile()) {
+        const gitDir = /^gitdir: (.+)/.exec(fsPort.readFileSync(gitEntry, "utf8"))?.[1].trim();
+        if (!gitDir) return null;
+        const metadata = path.resolve(dir, gitDir);
+        const commonFile = path.join(metadata, "commondir");
+        if (fsPort.lstatSync(commonFile, { throwIfNoEntry: false })) {
+          const commonDir = fsPort.readFileSync(commonFile, "utf8").trim();
+          const common = path.resolve(metadata, commonDir);
+          if (path.basename(common) !== ".git" || fsPort.lstatSync(common).uid !== uid) return null;
+          root = path.dirname(common);
+        }
+      } else if (!git.isDirectory()) {
+        return null;
+      }
+      const settingsDir = path.join(root, ".claude");
+      if (root === home || root === path.resolve(cwd) || fsPort.lstatSync(root).uid !== uid
+        || fsPort.lstatSync(settingsDir).uid !== uid) return null;
+      return path.join(settingsDir, "settings.local.json");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function applySdkArtifactEnv(scopedEnv, { cwd, fsPort = fs, platform = process.platform } = {}) {
+  const out = { ...scopedEnv };
+  let disabledByEnv = false;
+  for (const [key, value] of Object.entries(scopedEnv)) {
+    if (key.toUpperCase() !== "CLAUDE_CODE_ARTIFACT") continue;
+    disabledByEnv ||= value === "0";
+    delete out[key];
+  }
+  if (disabledByEnv) return { ...out, CLAUDE_CODE_ARTIFACT: "0" };
+
+  const home = scopedEnv.HOME || scopedEnv.USERPROFILE || os.homedir();
+  const userDir = resolveUserClaudeConfigDir(scopedEnv) ?? path.join(home, ".claude");
+  const projectDir = cwd ? path.join(cwd, ".claude") : null;
+  const settingsPaths = [
+    resolveManagedClaudeSettingsPath(scopedEnv, platform),
+    repositoryLocalSettings(cwd, path.resolve(home), fsPort, platform),
+    projectDir ? path.join(projectDir, "settings.local.json") : null,
+    projectDir ? path.join(projectDir, "settings.json") : null,
+    path.join(userDir, "settings.json"),
+  ];
+  for (const file of settingsPaths) {
+    const enabled = readClaudeSettings(file, fsPort)?.enableArtifact;
+    if (typeof enabled === "boolean") {
+      return { ...out, CLAUDE_CODE_ARTIFACT: enabled ? "1" : "0" };
+    }
+  }
+  return { ...out, CLAUDE_CODE_ARTIFACT: "1" };
 }
 
 export function sdkPromptSuggestionsOptedOut(

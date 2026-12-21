@@ -8,6 +8,7 @@ import {
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
+  applySdkArtifactEnv,
   applySdkPromptSuggestionsEnv,
   buildScopedSdkEnv,
   classifyAccountProbe,
@@ -540,12 +541,13 @@ export class ClaudeSdkSessionManager {
   }
 
   #turnEnv(auth, origin) {
-    return buildScopedSdkEnv(this.env, {
+    const scopedEnv = buildScopedSdkEnv(this.env, {
       ...this.launchScope,
       effectiveBillingMethod: auth.billingMode,
       preserveTabIdentity: true,
       connectors: this.ownerChat && isOwnerOrigin(origin),
     });
+    return applySdkArtifactEnv(scopedEnv, { cwd: this.session.cwd, fsPort: this.fsPort });
   }
 
   /** Settings changes and turn starts happen one at a time, so each one sees what the last one left. */
