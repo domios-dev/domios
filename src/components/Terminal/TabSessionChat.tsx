@@ -466,14 +466,13 @@ function TabSessionChatBody({
     applyViewportIntent: mountedWindow.applyViewportIntent, readMountedAnchor: mountedWindow.readContentAnchor,
     finishLayoutGesture: mountedWindow.finishLayoutGesture,
     onJumpToTop: mountedWindow.jumpToTop,
+    olderHistory: { hasMore: hasHiddenOlder || canBackfillOlder, loading: backfillLoading, stopped: olderResting, resume: resumeOlder, load: () => loadOlder(false) },
     onJumpToLatest: () => {
       flushTranscriptWindow(transcriptWindowKey(tabId, agentSessionId));
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: `${tabId}:${agentSessionId ?? ""}`,
-    active: isActive,
-    loading,
+    sessionKey: `${tabId}:${agentSessionId ?? ""}`, active: isActive, loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,

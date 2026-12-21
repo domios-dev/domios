@@ -78,3 +78,31 @@ export function shouldRevealNewerChatRows({
 }): boolean {
   return mode === "detached" && newerCount > 0 && !userScrolling && !gestureOwned && atBottom;
 }
+
+export type ChatStartSeekAction = "idle" | "wait" | "load" | "settle";
+
+export interface ChatStartSeekState {
+  seeking: boolean;
+  active: boolean;
+  loading: boolean;
+  userScrolling: boolean;
+  hasOlderHistory: boolean;
+  olderHistoryLoading: boolean;
+  olderHistoryStopped: boolean;
+}
+
+/** Decides whether an active Home seek waits on an in-flight read, loads the next older page, or settles at row zero. */
+export function nextChatStartSeekAction({
+  seeking,
+  active,
+  loading,
+  userScrolling,
+  hasOlderHistory,
+  olderHistoryLoading,
+  olderHistoryStopped,
+}: ChatStartSeekState): ChatStartSeekAction {
+  if (!seeking || !active || loading || userScrolling) return "idle";
+  if (olderHistoryLoading) return "wait";
+  if (hasOlderHistory && !olderHistoryStopped) return "load";
+  return "settle";
+}

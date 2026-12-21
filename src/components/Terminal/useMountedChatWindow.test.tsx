@@ -1,7 +1,11 @@
 import { act, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useChatWindowView } from "./useChatWindowView";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { topRowVersion } from "./chatPagingModel";
+import type { OlderChatPage } from "./chatHistorySearch";
+import type { MountedEnrichRange } from "./chatViewportEnrichment";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { clearTranscriptWindows, commitTranscriptBatch, useTranscriptWindow } from "./transcriptStore";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
@@ -129,7 +133,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); clearTranscriptWindows(); });
 
 describe("mounted chat wiring", () => {
   it("starts a restored chat at the newest row while the transcript refresh is pending", async () => {
@@ -500,5 +504,281 @@ describe("mounted chat wiring", () => {
     expect(scroller().scrollTop).toBe(bottomBeforeDetach);
     expect(mounted().some((row) => row.dataset.messageId === "m220")).toBe(true);
     expect(mounted().some((row) => row.dataset.messageId === "m50")).toBe(false);
+  });
+});
+
+describe("paged Home viewport intent", () => {
+  const MB = 1024 * 1024;
+  const authority = { sourceSessionId: "paged-home", sessionBindingNonce: "nonce" };
+  const makePage = (prefix: string, count: number): NormalizedChatMessage[] =>
+    Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, type: "assistant", content: `${prefix}-${index}` }));
+
+  function mountPagedHarness(
+    loadOlderPage: (beforeOffset: number, maxBytes: number, signal: AbortSignal) => Promise<OlderChatPage | null>,
+    rowHeight = 120,
+  ) {
+    let view!: ReturnType<typeof useChatWindowView>;
+    function PagedHomeHarness() {
+      const scrollRef = useRef<HTMLDivElement | null>(null);
+      const userScrollingRef = useRef(false);
+      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
+      const { anchorKey, transcript } = useTranscriptWindow(SESSION);
+      view = useChatWindowView({
+        tabId: SESSION,
+        windowKey: SESSION,
+        transcript,
+        anchorKey,
+        followTailRef: followTail,
+        mountedRangeKeysRef,
+        loadOlderPage,
+      });
+      const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
+      mountApi = useMountedChatWindow({
+        rows: view.enrichedMessages,
+        scrollRef,
+        active: true,
+        followTailRef: followTail,
+        sessionKey: SESSION,
+        prependVersion,
+        userScrollingRef,
+        mountedRangeKeysRef,
+      });
+      const contentVersion = useMemo(
+        () => ({ rows: view.enrichedMessages, start: mountApi.range.start, end: mountApi.range.end, revision: mountApi.revision }),
+        [view.enrichedMessages, mountApi.range.start, mountApi.range.end, mountApi.revision],
+      );
+      scrollApi = useChatScroll({
+        scrollRef,
+        contentRef: mountApi.contentRef,
+        sessionKey: SESSION,
+        active: true,
+        loading: false,
+        messageCount: view.enrichedMessages.length,
+        contentVersion,
+        prependVersion,
+        followTailRef: followTail,
+        userScrollingRef,
+        onViewportChange: mountApi.syncViewport,
+        reconcileDetachedLayout: mountApi.reconcileDetachedLayout,
+        applyViewportIntent: mountApi.applyViewportIntent,
+        readMountedAnchor: mountApi.readContentAnchor,
+        finishLayoutGesture: mountApi.finishLayoutGesture,
+        onJumpToTop: mountApi.jumpToTop,
+        olderHistory: {
+          hasMore: view.hasHiddenOlder || view.canBackfillOlder,
+          loading: view.backfillLoading,
+          stopped: view.olderResting,
+          resume: view.resumeOlder,
+          load: () => view.loadOlder(false),
+        },
+        onJumpToLatest: () => {
+          view.showLatest();
+          mountApi.jumpToTail();
+        },
+        onModeChange: (mode) => view.setHistoryReading(mode === "detached"),
+        newerCount: view.hasNewerMessages ? Math.max(1, view.newerMessageCount) : 0,
+        onNewerEdge: view.revealNewer,
+      });
+      useOlderRowsReveal(view, scrollApi.gestureOwned);
+      return (
+        <div
+          data-testid="scroller"
+          tabIndex={-1}
+          ref={(element) => {
+            scrollRef.current = element;
+            if (!element || Object.prototype.hasOwnProperty.call(element, "scrollHeight")) return;
+            let top = 0;
+            const max = () => Math.max(0, extent(element) - viewportHeight);
+            Object.defineProperties(element, {
+              clientHeight: { configurable: true, get: () => viewportHeight },
+              scrollHeight: { configurable: true, get: () => extent(element) },
+              scrollTop: { configurable: true, get: () => Math.min(top, max()), set: (value: number) => { top = Math.max(0, Math.min(value, max())); } },
+            });
+          }}
+          onScroll={scrollApi.handleScroll}
+        >
+          <div ref={mountApi.extentGuardRef}>
+            <div ref={mountApi.contentRef}>
+              <div style={{ height: prefixHeight }} />
+              <div ref={mountApi.topSpacerRef} />
+              <div ref={mountApi.rowsRef}>
+                {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, index) => (
+                  <div key={msg.id} data-chat-window-row={msg.id} data-height={rowHeight}>
+                    <div
+                      data-message-id={msg.id}
+                      data-source-message-id={msg.sourceMessageId ?? msg.id}
+                      data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}
+                    >
+                      {msg.id}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div ref={mountApi.bottomSpacerRef} />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return {
+      render: () => act(async () => root.render(<PagedHomeHarness />)),
+      view: () => view,
+    };
+  }
+
+  it("loads every older page through the viewport intent path and lands on row zero at scrollTop 0", async () => {
+    prefixHeight = 32;
+    const pages = [makePage("p0", 100), makePage("p1", 100), makePage("p2", 100), makePage("p3", 100)];
+    const reads: number[] = [];
+    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 3 * MB, end: 4 * MB }, rows: pages[3] });
+    const harness = mountPagedHarness(async (before) => {
+      const start = before - MB;
+      const pageIndex = start / MB;
+      reads.push(pageIndex);
+      const pageRows = pages[pageIndex];
+      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
+        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
+        : null;
+    });
+    await harness.render();
+    expect(followTail.current).toBe(true);
+    expect(mounted()[mounted().length - 1]?.dataset.messageId).toBe("p3-99");
+
+    scroller().focus();
+    const homeEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" });
+    await act(async () => {
+      scroller().dispatchEvent(homeEvent);
+    });
+    expect(homeEvent.defaultPrevented).toBe(true);
+    expect(reads).toEqual([2, 1, 0]);
+    expect(harness.view().canBackfillOlder).toBe(false);
+    expect(harness.view().hasHiddenOlder).toBe(false);
+    expect(harness.view().backfillNotice).toBe("exhausted");
+    expect(followTail.current).toBe(false);
+    expect(mountApi.range.start).toBe(0);
+    expect(mountApi.topSpacerRef.current!.style.height).toBe("0px");
+    expect(scroller().scrollTop).toBe(0);
+    expect(mounted()[0]?.dataset.messageId).toBe("p0-0");
+    expect(mounted()[0]!.offsetTop - scroller().scrollTop).toBe(prefixHeight);
+    expect(document.activeElement).toBe(scroller());
+
+    // Pressing End after reaching conversation start still returns cleanly to the latest row.
+    const endEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "End" });
+    await act(async () => {
+      scroller().dispatchEvent(endEvent);
+    });
+    expect(endEvent.defaultPrevented).toBe(true);
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBe(0);
+    expect(mounted()[mounted().length - 1]?.dataset.messageId).toBe("p3-99");
+  });
+
+  it("walks in-memory hidden older rows to row zero at scrollTop 0", async () => {
+    const all = makePage("mem", 350);
+    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 0, end: MB }, rows: all });
+    const harness = mountPagedHarness(async () => null);
+    await harness.render();
+    expect(harness.view().hasHiddenOlder).toBe(true);
+    expect(harness.view().canBackfillOlder).toBe(false);
+
+    scroller().focus();
+    const homeEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" });
+    await act(async () => {
+      scroller().dispatchEvent(homeEvent);
+    });
+    expect(homeEvent.defaultPrevented).toBe(true);
+    expect(harness.view().hasHiddenOlder).toBe(false);
+    expect(mountApi.range.start).toBe(0);
+    expect(scroller().scrollTop).toBe(0);
+    expect(mounted()[0]?.dataset.messageId).toBe("mem-0");
+  });
+
+  it("cancels an in-flight paged Home seek when the user scrolls and keeps their reading anchor", async () => {
+    const pages = [makePage("c0", 100), makePage("c1", 100), makePage("c2", 100)];
+    const reads: number[] = [];
+    let releasePage1!: () => void;
+    const page1Gate = new Promise<void>((resolve) => { releasePage1 = resolve; });
+    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 2 * MB, end: 3 * MB }, rows: pages[2] });
+    const harness = mountPagedHarness(async (before) => {
+      const start = before - MB;
+      const pageIndex = start / MB;
+      reads.push(pageIndex);
+      if (pageIndex === 1) await page1Gate;
+      const pageRows = pages[pageIndex];
+      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
+        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
+        : null;
+    });
+    await harness.render();
+
+    scroller().focus();
+    await act(async () => {
+      scroller().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" }));
+    });
+    expect(reads).toEqual([1]);
+    expect(scroller().scrollTop).toBe(0);
+
+    // User scrolls down while page 1 is still loading.
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 200 }));
+      scroller().scrollTop = 600;
+      scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+      scroller().dispatchEvent(new Event("scrollend"));
+      const callbacks = Array.from(frames.values());
+      frames.clear();
+      callbacks.forEach((callback) => callback(0));
+    });
+    const anchorRow = mounted().find((row) => row.offsetTop >= scroller().scrollTop)!;
+    const anchorId = anchorRow.dataset.messageId!;
+    const anchorBefore = anchorRow.offsetTop - scroller().scrollTop;
+
+    // Resolving page 1 must hold the user's scrolled anchor and must not pull them back to 0 or load page 0.
+    await act(async () => {
+      releasePage1();
+    });
+    expect(reads).toEqual([1]);
+    expect(scroller().scrollTop).toBeGreaterThan(600);
+    expect(host.querySelector<HTMLElement>(`[data-message-id="${anchorId}"]`)!.offsetTop - scroller().scrollTop).toBe(anchorBefore);
+  });
+
+  it("settles cleanly on a stalled page without looping and resumes on a subsequent Home at scrollTop 0", async () => {
+    const pages = [makePage("r0", 100), makePage("r1", 100), makePage("r2", 100)];
+    const reads: number[] = [];
+    let stallFirst = true;
+    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 2 * MB, end: 3 * MB }, rows: pages[2] });
+    const harness = mountPagedHarness(async (before) => {
+      const start = before - MB;
+      const pageIndex = start / MB;
+      reads.push(pageIndex);
+      if (stallFirst) {
+        stallFirst = false;
+        return { cursor: before, consumedBytes: 0, rows: 0 };
+      }
+      const pageRows = pages[pageIndex];
+      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
+        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
+        : null;
+    });
+    await harness.render();
+
+    scroller().focus();
+    await act(async () => {
+      scroller().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" }));
+    });
+    expect(reads).toEqual([1]);
+    expect(harness.view().backfillNotice).toBe("stalled_cursor");
+    expect(scroller().scrollTop).toBe(0);
+    expect(mounted()[0]?.dataset.messageId).toBe("r2-0");
+
+    // Pressing Home again while already at scrollTop 0 retries and reaches the true conversation start.
+    const retryHome = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" });
+    await act(async () => {
+      scroller().dispatchEvent(retryHome);
+    });
+    expect(retryHome.defaultPrevented).toBe(true);
+    expect(reads).toEqual([1, 1, 0]);
+    expect(harness.view().canBackfillOlder).toBe(false);
+    expect(scroller().scrollTop).toBe(0);
+    expect(mounted()[0]?.dataset.messageId).toBe("r0-0");
   });
 });
