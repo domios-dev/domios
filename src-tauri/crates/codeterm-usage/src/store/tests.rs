@@ -129,7 +129,7 @@ fn get_latest_skips_parse_failures() {
     assert_eq!(latest.session_pct, Some(42.0));
     let hist = store.get_history("claude", 0, 10, None).unwrap();
     assert_eq!(hist.len(), 1, "history contains only the good reading");
-    let hist = failed_rows(&store, "claude");
+    let hist = failed_rows(&store, &good.provider);
     assert_eq!(
         hist[0].failure_reason.as_deref(),
         Some("PARSE_ERROR: regex panic")
