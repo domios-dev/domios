@@ -405,15 +405,19 @@ impl ServiceContext {
             let tab = mux.get_tab(&canonical_tab_id);
             let provider_id = tab.and_then(|tab| tab.agent_type.clone());
             let session_id = tab.and_then(|tab| tab.agent_session_id.clone());
-            let cron_owned = cleanup != TabCloseCleanup::KeepPad
-                && tab.is_some_and(|tab| {
-                    tab.role_profile.as_deref() == Some("curator")
-                        && self.run_watcher.owns_cron_cleanup_for_tab(tab)
-                });
+            let cron_owner = tab
+                .filter(|tab| {
+                    cleanup != TabCloseCleanup::KeepPad
+                        && tab.role_profile.as_deref() == Some("curator")
+                })
+                .and_then(|tab| self.run_watcher.cron_cleanup_owner_for_tab(tab));
             let reservation = reserve(&mut mux, &canonical_tab_id)?;
-            if cron_owned {
+            if let Some(owner) = cron_owner {
                 mux.abort_tab_close(&reservation);
                 drop(mux);
+                if self.run_watcher.recover_curator_close(self, &owner)? {
+                    return Ok(());
+                }
                 if let Some(policy) = self.role_policy_for_tab(&canonical_tab_id) {
                     return policy.tab_closed(self, &canonical_tab_id);
                 }

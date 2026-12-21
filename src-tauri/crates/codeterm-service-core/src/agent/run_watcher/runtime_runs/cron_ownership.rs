@@ -176,11 +176,22 @@ impl RunWatcherRegistry {
     }
 
     pub fn owns_cron_cleanup_for_tab(&self, tab: &crate::multiplexer::types::Tab) -> bool {
-        self.cron_cleanup.lock().values().any(|entry| {
-            entry.owner.tab_id == tab.id
-                && entry.owner.binding_nonce == tab.session_binding_nonce
-                && (tab.pty_id.is_none() || entry.owner.pty_id == tab.pty_id)
-        })
+        self.cron_cleanup_owner_for_tab(tab).is_some()
+    }
+
+    pub(crate) fn cron_cleanup_owner_for_tab(
+        &self,
+        tab: &crate::multiplexer::types::Tab,
+    ) -> Option<CronRunAuthority> {
+        self.cron_cleanup
+            .lock()
+            .values()
+            .find(|entry| {
+                entry.owner.tab_id == tab.id
+                    && entry.owner.binding_nonce == tab.session_binding_nonce
+                    && (tab.pty_id.is_none() || entry.owner.pty_id == tab.pty_id)
+            })
+            .map(|entry| entry.owner.clone())
     }
 
     pub fn settle_closed_role_cron(

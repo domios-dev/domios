@@ -8,8 +8,16 @@ use codeterm_service_core::service::spawn::TabHandle;
 
 #[test]
 fn scheduled_retry_releases_stale_owner_launches_and_finishes_after_cleanup_fence() {
+    check_scheduled_retry(false);
+}
+
+#[test]
+fn owner_close_releases_live_tab_with_proven_terminal_collision() {
+    check_scheduled_retry(true);
+}
+
+fn check_scheduled_retry(old_tab_alive: bool) {
     const OLD_RUN: &str = "previous-run";
-    const OLD_TAB: &str = "previous-tab";
     let clock = MockClock::starting_at(NOW);
     let (fixture, id, cron) = fixture_with_clock(false, clock.clone());
     let service = &fixture.service;
@@ -22,6 +30,18 @@ fn scheduled_retry_releases_stale_owner_launches_and_finishes_after_cleanup_fenc
     let state = service.control_loop_show(&id).unwrap();
     let job = state.cron_id.unwrap();
     let retry = state.next_at.unwrap();
+    let old_tab = if old_tab_alive {
+        let mut mux = service.mux.write();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.team_id = Some(team.clone());
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab.session_binding_nonce = Some("original-generation".into());
+        id
+    } else {
+        "previous-tab".into()
+    };
     let old = CronRunInfo {
         scheduled_occurrence_at: None,
         fired_at: None,
@@ -33,7 +53,7 @@ fn scheduled_retry_releases_stale_owner_launches_and_finishes_after_cleanup_fenc
         started_at: NOW - 1_000,
         finished_at: None,
         status: CronRunStatus::Running,
-        tab_id: Some(OLD_TAB.into()),
+        tab_id: Some(old_tab.clone()),
         session_id: None,
         cwd: None,
         summary: None,
@@ -42,7 +62,7 @@ fn scheduled_retry_releases_stale_owner_launches_and_finishes_after_cleanup_fenc
     // Seed the same durable boundary as the production terminal collision.
     service
         .run_watcher
-        .seed_curator_terminal_collision_for_test(service, &cron, &job, OLD_RUN, OLD_TAB)
+        .seed_curator_terminal_collision_for_test(service, &cron, &job, OLD_RUN, &old_tab)
         .unwrap();
     commit(&cron, |store| store.prepare_record_run(&job, old.clone())).unwrap();
     finish_run_with_summary(
@@ -55,6 +75,17 @@ fn scheduled_retry_releases_stale_owner_launches_and_finishes_after_cleanup_fenc
     )
     .unwrap();
     let previous = cron.lock().run_receipt(&job, OLD_RUN).unwrap().clone();
+    if old_tab_alive {
+        assert!(service.mux.read().get_tab(&old_tab).is_some());
+        service.close_tab_guarded(None, &old_tab, true).unwrap();
+        assert!(service.mux.read().get_tab(&old_tab).is_none());
+        assert!(cron
+            .lock()
+            .log_file(&job, OLD_RUN)
+            .unwrap()
+            .with_extension("terminal-adjudicated.json")
+            .exists());
+    }
     service
         .plan_store
         .edit_plan_fixture(&id, NOW, |plan| {

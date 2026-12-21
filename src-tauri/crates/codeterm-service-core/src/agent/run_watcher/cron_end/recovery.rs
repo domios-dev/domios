@@ -1,7 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -138,6 +138,7 @@ pub(crate) struct Recovery {
     root: Option<PathBuf>,
     digest: Option<String>,
     pub(super) records: BTreeMap<(String, String), Record>,
+    abandoned: BTreeSet<(String, String)>,
     incident: Option<String>,
     restored: bool,
     restoring: bool,
@@ -320,6 +321,7 @@ impl Recovery {
             .save(&bytes)?;
         self.digest = Some(digest(bytes.as_bytes()));
         self.records = next;
+        self.abandoned.retain(|key| self.records.contains_key(key));
         Ok(())
     }
 }
@@ -670,7 +672,7 @@ impl super::super::RunWatcherRegistry {
             return Err("Cron cancellation owns admission; no new occurrence was reserved".into());
         }
         if let Some(record) = recovery.records.get(&identity) {
-            return if record.phase == Phase::Planned {
+            return if record.phase == Phase::Planned && !recovery.abandoned.contains(&identity) {
                 Ok(())
             } else {
                 Err("The original launch already owns this occurrence; replacement allocation is refused".into())
@@ -710,8 +712,8 @@ impl super::super::RunWatcherRegistry {
         let record = next
             .get_mut(&identity)
             .ok_or("Cron allocation has no original reservation")?;
-        if record.phase != Phase::Planned {
-            return Err("Cron allocation already has an original owner".into());
+        if record.phase != Phase::Planned || recovery.abandoned.contains(&identity) {
+            return Err("Cron allocation reservation is no longer available".into());
         }
         record.phase = Phase::Allocating;
         record.revision = record

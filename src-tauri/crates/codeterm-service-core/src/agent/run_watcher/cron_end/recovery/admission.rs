@@ -16,28 +16,38 @@ impl Record {
 
 impl RunWatcherRegistry {
     pub(crate) fn defer_unspawned_cron(&self, job: &str, run: &str) -> Result<(), String> {
-        if let Some(mut record) = self.cron_record(job, run) {
+        let identity = key(job, run)?;
+        let mut record = {
+            let mut recovery = self.cron_recovery.lock();
+            let Some(record) = recovery.records.get(&identity).cloned() else {
+                return Ok(());
+            };
             if record.phase != Phase::Planned || !record.unspawned_on_recovery() {
                 return Err("Cron reservation already entered allocation".into());
             }
-            record.phase = Phase::Unspawned;
-            self.replace_cron_record(record)?;
-        }
-        Ok(())
+            recovery.abandoned.insert(identity);
+            record
+        };
+        record.phase = Phase::Unspawned;
+        self.replace_cron_record(record)
     }
 
     pub(crate) fn settle_unspawned_cron_slots(
         &self,
         cron: &crate::CronState,
     ) -> Result<(), CronCommitError> {
-        let pending: Vec<_> = self
-            .cron_recovery
-            .lock()
-            .records
-            .values()
-            .filter(|record| record.phase == Phase::Unspawned)
-            .cloned()
-            .collect();
+        let pending: Vec<_> = {
+            let recovery = self.cron_recovery.lock();
+            recovery
+                .records
+                .iter()
+                .filter(|(key, record)| {
+                    record.phase == Phase::Unspawned
+                        || (recovery.abandoned.contains(*key) && record.unspawned_on_recovery())
+                })
+                .map(|(_, record)| record.clone())
+                .collect()
+        };
         for record in pending {
             if let Err(error) = self.settle_unspawned_cron(cron, &record) {
                 if matches!(
@@ -103,6 +113,29 @@ impl RunWatcherRegistry {
             .map_err(CronCommitError::Refused)
     }
 
+    pub(crate) fn recover_curator_close(
+        &self,
+        svc: &ServiceContext,
+        owner: &CronRunAuthority,
+    ) -> Result<bool, String> {
+        let Some(cron) = svc.try_ext::<crate::CronState>() else {
+            return Ok(false);
+        };
+        let Some(record) = self
+            .cron_record(owner.job_id(), owner.run_id())
+            .filter(|record| {
+                record.owner.as_ref().is_some_and(|captured| {
+                    captured.tab == owner.tab_id()
+                        && captured.nonce.as_deref() == owner.nonce()
+                        && captured.pty.as_deref() == owner.pty_id()
+                })
+            })
+        else {
+            return Ok(false);
+        };
+        self.release_curator_terminal_collision(svc, cron, &record)
+    }
+
     pub(super) fn release_curator_terminal_collision(
         &self,
         svc: &ServiceContext,
@@ -147,15 +180,19 @@ impl RunWatcherRegistry {
             .lock()
             .get(&(job.clone(), run.clone()))
             .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
-        if !receipt
-            || finalizing
-            || self.cron_allocation_pending(job, run)
-            || svc.mux.read().get_tab(&owner.tab).is_some()
-            || crate::service::agent_runtime::engine::for_tab(&owner.tab).is_some()
-            || owner
+        if !receipt || finalizing || self.cron_allocation_pending(job, run) {
+            return Ok(false);
+        }
+        let tab_present = svc.mux.read().get_tab(&owner.tab).is_some();
+        let runtime = crate::service::agent_runtime::engine::for_tab(&owner.tab);
+        if runtime.is_some_and(|session| {
+            !tab_present
+                || Some(session.context.lock().binding_nonce.as_str()) != owner.nonce.as_deref()
+        }) || (!tab_present
+            && owner
                 .pty
                 .as_ref()
-                .is_some_and(|pty| svc.pty.lock().get_session(pty).is_some())
+                .is_some_and(|pty| svc.pty.lock().get_session(pty).is_some()))
         {
             return Ok(false);
         }
@@ -187,6 +224,9 @@ impl RunWatcherRegistry {
             binding_nonce: Some("original-generation".into()),
             pty_id: None,
         };
+        if owner.matches(&svc.mux.read()) {
+            self.retain_cron_cleanup(&owner, None);
+        }
         self.journal_cron_owner(&owner)?;
         self.journal_cron_intent(
             &owner,
