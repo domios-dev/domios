@@ -70,7 +70,7 @@ import { createElicitationHandler } from "./elicitation.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
 import { adoptMode } from "./planMode.mjs";
-import { createPlanUsageReader } from "./planUsage.mjs";
+import { createPlanUsageReader, supportsPlanUsage } from "./planUsage.mjs";
 import {
   StaleHistoryCursor,
   holdsUserMessage,
@@ -798,6 +798,7 @@ export class ClaudeSdkSessionManager {
         onAdoptedSettings: reusable.adoptSettings,
         isChangingSettings: reusable.isChanging,
         onRefreshContextUsage: reusable.refreshContextUsage,
+        usesPlanUsage: () => this.authState?.billingMode === "subscription" && supportsPlanUsage(reusable.queryHandle),
         onUnchosenFullAccess: () => { void leaveFullAccess(reusable, this.session, this.emit); },
       } : {}),
     };

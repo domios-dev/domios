@@ -101,6 +101,7 @@ for (const [method, reads] of [["subscription", 1], ["api", 0]] as const) {
     : { subscriptionType: "max", tokenSource: "oauth", authMethod: "oauth" };
   let calls = 0;
   let queries = 0;
+  const frames: { method?: string }[] = [];
   const manager = new ClaudeSdkSessionManager({
     nodeVersion: "v22.14.0",
     env: {
@@ -109,7 +110,7 @@ for (const [method, reads] of [["subscription", 1], ["api", 0]] as const) {
       DOMIOS_RUNTIME_BILLING_METHOD: method,
       DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
     },
-    emit: () => {},
+    emit: (frame: { method?: string }) => frames.push(frame),
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
@@ -122,6 +123,9 @@ for (const [method, reads] of [["subscription", 1], ["api", 0]] as const) {
               const session_id = user.session_id;
               yield { type: "system", subtype: "init", session_id };
               yield { type: "user", session_id, uuid: user.uuid, message: user.message };
+              yield { type: "rate_limit_event", session_id, rate_limit_info: {
+                rateLimitType: "seven_day", utilization: 0.08, resetsAt: 1_900_000_000, status: "allowed",
+              } };
               yield { type: "result", subtype: "success", session_id, result: "ok" };
             }
           })();
@@ -143,6 +147,7 @@ for (const [method, reads] of [["subscription", 1], ["api", 0]] as const) {
     }
     assert.equal(queries, 1);
     assert.equal(calls, reads);
+    assert.equal(frames.filter((frame) => frame.method === "rateLimits/updated").length, method === "subscription" ? 0 : 2);
   } finally {
     await manager.close();
     fs.rmSync(dir, { recursive: true, force: true });

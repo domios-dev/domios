@@ -100,8 +100,9 @@ fn riga_fall() -> Calendar<TransitionZone> {
     })
 }
 
-const RESETS_A: i64 = 9_000_000_000_000;
-const RESETS_B: i64 = RESETS_A + 7 * 24 * 3_600_000;
+const RESETS_A: i64 = 1_768_651_200_000;
+const RESETS_B: i64 = RESETS_A + DAY_MS;
+const PROBE: Option<i64> = Some(crate::store::UsageSource::Probe as i64);
 
 // Unique provider per test to avoid the static BASELINE_CACHE bleeding between parallel test threads.
 fn unique_provider(tag: &str) -> String {
@@ -125,12 +126,45 @@ fn insert(
     s.with_conn(|c| {
         c.execute(
             "INSERT INTO usage_snapshots (provider, account_id, captured_at, parsed_ok, \
-             session_pct, session_resets_at, weekly_pct, weekly_resets_at) \
-             VALUES (?1, NULL, ?2, 1, NULL, NULL, ?3, ?4)",
-            rusqlite::params![provider, captured_at, weekly_pct, weekly_resets_at],
+             session_pct, session_resets_at, weekly_pct, weekly_resets_at, source) \
+             VALUES (?1, NULL, ?2, 1, NULL, NULL, ?3, ?4, ?5)",
+            rusqlite::params![provider, captured_at, weekly_pct, weekly_resets_at, PROBE],
         )
         .unwrap();
     });
+}
+
+fn compute_day_actuals<Tz: TimeZone>(
+    store: &UsageStoreHandle,
+    provider: &str,
+    account: Option<&str>,
+    end: i64,
+    calendar: &Calendar<Tz>,
+) -> Result<Vec<DayActual>, String> {
+    let start = end - 7 * DAY_MS;
+    let windows = calendar.windows(start, end)?;
+    let samples =
+        store.with_conn(|conn| weekly_samples(conn, provider, account, PROBE, start, end))?;
+    Ok(cycle_actuals(&samples, &windows, start, end).1)
+}
+
+fn today_delta(
+    store: &UsageStoreHandle,
+    provider: &str,
+    now: i64,
+    end: i64,
+) -> Result<f64, String> {
+    let start = end - 7 * DAY_MS;
+    let today = local_start_of_day_ms(now);
+    let windows = Calendar(Local).windows(start, now + 1)?;
+    let samples =
+        store.with_conn(|conn| weekly_samples(conn, provider, None, PROBE, start, now))?;
+    Ok(cycle_actuals(&samples, &windows, start, end)
+        .1
+        .into_iter()
+        .find(|day| day.day_start_ms == today)
+        .and_then(|day| day.pct)
+        .unwrap_or(0.0))
 }
 
 fn now_at_hour(hour: u32) -> i64 {
@@ -164,9 +198,17 @@ fn projections_use_only_the_selected_account_including_the_usual_account() {
             ] {
                 conn.execute(
                     "INSERT INTO usage_snapshots (provider, account_id, captured_at, parsed_ok, \
-                     session_pct, session_resets_at, weekly_pct, weekly_resets_at) \
-                     VALUES (?1, ?2, ?3, 1, ?4, ?5, ?4, ?6)",
-                    rusqlite::params![provider, account, at, used, now + 3_600_000, RESETS_A],
+                     session_pct, session_resets_at, weekly_pct, weekly_resets_at, source) \
+                     VALUES (?1, ?2, ?3, 1, ?4, ?5, ?4, ?6, ?7)",
+                    rusqlite::params![
+                        provider,
+                        account,
+                        at,
+                        used,
+                        now + 3_600_000,
+                        RESETS_A,
+                        PROBE
+                    ],
                 )
                 .unwrap();
             }
@@ -206,7 +248,7 @@ fn cycle_reset_overnight_uses_intra_day_delta() {
     insert(&s, &p, yest, Some(95.0), Some(RESETS_A));
     insert(&s, &p, now - 3_600_000, Some(10.0), Some(RESETS_B));
     insert(&s, &p, now, Some(20.0), Some(RESETS_B));
-    let delta = today_delta(&s, &p, None, now, 20.0, RESETS_B).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_B).unwrap();
     assert!((delta - 10.0).abs() < 0.01, "got {}", delta);
 }
 
@@ -219,7 +261,7 @@ fn cross_day_no_reset_uses_yest_delta() {
     insert(&s, &p, yest, Some(6.0), Some(RESETS_A));
     insert(&s, &p, now - 3_600_000, Some(28.0), Some(RESETS_A));
     insert(&s, &p, now, Some(34.0), Some(RESETS_A));
-    let delta = today_delta(&s, &p, None, now, 34.0, RESETS_A).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
     assert!((delta - 28.0).abs() < 0.01, "got {}", delta);
 }
 
@@ -228,7 +270,7 @@ fn today_delta_no_data_is_zero() {
     let p = unique_provider("td-empty");
     let s = store();
     let now = now_at_hour(15);
-    let delta = today_delta(&s, &p, None, now, 0.0, RESETS_A).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
     assert_eq!(delta, 0.0);
 }
 
@@ -238,7 +280,10 @@ fn recent_rate_zero_when_single_sample() {
     let s = store();
     let now = now_at_hour(15);
     insert(&s, &p, now, Some(10.0), Some(RESETS_A));
-    let r = recent_rate(&s, &p, None, now).unwrap();
+    let r = s
+        .with_conn(|conn| weekly_samples(conn, &p, None, PROBE, now - DAY_MS, now))
+        .map(|samples| recent_envelope_rate(&samples, now - DAY_MS, RESETS_A, now))
+        .unwrap();
     assert_eq!(r, 0.0);
 }
 
@@ -249,7 +294,10 @@ fn recent_rate_zero_when_zero_dt() {
     let now = now_at_hour(15);
     insert(&s, &p, now, Some(10.0), Some(RESETS_A));
     insert(&s, &p, now, Some(11.0), Some(RESETS_A));
-    let r = recent_rate(&s, &p, None, now).unwrap();
+    let r = s
+        .with_conn(|conn| weekly_samples(conn, &p, None, PROBE, now - DAY_MS, now))
+        .map(|samples| recent_envelope_rate(&samples, now - DAY_MS, RESETS_A, now))
+        .unwrap();
     assert_eq!(r, 0.0);
 }
 
@@ -263,7 +311,7 @@ fn baseline_shape_sums_to_one() {
         insert(&s, &p, day + 13 * 3_600_000, Some(0.0), Some(RESETS_A));
         insert(&s, &p, day + 15 * 3_600_000, Some(20.0), Some(RESETS_A));
     }
-    let b = compute_baseline(&s, &p, None, today_start + 15 * 3_600_000).unwrap();
+    let b = compute_baseline(&s, &p, None, PROBE, today_start + 15 * 3_600_000).unwrap();
     let wd_sum: f64 = b.wd_hour_share.iter().sum();
     let we_sum: f64 = b.we_hour_share.iter().sum();
     assert!((wd_sum - 1.0).abs() < 0.001, "wd shape sum = {}", wd_sum);
@@ -282,7 +330,7 @@ fn ratio_clamped_to_two_when_we_far_exceeds_wd() {
         insert(&s, &p, day + 12 * 3_600_000, Some(0.0), Some(RESETS_A));
         insert(&s, &p, day + 14 * 3_600_000, Some(delta), Some(RESETS_A));
     }
-    let b = compute_baseline(&s, &p, None, today_start + 12 * 3_600_000).unwrap();
+    let b = compute_baseline(&s, &p, None, PROBE, today_start + 12 * 3_600_000).unwrap();
     assert!(
         b.we_to_wd_ratio <= 2.0 + 1e-9,
         "ratio = {}",
@@ -296,7 +344,7 @@ fn ratio_default_when_no_weekday_history() {
     let p = unique_provider("ratio-default");
     let s = store();
     let now = now_at_hour(15);
-    let b = compute_baseline(&s, &p, None, now).unwrap();
+    let b = compute_baseline(&s, &p, None, PROBE, now).unwrap();
     assert!(b.we_to_wd_ratio > 0.0);
     assert!(b.we_to_wd_ratio.is_finite());
 }
@@ -335,7 +383,7 @@ fn cache_invalidate_forces_recompute() {
             break;
         }
     }
-    let b1 = baseline_for(&s, &p, None, now).unwrap();
+    let b1 = baseline_for(&s, &p, None, PROBE, now).unwrap();
     assert!(b1.wd_total_avg > 0.0);
     let b1_dow_n_sum: u32 = b1.dow_n.iter().sum();
     // Add many more weekday samples — should NOT appear until we invalidate.
@@ -348,14 +396,14 @@ fn cache_invalidate_forces_recompute() {
         insert(&s, &p, day + 13 * 3_600_000, Some(0.0), Some(RESETS_A));
         insert(&s, &p, day + 15 * 3_600_000, Some(15.0), Some(RESETS_A));
     }
-    let b_cached = baseline_for(&s, &p, None, now).unwrap();
+    let b_cached = baseline_for(&s, &p, None, PROBE, now).unwrap();
     let b_cached_dow_n_sum: u32 = b_cached.dow_n.iter().sum();
     assert_eq!(
         b_cached_dow_n_sum, b1_dow_n_sum,
         "cached should not see new rows"
     );
     invalidate_cache(&p, None);
-    let b2 = baseline_for(&s, &p, None, now).unwrap();
+    let b2 = baseline_for(&s, &p, None, PROBE, now).unwrap();
     let b2_dow_n_sum: u32 = b2.dow_n.iter().sum();
     assert!(
         b2_dow_n_sum > b1_dow_n_sum,
@@ -389,7 +437,7 @@ fn shape_skips_offdevice_jump_pair() {
             break;
         }
     }
-    let b = compute_baseline(&s, &p, None, today_start + 12 * 3_600_000).unwrap();
+    let b = compute_baseline(&s, &p, None, PROBE, today_start + 12 * 3_600_000).unwrap();
     // Hour 19 should NOT be a giant spike — the jump was rejected.
     let h19_share = b.wd_hour_share[19];
     let h10_share = b.wd_hour_share[10];
@@ -429,7 +477,7 @@ fn median_resists_vacation_outlier() {
             break;
         }
     }
-    let b = compute_baseline(&s, &p, None, today_start + 12 * 3_600_000).unwrap();
+    let b = compute_baseline(&s, &p, None, PROBE, today_start + 12 * 3_600_000).unwrap();
     let mon = b.dow_total[1];
     assert!(
         (mon - 28.0).abs() < 5.0,
@@ -467,7 +515,7 @@ fn from_yest_used_when_near_midnight() {
     let near_midnight = today_start_ms - 60 * 60 * 1000;
     insert(&s, &p, near_midnight, Some(30.0), Some(RESETS_A));
     insert(&s, &p, now, Some(40.0), Some(RESETS_A));
-    let delta = today_delta(&s, &p, None, now, 40.0, RESETS_A).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
     assert!((delta - 10.0).abs() < 0.01, "got {}", delta);
 }
 
@@ -483,17 +531,13 @@ fn from_yest_ignored_when_gap_too_large() {
     let far_before_midnight = today_start_ms - 10 * 60 * 60 * 1000;
     insert(&s, &p, far_before_midnight, Some(34.0), Some(RESETS_A));
     insert(&s, &p, now, Some(50.0), Some(RESETS_A));
-    let delta = today_delta(&s, &p, None, now, 50.0, RESETS_A).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
     // The 16% gap delta must NOT appear as "spent today"
     assert!((delta - 0.0).abs() < 0.01, "expected 0, got {}", delta);
 }
 
-/// Mid-day cycle reset: snapshot drops mid-day from 98% → 0% (manual reset /
-/// plan upgrade). The pair-walk skips the negative jump, attributing only the
-/// post-reset climb to the day — not the bogus `MAX - MIN = 98%` MIN-fallback
-/// would've returned.
 #[test]
-fn mid_day_reset_skipped_in_pair_walk() {
+fn midday_drop_without_reset_evidence_keeps_the_cycle_peak() {
     let p = unique_provider("mid-day-reset");
     let s = store();
     let today_start = now_at_hour(0);
@@ -503,9 +547,8 @@ fn mid_day_reset_skipped_in_pair_walk() {
     insert(&s, &p, today_start + 10_800_000, Some(5.0), Some(RESETS_A));
     insert(&s, &p, today_start + 14_400_000, Some(8.0), Some(RESETS_A));
     let now = today_start + 14_400_000 + 1;
-    let delta = today_delta(&s, &p, None, now, 8.0, RESETS_A).unwrap();
-    // Pre-reset 95→98 = +3, post-reset 0→5→8 = +8. Negative 98→0 dropped.
-    assert!((delta - 11.0).abs() < 0.01, "expected 11, got {}", delta);
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
+    assert_eq!(delta, 3.0);
 }
 
 /// Same large-gap scenario but with multiple readings today: the intra-day
@@ -520,7 +563,7 @@ fn from_yest_gap_with_intra_day_readings() {
     insert(&s, &p, far_before_midnight, Some(34.0), Some(RESETS_A));
     insert(&s, &p, now_at_hour(10), Some(50.0), Some(RESETS_A));
     insert(&s, &p, now, Some(58.0), Some(RESETS_A));
-    let delta = today_delta(&s, &p, None, now, 58.0, RESETS_A).unwrap();
+    let delta = today_delta(&s, &p, now, RESETS_A).unwrap();
     // from_today_min = 58 - 50 = 8 (genuine intra-day activity)
     assert!((delta - 8.0).abs() < 0.01, "expected 8, got {}", delta);
 }
@@ -822,10 +865,11 @@ fn actuals_attribute_midnight_and_both_repeated_hours_once() {
     let totals: Vec<_> = actuals.iter().filter_map(|a| a.pct).collect();
     assert_eq!(totals, [1.0, 20.0, 24.0]);
     assert_eq!(totals.iter().sum::<f64>(), 45.0);
-    assert_eq!(
-        latest_weekly(&s, &p, None, reset - 1).unwrap(),
-        Some((45.0, reset))
-    );
+    let week = active_weekly_samples(&s, &p, None, PROBE, reset - 1, &calendar)
+        .unwrap()
+        .unwrap();
+    assert_eq!(week.end, reset);
+    assert_eq!(week.samples.last().map(|sample| sample.pct), Some(45.0));
     let windows = calendar.windows(reset - 7 * DAY_MS, reset).unwrap();
     assert_eq!(windows.last().unwrap().end_ms, reset);
     assert!(windows.first().unwrap().start_ms <= reset - 7 * DAY_MS);
@@ -933,7 +977,7 @@ fn baseline_lookback_and_day_grouping_share_the_injected_calendar() {
         ] {
             insert(&s, &p, at, Some(pct), Some(RESETS_A));
         }
-        let b = compute_baseline_with_calendar(&s, &p, None, utc(now), &calendar).unwrap();
+        let b = compute_baseline_with_calendar(&s, &p, None, PROBE, utc(now), &calendar).unwrap();
         assert_eq!(b.dow_n[0], 1);
         assert_eq!(b.dow_total[0], 10.0);
         assert_eq!(b.dow_n.iter().sum::<u32>(), 2);
@@ -966,4 +1010,76 @@ fn midnight_resolution_chooses_earliest_fold_and_first_valid_gap_instant() {
         .start(day)
         .unwrap_err()
         .contains("local civil date does not exist"));
+}
+
+#[derive(serde::Deserialize)]
+struct CycleFixture {
+    name: String,
+    start: i64,
+    end: i64,
+    account: Option<String>,
+    source: i64,
+    current: f64,
+    actuals: Vec<Option<f64>>,
+    history: Vec<f32>,
+    samples: Vec<FixtureReading>,
+}
+
+type FixtureReading = (i64, Option<f64>, Option<i64>, i64, Option<String>, bool);
+
+#[test]
+fn shared_cycle_actuals_fixtures() {
+    let fixtures: Vec<CycleFixture> = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/usage/cycle-actuals.json"
+    ))
+    .unwrap();
+    for fixture in fixtures {
+        let store = store();
+        let provider = unique_provider("parity");
+        let account = fixture.account.as_deref();
+        store.with_conn(|conn| {
+            for (at, pct, reset, source, account, parsed) in fixture.samples {
+                conn.execute(
+                    "INSERT INTO usage_snapshots
+                    (provider, account_id, source, captured_at, weekly_pct, weekly_resets_at, parsed_ok)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![provider, account, source, at, pct, reset, parsed],
+                ).unwrap();
+            }
+        });
+        let (source, samples) = store.with_conn(|conn| {
+            let source = active_source(conn, &provider, account).unwrap();
+            let samples =
+                weekly_samples(conn, &provider, account, source, fixture.start, fixture.end)
+                    .unwrap();
+            (source, samples)
+        });
+        assert_eq!(source, Some(fixture.source), "{}", fixture.name);
+        let windows = Calendar(chrono::Utc)
+            .windows(fixture.start, fixture.end)
+            .unwrap();
+        let (current, actuals) = cycle_actuals(&samples, &windows, fixture.start, fixture.end);
+        let actuals: Vec<_> = actuals.iter().map(|day| day.pct).collect();
+        assert_eq!(current, Some(fixture.current), "{}", fixture.name);
+        assert_eq!(actuals, fixture.actuals, "{}", fixture.name);
+        assert!(actuals.into_iter().flatten().sum::<f64>() <= fixture.current);
+        let history = store.get_history(&provider, 0, 100, account).unwrap();
+        assert!(history
+            .iter()
+            .all(|row| row.parsed_ok && row.account_id.as_deref() == account));
+        assert_eq!(
+            history
+                .iter()
+                .filter_map(|row| row.weekly_pct)
+                .collect::<Vec<_>>(),
+            fixture.history
+        );
+        assert_eq!(
+            store
+                .get_latest(&provider, account)
+                .unwrap()
+                .map(|row| row.captured_at),
+            history.first().map(|row| row.captured_at),
+        );
+    }
 }

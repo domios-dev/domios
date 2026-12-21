@@ -22,6 +22,15 @@ fn guarded_snapshot(
     s
 }
 
+fn failed_rows(store: &UsageStore, provider: &str) -> Vec<UsageSnapshotRow> {
+    store.with_conn(|conn| {
+        let sql = format!("{SELECT_HEADER} WHERE provider = ?1 AND parsed_ok = 0 ORDER BY id DESC");
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let rows = stmt.query_map([provider], row_to_header).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    })
+}
+
 #[test]
 fn add_missing_columns_migrates_pre_spend_db() {
     // Pre-spend schema: original columns only, no spend_* yet.
@@ -119,7 +128,8 @@ fn get_latest_skips_parse_failures() {
     assert!(latest.parsed_ok, "get_latest must skip failed snapshots");
     assert_eq!(latest.session_pct, Some(42.0));
     let hist = store.get_history("claude", 0, 10, None).unwrap();
-    assert_eq!(hist.len(), 2, "history still contains the failure row");
+    assert_eq!(hist.len(), 1, "history contains only the good reading");
+    let hist = failed_rows(&store, "claude");
     assert_eq!(
         hist[0].failure_reason.as_deref(),
         Some("PARSE_ERROR: regex panic")
@@ -156,7 +166,7 @@ fn codex_zero_zero_with_backward_resets_is_rejected() {
 
     let latest = store.get_latest("codex", None).unwrap().unwrap();
     assert_eq!(latest.session_pct, Some(6.0));
-    let hist = store.get_history("codex", 0, 10, None).unwrap();
+    let hist = failed_rows(&store, "codex");
     assert!(!hist[0].parsed_ok);
     assert_eq!(hist[0].session_pct, Some(0.0));
     assert_eq!(hist[0].weekly_pct, Some(0.0));
@@ -193,7 +203,7 @@ fn codex_hundred_hundred_with_identical_resets_is_rejected() {
     );
     store.insert_snapshot(&bad).unwrap();
 
-    let hist = store.get_history("codex", 0, 10, None).unwrap();
+    let hist = failed_rows(&store, "codex");
     assert!(!hist[0].parsed_ok);
     assert!(hist[0]
         .failure_reason
@@ -390,7 +400,8 @@ fn failure_taxonomy_is_persisted_in_reason_prefix() {
             .unwrap();
     }
 
-    let hist = store.get_history("cursor", 0, 10, None).unwrap();
+    assert!(store.get_history("cursor", 0, 10, None).unwrap().is_empty());
+    let hist = failed_rows(&store, "cursor");
     let mut reasons: Vec<_> = hist
         .iter()
         .filter_map(|row| row.failure_reason.as_deref())
@@ -490,7 +501,7 @@ fn account_id_filter_isolation() {
             .get_provider_history(&s1.provider, 0, 10)
             .unwrap()
             .len(),
-        4
+        3
     );
     let absent = store
         .get_daily_rollup(&s1.provider, 0, Some("absent"))
@@ -543,8 +554,25 @@ fn validated_runtime_snapshots_accept_extremes_without_text_probe_heuristics() {
     store.insert_runtime_snapshot(&full).unwrap();
     let zero = guarded_snapshot(3000, 0.0, 0.0, 4000, 8000);
     store.insert_runtime_snapshot(&zero).unwrap();
+    store
+        .insert_failure(&previous.provider, None, None, "foreign source", None)
+        .unwrap();
+    store.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO usage_snapshots (provider, captured_at, parsed_ok, weekly_pct)
+             VALUES (?1, 4000, 1, 99)",
+            [&previous.provider],
+        )
+        .unwrap();
+    });
+    let current = store
+        .get_latest_with_stale_reason(&previous.provider, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.captured_at, 3000);
+    assert_eq!(current.failure_reason, None);
     let rows = store.get_history(&previous.provider, 0, 10, None).unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 2);
     assert!(rows
         .iter()
         .all(|row| row.parsed_ok && row.failure_reason.is_none()));

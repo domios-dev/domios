@@ -7,6 +7,10 @@ const READ_TIMEOUT_MS = 10_000;
 const WEEK_MINUTES = 10_080;
 const MAX_WINDOWS = 6;
 
+export function supportsPlanUsage(queryHandle) {
+  return typeof queryHandle?.[USAGE_METHOD] === "function";
+}
+
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** Utilization here is already 0-100, unlike the fraction a rate_limit_event carries. */
@@ -65,7 +69,7 @@ export function createPlanUsageReader({ emit, now = Date.now, timeoutMs = READ_T
     lastStartedAt = startedAt;
     let failure = null;
     try {
-      if (typeof queryHandle?.[USAGE_METHOD] !== "function") {
+      if (!supportsPlanUsage(queryHandle)) {
         failure = "not supported by this SDK";
       } else {
         // Without skipBehaviors the CLI scans every local transcript.

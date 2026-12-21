@@ -863,7 +863,16 @@
   border-color: color-mix(in srgb, var(--u-overlay-3) 60%, var(--ct-accent, #6366f1) 40%);
 }
 
-.ct-usage-chart-wrap { margin-bottom: 14px; }
+.ct-usage-chart-wrap { position: relative; margin-bottom: 14px; }
+.ct-usage-chart-tip {
+  position: absolute;
+  top: 24px;
+  width: min(220px, 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+.ct-usage-chart-tip > .ct-usage-tip { min-width: 0; }
+.ct-usage-chart-tip > .ct-usage-tip::after { display: none; }
 .ct-usage-chart-head {
   display: flex;
   align-items: baseline;

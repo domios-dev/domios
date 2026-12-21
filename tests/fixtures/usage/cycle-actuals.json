@@ -1,0 +1,80 @@
+[
+  {
+    "name": "oscillation across midnight",
+    "start": 864000000,
+    "end": 1123200000,
+    "account": null,
+    "source": 3,
+    "current": 9,
+    "actuals": [1, 0, null],
+    "history": [8, 9, 8, 9, 9, 8, 8, 9, 8],
+    "samples": [
+      [943200000, 8, 1123200000, 3, null, true],
+      [946800000, 9, 1123200000, 3, null, true],
+      [948600000, 8, 1123200000, 3, null, true],
+      [950760000, 8, 1123200000, 3, null, true],
+      [954000000, 9, 1123230000, 3, null, true],
+      [957600000, 9, 1123200000, 3, null, true],
+      [961200000, 8, 1123200000, 3, null, true],
+      [964800000, 9, 1123200000, 3, null, true],
+      [968400000, 8, 1123200000, 3, null, true]
+    ]
+  },
+  {
+    "name": "explicit reset starts a new cycle",
+    "start": 864000000,
+    "end": 1123200000,
+    "account": null,
+    "source": 3,
+    "current": 4,
+    "actuals": [3, null, null],
+    "history": [3, 4, 1, 99, 98],
+    "samples": [
+      [864000000, 98, 871200000, 3, null, true],
+      [867600000, 99, null, 3, null, true],
+      [871200000, 1, 1123200000, 3, null, true],
+      [874800000, 4, 1123200000, 3, null, true],
+      [878400000, 3, 1123200000, 3, null, true]
+    ]
+  },
+  {
+    "name": "gap preserves the high-water mark without crediting its jump",
+    "start": 864000000,
+    "end": 1123200000,
+    "account": null,
+    "source": 3,
+    "current": 100,
+    "actuals": [10, null, 40],
+    "history": [120, 60, 50, 40, 60, 50],
+    "samples": [
+      [892800000, 50, 1123200000, 3, null, true],
+      [896400000, 60, 1123200000, 3, null, true],
+      [1040400000, 40, 1123200000, 3, null, true],
+      [1044000000, 50, null, 3, null, true],
+      [1047600000, 60, 1123200000, 3, null, true],
+      [1051200000, 120, null, 3, null, true]
+    ]
+  },
+  {
+    "name": "interleaved sources and accounts",
+    "start": 864000000,
+    "end": 1123200000,
+    "account": "work",
+    "source": 3,
+    "current": 9,
+    "actuals": [1, 0, null],
+    "history": [8, 9, 8, 9, 8],
+    "samples": [
+      [943200000, 8, 1123200000, 3, "work", true],
+      [945000000, 40, 1123200000, 2, "work", true],
+      [946800000, 9, 1123200000, 3, "work", true],
+      [947700000, 99, 1123200000, 3, "other", true],
+      [948600000, 88, 1123200000, 3, "work", false],
+      [950760000, 8, 1123200000, 3, "work", true],
+      [951120000, 70, 1123200000, 2, "work", true],
+      [954000000, 9, 1123200000, 3, "work", true],
+      [957600000, null, 1123200000, 3, "work", true],
+      [961200000, 8, 1123200000, 3, "work", true]
+    ]
+  }
+]

@@ -10,6 +10,7 @@ use std::time::Duration;
 use codeterm_plugin::agent_runtime::{
     limits_source, RuntimeLaunchProfile, RuntimeProfileLimitsSource,
 };
+use codeterm_usage::store::UsageSource;
 use parking_lot::Mutex;
 
 use super::store::{UsageFailureKind, UsageStoreHandle};
@@ -175,10 +176,18 @@ pub(crate) fn spawn_refresh(
         in_flight().lock().remove(&key);
         let account = Some(account.as_str());
         let inserted = match outcome {
-            Ok(snapshot) => store.insert_snapshot(&super::poller::usage_sample(&snapshot)),
-            Err((kind, reason)) => {
-                store.insert_failure_kind(&provider, account, None, kind, &reason, None)
-            }
+            Ok(snapshot) => store.insert_snapshot_from(
+                &super::poller::usage_sample(&snapshot),
+                UsageSource::Profile,
+            ),
+            Err((kind, reason)) => store.insert_failure_from(
+                (&provider, account),
+                UsageSource::Profile,
+                None,
+                kind,
+                &reason,
+                None,
+            ),
         };
         match inserted {
             Ok(id) => {

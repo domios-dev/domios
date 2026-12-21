@@ -12,6 +12,9 @@ import {
   buildMonthBuckets,
   buildWeekBuckets,
   buildYearBuckets,
+  hasQuotaSample,
+  weekDayWindows,
+  weeklyActuals,
 } from "./cycle";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { scopedUsageArgs, useUsageMachine } from "../../hooks/usageMachine";
@@ -37,7 +40,8 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const refreshStartRef = useRef<number>(0);
   const since = useMemo(() => Date.now() - RANGE_MS[range], [range]);
   const limit = range === "week" ? 500 : range === "month" ? 2000 : 8000;
-  const { rows, refetch: readHistory } = useUsageHistory({ provider, accountId, sinceMs: since, limit });
+  const { rows: history, refetch: readHistory } = useUsageHistory({ provider, accountId, sinceMs: since, limit });
+  const rows = useMemo(() => history.filter(hasQuotaSample), [history]);
   const { projection, refetch: readProjection } = useUsageProjection({ provider, accountId });
 
   useEffect(() => {
@@ -74,25 +78,24 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     }
   };
 
-  const cycle = useMemo(() => activeWeeklyCycle(rows), [rows]);
-
-  const bucketProj = projection?.weekly
+  const now = Date.now();
+  const cycle = activeWeeklyCycle(rows, now);
+  const { currentPct, dayActuals } = weeklyActuals(
+    rows, weekDayWindows(cycle.start, cycle.end), cycle.start, cycle.end, now,
+  );
+  const weeklyProjection = projection?.weekly;
+  const bucketProj = weeklyProjection && currentPct != null
     ? {
-        avgWeekdaySpend: projection.weekly.avg_weekday_spend,
-        avgWeekendSpend: projection.weekly.avg_weekend_spend,
-        dowEstimates: projection.weekly.dow_estimates,
-        restOfTodayEst: projection.weekly.rest_of_today_est,
-        dayActuals: projection.weekly.day_actuals,
+        avgWeekdaySpend: weeklyProjection.avg_weekday_spend,
+        avgWeekendSpend: weeklyProjection.avg_weekend_spend,
+        dowEstimates: weeklyProjection.dow_estimates,
+        restOfTodayEst: weeklyProjection.rest_of_today_est,
+        dayActuals,
       }
     : null;
-  const buckets = useMemo(() => {
-    const now = Date.now();
-    if (range === "week") {
-      return buildWeekBuckets(rows, cycle.start, cycle.end, bucketProj);
-    }
-    if (range === "month") return buildMonthBuckets(rows, now);
-    return buildYearBuckets(rows, now);
-  }, [rows, range, bucketProj, cycle.start, cycle.end]);
+  const buckets = range === "week"
+    ? buildWeekBuckets(rows, cycle.start, cycle.end, bucketProj, now)
+    : range === "month" ? buildMonthBuckets(rows, now) : buildYearBuckets(rows, now);
 
   const rangeLabel = useMemo(() => {
     if (range === "week") {
@@ -106,7 +109,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   }, [cycle.start, cycle.end, range]);
 
   const summary = useMemo(() => computeSummary(rows), [rows]);
-  const showProjection = range === "week";
+  const showProjection = range === "week" && currentPct != null;
 
   const overlay = (
     <div className="ct-usage ct-usage-modal-overlay" onClick={onClose}>
@@ -140,9 +143,11 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
           </div>
 
           <div className="ct-usage-summary">
-            <Stat label="avg session usage" value={summary.avgSession} state={classify(summary.avgSession)} />
+            {summary.avgSession != null && (
+              <Stat label="avg session usage" value={summary.avgSession} state={classify(summary.avgSession)} />
+            )}
             <Stat label="avg weekly used" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
-            <Stat label="current weekly usage" value={summary.latestWeekly} state={classify(summary.latestWeekly)} />
+            <Stat label="current weekly usage" value={currentPct} state={classify(currentPct)} />
           </div>
 
           <UsageChart
@@ -219,46 +224,27 @@ function Stat({ label, value, state, sub }: StatProps) {
   );
 }
 
-interface Summary {
-  avgSession: number | null;
-  avgWeekly: number | null;
-  latestWeekly: number | null;
-  latestAt: number | null;
-  samples: number;
-}
-
-function computeSummary(rows: UsageSnapshot[]): Summary {
-  if (rows.length === 0) {
-    return { avgSession: null, avgWeekly: null, latestWeekly: null, latestAt: null, samples: 0 };
-  }
+function computeSummary(rows: UsageSnapshot[]) {
   let sessionSum = 0;
   let sessionCount = 0;
   let weeklySum = 0;
   let weeklyCount = 0;
-  let latestWeekly: number | null = null;
-  let latestAt = 0;
-  for (const r of rows) {
-    if (!r.parsed_ok) {
-      continue;
+  let latestAt: number | null = null;
+  for (const row of rows) {
+    if (row.session_pct != null) {
+      sessionSum += row.session_pct;
+      sessionCount++;
     }
-    if (r.session_pct != null) {
-      sessionSum += r.session_pct;
-      sessionCount += 1;
+    if (row.weekly_pct != null) {
+      weeklySum += row.weekly_pct;
+      weeklyCount++;
     }
-    if (r.weekly_pct != null) {
-      weeklySum += r.weekly_pct;
-      weeklyCount += 1;
-    }
-    if (r.captured_at >= latestAt) {
-      latestAt = r.captured_at;
-      latestWeekly = r.weekly_pct;
-    }
+    latestAt = Math.max(latestAt ?? row.captured_at, row.captured_at);
   }
   return {
     avgSession: sessionCount > 0 ? sessionSum / sessionCount : null,
     avgWeekly: weeklyCount > 0 ? weeklySum / weeklyCount : null,
-    latestWeekly,
-    latestAt: latestAt || null,
+    latestAt,
     samples: rows.length,
   };
 }

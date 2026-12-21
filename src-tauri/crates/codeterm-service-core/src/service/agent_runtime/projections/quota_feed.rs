@@ -484,7 +484,10 @@ pub(crate) fn ingest_statusline_quota_at(
         spend_resets_at_ms: None,
         raw_text: String::new(),
     };
-    let Ok(snapshot_id) = svc.usage_store.insert_runtime_snapshot(&sample) else {
+    let Ok(snapshot_id) = svc
+        .usage_store
+        .insert_snapshot_from(&sample, codeterm_usage::store::UsageSource::Statusline)
+    else {
         return false;
     };
     crate::usage::projection::invalidate_cache(&provider, account.as_deref());
