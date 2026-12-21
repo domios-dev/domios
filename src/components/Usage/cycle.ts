@@ -216,7 +216,7 @@ export function weeklyActuals(
       const value = Math.max(0, Math.min(100, row.weekly_pct!));
       const before = peak ?? value;
       const next = Math.max(before, value);
-      const attributable = pct != null || (previousAt != null && row.captured_at - previousAt <= midnightBridge);
+      const attributable: boolean = pct != null || (previousAt != null && row.captured_at - previousAt <= midnightBridge);
       pct = (pct ?? 0) + (attributable ? next - before : 0);
       peak = next;
       previousAt = row.captured_at;
