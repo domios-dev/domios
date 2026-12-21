@@ -4080,7 +4080,8 @@ function runtimeReduce(ctx, raw, frames) {
       case "rateLimits/updated": {
         const rateLimits = parseRateLimits(params.rateLimits);
         if (rateLimits.length > 0) {
-          events.push({ kind: "rateLimits", threadId, rateLimits });
+          const source = params.source === "plan" || params.source === "turn" ? params.source : void 0;
+          events.push({ kind: "rateLimits", threadId, rateLimits, ...source ? { source } : {} });
         }
         break;
       }
