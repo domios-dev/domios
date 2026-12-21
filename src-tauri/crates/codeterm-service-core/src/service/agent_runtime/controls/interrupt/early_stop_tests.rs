@@ -359,8 +359,10 @@ fn stop_when_nothing_was_sent_still_returns_not_working() {
 }
 
 #[test]
-fn idle_stop_decision_preserves_two_unwritten_owner_sends() {
-    let (fixture, tab, _peer, _cleanup) =
+fn stop_on_idle_queue_withdraws_only_head_and_wakes_following_send() {
+    use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
+
+    let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
     set_idle(&fixture.service, &tab);
     let store = &fixture.service.pending_delivery_payloads.user_sends;
@@ -384,20 +386,60 @@ fn idle_stop_decision_preserves_two_unwritten_owner_sends() {
     };
     fixture.service.chat_send_ledger.admit_user(&m2);
 
-    assert!(matches!(
-        store.stop_idle_queue(&tab, &HashSet::from([m1.send_id.clone()]), |record| {
-            record.send_id == m2.send_id
-        }),
-        Ok(Some(IdleStopQueue::Preserve))
-    ));
-    let ids = store
-        .queued(&tab)
-        .unwrap()
-        .into_iter()
-        .map(|record| record.send_id)
-        .collect::<Vec<_>>();
-    assert_eq!(ids, [m1.send_id, m2.send_id]);
-    assert!(store.receipts(&tab).unwrap().is_empty());
+    let expected_m2_id = m2.send_id.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(submit["method"], "fixture/submit");
+        assert_eq!(submit["params"]["sendId"], expected_m2_id);
+        assert_eq!(submit["params"]["input"]["text"], "second");
+        let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    let result = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+        fixture.service.clone(),
+        tab.clone(),
+    ))
+    .unwrap();
+    assert_eq!(result["stopped"], json!(true));
+    assert_eq!(result["reason"], json!("stopped"));
+
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+
+    let m1_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&m1.send_id)
+        .unwrap();
+    assert_eq!(
+        m1_status.state,
+        crate::service::chat_send_transaction::ChatSendState::Failed
+    );
+    assert_eq!(
+        m1_status.error.as_deref(),
+        Some(crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD)
+    );
+    let receipts = store.receipts(&tab).unwrap();
+    assert!(receipts
+        .iter()
+        .any(|receipt| receipt.send_id == m1.send_id && receipt.state == ReceiptState::Withdrawn));
+
+    let m2_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&m2.send_id)
+        .unwrap();
+    assert_ne!(
+        m2_status.state,
+        crate::service::chat_send_transaction::ChatSendState::Failed
+    );
 }
 
 #[test]

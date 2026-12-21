@@ -1,79 +1,12 @@
 use super::*;
 use crate::service::{
     chat_send_transaction::{ChatSendState, RPC_WITHDRAWN_UNREAD},
-    parked_user_delivery::test_support::{await_owner_idle, owner_wake_counts},
+    parked_user_delivery::test_support::owner_wake_counts,
+    pending_delivery_payloads::user_sends::continuity::ReceiptState,
 };
 
 #[test]
-fn idle_stop_withdraws_its_lone_head_even_when_a_follower_arrives_before_the_gate() {
-    let (fixture, tab, peer, _cleanup) =
-        engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
-    let svc = &fixture.service;
-    set_idle(svc, &tab);
-    let store = &svc.pending_delivery_payloads.user_sends;
-    let authority = svc.user_send_authority(&tab).unwrap();
-    let admit = |text, sequence| {
-        let reservation = store
-            .reserve(authority.clone(), None, || {
-                (uuid::Uuid::new_v4().to_string(), sequence)
-            })
-            .unwrap();
-        let record = store.admit(&reservation, text, text, None).unwrap();
-        svc.chat_send_ledger.admit_user(&record);
-        record
-    };
-    let head = admit("opaque head", 1);
-    let (_gate_hook, entered, release) = BeforeGateAcquireGuard::install(&tab);
-    let stop = crate::async_runtime::spawn(crate::service::stop_execution::stop_agent_turn(
-        svc.clone(),
-        tab.clone(),
-    ));
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), entered)
-            .await
-            .unwrap()
-            .unwrap();
-    });
-
-    let queued = store.queued(&tab).unwrap();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].send_id, head.send_id);
-    let follower = admit("opaque follower", 2);
-    assert_eq!(owner_wake_counts(svc, &tab), (0, 0));
-    release.send(()).unwrap();
-
-    let mut peer = BufReader::new(peer);
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let mut line = String::new();
-            assert!(peer.read_line(&mut line).await.unwrap() > 0);
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["method"], "fixture/submit");
-            assert_eq!(request["params"]["sendId"], follower.send_id);
-            assert_eq!(request["params"]["input"]["text"], "opaque follower");
-            let reply = json!({"id": request["id"], "result": {"turnId": "follower-turn"}});
-            peer.get_mut()
-                .write_all(format!("{reply}\n").as_bytes())
-                .await
-                .unwrap();
-            assert_eq!(stop.await.unwrap().unwrap()["stopped"], true);
-        })
-        .await
-        .unwrap();
-    });
-    await_owner_idle(&fixture, &tab);
-    assert!(store.queued(&tab).unwrap().is_empty());
-    let status = svc.chat_send_ledger.status(&head.send_id).unwrap();
-    assert_eq!(status.state, ChatSendState::Failed);
-    assert_eq!(status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
-    assert!(matches!(
-        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
-        Poll::Pending
-    ));
-}
-
-#[test]
-fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
+fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
     set_idle(&fixture.service, &tab);
@@ -90,7 +23,7 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     fixture.service.chat_send_ledger.admit_user(&m1);
     let m2 = {
         let r2 = store
-            .reserve(authority.clone(), Some("race-follow".into()), || {
+            .reserve(authority, Some("race-follow".into()), || {
                 (uuid::Uuid::new_v4().to_string(), 2)
             })
             .unwrap();
@@ -116,23 +49,12 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     assert_eq!(
         owner_wake_counts(&fixture.service, &tab),
         (0, 0),
-        "Stop must not wake user owner before acquiring session.gate"
+        "Stop must not wake user owner before acquiring session.gate and withdrawing head"
     );
     let queued = store.queued(&tab).unwrap();
     assert_eq!(queued.len(), 2);
     assert_eq!(queued[0].send_id, m1.send_id);
     assert_eq!(queued[1].send_id, m2.send_id);
-    let m3 = {
-        let reservation = store
-            .reserve(authority, Some("after-stop-press".into()), || {
-                (uuid::Uuid::new_v4().to_string(), 3)
-            })
-            .unwrap();
-        store
-            .admit(&reservation, "late third", "late third", None)
-            .unwrap()
-    };
-    fixture.service.chat_send_ledger.admit_user(&m3);
     let mut peer = BufReader::new(peer);
     assert!(
         matches!(
@@ -142,37 +64,17 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
         "no queued send may be written before Stop acquires session.gate"
     );
 
-    let expected_m1_id = m1.send_id.clone();
     let expected_m2_id = m2.send_id.clone();
-    let expected_m3_id = m3.send_id.clone();
     let server = crate::async_runtime::spawn(async move {
         let mut line = String::new();
         tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
             .await
-            .expect("timed out waiting for the batch submit frame")
+            .expect("timed out waiting for m2 submit frame")
             .unwrap();
         let submit: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(submit["method"], "fixture/submit");
-        assert_eq!(submit["params"]["sendId"], expected_m1_id);
-        assert!(submit["params"]["activeTurnId"].is_null());
-        let wire = submit["params"]["input"]["text"].as_str().unwrap();
-        assert!(wire.contains(&expected_m2_id));
-        assert!(wire.find("first").unwrap() < wire.find("second").unwrap());
-        assert!(!wire.contains("late third"));
-        assert!(!wire.contains(&expected_m3_id));
-        let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        line.clear();
-        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
-            .await
-            .expect("timed out waiting for the post-press submit frame")
-            .unwrap();
-        let submit: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(submit["params"]["sendId"], expected_m3_id);
-        assert_eq!(submit["params"]["input"]["text"], "late third");
+        assert_eq!(submit["params"]["sendId"], expected_m2_id);
+        assert_eq!(submit["params"]["input"]["text"], "second");
         let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
         peer.get_mut()
             .write_all(format!("{reply}\n").as_bytes())
@@ -192,18 +94,12 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     assert_eq!(result["stopped"], json!(true));
     assert_eq!(result["reason"], json!("stopped"));
 
-    let mut peer = crate::async_runtime::block_on(async {
+    let _peer = crate::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(5), server)
             .await
-            .expect("timed out waiting for the batch server task")
+            .expect("timed out waiting for m2 server task")
             .unwrap()
     });
-    await_owner_idle(&fixture, &tab);
-    assert!(store.queued(&tab).unwrap().is_empty());
-    assert!(matches!(
-        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
-        Poll::Pending
-    ));
 
     assert!(owner_wake_counts(&fixture.service, &tab).0 > 0);
     let m1_status = fixture
@@ -211,7 +107,12 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
         .chat_send_ledger
         .status(&m1.send_id)
         .unwrap();
-    assert_ne!(m1_status.state, ChatSendState::Failed);
+    assert_eq!(m1_status.state, ChatSendState::Failed);
+    assert_eq!(m1_status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
+    let receipts = store.receipts(&tab).unwrap();
+    assert!(receipts
+        .iter()
+        .any(|receipt| receipt.send_id == m1.send_id && receipt.state == ReceiptState::Withdrawn));
 
     let m2_status = fixture
         .service

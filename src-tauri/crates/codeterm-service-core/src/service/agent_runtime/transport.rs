@@ -343,13 +343,6 @@ pub(crate) async fn submit_loaded(
         .thread_id
         .clone()
         .ok_or_else(|| before_write(tab, RuntimeFailure::Superseded))?;
-    let digest_head = session.maps.lock().is_digest_head(send_id, &thread);
-    if context.active_turn_id.is_some() && digest_head {
-        return Err(before_write(
-            tab,
-            RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
-        ));
-    }
     let pending = svc.chat_send_ledger.status(send_id).ok_or_else(|| {
         before_write(
             tab,
@@ -410,19 +403,13 @@ pub(crate) async fn submit_loaded(
             return Err(before_write(tab, RuntimeFailure::Superseded));
         }
     }
-    if context.claimed_sends.len() >= MAX_RUNTIME_BATCH {
+    if context.claimed_sends.len() >= MAX_RUNTIME_BATCH
+        || serde_json::to_vec(&input).map_or(true, |value| value.len() > MAX_RUNTIME_VALUE_BYTES)
+    {
         return Err(before_write(
             tab,
-            RuntimeFailure::Refused("Runtime outstanding claim limit".into()),
+            RuntimeFailure::Refused("Runtime input or outstanding claim limit".into()),
         ));
-    }
-    if serde_json::to_vec(&input).map_or(true, |value| value.len() > MAX_RUNTIME_VALUE_BYTES) {
-        return Err(DeliveryError::TabBusyRefused {
-            tab: tab.into(),
-            detail: format!(
-                "{REJECTED_BEFORE_WRITE}: Runtime input exceeds the serialized size limit"
-            ),
-        });
     }
     if let Some(limit) = svc.tab_max_message_bytes(tab) {
         if input.text.len() > limit {
@@ -436,6 +423,19 @@ pub(crate) async fn submit_loaded(
             });
         }
     }
+    if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
+        let mut maps = session.maps.lock();
+        // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
+        let digest_head = maps.routed_input(&pending.send_id, &thread);
+        maps.sync_active_turn(&context);
+        if let Some(row) = digest_head {
+            maps.remember_routed_row(&pending.send_id, &thread, row)
+                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+        } else {
+            maps.remember_routed_input(&pending.send_id, &thread, frame)
+                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+        }
+    }
     let origin = classified.work_origin();
     let auth_guard =
         super::login::verify_send_auth_authority(svc, session, process, &context, origin)
@@ -447,49 +447,23 @@ pub(crate) async fn submit_loaded(
                 },
                 other => before_write(tab, other),
             })?;
-    engine::validate_binding(svc, session).map_err(|error| before_write(tab, error))?;
-    {
-        let mut current = session.context.lock();
-        if current.epoch != context.epoch
-            || current.binding_nonce != context.binding_nonce
-            || current.thread_id != context.thread_id
-        {
-            return Err(before_write(tab, RuntimeFailure::Superseded));
-        }
-        if digest_head && current.active_turn_id.is_some() {
-            return Err(before_write(
-                tab,
-                RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
-            ));
-        }
-        let mut maps = session.maps.lock();
-        maps.sync_active_turn(&current);
-        if digest_head {
-            if !maps.activate_digest_head(&pending.send_id, &current) {
-                return Err(before_write(tab, RuntimeFailure::Superseded));
-            }
-        } else if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
-            maps.remember_routed_input(&pending.send_id, &thread, frame)
-                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
-        }
-        if !svc.chat_send_ledger.bind_rpc_send(
-            &pending.send_id,
-            SendLiveBinding {
-                session_id: Some(thread.clone()),
-                binding_nonce: Some(context.binding_nonce.clone()),
-            },
-        ) {
-            return Err(DeliveryError::SubmitUnconfirmed {
-                tab: tab.into(),
-                detail: "Runtime send already claimed".into(),
-            });
-        }
-        current.claimed_sends.push(ClaimedSend {
-            send_id: pending.send_id.clone(),
-            thread_id: thread.clone(),
-            input: input.clone(),
+    if !svc.chat_send_ledger.bind_rpc_send(
+        &pending.send_id,
+        SendLiveBinding {
+            session_id: Some(thread.clone()),
+            binding_nonce: Some(context.binding_nonce.clone()),
+        },
+    ) {
+        return Err(DeliveryError::SubmitUnconfirmed {
+            tab: tab.into(),
+            detail: "Runtime send already claimed".into(),
         });
     }
+    session.context.lock().claimed_sends.push(ClaimedSend {
+        send_id: pending.send_id.clone(),
+        thread_id: thread.clone(),
+        input: input.clone(),
+    });
     let before_completion = session.completions.lock().sequence();
     let submitted_turn = context.active_turn_id.clone();
     let operation = submit_operation(&context, &thread, &pending.send_id, input);

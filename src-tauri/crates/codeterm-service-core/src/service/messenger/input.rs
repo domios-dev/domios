@@ -118,8 +118,6 @@ pub struct FramedDelivery {
     suffix: String,
     #[serde(default, skip_serializing_if = "InputProvenance::is_local")]
     provenance: InputProvenance,
-    #[serde(skip)]
-    direct_local_owner: bool,
 }
 
 impl FramedDelivery {
@@ -266,11 +264,6 @@ impl FramedDelivery {
         self.provenance = provenance;
         self
     }
-
-    pub(crate) fn with_direct_local_owner(mut self, direct: bool) -> Self {
-        self.direct_local_owner = direct;
-        self
-    }
 }
 
 impl Messenger {
@@ -281,7 +274,6 @@ impl Messenger {
             body: frame.body,
             suffix: frame.suffix,
             provenance: self.envelope.provenance(),
-            direct_local_owner: false,
         }
     }
 
@@ -300,7 +292,6 @@ impl Messenger {
             body: parsed.body.clone(),
             suffix: parsed.content[parsed.body.len()..].to_string(),
             provenance: InputProvenance::Local,
-            direct_local_owner: false,
         })
     }
 }
@@ -381,9 +372,6 @@ impl AgentInput {
 
     pub fn work_origin(&self) -> WorkOrigin {
         match self {
-            Self::Framed(frame) if frame.direct_local_owner && frame.provenance.is_local() => {
-                WorkOrigin::DirectOwner
-            }
             Self::Framed(frame) => frame.provenance.work_origin(),
             Self::Human(input) => input.origin,
             _ => WorkOrigin::Owner,
@@ -515,7 +503,6 @@ impl<'de> Deserialize<'de> for FramedDelivery {
             body: stored.body,
             suffix: stored.suffix,
             provenance: stored.provenance,
-            direct_local_owner: false,
         };
         if !frame.opening_tag.starts_with("<domios ") {
             return Err(<D::Error as serde::de::Error>::custom(
