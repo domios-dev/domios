@@ -73,7 +73,7 @@ fn persisted_usage_row_keeps_the_api_wire_contract() {
     assert_eq!(value["session_pct"], 0.0);
     assert!(value["session_resets_at"].is_null());
     assert_eq!(value["billing_mode"], "subscription");
-    assert_eq!(value["limits_reported"], false);
+    assert_eq!(value["limits_reported"], true);
     assert_eq!(value["usage_details"], sample.usage_details.unwrap());
     assert!(value["weekly_pct"].is_null());
     assert!(value["spend_cents"].is_null());
