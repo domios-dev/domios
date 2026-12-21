@@ -459,7 +459,7 @@ function TabSessionChatBody({
     revealMessage,
     revealElement, revealNeighborMessage,
   } = useChatScroll({
-    scrollRef: sharedScrollRef,
+    scrollRef: sharedScrollRef, contentRef: mountedWindow.contentRef,
     onViewportChange: mountedWindow.syncViewport,
     userScrollingRef: chatUserScrollingRef,
     reconcileDetachedLayout: mountedWindow.reconcileDetachedLayout,

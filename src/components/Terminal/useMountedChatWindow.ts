@@ -27,7 +27,7 @@ function mountedRowElements(el: HTMLElement): HTMLElement[] {
   return Array.from(el.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
 }
 
-function mountedRowTops(el: HTMLElement, elements = mountedRowElements(el), origin = el.getBoundingClientRect().top - el.scrollTop): MountedRowTops {
+function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = mountedRowElements(el), origin = el.getBoundingClientRect().top - el.scrollTop): MountedRowTops {
   const rows: ChatShiftAnchor[] = [];
   const heights: number[] = [];
   for (const row of elements) {
@@ -161,7 +161,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const pendingRangeRef = useRef(range);
   // The cache stores content coordinates so native-only movement can reuse its rows.
   const layoutEpochRef = useRef(0);
-  const measuredRowsRef = useRef<{ stamp: ChatRowsLayoutStamp; measured: MountedRowTops } | null>(null);
+  const measuredRowsRef = useRef<{
+    stamp: ChatRowsLayoutStamp & { elements: readonly HTMLElement[] };
+    measured: MountedRowTops;
+  } | null>(null);
   const measureRows = useCallback((el: HTMLElement, origin: number): MountedRowTops => {
     const container = rowsRef.current;
     if (!container) return mountedRowTops(el, mountedRowElements(el), origin);
@@ -348,9 +351,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     return snapshot;
   }, [followTailRef, measureRows, scrollRef, userScrollingRef]);
 
-  const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, requireRows = false) => {
-    const captured = reconcileLayout(intent, requireRows, flush);
-    if (!captured) return null;
+  const updateMountedRange = useCallback((captured: MountedViewport, captureAnchor: boolean, flush = false) => {
     const current = live.current;
     const { clientHeight, scrollTop, measured, prefix } = captured;
     // A pinned tail with zero drift derives its mounted slice purely from geometry and clientHeight,
@@ -382,7 +383,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         );
         commitRevision(needsSync);
       }
-      return captured;
+      return;
     }
     const velocity = velocityRef.current?.velocity ?? 0;
     const base = current.range.top;
@@ -406,7 +407,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       && captured.mode === "detached"
       && mountedChatWindowCoversViewport(current.range, current.transcript.geometry, anchoredTop, clientHeight, velocity)
     ) {
-      return captured;
+      return;
     }
     const next = mountedChatWindowFromGeometry({ geometry: current.transcript.geometry, scrollTop: anchoredTop,
       viewportHeight: clientHeight, active: current.active, pinned: captured.mode === "pinned", targetIndex, velocity });
@@ -421,8 +422,13 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       );
       commitRevision(needsSync);
     }
+  }, [commitRevision, userScrollingRef, writeMountedRangeKeys]);
+
+  const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent) => {
+    const captured = reconcileLayout(intent, false, flush);
+    if (captured) updateMountedRange(captured, captureAnchor, flush);
     return captured;
-  }, [commitRevision, reconcileLayout, userScrollingRef, writeMountedRangeKeys]);
+  }, [reconcileLayout, updateMountedRange]);
 
   const jumpToTop = useCallback(() => {
     const el = scrollRef.current;
@@ -525,7 +531,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     }
     if (DEV_BUILD && chatTraceActive(keyRef.current)) chatTraceEdge(keyRef.current, "resize", [measured.length, ...deltas]);
     if (changed && !userScrollingRef?.current) setRevision((previous) => previous + 1);
-  }, [readViewport, scrollRef, userScrollingRef]);
+  }, [scrollRef, userScrollingRef]);
 
   // One observer per shown session reports the scroller, its content and the mounted rows; rows join as they mount.
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -547,7 +553,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       layoutEpochRef.current += 1;
       applyHeights(changed.filter((entry) => entry.target instanceof HTMLElement && entry.target.dataset.chatWindowRow != null)
         .map((entry) => [entry.target as HTMLElement, entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height] as const));
-      readViewport(false);
+      readViewport(userScrollingRef?.current ?? false);
     });
     observer.observe(el);
     if (contentRef.current) observer.observe(contentRef.current);
@@ -558,7 +564,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       observerRef.current = null;
       rows.clear();
     };
-  }, [active, applyHeights, readViewport, sessionKey, scrollRef]);
+  }, [active, applyHeights, readViewport, sessionKey, scrollRef, userScrollingRef]);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -571,11 +577,13 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     for (const row of observed) if (!current.has(row)) { observer?.unobserve(row); observed.delete(row); }
     // The observer keeps observed rows current; a newly mounted row is measured now so its first paint is placed.
     const fresh = observer ? mounted.filter((row) => !observed.has(row)) : mounted;
-    const placed = readViewport(false, false, undefined, fresh.length > 0)?.measured;
-    if (placed && fresh.length > 0) {
-      const measured = new Map(placed.rows.map((row, index) => [row.id, placed.heights[index]]));
+    const placed = reconcileLayout(undefined, fresh.length > 0);
+    if (placed?.measured && fresh.length > 0) {
+      const { rows, heights } = placed.measured;
+      const measured = new Map(rows.map((row, index) => [row.id, heights[index]]));
       applyHeights(fresh.map(row => [row, measured.get(row.dataset.chatWindowRow!) ?? 0] as const));
     }
+    if (placed) updateMountedRange(placed, userScrollingRef?.current ?? false);
     for (const row of fresh) if (observer) { observer.observe(row); observed.add(row); }
   });
 
