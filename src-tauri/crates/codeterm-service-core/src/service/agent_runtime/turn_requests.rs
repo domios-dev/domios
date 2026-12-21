@@ -19,6 +19,10 @@ pub(super) mod joined;
 pub(super) mod late;
 mod own_turns;
 mod refusal;
+mod task_spawn;
+use task_spawn::spawn_turn_task;
+#[cfg(test)]
+pub(super) use task_spawn::TestTurnTasks;
 mod unread;
 
 pub(super) use handoff_wait::await_handoff_evidence;
@@ -462,17 +466,24 @@ pub(super) async fn run(
     if joined_prompt {
         let guard = joined::guard(session, &pending, guard);
         let call = call.clone();
-        tokio::spawn(joined::drive(owner, runtime, process, pending, call, guard));
+        spawn_turn_task(
+            svc,
+            &context.tab_id,
+            joined::drive(owner, runtime, process, pending, call, guard),
+        );
     } else {
-        tokio::spawn(cold_start::explain(
+        let explain = cold_start::explain(
             svc.clone(),
             session.clone(),
             process.clone(),
             pending.clone(),
-        ));
-        tokio::spawn(drive_turn(
-            owner, runtime, process, pending, operation, plan, guard,
-        ));
+        );
+        spawn_turn_task(svc, &context.tab_id, explain);
+        spawn_turn_task(
+            svc,
+            &context.tab_id,
+            drive_turn(owner, runtime, process, pending, operation, plan, guard),
+        );
     }
     loop {
         tokio::select! {
@@ -504,7 +515,7 @@ pub(super) async fn run(
                     svc.ui.emit("chat-send-status", serde_json::to_value(status).unwrap_or_default());
                     let owner = svc.clone();
                     let runtime = session.clone();
-                    tokio::spawn(async move {
+                    spawn_turn_task(svc, &context.tab_id, async move {
                         if let Err(reason) = publish_written_activity(&owner, &runtime, &activity).await {
                             log::debug!("[runtime-send] send_id={} written activity unavailable: {reason}", activity.send_id);
                         }
