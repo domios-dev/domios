@@ -190,7 +190,7 @@ function offset(el: HTMLElement): number {
     if (sibling === el) break;
     top += extent(sibling as HTMLElement);
   }
-  return top + (Number.parseFloat(element.style.transform.slice(11)) || 0);
+  return top + (Number.parseFloat(el.style.transform.slice(11)) || 0);
 }
 
 function WiredHarness({ active, loading }: { active: boolean; loading: boolean }) {

@@ -27,7 +27,7 @@ function mountedRowElements(el: HTMLElement): HTMLElement[] {
   return Array.from(el.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
 }
 
-function mountedRowTops(el: HTMLElement, elements = mountedRowElements(el), origin = el.getBoundingClientRect().top - el.scrollTop): MountedRowTops {
+function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = mountedRowElements(el), origin = el.getBoundingClientRect().top - el.scrollTop): MountedRowTops {
   const rows: ChatShiftAnchor[] = [];
   const heights: number[] = [];
   for (const row of elements) {
@@ -161,7 +161,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const pendingRangeRef = useRef(range);
   // The cache stores content coordinates so native-only movement can reuse its rows.
   const layoutEpochRef = useRef(0);
-  const measuredRowsRef = useRef<{ stamp: ChatRowsLayoutStamp; measured: MountedRowTops } | null>(null);
+  const measuredRowsRef = useRef<{
+    stamp: ChatRowsLayoutStamp & { elements: readonly HTMLElement[] };
+    measured: MountedRowTops;
+  } | null>(null);
   const measureRows = useCallback((el: HTMLElement, origin: number): MountedRowTops => {
     const container = rowsRef.current;
     if (!container) return mountedRowTops(el, mountedRowElements(el), origin);
