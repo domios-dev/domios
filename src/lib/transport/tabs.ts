@@ -348,7 +348,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }
             if (!relay.ok) {
                 const refusal = (relay.data as { error?: { code?: string; bytes_written?: boolean } } | null)?.error;
-                throw new PeerTabRelayError(relay.status, "/api/mesh/relay-to", relay.error ?? "Remote tab unavailable",
+                throw new PeerTabRelayError(relay.status, readChatSuffix ? path : "/api/mesh/relay-to", relay.error ?? "Remote tab unavailable",
                     refusal?.code, refusal?.bytes_written);
             }
             if (suffix === "/chat-send" && relay.data != null) {

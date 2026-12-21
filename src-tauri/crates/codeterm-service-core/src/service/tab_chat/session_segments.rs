@@ -4,7 +4,9 @@ use crate::{
     service::ServiceContext,
 };
 
+mod archive_pages;
 mod missing_cache;
+pub use archive_pages::{archived_history_gap, archived_history_page, ARCHIVED_VISIT_CURSOR};
 
 pub(crate) struct TimelineSegment {
     pub session_id: String,

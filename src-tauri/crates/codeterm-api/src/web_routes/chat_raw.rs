@@ -39,6 +39,10 @@ pub async fn chat_raw_start(
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     use axum::response::IntoResponse;
     let caller = caller.map(|extension| extension.0);
+    let remote = matches!(
+        caller.as_ref(),
+        Some(crate::auth::CallerIdentity::Peer { .. } | crate::auth::CallerIdentity::Relayed)
+    );
     let ChatSubscriptionBody {
         subscription_id,
         known_window,
@@ -68,7 +72,8 @@ pub async fn chat_raw_start(
             tab_id,
             subscription_id,
             known_window,
-            follow_tail,
+            follow_tail || remote,
+            remote,
         );
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",

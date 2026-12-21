@@ -23,14 +23,14 @@ interface GapStep {
   consumed: number;
 }
 
-/** Each backend-log page is a plugin call, so one load asks for at most one. */
-export const BACKEND_LOG_REQUESTS_PER_LOAD = 1;
+const ARCHIVED_VISIT_CURSOR = "archived_visit";
 
 type PageLoader = (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>;
 
-export function isBackendLogGap(message: NormalizedChatMessage): boolean {
+export function isDeferredHistoryGap(message: NormalizedChatMessage): boolean {
   const marker = message.timelineMarker;
-  return marker?.kind === "history_gap" && marker.source === "backend_log";
+  return marker?.kind === "history_gap"
+    && (marker.source === "backend_log" || marker.cursor === ARCHIVED_VISIT_CURSOR);
 }
 
 async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signal: AbortSignal): Promise<GapStep> {
@@ -47,6 +47,10 @@ async function fetchStep(loadPage: PageLoader, gap: NormalizedChatMessage, signa
 export function gapProgress(before: GapMarker, after: GapMarker): number {
   if (after.source === "backend_log") {
     if (before.source === "backend_log" && after.cursor === before.cursor) throw new Error("Older history cursor did not advance");
+    return 0;
+  }
+  if (before.cursor === ARCHIVED_VISIT_CURSOR && after.cursor === ARCHIVED_VISIT_CURSOR
+    && (after.session_id !== before.session_id || (before.before_offset === 0 && after.before_offset > 0))) {
     return 0;
   }
   if (after.before_offset >= before.before_offset) throw new Error("Older history cursor did not advance");
@@ -88,9 +92,9 @@ export function useChatHistoryGaps(windowKey: string,
       let page: GapPage = previous ?? { rows: [], entries: [], revealed: 0, next: message };
       const target = page.revealed + CHAT_PAGE_SIZE;
       let consumed = 0;
-      let backendLogRequests = 0;
+      let deferredRequests = 0;
       for (let request = 0; page.entries.length < target && page.next && request < 8 && consumed < 2 * 1024 * 1024; request++) {
-        if (isBackendLogGap(page.next) && backendLogRequests++ >= BACKEND_LOG_REQUESTS_PER_LOAD) break;
+        if (isDeferredHistoryGap(page.next) && deferredRequests++ > 0) break;
         let step: GapStep;
         try {
           step = await fetchStep(loadPage, page.next, signal);

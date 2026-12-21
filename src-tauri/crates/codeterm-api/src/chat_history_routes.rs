@@ -29,6 +29,7 @@ pub async fn chat_raw_history(
     let messages = tokio::task::spawn_blocking(move || {
         use codeterm_service_core::agent::chat_types::ChatHistorySource;
         use codeterm_service_core::service::tab_chat::history_gap;
+        use codeterm_service_core::service::tab_chat::session_segments;
         match body.source {
             ChatHistorySource::BackendLog => history_gap::backend_log_page(
                 &svc,
@@ -36,6 +37,15 @@ pub async fn chat_raw_history(
                 &body.session_id,
                 body.cursor.as_deref(),
             ),
+            source if body.cursor.as_deref() == Some(session_segments::ARCHIVED_VISIT_CURSOR) => {
+                session_segments::archived_history_page(
+                    &svc,
+                    &tab_id,
+                    source,
+                    &body.session_id,
+                    body.before_offset,
+                )
+            }
             source => {
                 history_gap::page(&svc, &tab_id, source, &body.session_id, body.before_offset)
             }

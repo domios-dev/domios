@@ -1,4 +1,4 @@
-import { isBackendLogGap, useChatHistoryGaps } from "./useChatHistoryGaps";
+import { isDeferredHistoryGap, useChatHistoryGaps } from "./useChatHistoryGaps";
 import { mergeAccountNoticeRows } from "./accountNoticeRows";
 import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
@@ -648,8 +648,8 @@ export function useChatWindowView({
   useEffect(() => {
     if (!historyReady || transcript.authority == null || backfillInFlightRef.current || !canBackfillOlder) return;
     if (backfillNotice === "interrupted" || backfillNotice === "stalled_cursor") return;
-    // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
-    if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
+    // Let the top sentinel load archive or backend history on demand.
+    if (!canReadServer && leadingGap && isDeferredHistoryGap(leadingGap)) return;
     const overflow = measureViewOverflow(scrollRef);
     if (overflow === "overflows") return;
     if (overflow === "short") {
