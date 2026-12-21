@@ -130,12 +130,23 @@ async fn run_tracked(
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout_at(
             deadline,
-            run_inner(svc, session, process, &mut guard.0, handed_off, authority, deadline),
+            run_inner(
+                svc,
+                session,
+                process,
+                &mut guard.0,
+                handed_off,
+                authority,
+                deadline,
+            ),
         )
         .await
         .map_err(|_| {
             if is_compact {
-                compact::transport_outcome(&session.context.lock().tab_id, &RuntimeFailure::Deadline);
+                compact::transport_outcome(
+                    &session.context.lock().tab_id,
+                    &RuntimeFailure::Deadline,
+                );
             }
             RuntimeFailure::Deadline
         })?
@@ -702,9 +713,20 @@ async fn run_inner(
                 let reply = if capability.sdk_runtime.is_some()
                     && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
                 {
-                    compact::request(&process.client, call, guard, limit, deadline, &context.tab_id).await
+                    compact::request(
+                        &process.client,
+                        call,
+                        guard,
+                        limit,
+                        deadline,
+                        &context.tab_id,
+                    )
+                    .await
                 } else {
-                    process.client.request_within(call, Some(guard), limit).await
+                    process
+                        .client
+                        .request_within(call, Some(guard), limit)
+                        .await
                 };
                 if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
                     if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
