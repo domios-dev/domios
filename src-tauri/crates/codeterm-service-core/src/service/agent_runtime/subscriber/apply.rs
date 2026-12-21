@@ -7,25 +7,12 @@ use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
-pub(in crate::service::agent_runtime) async fn publish_events(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    epoch: u64,
-    events: Vec<AgentRuntimeEvent>,
-    at: u64,
-) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, false).await
-}
-
-pub(in crate::service::agent_runtime) async fn publish_live_events(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    epoch: u64,
-    events: Vec<AgentRuntimeEvent>,
-    at: u64,
-) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, true).await
-}
+#[path = "apply/origin.rs"]
+mod origin;
+use origin::{project_reply_item, PublishOrigin};
+pub(in crate::service::agent_runtime) use origin::{
+    publish_events, publish_host_rows, publish_live_events, publish_turn_reply,
+};
 
 /// Input the agent gave back unread: waiting messages from the person run as the next turn
 /// (once), waiting envelopes return to a post-stop hold, and the turn-starter stays failed.
@@ -179,6 +166,7 @@ async fn settle_withdrawn(
         "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread",
         context.tab_id
     );
+    super::super::inbound::confirm_digest_members(svc, session, context, send_id).await;
     let (owner, send) = (svc.clone(), send_id.to_owned());
     if let Err(reason) = tokio::task::spawn_blocking(move || {
         super::super::inbound::persist_outcome(&owner, &send);
@@ -196,8 +184,9 @@ async fn publish_with_origin(
     epoch: u64,
     events: Vec<AgentRuntimeEvent>,
     at: u64,
-    live: bool,
+    origin: PublishOrigin<'_>,
 ) -> Result<(), RuntimeFailure> {
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch {
         return Err(RuntimeFailure::Superseded);
@@ -206,9 +195,13 @@ async fn publish_with_origin(
     // Reported after the loop: one unsaved event must not drop the turn end behind it.
     let mut incomplete =
         super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
-    session.maps.lock().sync_active_turn(&context);
+    {
+        let current = session.context.lock();
+        session.maps.lock().sync_active_turn(&current);
+    }
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
+    let reply_claim = origin.reply_claim(&context, &session.provider);
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -246,7 +239,13 @@ async fn publish_with_origin(
             ..
         } = &event.event
         {
-            if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+            if !super::super::turn_requests::evidence_with_reply(
+                session,
+                send_id,
+                thread_id,
+                turn_id,
+                origin.settling_request(),
+            ) {
                 continue;
             }
         }
@@ -288,10 +287,9 @@ async fn publish_with_origin(
         };
         let written = project_bootstrap
             .then(|| {
-                session
-                    .maps
-                    .lock()
-                    .project_written_item(&runtime, &evidence)
+                let maps = session.maps.lock();
+                maps.project_written_item(&runtime, &evidence)
+                    .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
             .flatten();
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
@@ -473,7 +471,7 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
-        apply(svc, session, epoch, at, runtime, live, &evidence);
+        apply(svc, session, epoch, at, runtime, origin, &evidence);
         if let Some(stall) = stall {
             super::super::parent_push::dispatch(svc, session, stall);
         }
@@ -575,9 +573,10 @@ fn apply(
     epoch: u64,
     at: u64,
     event: RuntimeEvent,
-    live: bool,
+    origin: PublishOrigin<'_>,
     evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
         return;
@@ -683,7 +682,9 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
-            super::super::turn_requests::observe_item(session, &context, &item);
+            if !matches!(origin, PublishOrigin::HostRows) {
+                super::super::turn_requests::observe_item(session, &context, &item);
+            }
             if item.tool_name.as_deref() == Some("update_plan") {
                 let owner = svc.clone();
                 let tab = context.tab_id.clone();
