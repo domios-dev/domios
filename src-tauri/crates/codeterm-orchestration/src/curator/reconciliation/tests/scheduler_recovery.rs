@@ -26,7 +26,14 @@ fn check_scheduled_retry(old_tab_alive: bool) {
     let owner = plan.owner.tab_id.unwrap();
     let team = plan.team_id.unwrap();
     let workspace = service.mux.read().team_workspace(&team).unwrap();
-    let _owner_pty = fixture.bind_test_pty_session(&owner, "owner-session", "owner-nonce");
+    let _owner_deliveries =
+        fixture.bind_recorded_agent_recipient(&owner, "owner-session", "owner-nonce");
+    let storage = fixture.install_seeded_storage_desk();
+    let sentinels = Arc::new(Mutex::new(codeterm_sentinel::store::Store::with_storage(
+        &storage,
+        clock.clone(),
+    )));
+    crate::team::tests::sentinel_fixture::manage(service, &sentinels);
     let state = service.control_loop_show(&id).unwrap();
     let job = state.cron_id.unwrap();
     let retry = state.next_at.unwrap();
@@ -134,7 +141,13 @@ fn check_scheduled_retry(old_tab_alive: bool) {
             })
         },
     );
-    let (tab, run_id) = launch.expect("Retry must pass Cron admission and allocate a tab");
+    let (tab, run_id) = launch.unwrap_or_else(|| {
+        let state = service.plan_store.get(&id).unwrap().control_loop;
+        panic!(
+            "Retry must allocate a tab, fallback {:?}, last round {:?}, next wake {:?}",
+            state.fallback_reason, state.last_round, state.next_at,
+        );
+    });
     let running = service
         .plan_store
         .get(&id)

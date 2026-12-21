@@ -315,11 +315,11 @@ fn curator_terminal_recovery_excludes_second_completion_through_archival() {
             .lock()
             .releasing
             .contains(&key));
-        assert!(complete_again().is_none());
+        assert!(!complete_again().unwrap().wait_for_terminal().unwrap());
         assert!(svc.run_watcher.cron_record(job, old_run).is_some());
         release.send(()).unwrap();
         assert!(recovery.join().unwrap().unwrap());
-        assert!(complete_again().is_none());
+        assert!(!complete_again().unwrap().wait_for_terminal().unwrap());
         assert!(!svc
             .run_watcher
             .cron_recovery
