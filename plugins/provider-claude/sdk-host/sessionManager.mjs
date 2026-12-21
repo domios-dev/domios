@@ -141,6 +141,7 @@ export class ClaudeSdkSessionManager {
     this.pendingControls = new Map();
     this.unattended = false;
     this.closed = false;
+    this.compactionController = null;
     this.reusableQuery = null;
     this.sessionGeneration = 0;
     this.settingsTimeoutMs = SETTINGS_TIMEOUT_MS;
@@ -360,6 +361,7 @@ export class ClaudeSdkSessionManager {
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
     this.#cancelSuggestionTail();
+    this.compactionController?.abort();
     this.sessionGeneration += 1;
     const sessionId = this.allocateSessionId();
     this.session = this.#createSessionRecord({
@@ -414,6 +416,7 @@ export class ClaudeSdkSessionManager {
     // A turn may have started while the transcript was read.
     if (this.#runsTurnFor(threadId)) return this.#sessionView();
     this.#cancelSuggestionTail();
+    this.compactionController?.abort();
     this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
       sessionId: threadId,
@@ -584,6 +587,9 @@ export class ClaudeSdkSessionManager {
     }
     if (this.activeTurn) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
+    }
+    if (this.compactionController) {
+      this.#fail(RPC_ERROR.BACKPRESSURE, "Context compaction is still in progress");
     }
     if (starting.stopped) return cancelBeforeWrite();
     // Such a message runs in a process of its own, which would end the owner's background work.
@@ -1067,26 +1073,59 @@ export class ClaudeSdkSessionManager {
 
   async compactSession(params = {}) {
     this.#requireInitialized();
-    if (!this.session) this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
-    if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
-    if (!this.session.persisted) this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
+    const session = this.session;
+    const refuse = (code, message, diagnostic) => this.#fail(code, message, { diagnostic, compactAdmitted: false });
+    if (!session || (params.threadId && params.threadId !== session.sessionId)) {
+      refuse(RPC_ERROR.INVALID_PARAMS, "No matching Claude SDK session", "binding_mismatch");
+    }
+    if (!session.persisted) {
+      refuse(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn", "unpersisted");
+    }
+    if (this.compactionController) {
+      refuse(RPC_ERROR.BACKPRESSURE, "Context compaction is already in progress", "already_running");
+    }
     const typed = params?.typed === true;
-    const busyMessage = typed
-      ? "Compacting now would stop Claude's background work. Wait for it to finish or stop it, then try again."
-      : "Compaction waits until background work ends";
-    if (hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, busyMessage);
-    const auth = this.authState || (await this.readAccount());
+    const requireIdle = () => {
+      if (this.activeTurn) refuse(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session", "busy");
+      if (hasLiveBackgroundTasks(session)) {
+        refuse(RPC_ERROR.BACKPRESSURE,
+          "Compacting now would stop Claude's background work. Wait for it to finish or stop it, then try again.",
+          "background_work");
+      }
+    };
+    requireIdle();
     const origin = params.hostControlOrigin ?? params.hostTurnOrigin;
-    this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority");
-    if (hasLiveBackgroundTasks(this.session)) this.#fail(RPC_ERROR.BACKPRESSURE, busyMessage);
-    announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, "compact");
-    this.#cancelSuggestionTail();
-    return runCompaction({
-      sdk: this.sdk, session: this.session, executablePath: this.executablePath,
-      scopedEnv: this.#turnEnv(auth, origin),
-      streamContext: this.#streamContext(), isClosed: () => this.closed,
-      fail: (code, message) => this.#fail(code, message), typed,
-    });
+    const controller = new AbortController();
+    this.compactionController = controller;
+    try {
+      return await runCompaction({
+        sdk: this.sdk, session, executablePath: this.executablePath,
+        prepare: async () => {
+          await this.settingsQueue;
+          if (controller.signal.aborted) return;
+          requireIdle();
+          const auth = this.authState || (await this.readAccount());
+          if (controller.signal.aborted) return;
+          try {
+            this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority");
+          } catch (error) {
+            refuse(error.rpcCode ?? RPC_ERROR.INTERNAL_ERROR, error.message, "authority_refused");
+          }
+          requireIdle();
+          announceLostBackgroundWork(this.emit, session, this.reusableQuery, "compact");
+          await this.#cancelSuggestionTail();
+          if (!controller.signal.aborted) return this.#turnEnv(auth, origin);
+        },
+        streamContext: this.#streamContext(),
+        lifecycle: controller.signal,
+        timeoutMs: Number.isSafeInteger(params.hostCompactTimeoutMs) && params.hostCompactTimeoutMs > 0
+          ? Math.min(params.hostCompactTimeoutMs, 299_500) : undefined,
+        fail: (code, message, data) => this.#fail(code, message, data), typed,
+      });
+    } finally {
+      controller.abort();
+      this.compactionController = null;
+    }
   }
 
   #getOwnedLiveHandle(requireDirectOwner = false) {
@@ -1155,6 +1194,7 @@ export class ClaudeSdkSessionManager {
   async close() {
     if (this.closed) return { closed: true };
     this.closed = true;
+    this.compactionController?.abort();
     this.startingTurns.stopAll();
     this.sessionGeneration += 1;
     await this.#cancelSuggestionTail();

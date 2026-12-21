@@ -297,12 +297,20 @@ try {
     const compactQuery = t.queries.at(-1);
     assert.equal(t.queries.length, 2, "standalone compaction runs once background work has ended");
     compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-idle-1", compact_metadata: { trigger: "manual", pre_tokens: 50000 } });
-    compactQuery.emit({ type: "user", isCompactSummary: true, message: { role: "user", content: "Compact summary" } });
-    compactQuery.emit({ type: "result", subtype: "success", is_error: false });
-    compactQuery.end();
     const compacted = await compactPromise;
     assert.equal(compacted.compacted, true);
+    assert.equal(compactQuery.closed, true);
+
+    const stalled = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
+    const rejected = assert.rejects(stalled, /session closed or changed/);
+    await tick();
+    assert.equal(t.queries.length, 3);
+    const stalledQuery = t.queries.at(-1);
+    assert.equal(stalledQuery.options.abortController.signal.aborted, false);
     await t.mgr.close();
+    await rejected;
+    assert.equal(stalledQuery.options.abortController.signal.aborted, true);
+    assert.equal(stalledQuery.closed, true);
   }
 
   console.log("sdk-host-process-reuse.test.ts: all assertions passed");

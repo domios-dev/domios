@@ -52,89 +52,131 @@ async function readStoredCompactionSummary(scopedEnv, session, sessionId, bounda
   }
 }
 
-/** Runs /compact in a query of its own on an idle session and waits for the CLI to confirm it. */
+/** Settles on the first own-session boundary or terminal result, even if the SDK keeps its stream open. */
 export async function runCompaction({
-  sdk, session, executablePath, scopedEnv, streamContext, isClosed, fail, typed = false,
+  sdk, session, executablePath, scopedEnv, prepare, streamContext, fail, typed = false,
+  lifecycle = new AbortController().signal, timeoutMs = 29_500,
 }) {
   const controller = new AbortController();
   const startedAt = new Date().toISOString();
   const compactTurnId = `compact-${Date.now().toString(36)}`;
-  const compactQuery = sdk.query({
-    prompt: "/compact",
-    // The turn's own options: other tools, mode or effort miss the prompt cache and re-read it all.
-    options: buildTurnQueryOptions({
-      session,
-      sessionBindingOptions: { resume: session.sessionId },
-      promptSuggestionsEnabled: false,
-      executablePath,
-      scopedEnv,
-      abortController: controller,
-      canUseTool: async () => ({ behavior: "deny", message: "Compaction runs no tools" }),
-    }),
+  const threadId = session.sessionId;
+  let compactQuery;
+  let boundary;
+  let boundaryId;
+  let commandAdvertised = null;
+  let sawAssistant = false;
+  let admitted = false;
+  let outcome = "stream_ended";
+  let reason = "";
+  let summaryText = "";
+
+  const stopQuery = () => {
+    controller.abort();
+    const query = compactQuery;
+    compactQuery = undefined;
+    if (typeof query?.close === "function") {
+      try { void Promise.resolve(query.close()).catch(() => {}); } catch {}
+    }
+  };
+  let settleCancellation;
+  const cancelled = new Promise((resolve) => { settleCancellation = resolve; });
+  const sessionEnded = () => settleCancellation("session_ended");
+  lifecycle.addEventListener("abort", sessionEnded, { once: true });
+  const timer = setTimeout(() => settleCancellation("deadline"), timeoutMs);
+  const diagnostic = (code) => ({
+    diagnostic: code,
+    compactAdmitted: admitted,
+    compactCommandAdvertised: commandAdvertised,
+    compactAssistantSeen: sawAssistant,
+    compactBoundarySeen: Boolean(boundary),
   });
 
-  const expectedSessionId = session.sessionId;
-  let boundary = null;
-  let summaryText = "";
-  let failure = null;
-  let commandOutput = null;
-  try {
-    for await (const msg of compactQuery) {
-      if (isClosed()) break;
-      const msgSessionId = extractMsgSessionId(msg);
-      if (msgSessionId !== expectedSessionId) continue;
-      if (msg?.type === "system" && msg.subtype === "compact_boundary") {
+  async function consume() {
+    if (prepare) scopedEnv = await prepare();
+    if (controller.signal.aborted || lifecycle.aborted) return;
+    admitted = true;
+    compactQuery = sdk.query({
+      prompt: "/compact",
+      options: buildTurnQueryOptions({
+        session,
+        sessionBindingOptions: { resume: threadId },
+        promptSuggestionsEnabled: false,
+        executablePath,
+        scopedEnv,
+        abortController: controller,
+        canUseTool: async () => ({ behavior: "deny", message: "Compaction runs no tools" }),
+      }),
+    });
+    const stream = compactQuery[Symbol.asyncIterator]();
+    while (!controller.signal.aborted) {
+      const { done, value: msg } = await stream.next();
+      if (done || controller.signal.aborted || lifecycle.aborted) return;
+      if (extractMsgSessionId(msg) !== threadId) continue;
+      if (msg.type === "system" && msg.subtype === "compact_boundary") {
         boundary = msg;
-      } else if (msg?.type === "user" && (msg.isCompactSummary === true || msg.is_compact_summary === true)) {
-        const text = extractSummaryText(msg);
-        if (text) summaryText = redactText(text, streamContext.secrets);
-      } else if (msg?.type === "result" && (msg.is_error === true || (msg.subtype && msg.subtype !== "success"))) {
-        failure ??= msg.errors?.[0] ?? msg.result ?? null;
-      } else if (msg?.type === "system" && msg.subtype === "status" && msg.compact_result === "failed") {
-        failure = msg.compact_error || failure;
-      } else if (msg?.type === "system" && msg.subtype === "local_command_output" && typeof msg.content === "string") {
-        commandOutput = msg.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").trim() || commandOutput;
+        boundaryId = typeof msg.uuid === "string" && msg.uuid ? msg.uuid : undefined;
+        handleSystemMessage(streamContext, threadId, compactTurnId, boundary);
+        stopQuery();
+        // Streamed summary messages carry no boundary UUID.
+        summaryText = await readStoredCompactionSummary(
+          scopedEnv, session, threadId, boundaryId, streamContext.secrets,
+        );
+        return;
+      }
+      if (msg.type === "system" && msg.subtype === "init" && Array.isArray(msg.slash_commands)) {
+        commandAdvertised = msg.slash_commands.some((name) => name === "compact" || name === "/compact");
+      } else if (msg.type === "assistant") {
+        sawAssistant = true;
+      } else if (msg.type === "system" && msg.subtype === "status" && msg.compact_result === "failed") {
+        outcome = "status_failed";
+        reason = msg.compact_error || reason;
+        return;
+      } else if (msg.type === "system" && msg.subtype === "local_command_output" && typeof msg.content === "string") {
+        reason = msg.content.replace(/<\/?local-command-(?:stdout|stderr)>/g, "").trim() || reason;
+      } else if (msg.type === "result") {
+        const failed = msg.is_error === true || (msg.subtype && msg.subtype !== "success");
+        outcome = failed ? "result_error" : (sawAssistant ? "assistant_without_boundary" : "result_without_boundary");
+        reason = msg.errors?.[0] || (!sawAssistant || failed ? msg.result : "") || reason;
+        return;
       }
     }
-    if (isClosed()) {
-      fail(RPC_ERROR.INTERNAL_ERROR, "The Claude session closed before compaction was confirmed.");
+  }
+
+  try {
+    let cancellation;
+    try {
+      cancellation = lifecycle.aborted ? "session_ended" : await Promise.race([consume(), cancelled]);
+    } catch (error) {
+      if (!admitted) throw error;
+      fail(RPC_ERROR.INTERNAL_ERROR, redactText(error?.message ?? error, streamContext.secrets), diagnostic("sdk_error"));
+    }
+    if (lifecycle.aborted) {
+      fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "The Claude session closed or changed during compaction.", diagnostic("session_ended"));
     }
     if (!boundary) {
-      const reason = failure || commandOutput;
-      const message = reason
-        ? compactionFailure(reason)
+      if (typeof reason === "string" && /^Not enough messages to compact[.!]?$/i.test(reason.trim())) {
+        outcome = "insufficient_history";
+      }
+      const message = cancellation === "deadline"
+        ? "Claude did not confirm compaction before the request timed out."
+        : reason ? compactionFailure(reason)
         : "Claude ended the compaction request without confirming that the context was compacted.";
-      fail(RPC_ERROR.INTERNAL_ERROR, redactText(message, streamContext.secrets));
+      fail(RPC_ERROR.INTERNAL_ERROR, redactText(message, streamContext.secrets), diagnostic(cancellation ?? outcome));
     }
 
-    const storedBoundaryId = typeof boundary.uuid === "string" && boundary.uuid ? boundary.uuid : null;
-    const boundaryId = storedBoundaryId ?? `${compactTurnId}:compact`;
-    if (!summaryText) {
-      summaryText = await readStoredCompactionSummary(
-        scopedEnv, session, expectedSessionId, storedBoundaryId, streamContext.secrets,
-      );
-    }
-    if (isClosed()) {
-      fail(RPC_ERROR.INTERNAL_ERROR, "The Claude session closed before the compaction result could be published.");
-    }
-    handleSystemMessage(streamContext, expectedSessionId, compactTurnId, boundary);
     if (typed) {
       streamContext.emit(makeRpcNotification("item/completed", {
-        threadId: expectedSessionId,
+        threadId,
         turnId: compactTurnId,
-        item: {
-          id: `${compactTurnId}:user`,
-          type: "user",
-          content: "/compact",
-          timestamp: startedAt,
-        },
+        item: { id: `${compactTurnId}:user`, type: "user", content: "/compact", timestamp: startedAt },
       }));
     }
     streamContext.emit(makeRpcNotification("item/completed", {
-      threadId: expectedSessionId,
+      threadId,
       turnId: compactTurnId,
       item: {
-        id: boundaryId,
+        id: boundaryId ?? `${compactTurnId}:compact`,
         type: "system",
         systemSubtype: "compact_boundary",
         timelineMarker: { kind: "context_compaction" },
@@ -144,14 +186,10 @@ export async function runCompaction({
         timestamp: new Date().toISOString(),
       },
     }));
-    return { ok: true, compacted: true };
+    return { ok: true, compacted: true, ...diagnostic("boundary") };
   } finally {
-    if (typeof compactQuery?.close === "function") {
-      try {
-        await compactQuery.close();
-      } catch {
-        // Ignore teardown close error.
-      }
-    }
+    clearTimeout(timer);
+    lifecycle.removeEventListener("abort", sessionEnded);
+    stopQuery();
   }
 }

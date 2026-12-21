@@ -357,6 +357,7 @@ async fn run_inner(
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
                     obj.remove("hostUnattended");
+                    obj.remove("hostCompactTimeoutMs");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -688,6 +689,23 @@ async fn run_inner(
                     RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
                     _ => session.recovery.reply_limit(rpc::REPLY_LIMIT),
                 };
+                let mut compact_call;
+                let call = if capability.sdk_runtime.is_some()
+                    && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
+                {
+                    compact_call = call.clone();
+                    if let Some(params) = compact_call.params.as_object_mut() {
+                        // Leave time for the SDK host's cancellation reply to reach the daemon.
+                        let host_limit = limit.saturating_sub(std::time::Duration::from_millis(500));
+                        params.insert(
+                            "hostCompactTimeoutMs".into(),
+                            Value::from(host_limit.as_millis() as u64),
+                        );
+                    }
+                    &compact_call
+                } else {
+                    call
+                };
                 let reply = process
                     .client
                     .request_within(call, Some(guard), limit)
@@ -753,6 +771,51 @@ async fn run_inner(
                 Ok(Value::Null)
             }
         };
+        if capability.sdk_runtime.is_some()
+            && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
+        {
+            match &reply {
+                Ok(value) => log::debug!(
+                    "[runtime-compact] tab={} admission={} command_advertised={:?} boundary={}",
+                    context.tab_id,
+                    value["compactAdmitted"].as_bool().unwrap_or(false),
+                    value["compactCommandAdvertised"].as_bool(),
+                    value["compactBoundarySeen"].as_bool().unwrap_or(false),
+                ),
+                Err(error) => {
+                    let data = error.data.as_ref().unwrap_or(&Value::Null);
+                    let outcome = match data["diagnostic"].as_str() {
+                        Some(
+                            code @ ("binding_mismatch"
+                            | "unpersisted"
+                            | "already_running"
+                            | "busy"
+                            | "background_work"
+                            | "authority_refused"
+                            | "deadline"
+                            | "session_ended"
+                            | "sdk_error"
+                            | "status_failed"
+                            | "result_error"
+                            | "result_without_boundary"
+                            | "assistant_without_boundary"
+                            | "stream_ended"
+                            | "insufficient_history"),
+                        ) => code,
+                        _ => "unknown",
+                    };
+                    log::warn!(
+                        "[runtime-compact] tab={} admission={:?} command_advertised={:?} assistant_seen={:?} outcome={} boundary={:?}",
+                        context.tab_id,
+                        data["compactAdmitted"].as_bool(),
+                        data["compactCommandAdvertised"].as_bool(),
+                        data["compactAssistantSeen"].as_bool(),
+                        outcome,
+                        data["compactBoundarySeen"].as_bool(),
+                    );
+                }
+            }
+        }
         let refused = reply.is_err();
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },
