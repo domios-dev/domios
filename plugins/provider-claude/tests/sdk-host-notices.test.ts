@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
 import { runCompaction } from "../sdk-host/compaction.mjs";
 import { runtimeReduce } from "../src/runtimeReduce";
-import { cleanup, liveTurn, SID } from "./fixtures/live-turn";
+import { cleanup, liveTurn, SID, tmpDir } from "./fixtures/live-turn";
+import { storeTranscript } from "./scripted-session";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const t = await liveTurn();
@@ -64,24 +66,146 @@ const failed = runCompaction({
     yield { type: "result", subtype: "success", is_error: false, session_id: SID };
   })() },
   session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
-  executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => failedEvents.push(frame), secrets: [] }, isClosed: () => false,
+  executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => failedEvents.push(frame), secrets: [] },
   fail: (_code: number, message: string) => { throw new Error(message); },
 } as any);
 await assert.rejects(failed, /Not enough messages to compact\. Nothing was lost/);
 assert.equal(failedEvents.filter((e) => e.method === "item/completed").length, 0);
 
+// A successful RPC result can also follow a local command that never compacted.
+for (const result of [undefined, "Not enough messages to compact."]) {
+  const events: any[] = [];
+  let diagnostics: unknown;
+  await assert.rejects(runCompaction({
+    sdk: { query: () => (async function* () {
+      yield { type: "system", subtype: "init", session_id: SID, slash_commands: ["compact"] };
+      yield { type: "system", subtype: "compact_boundary", session_id: "other-session", compact_metadata: { post_tokens: 100 } };
+      yield { type: "result", subtype: "success", is_error: false, session_id: SID, result };
+    })() },
+    session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
+    executablePath: "claude", scopedEnv: {},
+    streamContext: { emit: (frame: any) => events.push(frame), secrets: [] },
+    fail: (_code: number, message: string, data: unknown) => { diagnostics = data; throw new Error(message); },
+    typed: true,
+  } as any), result ? /Not enough messages to compact/ : /without confirming/);
+  assert.deepEqual(events, []);
+  assert.deepEqual(diagnostics, {
+    diagnostic: result ? "insufficient_history" : "result_without_boundary",
+    compactAdmitted: true,
+    compactCommandAdvertised: true,
+    compactAssistantSeen: false,
+    compactBoundarySeen: false,
+  });
+}
+
+for (const resultFirst of [true, false]) {
+  const result = { type: "result", subtype: "success", session_id: SID, result: "Command finished" };
+  const refusal = {
+    type: "system", subtype: "local_command_output", session_id: SID,
+    content: "<local-command-stderr>A PreCompact hook declined the request.</local-command-stderr>",
+  };
+  await assert.rejects(runCompaction({
+    sdk: { query: () => (async function* () {
+      yield* (resultFirst ? [result, refusal] : [refusal, result]);
+    })() },
+    session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+    executablePath: "claude",
+    streamContext: { emit: () => assert.fail("A refusal must not publish compaction"), secrets: [] },
+    fail: (_code: number, message: string) => { throw new Error(message); },
+  } as any), /A PreCompact hook declined the request/);
+}
+
+// A frame arriving after the stamped wall-clock expiry loses even before the timer callback runs.
+{
+  let now = Date.now();
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    let release!: (boundary: object) => void;
+    const boundary = new Promise((resolve) => { release = resolve; });
+    const expiresAtMs = now + 5_000;
+    const events: any[] = [];
+    let signal!: AbortSignal;
+    const refused = assert.rejects(runCompaction({
+      sdk: { query: ({ options }: any) => {
+        signal = options.abortController.signal;
+        return (async function* () { yield await boundary; })();
+      } },
+      session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+      executablePath: "claude",
+      expiresAtMs,
+      streamContext: { emit: (frame: any) => events.push(frame), secrets: [] },
+      fail: (_code: number, message: string) => { throw new Error(message); },
+      typed: true,
+    } as any), /timed out/);
+    now = expiresAtMs;
+    release({ type: "system", subtype: "compact_boundary", session_id: SID, compact_metadata: { post_tokens: 100 } });
+    await refused;
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(events, []);
+  } finally {
+    clock.mock.restore();
+  }
+}
+
+// A read and teardown which never settle must leave the request bounded by its deadline or session close.
+for (const cancelledByClose of [false, true]) {
+  const lifecycle = new AbortController();
+  let reading!: () => void;
+  const readStarted = new Promise<void>((resolve) => { reading = resolve; });
+  let signal!: AbortSignal;
+  let closes = 0;
+  const events: any[] = [];
+  const compact = runCompaction({
+    sdk: { query: ({ options }: any) => {
+      signal = options.abortController.signal;
+      return {
+        [Symbol.asyncIterator]() { return this; },
+        next() { reading(); return new Promise(() => {}); },
+        close() { closes++; return new Promise(() => {}); },
+      };
+    } },
+    session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+    executablePath: "claude", scopedEnv: {},
+    streamContext: { emit: (frame: any) => events.push(frame), secrets: [] },
+    lifecycle: lifecycle.signal,
+    ...(cancelledByClose ? {} : { timeoutMs: 0 }),
+    fail: (_code: number, message: string) => { throw new Error(message); },
+  } as any);
+  const refused = assert.rejects(compact, cancelledByClose ? /session closed or changed/ : /timed out/);
+  await readStarted;
+  if (cancelledByClose) lifecycle.abort();
+  await refused;
+  assert.equal(signal.aborted, true);
+  assert.equal(closes, 1);
+  assert.deepEqual(events, []);
+}
+
+const boundaryRecord = (uuid: string) => ({ type: "system", subtype: "compact_boundary", uuid });
+const storedSummary = (content: string) => ({ type: "user", isCompactSummary: true, message: { role: "user", content } });
+storeTranscript(tmpDir, tmpDir, SID, [
+  boundaryRecord("cmp-auto-1"), storedSummary("Auto summary body."),
+  boundaryRecord("cmp-live-1"),
+  boundaryRecord("cmp-later"), storedSummary("Unrelated summary body."),
+]);
+
 // Automatic or button compaction (typed: false) emits ONLY the context_compaction row, never a fake /compact user row.
 const autoEvents: any[] = [];
+let completionSignal!: AbortSignal;
 await runCompaction({
-  sdk: { query: () => (async function* () {
-    yield { type: "system", subtype: "compact_boundary", uuid: "cmp-auto-1", session_id: SID, compact_metadata: { post_tokens: 400 } };
-    yield { type: "user", isCompactSummary: true, session_id: SID, message: { role: "user", content: "Auto summary body." } };
-    yield { type: "result", subtype: "success", is_error: false, session_id: SID };
-  })() },
-  session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
-  executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => autoEvents.push(frame), secrets: [] }, isClosed: () => false,
+  sdk: { query: ({ options }: any) => {
+    completionSignal = options.abortController.signal;
+    return (async function* () {
+      yield { type: "system", subtype: "compact_boundary", uuid: "cmp-auto-1", session_id: SID, compact_metadata: { post_tokens: 400 } };
+      assert.fail("A confirmed boundary settles without reading again");
+    })();
+  } },
+  session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+  executablePath: "claude", scopedEnv: { CLAUDE_CONFIG_DIR: tmpDir },
+  streamContext: { emit: (frame: any) => autoEvents.push(frame), secrets: [] },
   fail: (_code: number, message: string) => { throw new Error(message); },
 } as any);
+assert.equal(completionSignal.aborted, true);
+assert.equal(autoEvents.find((e) => e.method === "context/updated")?.params.used_tokens, 400);
 const autoItems = autoEvents.filter((e) => e.method === "item/completed").map((e) => e.params.item);
 assert.equal(autoItems.length, 1);
 assert.equal(autoItems[0].id, "cmp-auto-1");
@@ -90,16 +214,16 @@ assert.equal(autoItems[0].fromContext, "auto_compact");
 assert.equal(autoItems[0].isCompactSummary, true);
 assert.equal(autoItems[0].content, "Auto summary body.");
 
-// Typed /compact emits the user's /compact row and one context_compaction row carrying the summary.
+// Typed /compact emits the user's row and skips summaries from neighbouring boundaries.
 const okEvents: any[] = [];
 await runCompaction({
   sdk: { query: () => (async function* () {
+    yield { ...storedSummary("Earlier streamed summary"), session_id: SID };
     yield { type: "system", subtype: "compact_boundary", uuid: "cmp-live-1", session_id: SID, compact_metadata: { post_tokens: 400 } };
-    yield { type: "user", isCompactSummary: true, session_id: SID, message: { role: "user", content: "Live summary body." } };
-    yield { type: "result", subtype: "success", is_error: false, session_id: SID };
   })() },
-  session: { sessionId: SID, cwd: ".", allowedTools: [], disallowedTools: [] },
-  executablePath: "claude", scopedEnv: {}, streamContext: { emit: (frame: any) => okEvents.push(frame), secrets: [] }, isClosed: () => false,
+  session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+  executablePath: "claude", scopedEnv: { CLAUDE_CONFIG_DIR: tmpDir },
+  streamContext: { emit: (frame: any) => okEvents.push(frame), secrets: [] },
   fail: (_code: number, message: string) => { throw new Error(message); },
   typed: true,
 } as any);
@@ -110,8 +234,8 @@ assert.equal(compactItems[0].content, "/compact");
 assert.equal(compactItems[1].id, "cmp-live-1");
 assert.equal(compactItems[1].timelineMarker?.kind, "context_compaction");
 assert.equal(compactItems[1].fromContext, undefined);
-assert.equal(compactItems[1].isCompactSummary, true);
-assert.equal(compactItems[1].content, "Live summary body.");
+assert.equal(compactItems[1].isCompactSummary, undefined);
+assert.equal(compactItems[1].content, "Context compacted");
 
 cleanup();
 console.log("notices: ok");
