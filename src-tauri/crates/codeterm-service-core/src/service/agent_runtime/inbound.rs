@@ -580,6 +580,20 @@ pub(super) struct Digest {
     started: Instant,
 }
 
+impl Digest {
+    pub(super) fn keep_sends_separate(&self, session: &Session) {
+        let sends = std::iter::once(self.head.clone()).chain(
+            self.members
+                .iter()
+                .map(|(record, _)| record.send_id.clone()),
+        );
+        session
+            .maps
+            .lock()
+            .keep_digest_sends_separate(self.epoch, sends);
+    }
+}
+
 fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
     let input = user_delivery::restore_input(record, text).ok()?;
     let attachments = super::transport::runtime_input(&input).ok()?.attachments;
@@ -620,17 +634,20 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
-    let stop_batch_through = if turn_requests::submit_owns_turn(session) {
-        None
-    } else {
-        let through = session.maps.lock().stop_batch_through(context)?;
-        if !head.is_person_message() || head.acceptance_sequence > through {
+    let stop_admissions = {
+        let maps = session.maps.lock();
+        if maps.needs_individual_delivery(&head.send_id) {
             return None;
         }
-        Some(through)
+        maps.stop_batch_admissions(context).cloned()
     };
+    let stopped_head = stop_admissions
+        .as_ref()
+        .is_some_and(|admissions| admissions.includes(head));
     if session.context.lock().active_turn_id.is_some()
         || turn_requests::waiting(session, context.epoch)
+        || (!turn_requests::submit_owns_turn(session)
+            && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text, true)
     {
         return None;
@@ -647,7 +664,10 @@ pub(super) fn begin_digest(
         })
     {
         svc.chat_send_ledger.restore_user_record(&next);
-        if stop_batch_through.is_some_and(|through| next.acceptance_sequence > through)
+        if stop_admissions
+            .as_ref()
+            .is_some_and(|admissions| admissions.includes(&next) != stopped_head)
+            || session.maps.lock().needs_individual_delivery(&next.send_id)
             || !same_digest_queue(head, &next)
             || !store.eligible(&next)
             || svc

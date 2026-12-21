@@ -157,6 +157,7 @@ struct StopPress {
     session: Option<(u64, String, Option<String>)>,
     turns: HashSet<String>,
     sends: HashSet<String>,
+    admissions: Option<super::super::events::StopAdmissions>,
 }
 
 impl StopPress {
@@ -195,6 +196,7 @@ impl StopPress {
             )),
             turns,
             sends,
+            admissions: None,
         }
     }
 
@@ -205,7 +207,17 @@ impl StopPress {
             return None;
         }
         let context = session.context.lock().clone();
-        Some(Self::of(svc, &session, &context))
+        let mut press = Self::of(svc, &session, &context);
+        match svc.pending_delivery_payloads.user_sends.records(tab) {
+            Ok(records) => {
+                press.admissions = Some(super::super::events::StopAdmissions::capture(
+                    records,
+                    &context.binding_nonce,
+                ));
+            }
+            Err(reason) => log::warn!("[tab-stop] queue snapshot failed: {reason}"),
+        }
+        Some(press)
     }
 
     fn dropped(&self, now: &Self, active: Option<&str>) -> Option<InterruptDropped> {
@@ -288,42 +300,16 @@ impl Drop for DeferredEnsureWake<'_> {
     }
 }
 
-async fn mark_stop_batch(
-    svc: &ServiceContext,
-    session: &engine::Session,
-    context: &RuntimeContext,
-) {
-    if super::super::turn_requests::submit_owns_turn(session) {
+fn mark_stop_batch(session: &engine::Session, context: &RuntimeContext, press: Option<&StopPress>) {
+    let Some(admissions) = press.and_then(|press| press.admissions.clone()) else {
         return;
-    }
-    let store = svc.pending_delivery_payloads.user_sends.clone();
-    let tab = context.tab_id.clone();
-    let nonce = context.binding_nonce.clone();
-    let through = tokio::task::spawn_blocking(move || {
-        store.queued(&tab).map(|queued| {
-            queued
-                .into_iter()
-                .rfind(|record| {
-                    record.is_person_message()
-                        && !record.held_after_stop
-                        && record.authority.binding_nonce == nonce
-                })
-                .map(|record| record.acceptance_sequence)
-        })
-    })
-    .await;
-    match through {
-        Ok(Ok(through)) => {
-            let current = session.context.lock();
-            if current.epoch == context.epoch
-                && current.binding_nonce == context.binding_nonce
-                && current.thread_id == context.thread_id
-            {
-                session.maps.lock().mark_stop_batch(&current, through);
-            }
-        }
-        Ok(Err(reason)) => log::warn!("[tab-stop] queue snapshot failed: {reason}"),
-        Err(reason) => log::warn!("[tab-stop] queue snapshot task failed: {reason}"),
+    };
+    let current = session.context.lock();
+    if current.epoch == context.epoch
+        && current.binding_nonce == context.binding_nonce
+        && current.thread_id == context.thread_id
+    {
+        session.maps.lock().mark_stop_batch(&current, admissions);
     }
 }
 
@@ -410,7 +396,7 @@ fn interrupt_pressed(
                         }
                         let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
                         if remaining_queued {
-                            mark_stop_batch(svc, &session, &context).await;
+                            mark_stop_batch(&session, &context, press.as_ref());
                         }
                         drop(permit);
                         if remaining_queued {
@@ -679,7 +665,7 @@ fn interrupt_pressed(
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
-            mark_stop_batch(svc, &session, &context).await;
+            mark_stop_batch(&session, &context, press.as_ref());
         }
         drop(permit);
         if had_turn && ended {

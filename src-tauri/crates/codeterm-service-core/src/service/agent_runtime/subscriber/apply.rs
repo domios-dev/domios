@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 #[path = "apply/origin.rs"]
 mod origin;
-use origin::PublishOrigin;
+use origin::{project_reply_item, PublishOrigin};
 pub(in crate::service::agent_runtime) use origin::{
-    publish_events, publish_host_rows, publish_live_events,
+    publish_events, publish_host_rows, publish_live_events, publish_turn_reply,
 };
 
 /// Input the agent gave back unread: waiting messages from the person run as the next turn
@@ -184,7 +184,7 @@ async fn publish_with_origin(
     epoch: u64,
     events: Vec<AgentRuntimeEvent>,
     at: u64,
-    origin: PublishOrigin,
+    origin: PublishOrigin<'_>,
 ) -> Result<(), RuntimeFailure> {
     let live = origin == PublishOrigin::RuntimeNotification;
     let context = session.context.lock().clone();
@@ -201,6 +201,16 @@ async fn publish_with_origin(
     }
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
+    let reply_claim = match origin {
+        PublishOrigin::TurnReply(send)
+            if !bootstrap_origin::defer_response_projection(&context, &session.provider, send) =>
+        {
+            context.claimed_sends.iter().find(|claim| {
+                claim.send_id == send && Some(&claim.thread_id) == context.thread_id.as_ref()
+            })
+        }
+        _ => None,
+    };
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -280,10 +290,9 @@ async fn publish_with_origin(
         };
         let written = project_bootstrap
             .then(|| {
-                session
-                    .maps
-                    .lock()
-                    .project_written_item(&runtime, &evidence)
+                let maps = session.maps.lock();
+                maps.project_written_item(&runtime, &evidence)
+                    .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
             .flatten();
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
@@ -565,7 +574,7 @@ fn apply(
     epoch: u64,
     at: u64,
     event: RuntimeEvent,
-    origin: PublishOrigin,
+    origin: PublishOrigin<'_>,
     evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
     let live = origin == PublishOrigin::RuntimeNotification;

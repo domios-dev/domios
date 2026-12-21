@@ -1,7 +1,40 @@
 use super::{RestoreBinding, RuntimeEvent, RuntimeMaps};
 use crate::service::messenger::FramedDelivery;
+use crate::service::pending_delivery_payloads::user_sends::{UserSendRecord, UserSendState};
 use codeterm_plugin::agent_runtime::{RuntimeContext, MAX_RUNTIME_BATCH};
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug)]
+pub(in crate::service::agent_runtime) struct StopAdmissions {
+    through: Option<u64>,
+    sends: HashSet<String>,
+}
+
+impl StopAdmissions {
+    pub(in crate::service::agent_runtime) fn capture(
+        records: Vec<UserSendRecord>,
+        nonce: &str,
+    ) -> Self {
+        let mut through = None;
+        let mut sends = HashSet::new();
+        for record in records.into_iter().filter(|record| {
+            record.authority.binding_nonce == nonce
+                && record.state != UserSendState::BodyLease
+                && !record.held_after_stop
+        }) {
+            through = through.max(Some(record.acceptance_sequence));
+            sends.insert(record.send_id);
+        }
+        Self { through, sends }
+    }
+
+    pub(in crate::service::agent_runtime) fn includes(&self, record: &UserSendRecord) -> bool {
+        self.through
+            .is_some_and(|through| record.acceptance_sequence <= through)
+            && self.sends.contains(&record.send_id)
+    }
+}
 
 pub(super) struct RoutedInput {
     pub(super) thread: String,
@@ -75,7 +108,9 @@ impl RuntimeMaps {
                 self.items.iter().find(|stored| {
                     stored.thread_id == *thread_id
                         && stored.item.id == own
-                        && stored.item.runtime_source_item_id.as_ref() == Some(item_id)
+                        && stored.item.kind == "user"
+                        && (stored.item.runtime_source_item_id.as_ref() == Some(item_id)
+                            || evidence.contains(&(send_id.clone(), Some(item_id.clone()))))
                 })?;
                 Some(RuntimeEvent::EvidenceUpdated {
                     thread_id: thread_id.clone(),
@@ -199,18 +234,40 @@ impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn mark_stop_batch(
         &mut self,
         context: &RuntimeContext,
-        through: Option<u64>,
+        admissions: StopAdmissions,
     ) {
         self.ensure_epoch(context.epoch);
-        self.stop_batch = through.map(|through| (RestoreBinding::from_context(context), through));
+        self.stop_batch = Some((RestoreBinding::from_context(context), admissions));
     }
 
-    pub(in crate::service::agent_runtime) fn stop_batch_through(
+    pub(in crate::service::agent_runtime) fn stop_batch_admissions(
         &self,
         context: &RuntimeContext,
-    ) -> Option<u64> {
-        let (binding, through) = self.stop_batch.as_ref()?;
-        (self.epoch == context.epoch && binding.matches(context)).then_some(*through)
+    ) -> Option<&StopAdmissions> {
+        let (binding, admissions) = self.stop_batch.as_ref()?;
+        (self.epoch == context.epoch && binding.matches(context)).then_some(admissions)
+    }
+
+    pub(in crate::service::agent_runtime) fn keep_digest_sends_separate(
+        &mut self,
+        epoch: u64,
+        sends: impl IntoIterator<Item = String>,
+    ) {
+        if self.epoch == epoch {
+            self.digest_fallback.extend(sends);
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn prune_digest_fallback(
+        &mut self,
+        queued: &[UserSendRecord],
+    ) {
+        self.digest_fallback
+            .retain(|send| queued.iter().any(|record| &record.send_id == send));
+    }
+
+    pub(in crate::service::agent_runtime) fn needs_individual_delivery(&self, send: &str) -> bool {
+        self.digest_fallback.contains(send)
     }
 
     pub(in crate::service::agent_runtime) fn remember_digest(
@@ -226,7 +283,7 @@ impl RuntimeMaps {
     }
 
     pub(in crate::service::agent_runtime) fn project_routed_response_item(
-        &mut self,
+        &self,
         send: &str,
         thread: &str,
         item: &mut ChatMsg,
@@ -242,7 +299,6 @@ impl RuntimeMaps {
                 .clone()
                 .or(Some(item.id.clone()));
             *item = projected;
-            super::upsert_item(self, thread, item.clone());
             return;
         }
         if let Some(input) = self.routed_inputs.get(send) {

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 mod routed;
+pub(super) use routed::StopAdmissions;
 
 pub const LIVE_ITEM_CAP: usize = 1000;
 pub const LIVE_ITEM_BYTES: usize = 8 * 1024 * 1024;
@@ -174,7 +175,8 @@ pub struct RuntimeMaps {
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, routed::RoutedInput>,
     digest_members: HashMap<String, Vec<String>>,
-    stop_batch: Option<(RestoreBinding, u64)>,
+    stop_batch: Option<(RestoreBinding, StopAdmissions)>,
+    digest_fallback: HashSet<String>,
     usage: HashMap<String, TokenUsage>,
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,

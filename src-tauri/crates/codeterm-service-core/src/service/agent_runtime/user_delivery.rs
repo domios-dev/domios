@@ -537,10 +537,10 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     };
     #[cfg(debug_assertions)]
     let ensure_us = ensure_started.elapsed().as_micros();
-    let mut allow_digest = true;
-    for _ in 0..=MAX_UNSETTLED {
+    for _ in 0..MAX_UNSETTLED * 2 {
         let recovering = svc.runtime_recovery_owns_sends(tab);
         let queued = store.queued(tab)?;
+        session.maps.lock().prune_digest_fallback(&queued);
         let peer_hold = limited_peer::hold(svc, tab, &session);
         if let Some(reason) = peer_hold {
             limited_peer::mark(svc, tab, &session, &queued, reason);
@@ -701,7 +701,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             );
         }
         let dispatch_generation = owner.dispatch_generation.load(Ordering::Acquire);
-        let mut digest = if recovering || !allow_digest {
+        let mut digest = if recovering {
             None
         } else {
             super::inbound::begin_digest(svc, tab, &session, &record, &text, &context)
@@ -758,6 +758,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
             if let Some(digest) = digest.take() {
+                if rejection.is_some() {
+                    digest.keep_sends_separate(&session);
+                }
                 super::inbound::finish_digest(svc, tab, &session, digest, true, outcome.clone());
             }
         }
@@ -781,7 +784,6 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         );
         if let Some(reason) = rejection {
             if digest_used {
-                allow_digest = false;
                 continue;
             }
             if !store.discard_queued_from_ended_launch(&record)? {

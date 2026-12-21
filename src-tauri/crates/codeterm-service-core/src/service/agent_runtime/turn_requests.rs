@@ -729,30 +729,6 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    bootstrap_origin::observe(&current, &session.provider, &events).await;
-    if let Some(claim) = current.claimed_sends.iter().find(|claim| {
-        claim.send_id == pending.send_id
-            && Some(&claim.thread_id) == pending.context.thread_id.as_ref()
-    }) {
-        let mut maps = session.maps.lock();
-        for event in &mut events {
-            if let AgentRuntimeEvent::ChatItem { thread_id, item } = event {
-                if thread_id == &claim.thread_id
-                    && item.kind == "user"
-                    && !bootstrap_origin::defer_response_projection(
-                        &current,
-                        &session.provider,
-                        &pending.send_id,
-                    )
-                    && item.content == claim.input.text
-                    && item.attachments.as_deref().unwrap_or_default()
-                        == claim.input.attachments.as_slice()
-                {
-                    maps.project_routed_response_item(&pending.send_id, thread_id, item);
-                }
-            }
-        }
-    }
     if !completes_with_events(session) && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
@@ -760,7 +736,15 @@ async fn await_reply(
         events.insert(0, read);
     }
     let worked_on = !pending.input_only && joined::ended_normally(pending, &events);
-    subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
+    subscriber::publish_turn_reply(
+        svc,
+        session,
+        pending.context.epoch,
+        &pending.send_id,
+        events,
+        now(),
+    )
+    .await?;
     if worked_on {
         joined::note_worked_on(svc, session, pending).await;
     }

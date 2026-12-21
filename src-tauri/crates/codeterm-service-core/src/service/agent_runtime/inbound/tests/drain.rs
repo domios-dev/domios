@@ -8,24 +8,79 @@ fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
     let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     let first = format!("first {}", "\u{1}".repeat(360_000));
     let second = format!("second {}", "\u{2}".repeat(360_000));
+    let third = "opaque third";
     let head = hold_behind_turn(svc, &tab, &first);
     let member = hold_behind_turn(svc, &tab, &second);
+    let last = hold_behind_turn(svc, &tab, third);
     let combined = AgentInput::Framed(digest_frame(&[
         (head.clone(), first.clone()),
         (member.clone(), second.clone()),
+        (last.clone(), third.to_owned()),
     ]));
     let combined = super::super::super::transport::runtime_input(&combined).unwrap();
     assert!(combined.text.len() < DIGEST_BUDGET_BYTES);
     assert!(serde_json::to_vec(&combined).unwrap().len() > MAX_RUNTIME_VALUE_BYTES);
 
     mock.end_busy();
-    for (record, text) in [(&head, &first), (&member, &second)] {
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], head.send_id);
+    assert_eq!(request["params"]["text"].as_str(), Some(first.as_str()));
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(
+        queued(svc, &tab),
+        [member.send_id.clone(), last.send_id.clone()]
+    );
+    mock.accept(&request);
+    for (record, text) in [(&member, second.as_str()), (&last, third)] {
         let request = mock.next();
         assert_eq!(request["params"]["sendId"], record.send_id);
-        assert_eq!(request["params"]["text"].as_str(), Some(text.as_str()));
+        assert_eq!(request["params"]["text"].as_str(), Some(text));
         mock.accept(&request);
     }
     mock.finish(&fixture, &tab, &session);
+}
+
+#[test]
+fn raw_digest_reply_evidence_confirms_the_projected_head_and_members() {
+    let source = SOURCE.replace(
+        "const events = reply.value.outcome ? [] :",
+        r#"if (reply.value.digestEcho) {
+      const itemId = "provider-row";
+      const threadId = op.threadId;
+      return {kind:'complete',result:{kind:'turnAccepted',threadId,sendId:op.sendId,turnId:turn},events:[
+        {kind:'sendEvidence',threadId,sendId:op.sendId,turnId:turn,itemId},
+        {kind:'chatItem',threadId,item:{id:itemId,kind:'user',content:reply.value.digestEcho}},
+        {kind:'turnState',threadId,turnId:turn,state:'idle'}
+      ]};
+    }
+    const events = reply.value.outcome ? [] :"#,
+    );
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    let head = hold_behind_turn(svc, &tab, "opaque first");
+    let member = hold_behind_turn(svc, &tab, "opaque second");
+
+    mock.end_busy();
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], head.send_id);
+    let wire = request["params"]["text"].as_str().unwrap();
+    assert!(wire.contains("opaque first") && wire.contains("opaque second"));
+    mock.reply_with(&request, json!({"digestEcho": wire}));
+    mock.finish(&fixture, &tab, &session);
+
+    assert_delivered_row(svc, &session, &head, "opaque first");
+    assert_delivered_row(svc, &session, &member, "opaque second");
+    let cache = session.cache.lock();
+    assert!(cache.get("provider-row").is_none());
+    assert_eq!(
+        cache
+            .get(&head.send_id)
+            .unwrap()
+            .runtime_source_item_id
+            .as_deref(),
+        Some("provider-row")
+    );
 }
 
 #[test]

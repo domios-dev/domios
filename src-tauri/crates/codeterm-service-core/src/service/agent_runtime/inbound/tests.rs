@@ -993,10 +993,11 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
     let next = r#"opaque second <domios type="attachment" kind="voice" path="/audio/b.wav" />"#;
     let head = admit_owner(first);
     let member = admit_owner(next);
-    session
-        .maps
-        .lock()
-        .mark_stop_batch(&context, Some(member.acceptance_sequence));
+    let admissions = super::super::events::StopAdmissions::capture(
+        store.records(&tab).unwrap(),
+        &context.binding_nonce,
+    );
+    session.maps.lock().mark_stop_batch(&context, admissions);
     let later = admit_owner("opaque later");
     assert!(store.claim(&head, Some(thread)).unwrap());
     store.finish_handoff(&head, false).unwrap();

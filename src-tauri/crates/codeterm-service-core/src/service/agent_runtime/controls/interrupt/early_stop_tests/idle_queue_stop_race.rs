@@ -22,7 +22,7 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     fixture.service.chat_send_ledger.admit_user(&m1);
     let m2 = {
         let r2 = store
-            .reserve(authority, Some("race-follow".into()), || {
+            .reserve(authority.clone(), Some("race-follow".into()), || {
                 (uuid::Uuid::new_v4().to_string(), 2)
             })
             .unwrap();
@@ -54,6 +54,17 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     assert_eq!(queued.len(), 2);
     assert_eq!(queued[0].send_id, m1.send_id);
     assert_eq!(queued[1].send_id, m2.send_id);
+    let m3 = {
+        let reservation = store
+            .reserve(authority, Some("after-stop-press".into()), || {
+                (uuid::Uuid::new_v4().to_string(), 3)
+            })
+            .unwrap();
+        store
+            .admit(&reservation, "late third", "late third", None)
+            .unwrap()
+    };
+    fixture.service.chat_send_ledger.admit_user(&m3);
     let mut peer = BufReader::new(peer);
     assert!(
         matches!(
@@ -65,6 +76,7 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
 
     let expected_m1_id = m1.send_id.clone();
     let expected_m2_id = m2.send_id.clone();
+    let expected_m3_id = m3.send_id.clone();
     let server = crate::async_runtime::spawn(async move {
         let mut line = String::new();
         tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
@@ -78,6 +90,21 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
         let wire = submit["params"]["input"]["text"].as_str().unwrap();
         assert!(wire.contains(&expected_m2_id));
         assert!(wire.find("first").unwrap() < wire.find("second").unwrap());
+        assert!(!wire.contains("late third"));
+        assert!(!wire.contains(&expected_m3_id));
+        let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .expect("timed out waiting for the post-press submit frame")
+            .unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(submit["params"]["sendId"], expected_m3_id);
+        assert_eq!(submit["params"]["input"]["text"], "late third");
         let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
         peer.get_mut()
             .write_all(format!("{reply}\n").as_bytes())
