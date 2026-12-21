@@ -4,6 +4,7 @@ use codeterm_service_core::cron::store::{
     commit, CronChange, CronRunInfo, CronRunStatus, Prepared,
 };
 use codeterm_service_core::plan::{CuratorRun, OrchestratorRef, Plan};
+use codeterm_service_core::plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 use codeterm_service_core::service::role_policy;
 use codeterm_service_core::service::test_fixture::ServiceFixture;
 use codeterm_service_core::service::AuthenticatedPlanCaller;
@@ -30,15 +31,35 @@ async fn journey(finish: bool, deadline: bool) {
     assert!(fixture.service.set_ext(state.cron.clone()).is_ok());
     assert!(fixture.service.set_ext(state.cron_wake.clone()).is_ok());
     fixture.service.start_curator_events().unwrap();
-    std::fs::write(fixture.temp.path().join(format!("{SESSION}.jsonl")), "").unwrap();
+    let transcript = fixture
+        .temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(format!("{SESSION}.jsonl"));
+    std::fs::write(&transcript, "").unwrap();
+    let manifest = serde_json::json!({
+        "id": PROVIDER, "version": "0.1.0", "displayName": "Curator hook fixture"
+    })
+    .to_string();
+    let source = format!(
+        r#"module.exports.default = {{
+            sessionExists(_cwd, session) {{ return session === {}; }},
+            sessionFilePath() {{ return {}; }},
+            parseSessionDelta(chunk) {{ return {{ messages: chunk.trim().split('\n').filter(Boolean).map(JSON.parse) }}; }}
+        }};"#,
+        serde_json::to_string(SESSION).unwrap(),
+        serde_json::to_string(&transcript.to_string_lossy()).unwrap(),
+    );
+    let vm =
+        Arc::new(PluginVm::from_source_with(PROVIDER, source, Some(manifest.clone())).unwrap());
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(HookProvider {
-            id: PROVIDER,
-            sessions: [SESSION].into_iter().collect(),
-            materialization_root: Some(fixture.temp.path().to_owned()),
-        }));
+        .register_provider(Box::new(JsProvider::new(
+            serde_json::from_str::<PluginManifest>(&manifest).unwrap(),
+            vm,
+        )));
     let now = fixture.service.curator_now().unwrap();
     let mut plan = Plan::new(
         "Hook journey".into(),
@@ -165,15 +186,9 @@ async fn journey(finish: bool, deadline: bool) {
                 plan.owner = OrchestratorRef::from_tab(&owner);
                 plan.owner.session_id = Some("owner-session".into());
                 plan.control_loop.cron_id = Some(job.id.clone());
-                plan.control_loop.running.as_mut().unwrap().started_at = now - 900_000;
                 Ok(())
             })
             .unwrap();
-        let settled = policy
-            .settle_cron(&fixture.service, &job, &tab_id, "fixture-run", now)
-            .unwrap();
-        assert!(!settled.success);
-        assert_eq!(settled.summary, "partial");
     } else if finish {
         let (owner, team) = {
             let mut mux = fixture.service.mux.write();
@@ -233,13 +248,46 @@ async fn journey(finish: bool, deadline: bool) {
             .curator_finish(&caller, "invalid", 7200, now)
             .is_err());
     }
-    if deadline || finish {
-        // Gated reconciliation reaps the settled round's Curator tab; it never outlives the round.
-        fixture.service.reconcile_curator_for_test(&plan.id, now);
-        assert!(fixture.service.mux.read().get_tab(&tab_id).is_none());
+    let (settled, receipt) = std::sync::mpsc::channel();
+    let mux = fixture.service.mux.clone();
+    let closed_tab = tab_id.clone();
+    let listener = fixture.ui.listen("cron-run-finished", move |_| {
+        if mux.read().get_tab(&closed_tab).is_none() {
+            let _ = settled.send(());
+        }
+    });
+    let deadline_at = now + codeterm_service_core::plan::CURATOR_TIMEOUT_MS;
+    if deadline {
+        fixture
+            .service
+            .reconcile_curator_for_test(&plan.id, deadline_at);
+    } else if finish {
+        assert!(fixture.service.mux.read().get_tab(&tab_id).is_some());
+        let final_message = serde_json::json!({
+            "role": "assistant", "uuid": "own-final-answer",
+            "blocks": [{"kind": "text", "data": {"text": "Curator fixture completed"}}]
+        });
+        std::fs::write(&transcript, format!("{final_message}\n")).unwrap();
+        fixture.service.run_watcher.observe_provider_turn_end(
+            &fixture.service,
+            &tab_id,
+            NONCE,
+            true,
+        );
     } else {
         fixture.service.close_tab(&tab_id).unwrap();
     }
+    tokio::task::spawn_blocking(move || receipt.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("Cron finalizer closed the original tab");
+    fixture.ui.unlisten(listener);
+    if deadline {
+        fixture
+            .service
+            .reconcile_curator_for_test(&plan.id, deadline_at);
+    }
+    assert!(fixture.service.mux.read().get_tab(&tab_id).is_none());
     let closed = fixture.service.plan_store.get(&plan.id).unwrap();
     assert!(closed.control_loop.running.is_none());
     if finish {
@@ -269,7 +317,7 @@ async fn journey(finish: bool, deadline: bool) {
     assert_eq!(cron_run.session_id.as_deref(), Some(SESSION));
     if deadline {
         assert_eq!(round.reason, "deadline");
-        assert_eq!(closed.control_loop.next_at, Some(now + 2_700_000));
+        assert_eq!(closed.control_loop.next_at, Some(deadline_at + 2_700_000));
         let cron = state.cron.lock();
         let job = cron.get(&job.id).unwrap();
         assert!(job.enabled);
