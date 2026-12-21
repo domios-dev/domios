@@ -123,19 +123,24 @@ async fn run_tracked(
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let deadline = tokio::time::Instant::now() + session.recovery.opening_limit();
-    let mut compact = compact::Call::new(deadline);
+    let is_compact =
+        matches!(&operation, RuntimeOperation::Control { action, .. } if action == "compact");
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout_at(
             deadline,
-            run_inner(svc, session, process, &mut guard.0, handed_off, authority, &mut compact),
+            run_inner(svc, session, process, &mut guard.0, handed_off, authority, deadline),
         )
         .await
-        .map_err(|_| RuntimeFailure::Deadline)?
+        .map_err(|_| {
+            if is_compact {
+                compact::transport_outcome(&session.context.lock().tab_id, &RuntimeFailure::Deadline);
+            }
+            RuntimeFailure::Deadline
+        })?
     })
     .await;
-    let result = compact.finish(result, session);
     crate::service::provider_accounts::runtime_boundary(svc, session);
     result
 }
@@ -147,7 +152,7 @@ async fn run_inner(
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
     mut authority: OperationAuthority<'_>,
-    compact: &mut compact::Call,
+    deadline: tokio::time::Instant,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let origin = authority.origin;
     let direct_local_owner = origin.is_direct_owner();
@@ -362,7 +367,7 @@ async fn run_inner(
                     obj.remove("hostSuggestionDiagnostics");
                     obj.remove("hostUnattended");
                     obj.remove("hostCompactTimeoutMs");
-                    obj.remove("hostCompactOperationId");
+                    obj.remove("hostCompactExpiresAtMs");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -697,7 +702,7 @@ async fn run_inner(
                 let reply = if capability.sdk_runtime.is_some()
                     && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
                 {
-                    compact.request(&process.client, call, guard, limit, &context.tab_id).await
+                    compact::request(&process.client, call, guard, limit, deadline, &context.tab_id).await
                 } else {
                     process.client.request_within(call, Some(guard), limit).await
                 };

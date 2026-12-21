@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
 import { runCompaction } from "../sdk-host/compaction.mjs";
 import { runtimeReduce } from "../src/runtimeReduce";
@@ -101,7 +102,7 @@ for (const resultFirst of [true, false]) {
   const result = { type: "result", subtype: "success", session_id: SID, result: "Command finished" };
   const refusal = {
     type: "system", subtype: "local_command_output", session_id: SID,
-    content: "<local-command-stderr>Not enough messages to compact.</local-command-stderr>",
+    content: "<local-command-stderr>A PreCompact hook declined the request.</local-command-stderr>",
   };
   await assert.rejects(runCompaction({
     sdk: { query: () => (async function* () {
@@ -111,7 +112,39 @@ for (const resultFirst of [true, false]) {
     executablePath: "claude",
     streamContext: { emit: () => assert.fail("A refusal must not publish compaction"), secrets: [] },
     fail: (_code: number, message: string) => { throw new Error(message); },
-  } as any), /Not enough messages to compact/);
+  } as any), /A PreCompact hook declined the request/);
+}
+
+// A frame arriving after the stamped wall-clock expiry loses even before the timer callback runs.
+{
+  let now = Date.now();
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    let release!: (boundary: object) => void;
+    const boundary = new Promise((resolve) => { release = resolve; });
+    const expiresAtMs = now + 5_000;
+    const events: any[] = [];
+    let signal!: AbortSignal;
+    const refused = assert.rejects(runCompaction({
+      sdk: { query: ({ options }: any) => {
+        signal = options.abortController.signal;
+        return (async function* () { yield await boundary; })();
+      } },
+      session: { sessionId: SID, cwd: tmpDir, allowedTools: [], disallowedTools: [] },
+      executablePath: "claude",
+      expiresAtMs,
+      streamContext: { emit: (frame: any) => events.push(frame), secrets: [] },
+      fail: (_code: number, message: string) => { throw new Error(message); },
+      typed: true,
+    } as any), /timed out/);
+    now = expiresAtMs;
+    release({ type: "system", subtype: "compact_boundary", session_id: SID, compact_metadata: { post_tokens: 100 } });
+    await refused;
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(events, []);
+  } finally {
+    clock.mock.restore();
+  }
 }
 
 // A read and teardown which never settle must leave the request bounded by its deadline or session close.

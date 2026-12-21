@@ -2,6 +2,7 @@ import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { claudeExecutable } from "./environment.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
+import { teardownQueryHandle } from "./queryLifecycle.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -1073,13 +1074,7 @@ export async function probeQueryAccountAndCommands({
   } finally {
     signal?.removeEventListener("abort", abort);
     controller.abort();
-    if (typeof probeQuery?.close === "function") {
-      try {
-        await probeQuery.close();
-      } catch {
-        // Bounded probe teardown ignores late close errors.
-      }
-    }
+    await teardownQueryHandle(null, probeQuery);
   }
 }
 

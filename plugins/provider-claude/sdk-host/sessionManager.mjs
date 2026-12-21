@@ -233,11 +233,6 @@ export class ClaudeSdkSessionManager {
       case "session/stopTask": return this.#handleBackgroundControl("stop", params);
       case "session/taskOutput": return this.#handleBackgroundControl("output", params);
       case "session/compact": return this.compactSession(params);
-      case "session/cancelCompact": {
-        const operation = this.compaction;
-        if (operation?.id && params.hostCompactOperationId === operation.id) operation.controller.abort("request_cancelled");
-        return {};
-      }
       case "session/close": return this.close();
       default:
         this.#fail(RPC_ERROR.METHOD_NOT_FOUND, `Unsupported Claude SDK method: ${method}`);

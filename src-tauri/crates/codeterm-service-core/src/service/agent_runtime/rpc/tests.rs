@@ -987,39 +987,3 @@ fn host_mcp_credential_echo_is_redacted_before_reply_or_event_publication() {
         assert!(!text.contains(placeholder));
     }
 }
-
-#[tokio::test]
-async fn compact_boundary_after_deadline_never_reaches_subscriber() {
-    tokio::time::pause();
-    let (client, mut outgoing) = Client::channel(None, 4, 8);
-    let mut events = client.subscribe();
-    let limit = Duration::from_secs(30);
-    let pending = client.begin_compact(tokio::time::Instant::now() + limit).unwrap();
-    let id = pending.id().to_owned();
-    let notify = |operation: &str, method: &str| {
-        client.ingest(WireFrame::Event(RuntimeFrame::Notification {
-            method: method.into(),
-            params: json!({"hostCompactOperationId":operation,"threadId":"own"}),
-        }));
-    };
-    notify(&id, "item/completed");
-    tokio::time::advance(limit).await;
-    for method in ["compaction/completed", "context/updated", "item/completed"] {
-        notify(&id, method);
-    }
-    assert!(matches!(pending.finish(), Err(RuntimeFailure::Deadline)));
-    notify(&id, "compaction/completed");
-    assert!(matches!(events.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
-    let cancel: Value = serde_json::from_str(&outgoing.try_recv().unwrap().text).unwrap();
-    assert_eq!(cancel["method"], "session/cancelCompact");
-    assert_eq!(cancel["params"]["hostCompactOperationId"], id);
-
-    let current = client.begin_compact(tokio::time::Instant::now() + limit).unwrap();
-    notify(&id, "item/completed");
-    notify(current.id(), "compaction/completed");
-    assert!(matches!(events.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
-    current.finish().unwrap();
-    assert!(matches!(events.try_recv().unwrap().frame, Some(RuntimeFrame::Notification { method, .. })
-        if method == "compaction/completed"));
-    assert!(matches!(events.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
-}

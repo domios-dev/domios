@@ -6,10 +6,12 @@ import {
 import { extractMsgSessionId } from "./messages.mjs";
 import { classifyPromptSuggestionMessage, emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
 import { makeRpcNotification } from "./protocol.mjs";
+import { teardownQueryHandle, withTimeout } from "./queryLifecycle.mjs";
+
+export { withTimeout };
 
 export const DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS = 15_000;
 export const DEFAULT_IDLE_QUERY_TTL_MS = 300_000;
-const SUGGESTION_TEARDOWN_TIMEOUT_MS = 2_000;
 
 export function emptyPromptStream(signal) {
   return {
@@ -26,48 +28,11 @@ export function emptyPromptStream(signal) {
   };
 }
 
-export function withTimeout(promise, ms, label, signal) {
-  let timer;
-  let abort;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { timedOut: true })), ms);
-      if (signal) {
-        abort = () => reject(signal.reason);
-        if (signal.aborted) abort();
-        else signal.addEventListener("abort", abort, { once: true });
-      }
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    if (abort) signal.removeEventListener("abort", abort);
-  });
-}
-
 // The CLI answers finished background work without a prompt. A subagent's frames name their parent tool.
 function opensCliTurn(msg) {
   if (!msg || msg.parent_tool_use_id != null || msg.agent_id) return false;
   if (msg.type === "system") return msg.subtype === "status" && msg.status === "requesting";
   return msg.type === "stream_event" || msg.type === "assistant";
-}
-
-export async function teardownQueryHandle(iterator, queryHandle) {
-  const ops = [];
-  if (typeof iterator?.return === "function") {
-    ops.push(Promise.resolve().then(() => iterator.return()).catch(() => {}));
-  }
-  if (typeof queryHandle?.close === "function") {
-    ops.push(Promise.resolve().then(() => queryHandle.close()).catch(() => {}));
-  }
-  if (ops.length === 0) return;
-  await Promise.race([
-    Promise.allSettled(ops),
-    new Promise((resolve) => {
-      const timer = setTimeout(resolve, SUGGESTION_TEARDOWN_TIMEOUT_MS);
-      timer.unref?.();
-    }),
-  ]);
 }
 
 function classifyIdleFrameKind(msg) {

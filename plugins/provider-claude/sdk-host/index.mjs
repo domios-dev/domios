@@ -39,10 +39,6 @@ transport.onMessage(async (frame) => {
     }
     return;
   }
-  if (!hasId && method === "session/cancelCompact") {
-    await manager.handle(method, frame.params || {}).catch(() => {});
-    return;
-  }
   if (inFlight >= MAX_PENDING_REQUESTS) {
     if (hasId) {
       transport.send(makeRpcError(id, RPC_ERROR.BACKPRESSURE, "Too many concurrent SDK requests", undefined, secrets));

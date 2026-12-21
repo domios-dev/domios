@@ -17,8 +17,6 @@ use tokio::{
     sync::{broadcast, mpsc, oneshot, watch},
 };
 pub(super) mod admission;
-mod compact;
-pub(super) use compact::CompactRequest;
 mod frame;
 pub(super) mod http;
 use admission::{admit, Admission, AdmissionInput};
@@ -193,7 +191,6 @@ struct Inner {
     envelope: Option<AgentRuntimeEnvelope>,
     trace_bound: AtomicBool,
     state: Mutex<State>,
-    compact: Mutex<Option<compact::BufferedCompact>>,
     next_id: AtomicI64,
     outgoing: mpsc::Sender<Write>,
     events: broadcast::Sender<Ingress>,
@@ -348,7 +345,6 @@ impl Client {
                 closed: None,
                 pending: HashMap::new(),
             }),
-            compact: Mutex::new(None),
             next_id: AtomicI64::new(1),
             outgoing,
             event_sequence: AtomicU64::new(0),
@@ -370,22 +366,16 @@ impl Client {
                     }));
                 }
             }
-            WireFrame::Event(mut frame) => {
-                if !self.buffer_compact_frame(&mut frame) {
-                    self.publish_event(frame);
+            WireFrame::Event(frame) => {
+                if self.0.trace_bound.load(Ordering::Relaxed) {
+                    super::model::responsiveness::ingress(&frame);
                 }
+                let _ = self.0.events.send(Ingress {
+                    frame: Some(frame),
+                    sequence: self.0.event_sequence.fetch_add(1, Ordering::AcqRel) + 1,
+                });
             }
         }
-    }
-
-    fn publish_event(&self, frame: RuntimeFrame) {
-        if self.0.trace_bound.load(Ordering::Relaxed) {
-            super::model::responsiveness::ingress(&frame);
-        }
-        let _ = self.0.events.send(Ingress {
-            frame: Some(frame),
-            sequence: self.0.event_sequence.fetch_add(1, Ordering::AcqRel) + 1,
-        });
     }
 
     /// Drops one unreadable line unless it may be a reply a caller still waits for.
