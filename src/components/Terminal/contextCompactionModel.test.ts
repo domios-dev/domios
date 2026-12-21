@@ -11,6 +11,17 @@ const rows: NormalizedChatMessage[] = [
   { id: "b", type: "assistant", content: "opaque second" },
 ];
 
+test("cached completed compactions do not populate an empty transcript", () => {
+  const history: CompactionHistory = {
+    compacting: false,
+    rows: [
+      { id: "saved-1", afterId: "older-row", startedAt: 10, endedAt: 20, state: "completed" },
+      { id: "saved-2", afterId: null, startedAt: 30, endedAt: 40, state: "completed" },
+    ],
+  };
+  assert.deepEqual(projectCompactionRows([], history), []);
+});
+
 test("compaction starts once, remains last while running, and settles at its last anchor", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   assert.equal(observeCompaction(started, { ...start, id: "duplicate" }), started);

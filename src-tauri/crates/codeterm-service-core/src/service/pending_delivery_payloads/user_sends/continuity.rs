@@ -43,11 +43,6 @@ pub(crate) enum WithdrawnRequeue {
     NotRequeued,
 }
 
-pub(crate) enum IdleStopQueue {
-    Preserve,
-    Withdrawn(String),
-}
-
 impl UserSendRecord {
     pub(crate) fn is_person_message(&self) -> bool {
         if !self.input_provenance.is_local() {
@@ -211,12 +206,11 @@ impl UserSendStore {
             .map(|record| record.send_id.clone())
     }
 
-    pub(crate) fn stop_idle_queue(
+    pub(crate) fn withdraw_queued_on_idle_stop(
         &self,
         tab_id: &str,
         allowed: &HashSet<String>,
-        admitted_at_press: impl Fn(&UserSendRecord) -> bool,
-    ) -> Result<Option<IdleStopQueue>, String> {
+    ) -> Result<Option<UserSendRecord>, String> {
         if allowed.is_empty() || !self.has_unsettled(tab_id) {
             return Ok(None);
         }
@@ -224,14 +218,13 @@ impl UserSendStore {
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
-        let mut pending = loaded.index.records.iter().filter(|record| {
+        let head = loaded.index.records.iter().find(|record| {
             record.state == UserSendState::Claimed
                 || (record.state == UserSendState::Queued
                     && record.handoff_session.is_none()
                     && !record.held_after_stop)
         });
-        let Some(record) = pending
-            .next()
+        let Some(record) = head
             .filter(|record| {
                 record.state == UserSendState::Queued
                     && record.handoff_session.is_none()
@@ -243,18 +236,6 @@ impl UserSendStore {
         else {
             return Ok(None);
         };
-        if record.is_person_message()
-            && (record.requeued_after_stop
-                || pending.next().is_some_and(|next| {
-                    next.state == UserSendState::Queued
-                        && !next.queue_claimed
-                        && next.is_person_message()
-                        && next.authority == record.authority
-                        && admitted_at_press(next)
-                }))
-        {
-            return Ok(Some(IdleStopQueue::Preserve));
-        }
         let mut next = loaded.index.clone();
         next.records.retain(|item| item.send_id != record.send_id);
         retain_receipt(&mut next, &record, ReceiptState::Withdrawn);
@@ -266,7 +247,7 @@ impl UserSendStore {
         drop(data);
         self.cleanup_dismissed_payload(&record);
         self.emit_queue_change(tab_id);
-        Ok(Some(IdleStopQueue::Withdrawn(record.send_id)))
+        Ok(Some(record))
     }
 
     fn eligible_withdrawn_requeue(
@@ -397,6 +378,54 @@ impl UserSendStore {
         } else {
             WithdrawnRequeue::HeldEnvelope(updated)
         })
+    }
+
+    pub(crate) fn withdraw_requeued_on_second_stop(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<UserSendRecord>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(Vec::new());
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let withdrawn = loaded
+            .index
+            .records
+            .iter()
+            .filter(|record| {
+                record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && !record.queue_claimed
+                    && record.requeued_after_stop
+                    && record.is_person_message()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if withdrawn.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut next = loaded.index.clone();
+        for record in &withdrawn {
+            next.records.retain(|item| item.send_id != record.send_id);
+            retain_receipt(&mut next, record, ReceiptState::Withdrawn);
+        }
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        for record in &withdrawn {
+            self.cleanup_dismissed_payload(record);
+        }
+        self.emit_queue_change(tab_id);
+        Ok(withdrawn)
     }
 
     pub(crate) fn withdraw_held_after_stop(

@@ -380,7 +380,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "notification", method: "context/updated", params: { threadId: "sess-1", used_tokens: 1500, window_tokens: 200000 } },
     { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 } },
     { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1600, ageMs: 0 } },
-    { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
+    { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", source: "plan", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
   ]);
   assert.ok(!promptReduced.events.some((e) => e.kind === "prompt" && e.requestId === "spoof"));
   const permEvent = promptReduced.events.find((e) => e.kind === "prompt" && e.requestId === "perm-1");
@@ -397,7 +397,10 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "promptCache", threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 },
     { kind: "promptCache", threadId: "sess-1", contextTokens: 1600, ageMs: 0 },
   ]);
-  assert.ok(promptReduced.events.some((e) => e.kind === "rateLimits" && e.rateLimits[0].usedPercent === 35));
+  assert.deepEqual(promptReduced.events.find((e) => e.kind === "rateLimits"), {
+    kind: "rateLimits", threadId: "sess-1", source: "plan",
+    rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }],
+  });
 
   // Answer produces RuntimeAction::Reply for both permission and AskUserQuestion and rejects foreign question keys.
   const permAnsPlan = runtimePlan(

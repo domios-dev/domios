@@ -43,10 +43,21 @@ async function accessibleUsageFailure() {
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(UsageTable, { rows: [row({ failure_reason: "TIMEOUT: opaque probe result" })] })));
-    assert(host.querySelector("details") === null, "background usage details are not shown as a notice");
-    assert(host.querySelector("table tbody tr") !== null, "the last usage row stays available");
+    const failure = row({ id: 1, failure_reason: "TIMEOUT: opaque probe result", weekly_pct: 99 });
+    const empty = row({ id: 2, parsed_ok: true });
+    const weekly = row({ id: 3, parsed_ok: true, weekly_pct: 9 });
+    await act(async () => root.render(createElement(UsageTable, { rows: [failure, empty, weekly] })));
+    assert(host.querySelector("table tbody")?.textContent?.includes("9%"), "the weekly reading remains visible");
+    assert(host.querySelectorAll("table tbody tr").length === 1, "failed and empty readings stay out of the table");
+    assert(!Array.from(host.querySelectorAll("th")).some((heading) => heading.textContent === "Session"),
+      "providers without session readings omit the Session column");
     assert(host.querySelector('[role="alert"]') === null, "background usage failure does not create an alert");
+
+    const session = row({ id: 4, parsed_ok: true, session_pct: 0 });
+    await act(async () => root.render(createElement(UsageTable, { rows: [weekly, session] })));
+    assert(Array.from(host.querySelectorAll("th")).some((heading) => heading.textContent === "Session"),
+      "Session is available when the provider supplies it");
+    assert(Array.from(host.querySelectorAll("td")).some((cell) => cell.textContent === "0%"), "zero is a reported session value");
   } finally {
     await act(async () => root.unmount());
     host.remove();

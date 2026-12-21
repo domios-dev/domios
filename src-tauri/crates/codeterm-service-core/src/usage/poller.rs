@@ -316,7 +316,7 @@ fn activity_gate(
     };
     let latest_age = inner
         .store
-        .get_latest(&key.provider, key.account_id.as_deref())
+        .get_latest_probe(&key.provider, key.account_id.as_deref())
         .ok()
         .flatten()
         .map(|row| {
@@ -349,7 +349,7 @@ fn activity_gate(
 fn reset_due(inner: &Arc<UsagePollerInner>, key: &AccountKey, now_ms: i64) -> bool {
     match inner
         .store
-        .get_latest(&key.provider, key.account_id.as_deref())
+        .get_latest_probe(&key.provider, key.account_id.as_deref())
     {
         Ok(Some(row)) => row_reset_due(&row, now_ms),
         _ => false,

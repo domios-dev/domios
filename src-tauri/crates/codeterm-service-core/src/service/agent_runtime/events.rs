@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 mod routed;
-pub(super) use routed::StopAdmissions;
 
 pub const LIVE_ITEM_CAP: usize = 1000;
 pub const LIVE_ITEM_BYTES: usize = 8 * 1024 * 1024;
@@ -89,6 +88,7 @@ pub enum RuntimeEvent {
     RateLimitsUpdated {
         thread_id: Option<String>,
         rate_limits: Vec<RuntimeRateLimit>,
+        source: Option<codeterm_plugin::agent_runtime::RuntimeQuotaSource>,
         resets: Option<codeterm_plugin::agent_runtime::ResetCredits>,
         account_credits: Option<RuntimeAccountCredits>,
     },
@@ -173,10 +173,8 @@ pub struct RuntimeMaps {
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
-    routed_inputs: HashMap<String, routed::RoutedInput>,
+    routed_inputs: HashMap<String, (String, ChatMsg)>,
     digest_members: HashMap<String, Vec<String>>,
-    stop_batch: Option<(RestoreBinding, StopAdmissions)>,
-    digest_fallback: HashSet<String>,
     usage: HashMap<String, TokenUsage>,
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,
@@ -302,12 +300,11 @@ impl RuntimeMaps {
                 stored.terminal_output = None;
             }
         }
-        self.routed_inputs.retain(|send, input| {
-            input.staged_for(context)
-                || context
-                    .claimed_sends
-                    .iter()
-                    .any(|claim| &claim.send_id == send && claim.thread_id == input.thread)
+        self.routed_inputs.retain(|send, (thread, _)| {
+            context
+                .claimed_sends
+                .iter()
+                .any(|claim| &claim.send_id == send && &claim.thread_id == thread)
         });
         self.restore_binding = Some(RestoreBinding::from_context(context));
         if let Some(thread) = &context.thread_id {
@@ -554,11 +551,13 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::RateLimits {
             thread_id,
             rate_limits,
+            source,
             resets,
             account_credits,
         } => RuntimeEvent::RateLimitsUpdated {
             thread_id: thread_id.clone(),
             rate_limits: rate_limits.clone(),
+            source: *source,
             resets: resets.clone(),
             account_credits: account_credits.clone(),
         },

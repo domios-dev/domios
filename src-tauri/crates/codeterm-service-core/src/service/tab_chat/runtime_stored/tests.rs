@@ -324,6 +324,69 @@ fn initial_tail_budget_reads_128kb_and_joins_backfill_without_gaps_or_duplicates
 }
 
 #[test]
+fn marker_only_tail_expands_within_budget_and_preserves_its_backfill_cursor() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let old = stored_item("older", INITIAL_EXPANDED_BYTES as usize);
+    {
+        let mut handle = file.reopen().unwrap();
+        handle.write_all(old.as_bytes()).unwrap();
+        handle
+            .write_all(stored_item("recent", 16).as_bytes())
+            .unwrap();
+        for index in 0..40 {
+            let record = serde_json::json!({
+                "type": "event_msg",
+                "payload": {
+                    "type": "context_compacted",
+                    "id": format!("compact-{index}"),
+                    "thread_id": "own",
+                    "padding": "x".repeat(4000),
+                },
+            });
+            writeln!(handle, "{record}").unwrap();
+        }
+    }
+
+    let first =
+        read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
+            .unwrap();
+    assert!(first.messages.len() >= INITIAL_MIN_ROWS);
+    assert!(first.messages.iter().all(|row| row.kind == "system"));
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.start, old.len() as u64);
+    assert_eq!(tail.end, first.end);
+    assert!(tail.end - tail.start <= INITIAL_EXPANDED_BYTES);
+    assert_eq!(tail.messages[0].id, "recent");
+    assert_eq!(tail.messages[0].kind, "assistant");
+    assert!(tail.messages.iter().any(|row| row.kind == "system"));
+
+    let older = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+        Some(tail.start),
+        1,
+    )
+    .unwrap();
+    assert_eq!(older.end, tail.start);
+    assert_eq!(older.start, 0);
+    assert_eq!(older.messages.len(), 1);
+    assert_eq!(older.messages[0].id, "older");
+}
+
+#[test]
 fn stored_delta_reads_only_appended_complete_records_and_holds_partial_tail() {
     use std::io::Write;
     let provider = stored_item_provider();

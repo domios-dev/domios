@@ -29,7 +29,9 @@ async fn compact_sends_absolute_expiry_and_accepts_legacy_success() {
         assert!(expiry <= wall_before.as_millis() + 3_000);
         assert!(params.get("hostCompactOperationId").is_none());
         let response = json!({"id":request["id"],"result":{"ok":true,"compacted":true}});
-        peer.write_all(format!("{response}\n").as_bytes()).await.unwrap();
+        peer.write_all(format!("{response}\n").as_bytes())
+            .await
+            .unwrap();
     };
     let (reply, ()) = tokio::join!(send, respond);
     assert_eq!(reply.unwrap().unwrap(), json!({"ok":true,"compacted":true}));

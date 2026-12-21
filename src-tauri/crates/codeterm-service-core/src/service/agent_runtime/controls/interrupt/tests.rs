@@ -646,7 +646,6 @@ fn a_late_interrupt_only_reaches_the_work_its_press_meant() {
         session: session.clone(),
         turns: turns.iter().map(|id| (*id).to_owned()).collect(),
         sends: sends.iter().map(|id| (*id).to_owned()).collect(),
-        admissions: None,
     };
     let ended = Some(InterruptDropped::TurnEnded);
     let changed = Some(InterruptDropped::TurnChanged);

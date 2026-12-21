@@ -15,7 +15,9 @@ pub(super) async fn request(
     deadline: Instant,
     tab: &str,
 ) -> Result<rpc::Reply, RuntimeFailure> {
-    let remaining = deadline.saturating_duration_since(Instant::now()).min(limit);
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .min(limit);
     let host_budget = remaining.saturating_sub(Duration::from_millis(500));
     if host_budget.is_zero() {
         transport_outcome(tab, &RuntimeFailure::Deadline);
@@ -79,21 +81,23 @@ pub(super) fn transport_outcome(tab: &str, error: &RuntimeFailure) {
 
 fn outcome(data: &Value) -> &str {
     match data["diagnostic"].as_str() {
-        Some(code @ ("binding_mismatch"
-        | "unpersisted"
-        | "already_running"
-        | "busy"
-        | "background_work"
-        | "authority_refused"
-        | "deadline"
-        | "session_ended"
-        | "sdk_error"
-        | "status_failed"
-        | "result_error"
-        | "result_without_boundary"
-        | "assistant_without_boundary"
-        | "stream_ended"
-        | "insufficient_history")) => code,
+        Some(
+            code @ ("binding_mismatch"
+            | "unpersisted"
+            | "already_running"
+            | "busy"
+            | "background_work"
+            | "authority_refused"
+            | "deadline"
+            | "session_ended"
+            | "sdk_error"
+            | "status_failed"
+            | "result_error"
+            | "result_without_boundary"
+            | "assistant_without_boundary"
+            | "stream_ended"
+            | "insufficient_history"),
+        ) => code,
         _ => "unknown",
     }
 }

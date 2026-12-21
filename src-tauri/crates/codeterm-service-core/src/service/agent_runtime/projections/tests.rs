@@ -307,9 +307,17 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
             ),
             (2, vec![]),
         ] {
-            rate_limits(&fixture.service, &session, windows, None, None, at + offset)
-                .await
-                .unwrap();
+            rate_limits(
+                &fixture.service,
+                &session,
+                windows,
+                None,
+                None,
+                None,
+                at + offset,
+            )
+            .await
+            .unwrap();
         }
     });
     let stored = fixture
@@ -332,6 +340,15 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
         .get_latest(&session.provider, None)
         .unwrap()
         .is_none());
+    let history = fixture
+        .service
+        .usage_store
+        .get_history(&session.provider, at as i64, 10, Some("usage-account"))
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].session_pct, Some(20.0));
+    assert_eq!(history[0].weekly_pct, None);
+    assert_eq!(history[1].weekly_pct, Some(40.0));
     let readings = USAGE.lock();
     assert_eq!(readings[&tab].account_id.as_deref(), Some("usage-account"));
     let runtime = readings[&tab].rate_limits.as_ref().unwrap();

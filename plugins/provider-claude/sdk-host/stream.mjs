@@ -781,7 +781,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     const mapped = mapRateLimitEvent(msg.rate_limit_info);
     if (mapped) {
       if (mapped.rateLimits.length > 0) {
-        emit(makeRpcNotification("rateLimits/updated", { threadId, rateLimits: mapped.rateLimits }));
+        emit(makeRpcNotification("rateLimits/updated", { threadId, rateLimits: mapped.rateLimits, source: "turn" }));
       }
       if (mapped.status === "rejected") {
         const resetText = mapped.resetsAt ? ` Resets at ${new Date(mapped.resetsAt).toISOString()}.` : "";
