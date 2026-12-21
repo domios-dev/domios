@@ -228,7 +228,12 @@ async fn journey(finish: bool, deadline: bool) {
                 Ok(())
             })
             .unwrap();
-        fixture.service.curator_finish(&caller, "NEXT: 2h | bounded fixture\nMOVE: inspect fixture [task_fixture]\nRETRO: + observed fixture [task_fixture]\nASKED: none", 7200, now).unwrap();
+        let service = fixture.service.clone();
+        codeterm_service_core::service::blocking::run(move || {
+            service.curator_finish(&caller, "NEXT: 2h | bounded fixture\nMOVE: inspect fixture [task_fixture]\nRETRO: + observed fixture [task_fixture]\nASKED: none", 7200, now)
+        })
+        .await
+        .unwrap();
         fixture.service.reconcile_curator_for_test(&plan.id, now);
         let finished = fixture.service.plan_store.get(&plan.id).unwrap();
         assert!(finished.control_loop.running.is_none());
