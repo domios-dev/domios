@@ -57,7 +57,8 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   }, [tabId]);
 
   const blocked = peer?.presence != null && peer.presence !== "online";
-  const effectiveState = state ?? delivery?.state ?? null;
+  const deliveryState = delivery?.state === "unreachable" ? "generic" : delivery?.state;
+  const effectiveState = state ?? deliveryState ?? null;
   const connectionState = connection ? connection.connectionState : tab?.remote_channels?.chat === "reconnecting" ? "reconnecting" : null;
   const sendUnavailableReason = connection ? connection.sendUnavailableReason : state ? REMOTE_CHAT_COPY[state].sendReason(remoteMachineName(peerId ?? "", peer?.name, tab?.remote_peer_name)) : null;
   const effectiveFailure = failure ?? delivery;

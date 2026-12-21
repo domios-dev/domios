@@ -56,7 +56,7 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
-    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true)
+    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, false)
 }
 
 pub fn chat_start_core_with_follow(
@@ -65,6 +65,7 @@ pub fn chat_start_core_with_follow(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
     follow_tail: bool,
+    defer_archived_history: bool,
 ) -> Result<ChatStartResult, String> {
     let started = std::time::Instant::now();
     let mut result = chat_start_inner(
@@ -144,12 +145,20 @@ pub fn chat_start_core_with_follow(
                     result.messages = Some(scoped);
                 }
             }
-            let archived = super::context_epochs::materialize_archived_context_epochs(
-                svc,
-                &tab_id,
-                &archives,
-                result.source_session_id.as_deref().unwrap_or_default(),
-            );
+            let archived = if defer_archived_history {
+                codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
+                    &tab_id, &archives,
+                )
+                .into_iter()
+                .collect()
+            } else {
+                super::context_epochs::materialize_archived_context_epochs(
+                    svc,
+                    &tab_id,
+                    &archives,
+                    result.source_session_id.as_deref().unwrap_or_default(),
+                )
+            };
             result.archived_messages = Some(archived);
         }
     }

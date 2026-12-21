@@ -40,15 +40,15 @@ export function remoteViewerConnectionState(
 ): RemoteViewerConnectionState | null {
   if (availability === "offline" || availability === "signed-out") return availability;
   if (availability === "update-required") return "too-old";
-  if (chatState && chatState !== "unreachable" && chatState !== "generic") return chatState;
-  if (chatChannel === "unavailable") return "unreachable";
-  if (chatChannel === "reconnecting" || availability === "reconnecting") return "reconnecting";
-  if (availability === "unreachable") return "unreachable";
   if (chatState) return chatState;
+  if (chatChannel === "available") return null;
+  if (chatChannel === "unavailable" || chatChannel === "reconnecting"
+    || availability === "unreachable" || availability === "reconnecting") return "reconnecting";
   return null;
 }
 
 export function remoteViewerSendUnavailableReason(state: RemoteViewerConnectionState | null, machine: string): string | null {
+  if (state === "generic") return null;
   if (state === "reconnecting") return `${machine} is reconnecting`;
   return state ? REMOTE_CHAT_COPY[state].sendReason(machine) : null;
 }

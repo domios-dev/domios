@@ -19,6 +19,7 @@ use std::{
 pub(crate) mod bootstrap_origin;
 pub(crate) mod compact_origin;
 pub(crate) mod handoff_origin;
+pub(super) mod history_window;
 mod projection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -572,12 +573,25 @@ fn read_stored_tail_at_path(
     let mut last = None;
     for &budget in budgets {
         let window = read_stored_window_at_path(provider, path, session, before, budget)?;
-        if window.start == 0 || window.messages.len() >= min_rows {
+        if window.start == 0 || page_has_conversation(&window.messages, min_rows) {
             return Ok(window);
         }
         last = Some(window);
     }
     Ok(last.expect("budgets must not be empty"))
+}
+
+fn page_has_conversation(messages: &[ChatMsg], min_rows: usize) -> bool {
+    messages.len() >= min_rows
+        && (min_rows == 0
+            || messages.iter().any(|message| {
+                matches!(message.kind.as_str(), "user" | "assistant")
+                    && (!message.content.trim().is_empty()
+                        || message
+                            .attachments
+                            .as_ref()
+                            .is_some_and(|files| !files.is_empty()))
+            }))
 }
 
 fn read_stored_window_adaptive(
@@ -1008,7 +1022,9 @@ pub fn start_with_known(
                         .filter(|entry| entry.file_length() == total)
                     {
                         if let Some(snap) = entry.resume(&epoch, &encoded_stamp, total, |_| None) {
-                            if snap.start_offset == 0 || snap.messages.len() >= INITIAL_MIN_ROWS {
+                            if snap.start_offset == 0
+                                || page_has_conversation(&snap.messages, INITIAL_MIN_ROWS)
+                            {
                                 let cursor =
                                     encode_stored_cursor(epoch.clone(), &stamp, snap.end_offset);
                                 return Ok(Some(ResolvedStart {
