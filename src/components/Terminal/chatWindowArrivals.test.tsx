@@ -18,6 +18,7 @@ import { isChatScrollReady } from "./chatScrollReadiness";
 import {
   clearTranscriptWindows,
   commitTranscriptBatch,
+  flushTranscriptWindow,
   readTranscriptWindow,
   setTranscriptAnchor,
   useTranscriptWindow,
@@ -299,6 +300,8 @@ function append(from: number, count: number): void {
     range: { start: from * 100, end: (from + count) * 100 },
     rows: makeMessages(count, from),
   });
+  // Prose pacing can defer publication past the fixture's single mocked animation frame.
+  flushTranscriptWindow(SESSION);
 }
 
 let rectDescriptor: PropertyDescriptor | undefined;
