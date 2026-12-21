@@ -52,8 +52,7 @@ fn is_framed(record: &UserSendRecord) -> bool {
         .is_some_and(|token| token.starts_with("runtime-envelope:"))
 }
 
-/// Plain text only: a command, attachment, capture or foreign provenance keeps its own prompt.
-fn foldable(record: &UserSendRecord, text: &str) -> bool {
+fn foldable(record: &UserSendRecord, text: &str, allow_owner_media: bool) -> bool {
     !text.starts_with('/')
         && !record.capture_required
         && record.typed_follow_up.is_none()
@@ -67,13 +66,21 @@ fn foldable(record: &UserSendRecord, text: &str) -> bool {
             .and_then(|input| {
                 super::transport::runtime_input(&input).map_err(|reason| reason.to_string())
             })
-            .is_ok_and(|input| input.attachments.is_empty())
+            .is_ok_and(|input| {
+                (allow_owner_media && record.is_person_message()) || input.attachments.is_empty()
+            })
+}
+
+fn same_digest_queue(head: &UserSendRecord, next: &UserSendRecord) -> bool {
+    next.authority == head.authority
+        && next.is_person_message() == head.is_person_message()
+        && next.direct_local_owner == head.direct_local_owner
 }
 
 fn section(entries: &[(UserSendRecord, String)]) -> String {
     let total = entries.len();
     let mut text = String::from(
-        "Domios held these messages while your turn was running. They are in arrival order, each is delivered once and never repeated. Handle each one as its own routed message.\n",
+        "Domios queued these messages in arrival order. Handle each message in this turn.\n",
     );
     for (index, (record, body)) in entries.iter().enumerate() {
         text.push_str(&format!(
@@ -277,7 +284,7 @@ impl ServiceContext {
             };
             // Input the agent takes into this turn itself goes that way only.
             if turn_requests::joined::takes_input(&session, &text)
-                || !foldable(&record, &text)
+                || !foldable(&record, &text, false)
                 || bytes + text.len() > TOOL_BUDGET_BYTES
                 || !hand_off(self, tab, &record, &text, &thread, &binding)
             {
@@ -289,7 +296,10 @@ impl ServiceContext {
         if entries.is_empty() {
             return Ok(None);
         }
-        session.maps.lock().sync_active_turn(&context);
+        {
+            let current = session.context.lock();
+            session.maps.lock().sync_active_turn(&current);
+        }
         for (record, text) in &entries {
             crate::flow_trace::record(
                 &record.send_id,
@@ -570,8 +580,24 @@ pub(super) struct Digest {
     started: Instant,
 }
 
+impl Digest {
+    pub(super) fn keep_sends_separate(&self, session: &Session) {
+        let sends = std::iter::once(self.head.clone()).chain(
+            self.members
+                .iter()
+                .map(|(record, _)| record.send_id.clone()),
+        );
+        session
+            .maps
+            .lock()
+            .keep_digest_sends_separate(self.epoch, sends);
+    }
+}
+
 fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
-    let mut item = match user_delivery::restore_input(record, text).ok()? {
+    let input = user_delivery::restore_input(record, text).ok()?;
+    let attachments = super::transport::runtime_input(&input).ok()?.attachments;
+    let mut item = match input {
         AgentInput::Framed(frame) => frame.chat_message(record.send_id.clone()),
         _ => Some(ChatMsg {
             id: record.send_id.clone(),
@@ -580,6 +606,9 @@ fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
             ..Default::default()
         }),
     }?;
+    if !attachments.is_empty() {
+        item.attachments = Some(attachments);
+    }
     item.timestamp
         .get_or_insert_with(|| chrono::Utc::now().to_rfc3339());
     Some(item)
@@ -589,11 +618,9 @@ fn digest_budget_bytes(limit: Option<usize>) -> usize {
     limit.map_or(DIGEST_BUDGET_BYTES, |limit| DIGEST_BUDGET_BYTES.min(limit))
 }
 
-fn framed_digest_bytes(entries: &[(UserSendRecord, String)]) -> usize {
+fn digest_frame(entries: &[(UserSendRecord, String)]) -> crate::service::messenger::FramedDelivery {
     Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&section(entries))
-        .to_message()
-        .len()
 }
 
 /// Folds the sends queued behind an already claimed head into one prompt, so a finished turn costs
@@ -607,12 +634,21 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
-    // Input that joins a running turn costs no turn of its own, so each send keeps its own proof.
-    if head.direct_local_owner
-        || head.requeued_after_stop
-        || !turn_requests::submit_owns_turn(session)
-        || turn_requests::joined::takes_input(session, head_text)
-        || !foldable(head, head_text)
+    let stop_admissions = {
+        let maps = session.maps.lock();
+        if maps.needs_individual_delivery(&head.send_id) {
+            return None;
+        }
+        maps.stop_batch_admissions(context).cloned()
+    };
+    let stopped_head = stop_admissions
+        .as_ref()
+        .is_some_and(|admissions| admissions.includes(head));
+    if session.context.lock().active_turn_id.is_some()
+        || turn_requests::waiting(session, context.epoch)
+        || (!turn_requests::submit_owns_turn(session)
+            && !(head.is_person_message() && stopped_head))
+        || !foldable(head, head_text, true)
     {
         return None;
     }
@@ -621,18 +657,18 @@ pub(super) fn begin_digest(
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
-    let mut trial = provider_limit.map(|_| vec![(head.clone(), head_text.to_owned())]);
-    for next in store
-        .queued(tab)
-        .ok()?
-        .into_iter()
-        .filter(|next| next.send_id != head.send_id && !next.held_after_stop)
+    let mut trial = vec![(head.clone(), head_text.to_owned())];
+    for next in
+        store.queued(tab).ok()?.into_iter().filter(|next| {
+            next.acceptance_sequence > head.acceptance_sequence && !next.held_after_stop
+        })
     {
-        if next.requeued_after_stop {
-            break;
-        }
         svc.chat_send_ledger.restore_user_record(&next);
-        if next.authority != head.authority
+        if stop_admissions
+            .as_ref()
+            .is_some_and(|admissions| admissions.includes(&next) != stopped_head)
+            || session.maps.lock().needs_individual_delivery(&next.send_id)
+            || !same_digest_queue(head, &next)
             || !store.eligible(&next)
             || svc
                 .require_admitted_input_allowed(tab, Some(&next.send_id))
@@ -643,15 +679,12 @@ pub(super) fn begin_digest(
         let Ok(text) = store.prepared(&next) else {
             break;
         };
-        if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
+        if !foldable(&next, &text, true) || bytes + text.len() > max_digest_bytes {
             break;
         }
-        if let Some(entries) = trial.as_mut() {
-            entries.push((next.clone(), text.clone()));
-            if framed_digest_bytes(entries) > max_digest_bytes {
-                entries.pop();
-                break;
-            }
+        trial.push((next.clone(), text.clone()));
+        if digest_frame(&trial).to_message().len() > max_digest_bytes {
+            break;
         }
         bytes += text.len();
         candidates.push((next, text));
@@ -659,6 +692,7 @@ pub(super) fn begin_digest(
     if candidates.is_empty() {
         return None;
     }
+    let row = own_row(head, head_text)?;
     // Owner input ends an automatic retry, whichever transport it travels in.
     if (!is_framed(head) || candidates.iter().any(|(next, _)| !is_framed(next)))
         && super::capacity_retry::cancel(svc, tab).is_err()
@@ -679,6 +713,27 @@ pub(super) fn begin_digest(
     if members.is_empty() {
         return None;
     }
+    let row_result = {
+        let current = session.context.lock();
+        if current.epoch == context.epoch
+            && current.binding_nonce == context.binding_nonce
+            && current.thread_id == context.thread_id
+        {
+            session
+                .maps
+                .lock()
+                .stage_digest_head(&current, &head.send_id, &thread, row)
+        } else {
+            Err("runtime binding changed before staging the digest head".into())
+        }
+    };
+    if let Err(reason) = row_result {
+        log::warn!("[inbound] tab={tab} digest head row unavailable: {reason}");
+        for (record, _) in &members {
+            release_handoff(svc, tab, store, record, &binding);
+        }
+        return None;
+    }
     #[cfg(debug_assertions)]
     let started = Instant::now();
     for (record, _) in &members {
@@ -690,12 +745,6 @@ pub(super) fn begin_digest(
             "digest_member",
             None,
         );
-    }
-    if let Some(row) = own_row(head, head_text) {
-        let mut maps = session.maps.lock();
-        if let Err(reason) = maps.remember_routed_row(&head.send_id, &thread, row) {
-            log::warn!("[inbound] tab={tab} digest head row unavailable: {reason}");
-        }
     }
     let mut entries = Vec::with_capacity(members.len() + 1);
     entries.push((head.clone(), head_text.to_owned()));
@@ -713,8 +762,8 @@ pub(super) fn begin_digest(
     );
     Some(Digest {
         input: AgentInput::Framed(
-            Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
-                .framed_delivery(&section(&entries)),
+            digest_frame(&entries)
+                .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head)),
         ),
         head: head.send_id.clone(),
         thread,
@@ -737,6 +786,7 @@ pub(super) fn finish_digest(
 ) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if zero_write {
+        session.maps.lock().forget_input_claim(&digest.head);
         let binding = SendLiveBinding {
             session_id: Some(digest.thread.clone()),
             binding_nonce: Some(digest.nonce.clone()),
@@ -789,10 +839,7 @@ pub(super) fn finish_digest(
         }
         persist_outcome(svc, &record.send_id);
         if let Some(item) = own_row(record, text) {
-            rows.push(AgentRuntimeEvent::ChatItem {
-                thread_id: digest.thread.clone(),
-                item,
-            });
+            rows.push(item);
         }
     }
     #[cfg(debug_assertions)]
@@ -805,7 +852,8 @@ pub(super) fn finish_digest(
     );
     crate::async_runtime::block_on(async {
         if let Err(reason) =
-            subscriber::publish_events(svc, session, digest.epoch, rows, now()).await
+            subscriber::publish_host_rows(svc, session, digest.epoch, &digest.thread, rows, now())
+                .await
         {
             log::warn!(
                 "[inbound] tab={tab} head={} member rows unavailable: {reason}",
@@ -848,10 +896,21 @@ pub(super) async fn confirm_digest_members(
         .filter(|status| status.state == ChatSendState::Failed)
         .and_then(|status| status.error.clone())
     {
-        // The members travelled inside the head, so what never reached the agent includes them.
         let members = session.maps.lock().take_digest(head);
         for member in members {
-            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
+            let status = if reason == crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD {
+                context.thread_id.as_deref().and_then(|thread| {
+                    svc.chat_send_ledger.withdraw_rpc_send(
+                        &context.tab_id,
+                        thread,
+                        &context.binding_nonce,
+                        &member,
+                    )
+                })
+            } else {
+                svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason)
+            };
+            if let Some(status) = status {
                 super::transcript::withdraw(session, &member);
                 emit_status(svc, status);
                 let owner = svc.clone();

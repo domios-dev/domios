@@ -158,6 +158,43 @@ fn handed_off_turn(session: &Session) -> Arc<PendingTurn> {
     pending
 }
 
+#[test]
+fn settled_turn_accepts_evidence_only_from_its_own_settling_reply() {
+    let (_fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let earlier_request = handed_off_turn(&session);
+    let pending = handed_off_turn(&session);
+    let thread = session.context.lock().thread_id.clone().unwrap();
+    pending.settled.store(true, Ordering::Release);
+
+    assert!(!evidence(&session, "send", &thread, "turn"));
+    assert!(!evidence_with_reply(
+        &session,
+        "send",
+        &thread,
+        "turn",
+        Some(&earlier_request),
+    ));
+    assert!(!evidence_with_reply(
+        &session,
+        "send",
+        "foreign-thread",
+        "turn",
+        Some(&pending),
+    ));
+    assert!(pending.witness.handed_off());
+
+    assert!(evidence_with_reply(
+        &session,
+        "send",
+        &thread,
+        "turn",
+        Some(&pending),
+    ));
+    assert!(pending.witness.written());
+    assert!(pending.observed.load(Ordering::Acquire));
+}
+
 #[tokio::test]
 async fn a_handed_off_prompt_reaches_the_reducer_and_only_its_exact_echo_admits_it() {
     let (_fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);

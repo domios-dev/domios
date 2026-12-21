@@ -54,6 +54,12 @@ pub(super) struct PendingTurn {
     cancelled: watch::Sender<bool>,
 }
 
+impl PendingTurn {
+    pub(super) fn send_id(&self) -> &str {
+        &self.send_id
+    }
+}
+
 pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> RuntimeStreamWindow {
     let context = session.context.lock().clone();
     let pending = session
@@ -124,6 +130,16 @@ pub(super) fn is_joined_input(session: &Session, send: &str) -> bool {
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
+    evidence_with_reply(session, send, thread, turn, None)
+}
+
+pub(super) fn evidence_with_reply(
+    session: &Session,
+    send: &str,
+    thread: &str,
+    turn: &str,
+    settling: Option<&PendingTurn>,
+) -> bool {
     if let Some(accepted) = late::evidence(session, send, thread, turn) {
         return accepted;
     }
@@ -136,12 +152,16 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
         || pending.input_only
             && (current.active_turn_id.as_deref() == Some(turn)
                 || session.completions.lock().contains(thread, turn));
+    let settles_this_request =
+        settling.is_some_and(|request| std::ptr::eq(request, pending.as_ref()));
     if pending.context.thread_id.as_deref() != Some(thread)
         || !attributed_turn
         || current.epoch != pending.context.epoch
         || current.binding_nonce != pending.context.binding_nonce
         || current.thread_id != pending.context.thread_id
-        || pending.settled.load(Ordering::Acquire) && !pending.refused.load(Ordering::Acquire)
+        || pending.settled.load(Ordering::Acquire)
+            && !pending.refused.load(Ordering::Acquire)
+            && !settles_this_request
         || !pending.witness.written() && !pending.witness.handed_off()
     {
         return false;
@@ -270,18 +290,13 @@ pub(super) async fn publish_written_inputs(
                 else {
                     return Ok(());
                 };
-                let mut item = session
-                    .maps
-                    .lock()
-                    .routed_input(&pending.send_id, thread)
-                    .unwrap_or_else(|| codeterm_types::agent::chat_types::ChatMsg {
-                        kind: "user".into(),
-                        content: claim.input.text.clone(),
-                        ..Default::default()
-                    });
+                let mut item = session.maps.lock().written_input_row(
+                    &pending.send_id,
+                    thread,
+                    &claim.input.text,
+                    &claim.input.attachments,
+                );
                 item.id = super::events::RuntimeMaps::written_input_id(thread, &pending.send_id);
-                item.attachments =
-                    (!claim.input.attachments.is_empty()).then(|| claim.input.attachments.clone());
                 if item.timestamp.is_none() {
                     item.timestamp = host_prompt_timestamp(pending.started_at);
                 }
@@ -734,38 +749,24 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    bootstrap_origin::observe(&current, &session.provider, &events).await;
-    if let Some(claim) = current.claimed_sends.iter().find(|claim| {
-        claim.send_id == pending.send_id
-            && Some(&claim.thread_id) == pending.context.thread_id.as_ref()
-    }) {
-        let mut maps = session.maps.lock();
-        for event in &mut events {
-            if let AgentRuntimeEvent::ChatItem { thread_id, item } = event {
-                if thread_id == &claim.thread_id
-                    && item.kind == "user"
-                    && !bootstrap_origin::defer_response_projection(
-                        &current,
-                        &session.provider,
-                        &pending.send_id,
-                    )
-                    && item.content == claim.input.text
-                    && item.attachments.as_deref().unwrap_or_default()
-                        == claim.input.attachments.as_slice()
-                {
-                    maps.project_routed_response_item(&pending.send_id, thread_id, item);
-                }
-            }
-        }
-    }
-    if !completes_with_events(session) && pending.settled.swap(true, Ordering::AcqRel) {
+    let settles = !completes_with_events(session);
+    if settles && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
     if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
         events.insert(0, read);
     }
     let worked_on = !pending.input_only && joined::ended_normally(pending, &events);
-    subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
+    subscriber::publish_turn_reply(
+        svc,
+        session,
+        pending.context.epoch,
+        pending,
+        settles,
+        events,
+        now(),
+    )
+    .await?;
     if worked_on {
         joined::note_worked_on(svc, session, pending).await;
     }
