@@ -411,6 +411,26 @@ impl super::super::RunWatcherRegistry {
         result
     }
 
+    pub(crate) fn release_unfired_cron_slot(
+        &self,
+        cron: &crate::CronState,
+        job: &str,
+        run: &str,
+    ) -> Result<(), String> {
+        let settled = {
+            let store = cron.lock();
+            !store.scheduler_unavailable() && !store.run_is_active(job, run)
+        };
+        if settled
+            && self
+                .cron_record(job, run)
+                .is_some_and(|record| record.phase == Phase::Planned)
+        {
+            self.archive_cron_record(cron, job, run, true)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn settle_cron_spawn_refusal(
         &self,
         svc: &ServiceContext,

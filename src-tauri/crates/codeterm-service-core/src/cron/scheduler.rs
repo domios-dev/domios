@@ -392,9 +392,10 @@ fn fire_job_with_spawn(
     {
         service.log_system_notice(
             "Cron launch admission refused".into(),
-            Some(error),
+            Some(error.clone()),
             Some("error"),
         );
+        report_role_launch_failure(service, cron_state, spec, &error);
         return FireStart::Refused;
     }
     let fired_at = cron_state.lock().now_ms();
@@ -408,7 +409,23 @@ fn fire_job_with_spawn(
         || !service.run_watcher.cron_job_finalizing(job_id),
     ) {
         FireStart::Recorded => {}
-        outcome => return outcome,
+        outcome => {
+            if matches!(outcome, FireStart::Refused | FireStart::Missed) {
+                if let Err(error) = service
+                    .run_watcher
+                    .release_unfired_cron_slot(cron_state, job_id, &run_id)
+                {
+                    log::error!("[cron] unfired reservation retained {job_id}/{run_id}: {error}");
+                }
+            }
+            report_role_launch_failure(
+                service,
+                cron_state,
+                spec,
+                "Cron could not record the scheduled occurrence",
+            );
+            return outcome;
+        }
     }
     log::info!(
         "Cron fired: job={job_id}, run={run_id}, scheduled_at={}, fired_at={fired_at}",
@@ -488,10 +505,20 @@ fn fire_job_with_spawn(
                         log::debug!("[cron] launch hook {}: {error}", job.id);
                         service.log_system_notice(
                             format!("Cron launch failed: {}", job.id),
-                            Some(error),
+                            Some(error.clone()),
                             Some("error"),
                         );
-                        record_role_launch_failure(service, cron_state, &job, &run_id, now);
+                        report_role_launch_failure(service, cron_state, spec, &error);
+                        if let Err(cleanup) = service
+                            .run_watcher
+                            .settle_cron_spawn_refusal(service, cron_state, job_id, &run_id, &error)
+                        {
+                            service.log_system_notice(
+                                "Cron role launch cleanup requires recovery".into(),
+                                Some(cleanup),
+                                Some("error"),
+                            );
+                        }
                         return FireStart::Recorded;
                     }
                 }
@@ -501,11 +528,7 @@ fn fire_job_with_spawn(
         }
         Err(e) => {
             log::error!("Cron agent spawn failed: job={}, error={}", job_id, e);
-            let job = { cron_state.lock().get(job_id).cloned() };
-            if let Some(job) = job {
-                let now = cron_state.lock().now_ms();
-                record_role_launch_failure(service, cron_state, &job, &run_id, now);
-            }
+            report_role_launch_failure(service, cron_state, spec, &e);
 
             if let Err(error) = service
                 .run_watcher
@@ -523,36 +546,27 @@ fn fire_job_with_spawn(
     FireStart::Recorded
 }
 
-fn record_role_launch_failure(
+fn report_role_launch_failure(
     service: &ServiceState,
     cron: &CronState,
-    job: &CronJob,
-    run_id: &str,
-    now: u64,
+    spec: &FireSpec,
+    cause: &str,
 ) {
-    let Some(policy) = crate::service::role_policy::resolve(job.role.as_deref()) else {
+    let Some(policy) = crate::service::role_policy::resolve(spec.role.as_deref()) else {
         return;
     };
-    if let Err(error) = policy.launch_failed(service, job, now) {
-        log::error!("[cron] roll back launch {}: {error}", job.id);
+    let (job, now) = {
+        let store = cron.lock();
+        (store.get(&spec.job_id).cloned(), store.now_ms())
+    };
+    if let Some(job) = job {
+        if let Err(error) = policy.launch_failed(service, &job, cause, now) {
+            log::error!("[cron] roll back launch {}: {error}", job.id);
+        }
     }
-    if let Err(error) = service.run_watcher.settle_cron_spawn_refusal(
-        service,
-        cron,
-        &job.id,
-        run_id,
-        "Role launch failed",
-    ) {
-        service.log_system_notice(
-            "Cron role launch cleanup requires recovery".into(),
-            Some(error),
-            Some("error"),
-        );
-    }
-    service.emit_cron_changed();
 }
-/// `launched_provider` is the concrete provider a role launch resolved; the job's own
-/// `agent` may be a launch alias the provider registry does not know.
+
+/// Keep the concrete provider because a role job can store a launch alias.
 fn run_to_record(
     store: &super::store::CronStore,
     job_id: &str,

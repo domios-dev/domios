@@ -121,6 +121,10 @@ fn session_owned_access_loss_ends_visible_round_and_rearms_its_cron() {
         .control_loop
         .running
         .is_some());
+    let (finished, receipt) = mpsc::sync_channel(1);
+    let listener = fixture.ui.listen("cron-run-finished", move |_| {
+        let _ = finished.try_send(());
+    });
     codeterm_service_core::service::provider_signals::apply(
         service,
         &tab,
@@ -144,6 +148,8 @@ fn session_owned_access_loss_ends_visible_round_and_rearms_its_cron() {
     );
     assert!(service.mux.read().get_tab(&tab).is_none());
     assert!(service.mux.read().get_tab(&owner).is_some());
+    receipt.recv_timeout(DEADLINE).unwrap();
+    fixture.ui.unlisten(listener);
     assert!(cron.lock().get_tab_owner(&tab).is_none());
     assert_eq!(
         cron.lock()
@@ -725,6 +731,46 @@ fn curator_owner_setting_disables_job_and_agents_cannot_change_it() {
     assert!(!state.owner_heartbeat());
     assert_eq!(state.next_at, None);
     assert!(!cron.lock().get(&job_id).unwrap().enabled);
+}
+
+#[test]
+fn curator_admission_refusal_releases_the_round_and_arms_the_retry() {
+    let (fixture, id, cron) = fixture(false);
+    let service = &fixture.service;
+    let state = service.control_loop_show(&id).unwrap();
+    let job = cron.lock().get(&state.cron_id.unwrap()).unwrap().clone();
+    let clock = codeterm_service_core::cron::clock::MockClock::starting_at(NOW);
+    let now = clock.advance_ms(1);
+    service
+        .plan_store
+        .edit_plan_fixture(&id, now, |plan| {
+            plan.control_loop.running = Some(codeterm_service_core::plan::CuratorRun {
+                number: 7,
+                started_at: now,
+                ..Default::default()
+            });
+            plan.control_loop.next_at = None;
+            plan.control_loop.manual_run_requested = false;
+            plan.control_loop.consecutive_failures = 1;
+            Ok(())
+        })
+        .unwrap();
+    let cause = "This cron job retains an earlier resource owner";
+    codeterm_service_core::service::role_policy::resolve(Some("curator"))
+        .unwrap()
+        .launch_failed(service, &job, cause, now)
+        .unwrap();
+    service.reconcile_curator_for_test(&id, now);
+
+    let state = service.plan_store.get(&id).unwrap().control_loop;
+    assert!(state.running.is_none());
+    assert_eq!(state.consecutive_failures, 2);
+    assert_eq!(state.fallback_reason, Some(CuratorFailure::LaunchFailed));
+    assert_eq!(state.next_at, Some(now + 5_400_000));
+    let round = state.last_round.unwrap();
+    assert_eq!(round.number, 7);
+    assert_eq!(round.summary, cause);
+    assert_eq!(cron.lock().get(&job.id).unwrap().next_run, state.next_at);
 }
 
 #[test]
