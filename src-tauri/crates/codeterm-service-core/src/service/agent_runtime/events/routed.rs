@@ -1,12 +1,21 @@
-use super::{RuntimeEvent, RuntimeMaps};
+use super::{RestoreBinding, RuntimeEvent, RuntimeMaps};
 use crate::service::messenger::FramedDelivery;
-use codeterm_plugin::agent_runtime::MAX_RUNTIME_BATCH;
+use codeterm_plugin::agent_runtime::{RuntimeContext, MAX_RUNTIME_BATCH};
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
 
 pub(super) struct RoutedInput {
     pub(super) thread: String,
     row: ChatMsg,
     digest_head: bool,
+    staged_binding: Option<RestoreBinding>,
+}
+
+impl RoutedInput {
+    pub(super) fn staged_for(&self, context: &RuntimeContext) -> bool {
+        self.staged_binding
+            .as_ref()
+            .is_some_and(|binding| binding.matches(context))
+    }
 }
 
 impl RuntimeMaps {
@@ -142,18 +151,21 @@ impl RuntimeMaps {
                 thread: thread.into(),
                 row,
                 digest_head: false,
+                staged_binding: None,
             },
         );
         Ok(())
     }
 
     /// The row a send shows in Chat when the wire text it travels in carries more than itself.
-    pub(in crate::service::agent_runtime) fn remember_routed_row(
+    pub(in crate::service::agent_runtime) fn stage_digest_head(
         &mut self,
+        context: &RuntimeContext,
         send: &str,
         thread: &str,
         row: ChatMsg,
     ) -> Result<(), String> {
+        self.ensure_epoch(context.epoch);
         if !self.routed_inputs.contains_key(send) && self.routed_inputs.len() >= MAX_RUNTIME_BATCH {
             return Err("Runtime routed input capacity exhausted".into());
         }
@@ -163,9 +175,42 @@ impl RuntimeMaps {
                 thread: thread.into(),
                 row,
                 digest_head: true,
+                staged_binding: Some(RestoreBinding::from_context(context)),
             },
         );
         Ok(())
+    }
+
+    pub(in crate::service::agent_runtime) fn activate_digest_head(
+        &mut self,
+        send: &str,
+        context: &RuntimeContext,
+    ) -> bool {
+        let Some(input) = self.routed_inputs.get_mut(send) else {
+            return false;
+        };
+        if !input.staged_for(context) {
+            return false;
+        }
+        input.staged_binding = None;
+        true
+    }
+
+    pub(in crate::service::agent_runtime) fn mark_stop_batch(
+        &mut self,
+        context: &RuntimeContext,
+        through: Option<u64>,
+    ) {
+        self.ensure_epoch(context.epoch);
+        self.stop_batch = through.map(|through| (RestoreBinding::from_context(context), through));
+    }
+
+    pub(in crate::service::agent_runtime) fn stop_batch_through(
+        &self,
+        context: &RuntimeContext,
+    ) -> Option<u64> {
+        let (binding, through) = self.stop_batch.as_ref()?;
+        (self.epoch == context.epoch && binding.matches(context)).then_some(*through)
     }
 
     pub(in crate::service::agent_runtime) fn remember_digest(

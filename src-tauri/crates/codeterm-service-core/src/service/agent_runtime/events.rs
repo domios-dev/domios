@@ -174,6 +174,7 @@ pub struct RuntimeMaps {
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, routed::RoutedInput>,
     digest_members: HashMap<String, Vec<String>>,
+    stop_batch: Option<(RestoreBinding, u64)>,
     usage: HashMap<String, TokenUsage>,
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,
@@ -300,10 +301,11 @@ impl RuntimeMaps {
             }
         }
         self.routed_inputs.retain(|send, input| {
-            context
-                .claimed_sends
-                .iter()
-                .any(|claim| &claim.send_id == send && claim.thread_id == input.thread)
+            input.staged_for(context)
+                || context
+                    .claimed_sends
+                    .iter()
+                    .any(|claim| &claim.send_id == send && claim.thread_id == input.thread)
         });
         self.restore_binding = Some(RestoreBinding::from_context(context));
         if let Some(thread) = &context.thread_id {

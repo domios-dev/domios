@@ -1,6 +1,7 @@
 use super::*;
 use crate::service::{
-    chat_send_transaction::ChatSendState, parked_user_delivery::test_support::owner_wake_counts,
+    chat_send_transaction::ChatSendState,
+    parked_user_delivery::test_support::{await_owner_idle, owner_wake_counts},
 };
 
 #[test]
@@ -68,11 +69,12 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
         let mut line = String::new();
         tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
             .await
-            .expect("timed out waiting for m2 submit frame")
+            .expect("timed out waiting for the batch submit frame")
             .unwrap();
         let submit: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(submit["method"], "fixture/submit");
         assert_eq!(submit["params"]["sendId"], expected_m1_id);
+        assert!(submit["params"]["activeTurnId"].is_null());
         let wire = submit["params"]["input"]["text"].as_str().unwrap();
         assert!(wire.contains(&expected_m2_id));
         assert!(wire.find("first").unwrap() < wire.find("second").unwrap());
@@ -95,12 +97,18 @@ fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     assert_eq!(result["stopped"], json!(true));
     assert_eq!(result["reason"], json!("stopped"));
 
-    let _peer = crate::async_runtime::block_on(async {
+    let mut peer = crate::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(5), server)
             .await
-            .expect("timed out waiting for m2 server task")
+            .expect("timed out waiting for the batch server task")
             .unwrap()
     });
+    await_owner_idle(&fixture, &tab);
+    assert!(store.queued(&tab).unwrap().is_empty());
+    assert!(matches!(
+        Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
 
     assert!(owner_wake_counts(&fixture.service, &tab).0 > 0);
     let m1_status = fixture

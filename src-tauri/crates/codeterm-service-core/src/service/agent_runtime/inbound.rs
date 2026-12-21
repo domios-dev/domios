@@ -296,7 +296,10 @@ impl ServiceContext {
         if entries.is_empty() {
             return Ok(None);
         }
-        session.maps.lock().sync_active_turn(&context);
+        {
+            let current = session.context.lock();
+            session.maps.lock().sync_active_turn(&current);
+        }
         for (record, text) in &entries {
             crate::flow_trace::record(
                 &record.send_id,
@@ -617,9 +620,17 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
+    let stop_batch_through = if turn_requests::submit_owns_turn(session) {
+        None
+    } else {
+        let through = session.maps.lock().stop_batch_through(context)?;
+        if !head.is_person_message() || head.acceptance_sequence > through {
+            return None;
+        }
+        Some(through)
+    };
     if session.context.lock().active_turn_id.is_some()
         || turn_requests::waiting(session, context.epoch)
-        || (!head.is_person_message() && !turn_requests::submit_owns_turn(session))
         || !foldable(head, head_text, true)
     {
         return None;
@@ -636,7 +647,8 @@ pub(super) fn begin_digest(
         })
     {
         svc.chat_send_ledger.restore_user_record(&next);
-        if !same_digest_queue(head, &next)
+        if stop_batch_through.is_some_and(|through| next.acceptance_sequence > through)
+            || !same_digest_queue(head, &next)
             || !store.eligible(&next)
             || svc
                 .require_admitted_input_allowed(tab, Some(&next.send_id))
@@ -681,10 +693,20 @@ pub(super) fn begin_digest(
     if members.is_empty() {
         return None;
     }
-    let row_result = session
-        .maps
-        .lock()
-        .remember_routed_row(&head.send_id, &thread, row);
+    let row_result = {
+        let current = session.context.lock();
+        if current.epoch == context.epoch
+            && current.binding_nonce == context.binding_nonce
+            && current.thread_id == context.thread_id
+        {
+            session
+                .maps
+                .lock()
+                .stage_digest_head(&current, &head.send_id, &thread, row)
+        } else {
+            Err("runtime binding changed before staging the digest head".into())
+        }
+    };
     if let Err(reason) = row_result {
         log::warn!("[inbound] tab={tab} digest head row unavailable: {reason}");
         for (record, _) in &members {
@@ -797,10 +819,7 @@ pub(super) fn finish_digest(
         }
         persist_outcome(svc, &record.send_id);
         if let Some(item) = own_row(record, text) {
-            rows.push(AgentRuntimeEvent::ChatItem {
-                thread_id: digest.thread.clone(),
-                item,
-            });
+            rows.push(item);
         }
     }
     #[cfg(debug_assertions)]
@@ -813,7 +832,8 @@ pub(super) fn finish_digest(
     );
     crate::async_runtime::block_on(async {
         if let Err(reason) =
-            subscriber::publish_events(svc, session, digest.epoch, rows, now()).await
+            subscriber::publish_host_rows(svc, session, digest.epoch, &digest.thread, rows, now())
+                .await
         {
             log::warn!(
                 "[inbound] tab={tab} head={} member rows unavailable: {reason}",

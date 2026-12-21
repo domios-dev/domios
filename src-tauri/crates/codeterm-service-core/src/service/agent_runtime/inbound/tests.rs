@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+mod drain;
 mod joined_input;
 mod mock_turn;
 use mock_turn::MockTurn;
@@ -992,6 +993,11 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
     let next = r#"opaque second <domios type="attachment" kind="voice" path="/audio/b.wav" />"#;
     let head = admit_owner(first);
     let member = admit_owner(next);
+    session
+        .maps
+        .lock()
+        .mark_stop_batch(&context, Some(member.acceptance_sequence));
+    let later = admit_owner("opaque later");
     assert!(store.claim(&head, Some(thread)).unwrap());
     store.finish_handoff(&head, false).unwrap();
     let WithdrawnRequeue::PersonNextTurn(head) = store
@@ -1021,5 +1027,5 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
     );
     assert_eq!(displayed_head.content, first);
     assert_eq!(displayed_head.attachments.unwrap(), input.attachments[..1]);
-    assert!(store.queued(&tab).unwrap().is_empty());
+    assert_eq!(queued(svc, &tab), [later.send_id]);
 }

@@ -288,6 +288,45 @@ impl Drop for DeferredEnsureWake<'_> {
     }
 }
 
+async fn mark_stop_batch(
+    svc: &ServiceContext,
+    session: &engine::Session,
+    context: &RuntimeContext,
+) {
+    if super::super::turn_requests::submit_owns_turn(session) {
+        return;
+    }
+    let store = svc.pending_delivery_payloads.user_sends.clone();
+    let tab = context.tab_id.clone();
+    let nonce = context.binding_nonce.clone();
+    let through = tokio::task::spawn_blocking(move || {
+        store.queued(&tab).map(|queued| {
+            queued
+                .into_iter()
+                .rfind(|record| {
+                    record.is_person_message()
+                        && !record.held_after_stop
+                        && record.authority.binding_nonce == nonce
+                })
+                .map(|record| record.acceptance_sequence)
+        })
+    })
+    .await;
+    match through {
+        Ok(Ok(through)) => {
+            let current = session.context.lock();
+            if current.epoch == context.epoch
+                && current.binding_nonce == context.binding_nonce
+                && current.thread_id == context.thread_id
+            {
+                session.maps.lock().mark_stop_batch(&current, through);
+            }
+        }
+        Ok(Err(reason)) => log::warn!("[tab-stop] queue snapshot failed: {reason}"),
+        Err(reason) => log::warn!("[tab-stop] queue snapshot task failed: {reason}"),
+    }
+}
+
 fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
@@ -370,6 +409,9 @@ fn interrupt_pressed(
                             }
                         }
                         let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
+                        if remaining_queued {
+                            mark_stop_batch(svc, &session, &context).await;
+                        }
                         drop(permit);
                         if remaining_queued {
                             deferred_wake.disarm();
@@ -637,6 +679,7 @@ fn interrupt_pressed(
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
+            mark_stop_batch(svc, &session, &context).await;
         }
         drop(permit);
         if had_turn && ended {
