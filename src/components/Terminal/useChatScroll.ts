@@ -81,6 +81,7 @@ export interface UseChatScrollResult {
   /** Scrolls to the row whose `data-source-message-id` equals this id exactly; false when no such row is rendered. */
   revealMessage: (messageId: string, alignment?: "start" | "center") => boolean;
   revealElement: (element: HTMLElement, alignment: ChatRevealAlignment) => void;
+  revealNeighborMessage: (messageId: string) => void;
 }
 
 export function useChatScroll({
@@ -398,6 +399,11 @@ export function useChatScroll({
     return true;
   }, [revealElement, scrollRef]);
 
+  const revealNeighborMessage = useCallback((messageId: string) => {
+    const target = scrollRef.current?.querySelector<HTMLElement>(`[data-neighbor-message="${CSS.escape(messageId)}"]`);
+    if (target) revealElement(target, "center");
+  }, [revealElement, scrollRef]);
+
   const observeContent = useCallback((el: HTMLDivElement) => {
     const observer = observerRef.current;
     if (!observer) return;
@@ -536,15 +542,16 @@ export function useChatScroll({
     const reachedBottom = gestureReachedBottomRef.current;
     gestureReachedBottomRef.current = false;
     if (el) {
-      const computed = chatViewportModeAfterScroll(
+      const previous = lastViewportRef.current;
+      const placed = finishLayoutGesture?.(el);
+      if (placed) lastViewportRef.current = placed;
+      const computed = isProgrammaticScrollWrite(el) ? modeRef.current : chatViewportModeAfterScroll(
         modeRef.current,
-        lastViewportRef.current,
-        el,
+        previous,
+        placed || el,
         true,
         newerRef.current.count === 0,
       );
-      const placed = finishLayoutGesture?.(el);
-      if (placed) lastViewportRef.current = placed;
       el.style.overflowAnchor = overflowAnchor(modeRef.current, false);
       const afterScroll = computed === "detached" && reachedBottom && newerRef.current.count === 0 && isChatViewportAtBottom(el)
         ? "pinned"
@@ -589,5 +596,6 @@ export function useChatScroll({
     handleContentLayout,
     revealMessage,
     revealElement,
+    revealNeighborMessage,
   };
 }

@@ -457,7 +457,7 @@ function TabSessionChatBody({
     handleScroll,
     handleContentLayout,
     revealMessage,
-    revealElement,
+    revealElement, revealNeighborMessage,
   } = useChatScroll({
     scrollRef: sharedScrollRef,
     onViewportChange: mountedWindow.syncViewport,
@@ -886,7 +886,7 @@ function TabSessionChatBody({
     onOpenJobs: openJobs,
     onJumpToShellCommand: onOpenTerminalFallback ? handleJumpToShellCommand : undefined,
     onFocusTab: resolveFocusTab,
-    onJumpToMessage: jumpToQuoted,
+    onJumpToMessage: jumpToQuoted, onRevealNeighborMessage: revealNeighborMessage,
     onAnswerAsk: answerNotification,
     deleteSend,
     retrySend: retryChatDelivery,
@@ -898,7 +898,7 @@ function TabSessionChatBody({
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
-    onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
+    onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, revealNeighborMessage, answerNotification, deleteSend, retryChatDelivery,
     forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, authBlocked, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {

@@ -10,7 +10,10 @@ const KIND_LABEL: Record<NonNullable<NeighborOrigin["messageKind"]>, string> = {
 
 /** "From <friend> via Neighbors" with what kind of message it is and what it answers, above the friend's own words;
  *  the host's ids and reply instruction fold away behind the chevron. */
-export function NeighborOriginHeader({ origin }: { origin: NeighborOrigin }) {
+export function NeighborOriginHeader({ origin, onRevealMessage }: {
+  origin: NeighborOrigin;
+  onRevealMessage?: (messageId: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const details = useId();
   const rows: Array<[string, string]> = [
@@ -21,8 +24,12 @@ export function NeighborOriginHeader({ origin }: { origin: NeighborOrigin }) {
     ...(origin.instruction ? [["Instruction", origin.instruction] as [string, string]] : []),
   ];
   // The answered message is earlier in this chat when it came through here too; otherwise its id stays in the details.
-  const openReplied = () => document.querySelector(`[data-neighbor-message="${CSS.escape(origin.inReplyTo ?? "")}"]`)
-    ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const openReplied = () => {
+    if (!origin.inReplyTo) return;
+    if (onRevealMessage) onRevealMessage(origin.inReplyTo);
+    else document.querySelector(`[data-neighbor-message="${CSS.escape(origin.inReplyTo)}"]`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   return (
     <ExpandableReader label={"Message origin"}>{(fullscreen) => (
     <div className="mb-1 min-w-0" data-testid="chat-neighbor-origin" data-neighbor-message={origin.message}>

@@ -24,6 +24,16 @@ interface ChatScrollCorrection {
 }
 
 const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
+const mountedScrollSamples = new WeakMap<HTMLElement, {
+  reconciled: ChatViewportGeometry;
+  eventTop: number;
+  clampFrom: number | null;
+}>();
+
+export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
+  if (reconciled) mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
+  else mountedScrollSamples.delete(el);
+}
 
 export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
   before: number;
@@ -51,11 +61,27 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
 
 export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {
   const sample = scrollCorrections.get(el);
-  if (!sample) return false;
-  if (sample.writing) return true;
-  if (sample.expected === top) return true;
-  sample.expected = null;
+  if (sample?.writing || sample?.expected === top) return true;
+  if (sample) sample.expected = null;
+  const mounted = mountedScrollSamples.get(el);
+  if (!mounted) return false;
+  const priorTop = mounted.eventTop;
+  mounted.eventTop = top;
+  mounted.clampFrom = null;
+  if (top >= priorTop) return false;
+  const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
+  const oldMaximum = Math.max(0, mounted.reconciled.scrollHeight - mounted.reconciled.clientHeight);
+  if (maximum < oldMaximum && priorTop > maximum && Math.abs(top - maximum) < CHAT_TAIL_TOLERANCE_PX) {
+    mounted.clampFrom = priorTop;
+    scrollCorrections.set(el, { delta: (sample?.delta ?? 0) + top - priorTop, expected: top, writing: false });
+    return true;
+  }
   return false;
+}
+
+export function chatScrollAnchorTop(el: HTMLElement, top: number): number {
+  isProgrammaticScrollWrite(el, top);
+  return mountedScrollSamples.get(el)?.clampFrom ?? top;
 }
 
 export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {

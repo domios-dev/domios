@@ -3,7 +3,7 @@ import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity } from "./chatGestureTraceRuntime";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import type { ChatContentAnchor } from "./chatAnchorModel";
-import { chatNativeScrollTop, getPersistedChatScrollState, isProgrammaticScrollWrite, writeChatScrollPosition,
+import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isProgrammaticScrollWrite, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
 import { chatScrollRestoreTarget, initialChatScrollAnchor } from "./chatScrollMemory";
 import {
@@ -97,7 +97,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const driftRef = useRef(0);
   const translationRef = useRef(0);
   const anchorFrameRef = useRef<MountedViewport | null>(null);
-  const eventTopRef = useRef<number | null>(null);
   const velocityRef = useRef<ChatScrollVelocityState | null>(null);
   const flushingRef = useRef(false);
   if (keyRef.current !== sessionKey) {
@@ -105,7 +104,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     driftRef.current = 0;
     translationRef.current = 0;
     anchorFrameRef.current = null;
-    eventTopRef.current = null;
     velocityRef.current = null;
     heights.current.clear();
     transcriptRef.current = undefined;
@@ -116,7 +114,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   }
   if (active && !activeRef.current) {
     anchorFrameRef.current = null;
-    eventTopRef.current = null;
     anchorRef.current = initial.anchor;
     viewport.current = { top: initial.top, height: resolveInitialViewportHeight(scrollRef.current) };
     velocityRef.current = null;
@@ -228,10 +225,8 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const before = anchorFrameRef.current;
     const scrollTop = el.scrollTop;
     const scrollHeight = el.scrollHeight;
-    const limit = Math.max(0, scrollHeight - clientHeight);
-    const previousTop = eventTopRef.current ?? before?.scrollTop ?? scrollTop;
-    const nativeTop = preserve && scrollTop === limit && previousTop > limit ? previousTop : scrollTop;
-    const nativeSample = chatNativeScrollTop(el, scrollTop) + nativeTop - scrollTop;
+    const nativeTop = preserve ? chatScrollAnchorTop(el, scrollTop) : scrollTop;
+    const nativeSample = chatNativeScrollTop(el, scrollTop);
     const topHeight = Number.parseFloat(spacer.style.height) || 0;
     const bottomSpacer = bottomSpacerRef.current;
     const bottomHeight = Number.parseFloat(bottomSpacer?.style.height ?? "") || 0;
@@ -308,15 +303,20 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       const box = intent.element.getBoundingClientRect();
       const top = box.top - origin + rowDelta;
       if (intent.alignment === "center") target = top - (layoutHeight - box.height) / 2;
-      else if (intent.alignment === "start" || top < scrollTop) target = top;
-      else if (top + box.height > scrollTop + clientHeight) target = top + box.height - clientHeight;
+      else if (intent.alignment === "start") target = top;
+      else {
+        const bottom = top + box.height;
+        const above = top < scrollTop;
+        const below = bottom > scrollTop + layoutHeight;
+        if (above && !below) target = box.height > layoutHeight ? bottom - layoutHeight : top;
+        if (below && !above) target = box.height > layoutHeight ? top : bottom - layoutHeight;
+      }
     }
-    if (intent) target = Math.max(0, Math.min(naturalMaximum, target));
-    const guardedHeight = Math.max(contentHeight, Math.ceil(target + layoutHeight - padding));
+    if (intent || target > naturalMaximum) target = Math.max(0, Math.min(naturalMaximum, target));
     const height = `${nextHeight}px`;
     const tailHeight = `${bottom}px`;
-    // Hold the previous extent through React mutations and the target extent through the spacer writes.
-    const guardHeight = `${Math.max(0, target > naturalMaximum && preserve ? guardedHeight : contentHeight)}px`;
+    // Protect intermediate layouts while committing the new content extent.
+    const guardHeight = `${Math.max(0, contentHeight)}px`;
     if (guard && guard.style.minHeight !== guardHeight) guard.style.minHeight = guardHeight;
     if (spacer.style.height !== height) spacer.style.height = height;
     if (bottomSpacer && bottomSpacer.style.height !== tailHeight) bottomSpacer.style.height = tailHeight;
@@ -324,12 +324,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     driftRef.current = next.drift;
     translationRef.current = translation;
     let appliedTop = scrollTop;
-    if (target !== scrollTop || nativeTop !== scrollTop) {
+    if (target !== scrollTop) {
       const request = mode === "pinned" && (intent?.kind === "tail" || intent?.kind === "restore")
         ? Math.ceil(naturalMaximum) + 1 : undefined;
-      appliedTop = writeChatScrollPosition(el, target, { before: scrollTop, nativeBefore: nativeTop, request });
+      appliedTop = writeChatScrollPosition(el, target, { before: scrollTop, nativeBefore: scrollTop, request });
     }
-    eventTopRef.current = appliedTop;
 
     if (DEV_BUILD && chatTraceActive(keyRef.current)) {
       chatTraceEdge(keyRef.current, "absorb", [match?.shift ?? 0, Number(preserve), driftRef.current]);
@@ -343,8 +342,9 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     continuedTopRef.current = undefined;
     const snapshot = { measured: placed, scrollTop: appliedTop, nativeTop: nativeSample, naturalHeight: contentHeight,
       layoutHeight, padding, clientHeight,
-      scrollHeight: Math.max(clientHeight, Math.round((target > naturalMaximum && preserve ? guardedHeight : contentHeight) + padding)), prefix, mode };
+      scrollHeight: Math.max(clientHeight, Math.round(contentHeight + padding)), prefix, mode };
     anchorFrameRef.current = snapshot;
+    recordMountedScrollGeometry(el, snapshot);
     return snapshot;
   }, [followTailRef, measureRows, scrollRef, userScrollingRef]);
 
@@ -483,7 +483,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       targetRef.current = null;
       const programmatic = isProgrammaticScrollWrite(el);
       if (!programmatic) {
-        eventTopRef.current = el.scrollTop;
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, chatNativeScrollTop(el), performance.now());
       } else if (followTailRef.current && driftRef.current === 0) {
         return;
@@ -497,6 +496,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      recordMountedScrollGeometry(el, null);
       el.removeEventListener("scroll", onScroll);
       if (frame != null) window.cancelAnimationFrame(frame);
     };

@@ -2,11 +2,13 @@ import {
   chatViewportModeAfterScroll,
   chatScrollTopAfterPrepend,
   chatNativeScrollTop,
+  chatScrollAnchorTop,
   clearPersistedChatScrollState,
   getPersistedChatScrollState,
   isChatViewportAtBottom,
   isProgrammaticScrollWrite,
   nextChatViewportMode,
+  recordMountedScrollGeometry,
   setPersistedChatScrollState,
   shouldRestoreChatViewport,
   snapChatViewportToBottom,
@@ -31,6 +33,19 @@ assert(chatNativeScrollTop(scroller) - initialNativeTop === 5, "paging and veloc
 const clamped = { scrollTop: 1299 } as HTMLElement;
 writeChatScrollPosition(clamped, 1951, { before: 1299, nativeBefore: 1951 });
 assert(chatNativeScrollTop(clamped) === 1951, "an extent clamp and its repair add no native distance");
+
+const fractionalGeometry = { scrollHeight: 950, clientHeight: 500, scrollTop: 450 };
+const fractional = fractionalGeometry as HTMLDivElement;
+recordMountedScrollGeometry(fractional, { scrollHeight: 950, clientHeight: 500, scrollTop: 450 });
+fractional.scrollTop = 440;
+assert(!isProgrammaticScrollWrite(fractional), "a step above an unchanged bottom belongs to the reader");
+fractionalGeometry.scrollHeight = 900;
+fractional.scrollTop = 399.5;
+assert(isProgrammaticScrollWrite(fractional), "the fractional bottom clamp is classified before direction sampling");
+assert(chatScrollAnchorTop(fractional, 399.5) === 440, "clamp recovery keeps the last native step after reconciliation");
+assert(chatNativeScrollTop(fractional) === 440, "the clamp adds no native movement");
+fractional.scrollTop = 399;
+assert(!isProgrammaticScrollWrite(fractional) && chatNativeScrollTop(fractional) === 439.5, "a later step is native again");
 
 assert(!shouldRestoreChatViewport(true, false, 0, key, ""), "empty activation waits for messages");
 assert(!shouldRestoreChatViewport(true, true, 1, key, ""), "loading activation waits for the session");

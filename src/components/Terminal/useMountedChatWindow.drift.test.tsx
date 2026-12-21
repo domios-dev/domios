@@ -152,6 +152,42 @@ describe("useMountedChatWindow spacer drift", () => {
     expect(row.getBoundingClientRect().top).toBe(794);
   });
 
+  it("drops the temporary extent as soon as the real bottom contracts", async () => {
+    viewportHeight = 500;
+    userScrolling.current = false;
+    const list = ["before", "after"].map(id => ({ msg: { id } }));
+    heights.set("before", 900);
+    heights.set("after", 500);
+    await act(async () => root.render(<Harness list={list} />));
+    followTailRef.current = false;
+    await scrollTo(850);
+    const nativeTop = chatNativeScrollTop(scroller!);
+
+    heights.set("after", 350);
+    resize(mountedRows()[1]);
+    expect(scroller!.scrollHeight).toBe(1250);
+    expect(scroller!.scrollTop).toBe(750);
+    expect(chatNativeScrollTop(scroller!)).toBe(nativeTop);
+
+    act(() => { api.finishLayoutGesture(); });
+    expect(scroller!.scrollHeight).toBe(1250);
+    expect(scroller!.scrollTop).toBe(750);
+  });
+
+  it("keeps a selection in place when its row spans both viewport edges", async () => {
+    userScrolling.current = false;
+    const list = [{ msg: { id: "tall" } }];
+    heights.set("tall", 1000);
+    await act(async () => root.render(<Harness list={list} />));
+    followTailRef.current = false;
+    await scrollTo(200);
+    writes = 0;
+
+    act(() => { api.applyViewportIntent({ kind: "reveal", element: mountedRows()[0], alignment: "nearest" }); });
+    expect(scroller!.scrollTop).toBe(200);
+    expect(writes).toBe(0);
+  });
+
   it("preserves an overscan row when the only visible row is replaced by a prepend", async () => {
     const list = ["before", "retained", "after"].map(id => ({ msg: { id } }));
     heights.set("before", 800);
