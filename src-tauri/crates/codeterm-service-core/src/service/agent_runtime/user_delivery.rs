@@ -537,7 +537,8 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     };
     #[cfg(debug_assertions)]
     let ensure_us = ensure_started.elapsed().as_micros();
-    for _ in 0..MAX_UNSETTLED {
+    let mut allow_digest = true;
+    for _ in 0..=MAX_UNSETTLED {
         let recovering = svc.runtime_recovery_owns_sends(tab);
         let queued = store.queued(tab)?;
         let peer_hold = limited_peer::hold(svc, tab, &session);
@@ -700,7 +701,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             );
         }
         let dispatch_generation = owner.dispatch_generation.load(Ordering::Acquire);
-        let digest = if recovering {
+        let mut digest = if recovering || !allow_digest {
             None
         } else {
             super::inbound::begin_digest(svc, tab, &session, &record, &text, &context)
@@ -727,7 +728,8 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 restore_input_with_epoch(&record, &text, current_epoch)?
             }
         };
-        let open_mid_turn_wait = super::turn_requests::joined::takes_input(&session, &text);
+        let open_mid_turn_wait =
+            !digest_used && super::turn_requests::joined::takes_input(&session, &text);
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =
@@ -748,17 +750,20 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             .filter(|error| zero_write && transport::rejected_before_write(error))
             .map(|error| error.ledger_message());
         store.finish_handoff(&record, zero_write)?;
-        drop(gate);
+        let outcome = result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|reason| reason.ledger_message());
         if zero_write {
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
+            if let Some(digest) = digest.take() {
+                super::inbound::finish_digest(svc, tab, &session, digest, true, outcome.clone());
+            }
         }
+        drop(gate);
         if let Some(digest) = digest {
-            let outcome = result
-                .as_ref()
-                .map(|_| ())
-                .map_err(|reason| reason.ledger_message());
-            super::inbound::finish_digest(svc, tab, &session, digest, zero_write, outcome);
+            super::inbound::finish_digest(svc, tab, &session, digest, false, outcome);
         }
         if let Some(status) = svc.chat_send_ledger.finish(
             &record.send_id,
@@ -775,6 +780,10 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             record.send_id
         );
         if let Some(reason) = rejection {
+            if digest_used {
+                allow_digest = false;
+                continue;
+            }
             if !store.discard_queued_from_ended_launch(&record)? {
                 trace_stage(
                     &record.send_id,

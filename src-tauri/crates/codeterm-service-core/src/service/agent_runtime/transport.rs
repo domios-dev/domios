@@ -343,6 +343,12 @@ pub(crate) async fn submit_loaded(
         .thread_id
         .clone()
         .ok_or_else(|| before_write(tab, RuntimeFailure::Superseded))?;
+    if context.active_turn_id.is_some() && session.maps.lock().is_digest_head(send_id, &thread) {
+        return Err(before_write(
+            tab,
+            RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
+        ));
+    }
     let pending = svc.chat_send_ledger.status(send_id).ok_or_else(|| {
         before_write(
             tab,
@@ -426,7 +432,10 @@ pub(crate) async fn submit_loaded(
     if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
         let mut maps = session.maps.lock();
         // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
-        let digest_head = maps.routed_input(&pending.send_id, &thread);
+        let digest_head = maps
+            .is_digest_head(&pending.send_id, &thread)
+            .then(|| maps.routed_input(&pending.send_id, &thread))
+            .flatten();
         maps.sync_active_turn(&context);
         if let Some(row) = digest_head {
             maps.remember_routed_row(&pending.send_id, &thread, row)

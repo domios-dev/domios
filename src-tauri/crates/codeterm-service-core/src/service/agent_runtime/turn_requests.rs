@@ -270,18 +270,13 @@ pub(super) async fn publish_written_inputs(
                 else {
                     return Ok(());
                 };
-                let mut item = session
-                    .maps
-                    .lock()
-                    .routed_input(&pending.send_id, thread)
-                    .unwrap_or_else(|| codeterm_types::agent::chat_types::ChatMsg {
-                        kind: "user".into(),
-                        content: claim.input.text.clone(),
-                        ..Default::default()
-                    });
+                let mut item = session.maps.lock().written_input_row(
+                    &pending.send_id,
+                    thread,
+                    &claim.input.text,
+                    &claim.input.attachments,
+                );
                 item.id = super::events::RuntimeMaps::written_input_id(thread, &pending.send_id);
-                item.attachments =
-                    (!claim.input.attachments.is_empty()).then(|| claim.input.attachments.clone());
                 if item.timestamp.is_none() {
                     item.timestamp = host_prompt_timestamp(pending.started_at);
                 }

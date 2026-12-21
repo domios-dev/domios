@@ -1,7 +1,13 @@
 use super::{RuntimeEvent, RuntimeMaps};
 use crate::service::messenger::FramedDelivery;
 use codeterm_plugin::agent_runtime::MAX_RUNTIME_BATCH;
-use codeterm_types::agent::chat_types::ChatMsg;
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
+
+pub(super) struct RoutedInput {
+    pub(super) thread: String,
+    row: ChatMsg,
+    digest_head: bool,
+}
 
 impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn written_input_id(_thread: &str, send: &str) -> String {
@@ -78,8 +84,44 @@ impl RuntimeMaps {
         send: &str,
         thread: &str,
     ) -> Option<ChatMsg> {
-        let (owner, row) = self.routed_inputs.get(send)?;
-        (owner == thread).then(|| row.clone())
+        let input = self.routed_inputs.get(send)?;
+        (input.thread == thread).then(|| input.row.clone())
+    }
+
+    pub(in crate::service::agent_runtime) fn is_digest_head(
+        &self,
+        send: &str,
+        thread: &str,
+    ) -> bool {
+        self.routed_inputs
+            .get(send)
+            .is_some_and(|input| input.thread == thread && input.digest_head)
+    }
+
+    pub(in crate::service::agent_runtime) fn written_input_row(
+        &self,
+        send: &str,
+        thread: &str,
+        text: &str,
+        attachments: &[ChatAttachment],
+    ) -> ChatMsg {
+        let input = self
+            .routed_inputs
+            .get(send)
+            .filter(|input| input.thread == thread);
+        if let Some(input) = input.filter(|input| input.digest_head) {
+            return input.row.clone();
+        }
+        let mut row = input.map_or_else(
+            || ChatMsg {
+                kind: "user".into(),
+                content: text.into(),
+                ..Default::default()
+            },
+            |input| input.row.clone(),
+        );
+        row.attachments = (!attachments.is_empty()).then(|| attachments.to_vec());
+        row
     }
 
     pub(in crate::service::agent_runtime) fn remember_routed_input(
@@ -94,7 +136,14 @@ impl RuntimeMaps {
         let row = frame
             .chat_message(send.into())
             .ok_or("Invalid runtime routed input")?;
-        self.routed_inputs.insert(send.into(), (thread.into(), row));
+        self.routed_inputs.insert(
+            send.into(),
+            RoutedInput {
+                thread: thread.into(),
+                row,
+                digest_head: false,
+            },
+        );
         Ok(())
     }
 
@@ -108,7 +157,14 @@ impl RuntimeMaps {
         if !self.routed_inputs.contains_key(send) && self.routed_inputs.len() >= MAX_RUNTIME_BATCH {
             return Err("Runtime routed input capacity exhausted".into());
         }
-        self.routed_inputs.insert(send.into(), (thread.into(), row));
+        self.routed_inputs.insert(
+            send.into(),
+            RoutedInput {
+                thread: thread.into(),
+                row,
+                digest_head: true,
+            },
+        );
         Ok(())
     }
 
@@ -144,9 +200,9 @@ impl RuntimeMaps {
             super::upsert_item(self, thread, item.clone());
             return;
         }
-        if let Some((owner, source)) = self.routed_inputs.get(send) {
-            if owner == thread {
-                copy_routed_body(item, source);
+        if let Some(input) = self.routed_inputs.get(send) {
+            if input.thread == thread {
+                copy_routed_body(item, input);
             }
         }
     }
@@ -166,8 +222,8 @@ impl RuntimeMaps {
             if id.as_deref() != Some(item.id.as_str()) {
                 return None;
             }
-            let (thread, row) = self.routed_inputs.get(send)?;
-            (thread == thread_id).then_some(row)
+            let input = self.routed_inputs.get(send)?;
+            (&input.thread == thread_id).then_some(input)
         }) else {
             return;
         };
@@ -175,7 +231,7 @@ impl RuntimeMaps {
     }
 }
 
-fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
+fn copy_routed_body(item: &mut ChatMsg, input: &RoutedInput) {
     let ChatMsg {
         content,
         segments,
@@ -189,8 +245,9 @@ fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
         from_plugin,
         plugin_icon_svg,
         inbound_kind,
+        attachments,
         ..
-    } = source.clone();
+    } = input.row.clone();
     item.content = content;
     item.segments = segments;
     item.segments_version = segments_version;
@@ -203,4 +260,7 @@ fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
     item.from_plugin = from_plugin;
     item.plugin_icon_svg = plugin_icon_svg;
     item.inbound_kind = inbound_kind;
+    if input.digest_head {
+        item.attachments = attachments;
+    }
 }

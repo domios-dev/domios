@@ -2,6 +2,7 @@ use super::super::{
     engine,
     model::{RuntimeFailure, RuntimePhase},
 };
+use crate::service::pending_delivery_payloads::user_sends::continuity::IdleStopQueue;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::{
@@ -339,17 +340,8 @@ fn interrupt_pressed(
         if !had_turn && idle_queued_sends_active(svc, tab) {
             if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
                 let store = &svc.pending_delivery_payloads.user_sends;
-                match store.withdraw_queued_on_idle_stop(tab, allowed) {
-                    Ok(Some(record)) => {
-                        let was_requeued = record.requeued_after_stop;
-                        let mut withdrawn = vec![record];
-                        if was_requeued {
-                            withdrawn.extend(
-                                store
-                                    .withdraw_requeued_on_second_stop(tab)
-                                    .unwrap_or_default(),
-                            );
-                        }
+                match store.stop_idle_queue(tab, allowed) {
+                    Ok(Some(decision)) => {
                         if session.state.lock().mid_turn_input {
                             for held_id in
                                 store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
@@ -365,10 +357,10 @@ fn interrupt_pressed(
                                 }
                             }
                         }
-                        for record in &withdrawn {
-                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                        if let IdleStopQueue::Withdrawn(send_id) = decision {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&send_id));
                             if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                                &record.send_id,
+                                &send_id,
                                 crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
                             ) {
                                 svc.ui.emit(
@@ -424,21 +416,6 @@ fn interrupt_pressed(
                 before_first_sends,
             );
             let store = &svc.pending_delivery_payloads.user_sends;
-            for record in store
-                .withdraw_requeued_on_second_stop(tab)
-                .unwrap_or_default()
-            {
-                drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
-                if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                    &record.send_id,
-                    crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
-                ) {
-                    svc.ui.emit(
-                        "chat-send-status",
-                        serde_json::to_value(status).unwrap_or_default(),
-                    );
-                }
-            }
             if session.state.lock().mid_turn_input {
                 for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
                     if let Some(status) = svc

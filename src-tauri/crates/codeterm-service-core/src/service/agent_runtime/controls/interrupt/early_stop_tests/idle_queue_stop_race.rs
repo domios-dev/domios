@@ -1,12 +1,10 @@
 use super::*;
 use crate::service::{
-    chat_send_transaction::{ChatSendState, RPC_WITHDRAWN_UNREAD},
-    parked_user_delivery::test_support::owner_wake_counts,
-    pending_delivery_payloads::user_sends::continuity::ReceiptState,
+    chat_send_transaction::ChatSendState, parked_user_delivery::test_support::owner_wake_counts,
 };
 
 #[test]
-fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
+fn stop_on_idle_queue_preserves_batch_and_never_wakes_user_owner_before_gate() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_with(EARLY_STOP_SYNC_SOURCE);
     set_idle(&fixture.service, &tab);
@@ -49,7 +47,7 @@ fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
     assert_eq!(
         owner_wake_counts(&fixture.service, &tab),
         (0, 0),
-        "Stop must not wake user owner before acquiring session.gate and withdrawing head"
+        "Stop must not wake user owner before acquiring session.gate"
     );
     let queued = store.queued(&tab).unwrap();
     assert_eq!(queued.len(), 2);
@@ -64,6 +62,7 @@ fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
         "no queued send may be written before Stop acquires session.gate"
     );
 
+    let expected_m1_id = m1.send_id.clone();
     let expected_m2_id = m2.send_id.clone();
     let server = crate::async_runtime::spawn(async move {
         let mut line = String::new();
@@ -73,8 +72,10 @@ fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
             .unwrap();
         let submit: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(submit["method"], "fixture/submit");
-        assert_eq!(submit["params"]["sendId"], expected_m2_id);
-        assert_eq!(submit["params"]["input"]["text"], "second");
+        assert_eq!(submit["params"]["sendId"], expected_m1_id);
+        let wire = submit["params"]["input"]["text"].as_str().unwrap();
+        assert!(wire.contains(&expected_m2_id));
+        assert!(wire.find("first").unwrap() < wire.find("second").unwrap());
         let reply = json!({"id": submit["id"], "result": {"turnId": "m2-turn"}});
         peer.get_mut()
             .write_all(format!("{reply}\n").as_bytes())
@@ -107,12 +108,7 @@ fn stop_on_idle_queue_never_wakes_user_owner_before_gate_and_head_withdrawal() {
         .chat_send_ledger
         .status(&m1.send_id)
         .unwrap();
-    assert_eq!(m1_status.state, ChatSendState::Failed);
-    assert_eq!(m1_status.error.as_deref(), Some(RPC_WITHDRAWN_UNREAD));
-    let receipts = store.receipts(&tab).unwrap();
-    assert!(receipts
-        .iter()
-        .any(|receipt| receipt.send_id == m1.send_id && receipt.state == ReceiptState::Withdrawn));
+    assert_ne!(m1_status.state, ChatSendState::Failed);
 
     let m2_status = fixture
         .service

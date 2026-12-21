@@ -172,7 +172,7 @@ pub struct RuntimeMaps {
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
-    routed_inputs: HashMap<String, (String, ChatMsg)>,
+    routed_inputs: HashMap<String, routed::RoutedInput>,
     digest_members: HashMap<String, Vec<String>>,
     usage: HashMap<String, TokenUsage>,
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
@@ -299,11 +299,11 @@ impl RuntimeMaps {
                 stored.terminal_output = None;
             }
         }
-        self.routed_inputs.retain(|send, (thread, _)| {
+        self.routed_inputs.retain(|send, input| {
             context
                 .claimed_sends
                 .iter()
-                .any(|claim| &claim.send_id == send && &claim.thread_id == thread)
+                .any(|claim| &claim.send_id == send && claim.thread_id == input.thread)
         });
         self.restore_binding = Some(RestoreBinding::from_context(context));
         if let Some(thread) = &context.thread_id {

@@ -953,3 +953,73 @@ fn digest_budget_respects_provider_max_message_bytes() {
         DIGEST_BUDGET_BYTES
     );
 }
+
+#[test]
+fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_order() {
+    use crate::service::messenger::WorkOrigin;
+    use crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue;
+
+    let (fixture, tab, _peer, _cleanup) =
+        super::super::engine::test_support::runtime_fixture_with(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.as_deref().unwrap();
+    let admit_owner = |text| {
+        let reservation = store
+            .reserve(svc.user_send_authority(&tab).unwrap(), None, || {
+                svc.chat_send_ledger.reserve_identity()
+            })
+            .unwrap();
+        let record = store
+            .admit_with_follow_up_deferred_with_origin(
+                &reservation,
+                text,
+                text,
+                None,
+                None,
+                false,
+                false,
+                WorkOrigin::DirectOwner,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        record
+    };
+    let first = r#"opaque first <domios type="attachment" kind="image" path="/images/a.png" />"#;
+    let next = r#"opaque second <domios type="attachment" kind="voice" path="/audio/b.wav" />"#;
+    let head = admit_owner(first);
+    let member = admit_owner(next);
+    assert!(store.claim(&head, Some(thread)).unwrap());
+    store.finish_handoff(&head, false).unwrap();
+    let WithdrawnRequeue::PersonNextTurn(head) = store
+        .commit_withdrawn_requeue(&tab, &head.send_id, &context.binding_nonce)
+        .unwrap()
+    else {
+        panic!("proven unread owner input must rejoin the queue");
+    };
+    assert!(store.claim(&head, Some(thread)).unwrap());
+    let digest = begin_digest(svc, &tab, &session, &head, first, &context).unwrap();
+    assert_eq!(digest.input.work_origin(), WorkOrigin::DirectOwner);
+    assert_eq!(digest.members.len(), 1);
+    assert_eq!(digest.members[0].0.send_id, member.send_id);
+    let input = super::super::transport::runtime_input(&digest.input).unwrap();
+    assert!(input.text.find(first).unwrap() < input.text.find(next).unwrap());
+    let paths = input
+        .attachments
+        .iter()
+        .map(|attachment| attachment.path.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["/images/a.png", "/audio/b.wav"]);
+    let displayed_head = session.maps.lock().written_input_row(
+        &head.send_id,
+        thread,
+        &input.text,
+        &input.attachments,
+    );
+    assert_eq!(displayed_head.content, first);
+    assert_eq!(displayed_head.attachments.unwrap(), input.attachments[..1]);
+    assert!(store.queued(&tab).unwrap().is_empty());
+}
