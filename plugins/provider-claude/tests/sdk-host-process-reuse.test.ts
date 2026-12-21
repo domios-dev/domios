@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -10,6 +11,7 @@ import {
   OWNER_ORIGIN,
 } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
+import { QUERY_TEARDOWN_TIMEOUT_MS } from "../sdk-host/queryLifecycle.mjs";
 import { cleanup, liveTurn, SID, tmpDir } from "./fixtures/live-turn";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -297,12 +299,82 @@ try {
     const compactQuery = t.queries.at(-1);
     assert.equal(t.queries.length, 2, "standalone compaction runs once background work has ended");
     compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-idle-1", compact_metadata: { trigger: "manual", pre_tokens: 50000 } });
-    compactQuery.emit({ type: "user", isCompactSummary: true, message: { role: "user", content: "Compact summary" } });
-    compactQuery.emit({ type: "result", subtype: "success", is_error: false });
-    compactQuery.end();
     const compacted = await compactPromise;
     assert.equal(compacted.compacted, true);
+    assert.equal(compactQuery.closed, true);
+    assert.ok(t.events.some((e) => e.method === "compaction/completed" && e.params.itemId === "cmp-idle-1"));
+
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const stalled = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN, hostCompactTimeoutMs: 1 });
+      const rejected = assert.rejects(stalled, /timed out/);
+      await tick();
+      assert.equal(t.queries.length, 3);
+      const stalledQuery = t.queries.at(-1);
+      stalledQuery.query.close = () => new Promise(() => {});
+      mock.timers.tick(1);
+      await rejected;
+      assert.equal(stalledQuery.options.abortController.signal.aborted, true);
+      assert.ok((t.mgr as any).compaction);
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      await tick();
+      assert.equal((t.mgr as any).compaction, null);
+    } finally {
+      mock.timers.reset();
+    }
+
+    const next = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
+    const rejected = assert.rejects(next, /session closed or changed/);
+    await tick();
+    assert.equal(t.queries.length, 4);
+    const stalledQuery = t.queries.at(-1);
+    assert.equal(stalledQuery.options.abortController.signal.aborted, false);
     await t.mgr.close();
+    await rejected;
+    assert.equal(stalledQuery.options.abortController.signal.aborted, true);
+    assert.equal(stalledQuery.closed, true);
+  }
+
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.ownResult();
+    await t.turn;
+    const manager = t.mgr as any;
+    manager.authState = null;
+    let probing!: () => void;
+    const probeStarted = new Promise<void>((resolve) => { probing = resolve; });
+    let closing!: () => void;
+    const closeStarted = new Promise<void>((resolve) => { closing = resolve; });
+    let probeSignal!: AbortSignal;
+    manager.sdk.query = ({ options }: any) => {
+      assert.equal(options.persistSession, false);
+      probeSignal = options.abortController.signal;
+      return {
+        accountInfo() { probing(); return new Promise(() => {}); },
+        close() { closing(); return new Promise(() => {}); },
+      };
+    };
+    const initialEvents = t.events.length;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const request = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
+      const refused = assert.rejects(request, /session closed or changed/);
+      await probeStarted;
+      let stopped = false;
+      const shutdown = t.mgr.close().then(() => { stopped = true; });
+      await closeStarted;
+      await refused;
+      assert.equal(probeSignal.aborted, true);
+      assert.equal(stopped, false);
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      await shutdown;
+      assert.equal(manager.compaction, null);
+      assert.equal(t.events.slice(initialEvents).some((event) => event.method === "account/updated"), false);
+      assert.equal(manager.authState, null);
+    } finally {
+      mock.timers.reset();
+    }
   }
 
   console.log("sdk-host-process-reuse.test.ts: all assertions passed");

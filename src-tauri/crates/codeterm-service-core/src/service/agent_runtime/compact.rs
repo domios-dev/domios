@@ -222,7 +222,14 @@ pub async fn operate_typed(
     tab: &str,
     request: Request,
 ) -> Result<Value, CompactRefusal> {
-    operate_with_source(svc, tab, None, request).await
+    let result = operate_with_source(svc, tab, None, request).await;
+    if let Err(refusal) = &result {
+        log::warn!(
+            "[runtime-compact] tab={tab} request_rejected={}",
+            refusal.code.unwrap_or("control_refused"),
+        );
+    }
+    result
 }
 
 fn compaction_origin(svc: &ServiceContext, source_tab: Option<&str>) -> WorkOrigin {
@@ -364,6 +371,7 @@ async fn operate_with_source(
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
     }
+    log::debug!("[runtime-compact] tab={tab} request_admitted=true");
     let (result, _) = engine::run_submit_with_origin(
         svc,
         &session,

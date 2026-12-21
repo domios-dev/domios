@@ -2,6 +2,7 @@ use super::super::{
     engine,
     model::{RuntimeFailure, RuntimePhase},
 };
+use crate::service::pending_delivery_payloads::user_sends::continuity::IdleStopQueue;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::{
@@ -156,6 +157,7 @@ struct StopPress {
     session: Option<(u64, String, Option<String>)>,
     turns: HashSet<String>,
     sends: HashSet<String>,
+    admissions: Option<super::super::events::StopAdmissions>,
 }
 
 impl StopPress {
@@ -194,6 +196,7 @@ impl StopPress {
             )),
             turns,
             sends,
+            admissions: None,
         }
     }
 
@@ -204,7 +207,17 @@ impl StopPress {
             return None;
         }
         let context = session.context.lock().clone();
-        Some(Self::of(svc, &session, &context))
+        let mut press = Self::of(svc, &session, &context);
+        match svc.pending_delivery_payloads.user_sends.records(tab) {
+            Ok(records) => {
+                press.admissions = Some(super::super::events::StopAdmissions::capture(
+                    records,
+                    &context.binding_nonce,
+                ));
+            }
+            Err(reason) => log::warn!("[tab-stop] queue snapshot failed: {reason}"),
+        }
+        Some(press)
     }
 
     fn dropped(&self, now: &Self, active: Option<&str>) -> Option<InterruptDropped> {
@@ -287,6 +300,19 @@ impl Drop for DeferredEnsureWake<'_> {
     }
 }
 
+fn mark_stop_batch(session: &engine::Session, context: &RuntimeContext, press: Option<&StopPress>) {
+    let Some(admissions) = press.and_then(|press| press.admissions.clone()) else {
+        return;
+    };
+    let current = session.context.lock();
+    if current.epoch == context.epoch
+        && current.binding_nonce == context.binding_nonce
+        && current.thread_id == context.thread_id
+    {
+        session.maps.lock().mark_stop_batch(&current, admissions);
+    }
+}
+
 fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
@@ -337,19 +363,15 @@ fn interrupt_pressed(
         let before_first = before_first_turn(svc, &session, &context);
         let had_turn = !target.turns.is_empty() || before_first;
         if !had_turn && idle_queued_sends_active(svc, tab) {
-            if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
+            if let Some(at_press) = press.as_ref() {
                 let store = &svc.pending_delivery_payloads.user_sends;
-                match store.withdraw_queued_on_idle_stop(tab, allowed) {
-                    Ok(Some(record)) => {
-                        let was_requeued = record.requeued_after_stop;
-                        let mut withdrawn = vec![record];
-                        if was_requeued {
-                            withdrawn.extend(
-                                store
-                                    .withdraw_requeued_on_second_stop(tab)
-                                    .unwrap_or_default(),
-                            );
-                        }
+                match store.stop_idle_queue(tab, &at_press.sends, |record| {
+                    at_press
+                        .admissions
+                        .as_ref()
+                        .is_some_and(|admissions| admissions.includes(record))
+                }) {
+                    Ok(Some(decision)) => {
                         if session.state.lock().mid_turn_input {
                             for held_id in
                                 store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
@@ -365,10 +387,10 @@ fn interrupt_pressed(
                                 }
                             }
                         }
-                        for record in &withdrawn {
-                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                        if let IdleStopQueue::Withdrawn(send_id) = decision {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&send_id));
                             if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                                &record.send_id,
+                                &send_id,
                                 crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
                             ) {
                                 svc.ui.emit(
@@ -378,6 +400,9 @@ fn interrupt_pressed(
                             }
                         }
                         let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
+                        if remaining_queued {
+                            mark_stop_batch(&session, &context, press.as_ref());
+                        }
                         drop(permit);
                         if remaining_queued {
                             deferred_wake.disarm();
@@ -424,21 +449,6 @@ fn interrupt_pressed(
                 before_first_sends,
             );
             let store = &svc.pending_delivery_payloads.user_sends;
-            for record in store
-                .withdraw_requeued_on_second_stop(tab)
-                .unwrap_or_default()
-            {
-                drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
-                if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                    &record.send_id,
-                    crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
-                ) {
-                    svc.ui.emit(
-                        "chat-send-status",
-                        serde_json::to_value(status).unwrap_or_default(),
-                    );
-                }
-            }
             if session.state.lock().mid_turn_input {
                 for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
                     if let Some(status) = svc
@@ -660,6 +670,7 @@ fn interrupt_pressed(
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
+            mark_stop_batch(&session, &context, press.as_ref());
         }
         drop(permit);
         if had_turn && ended {

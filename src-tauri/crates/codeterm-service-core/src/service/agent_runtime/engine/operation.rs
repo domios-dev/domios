@@ -4,6 +4,7 @@ use crate::service::messenger::WorkOrigin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
+mod compact;
 pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
 #[cfg(any(debug_assertions, test))]
@@ -121,16 +122,23 @@ async fn run_tracked(
     handed_off: &AtomicBool,
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    let limit = session.recovery.opening_limit();
+    let deadline = tokio::time::Instant::now() + session.recovery.opening_limit();
+    let is_compact =
+        matches!(&operation, RuntimeOperation::Control { action, .. } if action == "compact");
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
-        tokio::time::timeout(
-            limit,
-            run_inner(svc, session, process, &mut guard.0, handed_off, authority),
+        tokio::time::timeout_at(
+            deadline,
+            run_inner(svc, session, process, &mut guard.0, handed_off, authority, deadline),
         )
         .await
-        .map_err(|_| RuntimeFailure::Deadline)?
+        .map_err(|_| {
+            if is_compact {
+                compact::transport_outcome(&session.context.lock().tab_id, &RuntimeFailure::Deadline);
+            }
+            RuntimeFailure::Deadline
+        })?
     })
     .await;
     crate::service::provider_accounts::runtime_boundary(svc, session);
@@ -144,6 +152,7 @@ async fn run_inner(
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
     mut authority: OperationAuthority<'_>,
+    deadline: tokio::time::Instant,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let origin = authority.origin;
     let direct_local_owner = origin.is_direct_owner();
@@ -357,6 +366,8 @@ async fn run_inner(
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
                     obj.remove("hostUnattended");
+                    obj.remove("hostCompactTimeoutMs");
+                    obj.remove("hostCompactExpiresAtMs");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -688,10 +699,13 @@ async fn run_inner(
                     RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
                     _ => session.recovery.reply_limit(rpc::REPLY_LIMIT),
                 };
-                let reply = process
-                    .client
-                    .request_within(call, Some(guard), limit)
-                    .await;
+                let reply = if capability.sdk_runtime.is_some()
+                    && matches!(&*operation, RuntimeOperation::Control { action, .. } if action == "compact")
+                {
+                    compact::request(&process.client, call, guard, limit, deadline, &context.tab_id).await
+                } else {
+                    process.client.request_within(call, Some(guard), limit).await
+                };
                 if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
                     if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
                         svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);

@@ -231,3 +231,58 @@ fn a_refused_message_says_why_at_once_and_after_a_restart_and_is_never_written_a
         assert_nothing_more_written(&mut peer);
     }
 }
+
+#[test]
+fn host_digest_rows_do_not_mask_an_unwritten_refusal_for_any_member() {
+    let source = source_with_send_ids().replace("beforeAcceptance:false", "beforeAcceptance:true");
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    starts_its_own_turns(&session, &source);
+    svc.extensions
+        .get_or_init(super::super::TestTurnTasks::default);
+    let head = admit_a_send(svc, &tab);
+    let member = admit_a_send(svc, &tab);
+    user_delivery::drain(svc, &tab).unwrap();
+
+    let mut peer = BufReader::new(peer);
+    let request = next_frame(&mut peer);
+    assert_eq!(request["params"]["sendId"], head.send_id);
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some(head.send_id.as_str())
+    );
+    assert!(session.cache.lock().get(&member.send_id).is_some());
+
+    crate::async_runtime::block_on(async {
+        let reply = json!({
+            "id": request["id"],
+            "error": {"code": -32096, "message": "opaque digest refusal"},
+        });
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+    });
+    svc.ext::<super::super::TestTurnTasks>()
+        .0
+        .wait(&tab, Duration::from_secs(5));
+
+    for record in [head, member] {
+        let status = svc.chat_send_ledger.status(&record.send_id).unwrap();
+        assert_eq!(status.state, ChatSendState::Failed);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("runtime_rejected_before_write: opaque digest refusal")
+        );
+        assert!(session.cache.lock().get(&record.send_id).is_none());
+    }
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+    assert_nothing_more_written(&mut peer);
+}

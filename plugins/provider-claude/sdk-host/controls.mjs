@@ -2,6 +2,7 @@ import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { claudeExecutable } from "./environment.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
+import { teardownQueryHandle } from "./queryLifecycle.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -1007,14 +1008,17 @@ export async function probeQueryAccountAndCommands({
   hasCachedCommands,
   setCommands,
   setModels,
+  signal,
 }) {
+  signal?.throwIfAborted();
+  const wait = (promise, label) => withTimeout(promise, timeoutMs, label, signal);
   if (activeQuery) {
     const info = typeof activeQuery.accountInfo === "function"
-      ? await withTimeout(activeQuery.accountInfo(), timeoutMs, "Query.accountInfo")
+      ? await wait(activeQuery.accountInfo(), "Query.accountInfo")
       : null;
     if (typeof activeQuery.supportedCommands === "function") {
       try {
-        const cmds = await withTimeout(activeQuery.supportedCommands(), timeoutMs, "Query.supportedCommands");
+        const cmds = await wait(activeQuery.supportedCommands(), "Query.supportedCommands");
         const normalized = normalizeCommandsList(cmds);
         if (normalized.length > 0) setCommands(normalized);
       } catch {
@@ -1023,7 +1027,8 @@ export async function probeQueryAccountAndCommands({
     }
     if (typeof activeQuery.supportedModels === "function") {
       try {
-        setModels(await withTimeout(activeQuery.supportedModels(), timeoutMs, "Query.supportedModels"));
+        signal?.throwIfAborted();
+        setModels(await wait(activeQuery.supportedModels(), "Query.supportedModels"));
       } catch {
         // Keep the models known so far.
       }
@@ -1032,26 +1037,29 @@ export async function probeQueryAccountAndCommands({
   }
 
   const controller = new AbortController();
-  const probeQuery = sdk.query({
-    prompt: emptyPromptStream(controller.signal),
-    options: {
-      cwd,
-      persistSession: false,
-      ...claudeExecutable(executablePath),
-      env: scopedEnv,
-      abortController: controller,
-    },
-  });
+  const abort = () => controller.abort(signal.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  let probeQuery;
   try {
+    probeQuery = sdk.query({
+      prompt: emptyPromptStream(controller.signal),
+      options: {
+        cwd,
+        persistSession: false,
+        ...claudeExecutable(executablePath),
+        env: scopedEnv,
+        abortController: controller,
+      },
+    });
     if (typeof probeQuery?.initializationResult === "function") {
-      const init = await withTimeout(probeQuery.initializationResult(), timeoutMs, "Query.initializationResult");
+      const init = await wait(probeQuery.initializationResult(), "Query.initializationResult");
       const normalized = normalizeCommandsList(init?.commands);
       if (normalized.length > 0) setCommands(normalized);
       setModels(init?.models);
     }
     if (typeof probeQuery?.supportedCommands === "function" && !hasCachedCommands()) {
       try {
-        const cmds = await withTimeout(probeQuery.supportedCommands(), timeoutMs, "Query.supportedCommands");
+        const cmds = await wait(probeQuery.supportedCommands(), "Query.supportedCommands");
         const normalized = normalizeCommandsList(cmds);
         if (normalized.length > 0) setCommands(normalized);
       } catch {
@@ -1059,18 +1067,14 @@ export async function probeQueryAccountAndCommands({
       }
     }
     if (typeof probeQuery?.accountInfo === "function") {
-      return await withTimeout(probeQuery.accountInfo(), timeoutMs, "Query.accountInfo");
+      signal?.throwIfAborted();
+      return await wait(probeQuery.accountInfo(), "Query.accountInfo");
     }
     return null;
   } finally {
+    signal?.removeEventListener("abort", abort);
     controller.abort();
-    if (typeof probeQuery?.close === "function") {
-      try {
-        await probeQuery.close();
-      } catch {
-        // Bounded probe teardown ignores late close errors.
-      }
-    }
+    await teardownQueryHandle(null, probeQuery);
   }
 }
 

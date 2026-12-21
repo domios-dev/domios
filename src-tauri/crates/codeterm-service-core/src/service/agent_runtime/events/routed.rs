@@ -1,7 +1,55 @@
-use super::{RuntimeEvent, RuntimeMaps};
+use super::{RestoreBinding, RuntimeEvent, RuntimeMaps};
 use crate::service::messenger::FramedDelivery;
-use codeterm_plugin::agent_runtime::MAX_RUNTIME_BATCH;
-use codeterm_types::agent::chat_types::ChatMsg;
+use crate::service::pending_delivery_payloads::user_sends::{UserSendRecord, UserSendState};
+use codeterm_plugin::agent_runtime::{RuntimeContext, MAX_RUNTIME_BATCH};
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug)]
+pub(in crate::service::agent_runtime) struct StopAdmissions {
+    through: Option<u64>,
+    sends: HashSet<String>,
+}
+
+impl StopAdmissions {
+    pub(in crate::service::agent_runtime) fn capture(
+        records: Vec<UserSendRecord>,
+        nonce: &str,
+    ) -> Self {
+        let mut through = None;
+        let mut sends = HashSet::new();
+        for record in records.into_iter().filter(|record| {
+            record.authority.binding_nonce == nonce
+                && record.state != UserSendState::BodyLease
+                && !record.held_after_stop
+        }) {
+            through = through.max(Some(record.acceptance_sequence));
+            sends.insert(record.send_id);
+        }
+        Self { through, sends }
+    }
+
+    pub(in crate::service::agent_runtime) fn includes(&self, record: &UserSendRecord) -> bool {
+        self.through
+            .is_some_and(|through| record.acceptance_sequence <= through)
+            && self.sends.contains(&record.send_id)
+    }
+}
+
+pub(super) struct RoutedInput {
+    pub(super) thread: String,
+    row: ChatMsg,
+    digest_head: bool,
+    staged_binding: Option<RestoreBinding>,
+}
+
+impl RoutedInput {
+    pub(super) fn staged_for(&self, context: &RuntimeContext) -> bool {
+        self.staged_binding
+            .as_ref()
+            .is_some_and(|binding| binding.matches(context))
+    }
+}
 
 impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn written_input_id(_thread: &str, send: &str) -> String {
@@ -60,7 +108,9 @@ impl RuntimeMaps {
                 self.items.iter().find(|stored| {
                     stored.thread_id == *thread_id
                         && stored.item.id == own
-                        && stored.item.runtime_source_item_id.as_ref() == Some(item_id)
+                        && stored.item.kind == "user"
+                        && (stored.item.runtime_source_item_id.as_ref() == Some(item_id)
+                            || evidence.contains(&(send_id.clone(), Some(item_id.clone()))))
                 })?;
                 Some(RuntimeEvent::EvidenceUpdated {
                     thread_id: thread_id.clone(),
@@ -78,8 +128,44 @@ impl RuntimeMaps {
         send: &str,
         thread: &str,
     ) -> Option<ChatMsg> {
-        let (owner, row) = self.routed_inputs.get(send)?;
-        (owner == thread).then(|| row.clone())
+        let input = self.routed_inputs.get(send)?;
+        (input.thread == thread).then(|| input.row.clone())
+    }
+
+    pub(in crate::service::agent_runtime) fn is_digest_head(
+        &self,
+        send: &str,
+        thread: &str,
+    ) -> bool {
+        self.routed_inputs
+            .get(send)
+            .is_some_and(|input| input.thread == thread && input.digest_head)
+    }
+
+    pub(in crate::service::agent_runtime) fn written_input_row(
+        &self,
+        send: &str,
+        thread: &str,
+        text: &str,
+        attachments: &[ChatAttachment],
+    ) -> ChatMsg {
+        let input = self
+            .routed_inputs
+            .get(send)
+            .filter(|input| input.thread == thread);
+        if let Some(input) = input.filter(|input| input.digest_head) {
+            return input.row.clone();
+        }
+        let mut row = input.map_or_else(
+            || ChatMsg {
+                kind: "user".into(),
+                content: text.into(),
+                ..Default::default()
+            },
+            |input| input.row.clone(),
+        );
+        row.attachments = (!attachments.is_empty()).then(|| attachments.to_vec());
+        row
     }
 
     pub(in crate::service::agent_runtime) fn remember_routed_input(
@@ -94,22 +180,94 @@ impl RuntimeMaps {
         let row = frame
             .chat_message(send.into())
             .ok_or("Invalid runtime routed input")?;
-        self.routed_inputs.insert(send.into(), (thread.into(), row));
+        self.routed_inputs.insert(
+            send.into(),
+            RoutedInput {
+                thread: thread.into(),
+                row,
+                digest_head: false,
+                staged_binding: None,
+            },
+        );
         Ok(())
     }
 
     /// The row a send shows in Chat when the wire text it travels in carries more than itself.
-    pub(in crate::service::agent_runtime) fn remember_routed_row(
+    pub(in crate::service::agent_runtime) fn stage_digest_head(
         &mut self,
+        context: &RuntimeContext,
         send: &str,
         thread: &str,
         row: ChatMsg,
     ) -> Result<(), String> {
+        self.ensure_epoch(context.epoch);
         if !self.routed_inputs.contains_key(send) && self.routed_inputs.len() >= MAX_RUNTIME_BATCH {
             return Err("Runtime routed input capacity exhausted".into());
         }
-        self.routed_inputs.insert(send.into(), (thread.into(), row));
+        self.routed_inputs.insert(
+            send.into(),
+            RoutedInput {
+                thread: thread.into(),
+                row,
+                digest_head: true,
+                staged_binding: Some(RestoreBinding::from_context(context)),
+            },
+        );
         Ok(())
+    }
+
+    pub(in crate::service::agent_runtime) fn activate_digest_head(
+        &mut self,
+        send: &str,
+        context: &RuntimeContext,
+    ) -> bool {
+        let Some(input) = self.routed_inputs.get_mut(send) else {
+            return false;
+        };
+        if !input.staged_for(context) {
+            return false;
+        }
+        input.staged_binding = None;
+        true
+    }
+
+    pub(in crate::service::agent_runtime) fn mark_stop_batch(
+        &mut self,
+        context: &RuntimeContext,
+        admissions: StopAdmissions,
+    ) {
+        self.ensure_epoch(context.epoch);
+        self.stop_batch = Some((RestoreBinding::from_context(context), admissions));
+    }
+
+    pub(in crate::service::agent_runtime) fn stop_batch_admissions(
+        &self,
+        context: &RuntimeContext,
+    ) -> Option<&StopAdmissions> {
+        let (binding, admissions) = self.stop_batch.as_ref()?;
+        (self.epoch == context.epoch && binding.matches(context)).then_some(admissions)
+    }
+
+    pub(in crate::service::agent_runtime) fn keep_digest_sends_separate(
+        &mut self,
+        epoch: u64,
+        sends: impl IntoIterator<Item = String>,
+    ) {
+        if self.epoch == epoch {
+            self.digest_fallback.extend(sends);
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn prune_digest_fallback(
+        &mut self,
+        queued: &[UserSendRecord],
+    ) {
+        self.digest_fallback
+            .retain(|send| queued.iter().any(|record| &record.send_id == send));
+    }
+
+    pub(in crate::service::agent_runtime) fn needs_individual_delivery(&self, send: &str) -> bool {
+        self.digest_fallback.contains(send)
     }
 
     pub(in crate::service::agent_runtime) fn remember_digest(
@@ -125,7 +283,7 @@ impl RuntimeMaps {
     }
 
     pub(in crate::service::agent_runtime) fn project_routed_response_item(
-        &mut self,
+        &self,
         send: &str,
         thread: &str,
         item: &mut ChatMsg,
@@ -141,12 +299,11 @@ impl RuntimeMaps {
                 .clone()
                 .or(Some(item.id.clone()));
             *item = projected;
-            super::upsert_item(self, thread, item.clone());
             return;
         }
-        if let Some((owner, source)) = self.routed_inputs.get(send) {
-            if owner == thread {
-                copy_routed_body(item, source);
+        if let Some(input) = self.routed_inputs.get(send) {
+            if input.thread == thread {
+                copy_routed_body(item, input);
             }
         }
     }
@@ -166,8 +323,8 @@ impl RuntimeMaps {
             if id.as_deref() != Some(item.id.as_str()) {
                 return None;
             }
-            let (thread, row) = self.routed_inputs.get(send)?;
-            (thread == thread_id).then_some(row)
+            let input = self.routed_inputs.get(send)?;
+            (&input.thread == thread_id).then_some(input)
         }) else {
             return;
         };
@@ -175,7 +332,7 @@ impl RuntimeMaps {
     }
 }
 
-fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
+fn copy_routed_body(item: &mut ChatMsg, input: &RoutedInput) {
     let ChatMsg {
         content,
         segments,
@@ -189,8 +346,9 @@ fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
         from_plugin,
         plugin_icon_svg,
         inbound_kind,
+        attachments,
         ..
-    } = source.clone();
+    } = input.row.clone();
     item.content = content;
     item.segments = segments;
     item.segments_version = segments_version;
@@ -203,4 +361,7 @@ fn copy_routed_body(item: &mut ChatMsg, source: &ChatMsg) {
     item.from_plugin = from_plugin;
     item.plugin_icon_svg = plugin_icon_svg;
     item.inbound_kind = inbound_kind;
+    if input.digest_head {
+        item.attachments = attachments;
+    }
 }

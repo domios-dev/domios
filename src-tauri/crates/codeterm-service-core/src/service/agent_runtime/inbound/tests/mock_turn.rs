@@ -100,7 +100,11 @@ impl MockTurn {
     }
 
     pub(super) fn accept(&mut self, request: &Value) {
-        bounded(reply(self.peer.as_mut().unwrap(), request, json!({})));
+        self.reply_with(request, json!({}));
+    }
+
+    pub(super) fn reply_with(&mut self, request: &Value, result: Value) {
+        bounded(reply(self.peer.as_mut().unwrap(), request, result));
     }
 
     pub(super) fn finish(&mut self, fixture: &ServiceFixture, tab: &str, session: &Session) {
