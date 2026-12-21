@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatLayoutScrollTarget, chatScrollWriteTarget, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows } from "./chatScrollDecisions";
 import { chatViewportModeAfterScroll } from "./chatViewport";
 
 const before = { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 };
@@ -124,4 +124,26 @@ test("a viewport write that moved nothing the window reads needs no new viewport
 test("a write that restores the last notified geometry is still read: the window may have read other geometry since", () => {
   const notice = { ...before, pinned: true };
   assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }, true), true);
+});
+
+test("Home start-seek waits while older history loads, requests remaining pages, and settles at start or stop", () => {
+  const base = {
+    seeking: true,
+    active: true,
+    loading: false,
+    userScrolling: false,
+    hasOlderHistory: true,
+    olderHistoryLoading: false,
+    olderHistoryStopped: false,
+  };
+  assert.equal(nextChatStartSeekAction(base), "load");
+  assert.equal(nextChatStartSeekAction({ ...base, olderHistoryLoading: true }), "wait");
+  assert.equal(nextChatStartSeekAction({ ...base, olderHistoryLoading: true, hasOlderHistory: false }), "wait");
+  assert.equal(nextChatStartSeekAction({ ...base, olderHistoryLoading: true, olderHistoryStopped: true }), "wait");
+  assert.equal(nextChatStartSeekAction({ ...base, hasOlderHistory: false }), "settle");
+  assert.equal(nextChatStartSeekAction({ ...base, olderHistoryStopped: true }), "settle");
+  assert.equal(nextChatStartSeekAction({ ...base, seeking: false }), "idle");
+  assert.equal(nextChatStartSeekAction({ ...base, active: false }), "idle");
+  assert.equal(nextChatStartSeekAction({ ...base, loading: true }), "idle");
+  assert.equal(nextChatStartSeekAction({ ...base, userScrolling: true }), "idle");
 });

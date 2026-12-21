@@ -93,6 +93,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const keyRef = useRef(sessionKey);
   const transcriptRef = useRef<ChatTranscriptIndex | undefined>(undefined);
   const targetRef = useRef<string | null>(null);
+  const startIntentRef = useRef<"none" | "once" | "seeking">("none");
   const [revision, setRevision] = useState(0);
   const driftRef = useRef(0);
   const translationRef = useRef(0);
@@ -110,6 +111,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     anchorRef.current = initial.anchor;
     viewport.current = { top: initial.top, height: active ? resolveInitialViewportHeight(scrollRef.current) : 0 };
     targetRef.current = null;
+    startIntentRef.current = "none";
     followTailRef.current = initial.pinned;
   }
   if (active && !activeRef.current) {
@@ -117,7 +119,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     anchorRef.current = initial.anchor;
     viewport.current = { top: initial.top, height: resolveInitialViewportHeight(scrollRef.current) };
     velocityRef.current = null;
+    startIntentRef.current = "none";
     followTailRef.current = initial.pinned;
+  } else if (!active && activeRef.current) {
+    startIntentRef.current = "none";
   }
   activeRef.current = active;
   const transcript = useMemo(() => {
@@ -138,11 +143,12 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const contentRef = useRef<HTMLDivElement>(null);
   const extentGuardRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
-  const anchorIndex = followTailRef.current || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
-  const anchoredTop = anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
+  const seekingStart = !followTailRef.current && startIntentRef.current !== "none";
+  const anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
+  const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
   const targetIndex = targetRef.current == null ? -1 : transcript.byId.get(targetRef.current) ?? -1;
   const range = mountedChatWindowFromGeometry({ geometry: transcript.geometry, scrollTop: anchoredTop, viewportHeight: viewport.current.height,
-    active, pinned: followTailRef.current, velocity: velocityRef.current?.velocity ?? 0,
+    active, pinned: followTailRef.current, velocity: seekingStart ? 0 : velocityRef.current?.velocity ?? 0,
     targetIndex: targetIndex >= 0 ? targetIndex : (viewport.current.height === 0 || !scrollRef.current) && anchorIndex >= 0 ? anchorIndex : undefined });
   const writeMountedRangeKeys = useCallback((currentTranscript: ChatTranscriptIndex, currentRange: { start: number; end: number }) => {
     if (!mountedRangeKeysRef) return;
@@ -224,7 +230,15 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const { range, transcript: current } = live.current;
     const base = range.top;
     const owned = userScrollingRef?.current ?? false;
-    const preserve = intent == null && (!followTailRef.current || owned);
+    if (intent?.kind === "start") {
+      startIntentRef.current = intent.seeking ? "seeking" : "none";
+    } else if (intent != null || followTailRef.current || owned) {
+      startIntentRef.current = "none";
+    }
+    const effectiveIntent: ChatViewportIntent | undefined = intent
+      ?? (startIntentRef.current !== "none" ? { kind: "start", seeking: startIntentRef.current === "seeking" } : undefined);
+    if (intent == null && startIntentRef.current === "once") startIntentRef.current = "none";
+    const preserve = effectiveIntent == null && (!followTailRef.current || owned);
     const before = anchorFrameRef.current;
     const scrollTop = el.scrollTop;
     const scrollHeight = el.scrollHeight;
@@ -238,7 +252,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const guard = extentGuardRef.current;
     const surface = el.getBoundingClientRect();
     const origin = surface.top - scrollTop;
-    const measured = preserve || requireRows || (intent != null && intent.kind !== "tail") ? measureRows(el, origin) : null;
+    const measured = preserve || requireRows || (effectiveIntent != null && effectiveIntent.kind !== "tail") ? measureRows(el, origin) : null;
     const reused = nativeFrame && before && measured === before.measured
       && clientHeight === before.clientHeight && scrollHeight === before.scrollHeight ? before : null;
     const outerHeight = reused?.naturalHeight ?? content?.getBoundingClientRect().height ?? scrollHeight;
@@ -249,7 +263,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const insideHeight = surface.height - (Number.parseFloat(style?.borderTopWidth ?? "") || 0)
       - (Number.parseFloat(style?.borderBottomWidth ?? "") || 0);
     const layoutHeight = reused?.layoutHeight ?? (Math.abs(insideHeight - clientHeight) <= 1 ? insideHeight : clientHeight);
-    const prefix = reused?.prefix ?? (preserve || intent?.kind === "reveal" || intent?.kind === "restore"
+    const prefix = reused?.prefix ?? (preserve || effectiveIntent?.kind === "reveal" || effectiveIntent?.kind === "restore"
       ? spacer.getBoundingClientRect().top - origin : 0);
 
     let match: ReturnType<typeof matchChatShiftAnchor> = null;
@@ -274,7 +288,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       base,
       drift: preserve ? driftRef.current : 0,
       shift: match?.shift ?? 0,
-      absorb: match != null || (measured != null && measured === before?.measured),
+      absorb: preserve && (match != null || (measured != null && measured === before?.measured)),
       currentOffset,
       foldAt: preserve ? nativeTop : undefined,
       gestureOwned: owned,
@@ -288,11 +302,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const naturalMaximum = Math.max(0, contentHeight + padding - layoutHeight);
     let target = nativeTop + next.scrollBy;
     let mode = followTailRef.current ? "pinned" as const : "detached" as const;
-    if (intent?.kind === "start") { target = 0; mode = "detached"; }
-    if (intent?.kind === "tail") { target = naturalMaximum; mode = "pinned"; }
-    if (intent?.kind === "position") target = intent.top;
-    if (intent?.kind === "restore") {
-      const bookmark = intent.bookmark;
+    if (effectiveIntent?.kind === "start") { target = 0; mode = "detached"; }
+    if (effectiveIntent?.kind === "tail") { target = naturalMaximum; mode = "pinned"; }
+    if (effectiveIntent?.kind === "position") target = effectiveIntent.top;
+    if (effectiveIntent?.kind === "restore") {
+      const bookmark = effectiveIntent.bookmark;
       const index = bookmark.mode === "detached" ? indexedChatAnchor(current, bookmark.anchor) : -1;
       const row = index < 0 ? undefined : measured?.rows.find(row => row.id === current.messages[index].id);
       const anchorTop = bookmark.mode === "detached" && row
@@ -301,12 +315,12 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       target = resolved.top;
       mode = resolved.mode;
     }
-    if (intent?.kind === "reveal") {
+    if (effectiveIntent?.kind === "reveal") {
       mode = "detached";
-      const box = intent.element.getBoundingClientRect();
+      const box = effectiveIntent.element.getBoundingClientRect();
       const top = box.top - origin + rowDelta;
-      if (intent.alignment === "center") target = top - (layoutHeight - box.height) / 2;
-      else if (intent.alignment === "start") target = top;
+      if (effectiveIntent.alignment === "center") target = top - (layoutHeight - box.height) / 2;
+      else if (effectiveIntent.alignment === "start") target = top;
       else {
         const bottom = top + box.height;
         const above = top < scrollTop;
@@ -315,7 +329,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         if (below && !above) target = box.height > layoutHeight ? top : bottom - layoutHeight;
       }
     }
-    if (intent || target > naturalMaximum) target = Math.max(0, Math.min(naturalMaximum, target));
+    if (effectiveIntent || target > naturalMaximum) target = Math.max(0, Math.min(naturalMaximum, target));
     const height = `${nextHeight}px`;
     const tailHeight = `${bottom}px`;
     // Protect intermediate layouts while committing the new content extent.
@@ -328,7 +342,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     translationRef.current = translation;
     let appliedTop = scrollTop;
     if (target !== scrollTop) {
-      const request = mode === "pinned" && (intent?.kind === "tail" || intent?.kind === "restore")
+      const request = mode === "pinned" && (effectiveIntent?.kind === "tail" || effectiveIntent?.kind === "restore")
         ? Math.ceil(naturalMaximum) + 1 : undefined;
       appliedTop = writeChatScrollPosition(el, target, { before: scrollTop, nativeBefore: scrollTop, request });
     }
@@ -385,22 +399,28 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       }
       return;
     }
-    const velocity = velocityRef.current?.velocity ?? 0;
+    const seekingStart = startIntentRef.current === "seeking";
+    const velocity = seekingStart ? 0 : velocityRef.current?.velocity ?? 0;
     const base = current.range.top;
     const origin = prefix + chatSpacerHeight(base, driftRef.current) - base;
     const top = chatLayoutViewportTop(scrollTop, origin, chatSpacerTranslation(base, driftRef.current));
-    if (captureAnchor && measured) {
-      const wrapper = chatShiftAnchorAt(measured.rows, measured.heights, scrollTop);
-      const wrapperPos = wrapper ? measured.rows.indexOf(wrapper) : -1;
-      const wrapperHeight = wrapperPos >= 0 ? measured.heights[wrapperPos] : 0;
-      const visible = wrapper != null && wrapper.top < scrollTop + clientHeight && wrapper.top + wrapperHeight > scrollTop;
-      const index = visible ? current.transcript.byId.get(wrapper.id) : undefined;
-      const identity = index == null ? undefined : current.transcript.identities[index];
-      anchorRef.current = identity && wrapper ? { ...identity, offset: wrapper.top - scrollTop } : null;
+    if (seekingStart) {
+      anchorRef.current = null;
+      viewport.current = { top: 0, height: clientHeight };
+    } else {
+      if (captureAnchor && measured) {
+        const wrapper = chatShiftAnchorAt(measured.rows, measured.heights, scrollTop);
+        const wrapperPos = wrapper ? measured.rows.indexOf(wrapper) : -1;
+        const wrapperHeight = wrapperPos >= 0 ? measured.heights[wrapperPos] : 0;
+        const visible = wrapper != null && wrapper.top < scrollTop + clientHeight && wrapper.top + wrapperHeight > scrollTop;
+        const index = visible ? current.transcript.byId.get(wrapper.id) : undefined;
+        const identity = index == null ? undefined : current.transcript.identities[index];
+        anchorRef.current = identity && wrapper ? { ...identity, offset: wrapper.top - scrollTop } : null;
+      }
+      viewport.current = { top, height: clientHeight };
     }
-    viewport.current = { top, height: clientHeight };
-    const anchorIndex = anchorRef.current == null ? -1 : indexedChatAnchor(current.transcript, anchorRef.current);
-    const anchoredTop = anchorIndex < 0 ? top : current.transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
+    const anchorIndex = seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(current.transcript, anchorRef.current);
+    const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? top : current.transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
     const targetIndex = targetRef.current == null ? undefined : current.transcript.byId.get(targetRef.current);
     if (
       targetIndex === undefined
@@ -430,9 +450,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     return captured;
   }, [reconcileLayout, updateMountedRange]);
 
-  const jumpToTop = useCallback(() => {
+  const jumpToTop = useCallback((seeking = false) => {
     const el = scrollRef.current;
     followTailRef.current = false;
+    startIntentRef.current = seeking ? "seeking" : "once";
     anchorRef.current = null;
     targetRef.current = null;
     velocityRef.current = null;
@@ -452,6 +473,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const jumpToTail = useCallback(() => {
     const el = scrollRef.current;
     followTailRef.current = true;
+    startIntentRef.current = "none";
     anchorRef.current = null;
     targetRef.current = null;
     velocityRef.current = null;
@@ -472,6 +494,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const index = current.bySource.get(id) ?? current.byId.get(id) ?? -1;
     if (index < 0 || (index >= mounted.start && index < mounted.end)) return false;
     followTailRef.current = false;
+    startIntentRef.current = "none";
     anchorFrameRef.current = null;
     targetRef.current = current.messages[index].id;
     writeMountedRangeKeys(current, { start: index, end: index + 1 });
@@ -489,6 +512,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       targetRef.current = null;
       const programmatic = isProgrammaticScrollWrite(el);
       if (!programmatic) {
+        if (el.scrollTop > 0 || userScrollingRef?.current) startIntentRef.current = "none";
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, chatNativeScrollTop(el), performance.now());
       } else if (followTailRef.current && driftRef.current === 0) {
         return;
@@ -590,6 +614,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const reconcileDetachedLayout = useCallback(() => readViewport(false), [readViewport]);
 
   const finishLayoutGesture = useCallback(() => {
+    startIntentRef.current = "none";
     velocityRef.current = null;
     return readViewport();
   }, [readViewport]);

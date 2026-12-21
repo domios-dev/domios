@@ -12,7 +12,8 @@ export interface ChatViewportGeometry {
 
 export type ChatRevealAlignment = "start" | "center" | "nearest";
 export type ChatViewportIntent =
-  | { kind: "start" | "tail" }
+  | { kind: "start"; seeking?: boolean }
+  | { kind: "tail" }
   | { kind: "restore"; bookmark: ChatScrollBookmark }
   | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
   | { kind: "position"; top: number };
