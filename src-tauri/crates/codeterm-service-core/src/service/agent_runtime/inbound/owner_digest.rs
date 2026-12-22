@@ -7,7 +7,9 @@
 //! malformed frames stay untouched.
 
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
-use codeterm_wire::envelope::{parse_envelope, FrameKind, MessageSegment, ENVELOPE_GRAMMAR_VERSION};
+use codeterm_wire::envelope::{
+    parse_envelope, FrameKind, MessageSegment, ENVELOPE_GRAMMAR_VERSION,
+};
 use std::collections::HashSet;
 
 const DIGEST_CONTEXT: &str = "inbound-digest";
@@ -108,7 +110,7 @@ fn parse_owner_digest_body(body: &str) -> Option<Vec<DigestMember>> {
     }
     let mut seen_ids = HashSet::with_capacity(total);
     let mut members = Vec::with_capacity(total);
-    for (slot, &( _, content_start, index, _, send_id)) in headers.iter().enumerate() {
+    for (slot, &(_, content_start, index, _, send_id)) in headers.iter().enumerate() {
         if index != slot + 1 || !seen_ids.insert(send_id) {
             return None;
         }
@@ -227,8 +229,7 @@ pub(crate) fn expand_rows(rows: Vec<ChatMsg>) -> Vec<ChatMsg> {
             .unwrap_or_else(|| row.id.clone());
         let preserve_segments = row.segments.is_some();
         let attachments = distribute_attachments(row.attachments.clone(), &members);
-        for (idx, (member, member_attachments)) in
-            members.into_iter().zip(attachments).enumerate()
+        for (idx, (member, member_attachments)) in members.into_iter().zip(attachments).enumerate()
         {
             let segments = preserve_segments.then(|| owner_segments(&member.body));
             out.push(ChatMsg {

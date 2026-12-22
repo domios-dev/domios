@@ -90,10 +90,15 @@ fn expands_host_owner_digest_into_ordered_owner_bubbles_and_preserves_provider_i
             ]
         );
         assert_eq!(
-            owners.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
+            owners
+                .iter()
+                .map(|r| r.content.as_str())
+                .collect::<Vec<_>>(),
             vec!["AUREL", "BORON", "CYGNUS"]
         );
-        assert!(owners.iter().all(|r| r.kind == "user" && r.inbound_kind.is_none()));
+        assert!(owners
+            .iter()
+            .all(|r| r.kind == "user" && r.inbound_kind.is_none()));
         assert_eq!(
             owners[0].runtime_source_item_id.as_deref(),
             Some("01a29f41-38ef-79b2-b15e-ad8d4f1ee0d5")
@@ -166,10 +171,7 @@ fn keeps_mixed_opaque_and_malformed_digests_untouched() {
         .framed_delivery("Opaque held digest payload alpha")
         .to_message();
     let single = host_digest_wire(&[("only-one", true, "single message")]);
-    let duplicate_ids = host_digest_wire(&[
-        ("dup-id", true, "first"),
-        ("dup-id", true, "second"),
-    ]);
+    let duplicate_ids = host_digest_wire(&[("dup-id", true, "first"), ("dup-id", true, "second")]);
     let wrong_order = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(
             "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 2/2 id=a ---\nFrom your owner:\nfirst\n\n--- message 1/2 id=b ---\nFrom your owner:\nsecond\n",
@@ -225,7 +227,10 @@ fn quoted_frame_in_owner_body_stays_plain_text_and_attachments_distribute() {
         seq: 1,
         kind: "user".into(),
         content: wire,
-        attachments: Some(vec![fallback_attachment.clone(), matched_attachment.clone()]),
+        attachments: Some(vec![
+            fallback_attachment.clone(),
+            matched_attachment.clone(),
+        ]),
         ..Default::default()
     }
     .with_segments();

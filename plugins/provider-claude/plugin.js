@@ -4202,6 +4202,17 @@ function runtimeReduce(ctx, raw, frames) {
 
 // plugins/provider-claude/src/runtime.ts
 var PREWRITE_RPC_ERROR_CODES = /* @__PURE__ */ new Set([-32601, -32602, -32010, -32011, -32012, -32013, -32096]);
+var ACTIVE_COMPACTIONS = /* @__PURE__ */ new Set();
+function compactionBindingKey(ctx, threadId) {
+  const thread = threadId ?? ctx.threadId;
+  return thread ? `${ctx.tabId}\0${ctx.bindingNonce}\0${ctx.epoch}\0${thread}` : null;
+}
+function clearTabCompactions(tabId) {
+  const prefix = `${tabId}\0`;
+  for (const key of ACTIVE_COMPACTIONS) {
+    if (key.startsWith(prefix)) ACTIVE_COMPACTIONS.delete(key);
+  }
+}
 function asObject5(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -4584,8 +4595,10 @@ function runtimePlan(ctx, op) {
     case "interrupt": {
       const turnId = op.activeTurnId ?? ctx.activeTurnId;
       const isActive = turnId ? ctx.activeTurns.some((t) => t.threadId === op.threadId && t.turnId === turnId) : false;
+      const compactKey = compactionBindingKey(ctx, op.threadId);
+      const isCompacting = !turnId && !ctx.activeTurnId && compactKey !== null && ACTIVE_COMPACTIONS.has(compactKey);
       const beforeFirst = !turnId && !ctx.activeTurnId && ctx.claimedSends.some((c) => c.threadId === op.threadId);
-      if (!isActive && !beforeFirst) {
+      if (!isActive && !beforeFirst && !isCompacting) {
         fail3("provider_refused", "Interrupt requires an active Claude turn or pending first send");
       }
       return rpcRequest(
@@ -4621,10 +4634,16 @@ function runtimePlan(ctx, op) {
       }
       if (op.action === "compact") {
         const typed = Boolean(op.value && typeof op.value === "object" && op.value.typed === true);
+        const threadId = op.threadId ?? ctx.threadId;
+        const compactKey = compactionBindingKey(ctx, threadId);
+        if (compactKey) {
+          clearTabCompactions(ctx.tabId);
+          ACTIVE_COMPACTIONS.add(compactKey);
+        }
         return rpcRequest(
           "session/compact",
-          { threadId: op.threadId ?? ctx.threadId, ...typed ? { typed: true } : {} },
-          { stage: "compact" }
+          { threadId, ...typed ? { typed: true } : {} },
+          { stage: "compact", ...compactKey ? { compactKey } : {} }
         );
       }
       if (op.action === "commands") {
@@ -4692,6 +4711,10 @@ function runtimePlan(ctx, op) {
 function runtimeResponse(ctx, op, rawState, reply) {
   validateBinding(ctx, op);
   const state = asObject5(rawState);
+  if (state.stage === "compact") {
+    const compactKey = asText5(state.compactKey) ?? compactionBindingKey(ctx, "threadId" in op ? op.threadId : void 0);
+    if (compactKey) ACTIVE_COMPACTIONS.delete(compactKey);
+  }
   if (reply.kind === "error") {
     if (op.kind === "resumeThread" && reply.error.code === -32004 && asObject5(reply.error.data).threadId === op.threadId) {
       return refused(reply.error.message, "thread_not_found", false);
@@ -4744,6 +4767,7 @@ function runtimeResponse(ctx, op, rawState, reply) {
   const value = asObject5(reply.value);
   switch (op.kind) {
     case "initialize": {
+      clearTabCompactions(ctx.tabId);
       const caps = asObject5(value.sessionCapabilities);
       return {
         kind: "complete",

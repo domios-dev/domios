@@ -775,7 +775,8 @@ module.exports = {
 };
 "#;
 
-    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL_SUBMIT_INTERRUPT);
+    let (fixture, tab, peer, _cleanup) =
+        sync_fixture::runtime_fixture_with(CONTROL_SUBMIT_INTERRUPT);
     let svc = fixture.service.clone();
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -814,7 +815,12 @@ module.exports = {
         .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
         .unwrap();
     let record = store
-        .admit(&reservation, "deliver after stop", "deliver after stop", None)
+        .admit(
+            &reservation,
+            "deliver after stop",
+            "deliver after stop",
+            None,
+        )
         .unwrap();
     drop(reservation);
     svc.chat_send_ledger.admit_user(&record);
