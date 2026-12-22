@@ -225,7 +225,11 @@ pub(super) fn final_prompt_evidence(
 }
 
 /// A whole later turn passed without proof: "not read yet" would no longer be true.
-pub(super) async fn note_worked_on(svc: &ServiceContext, session: &Arc<Session>, turn: &PendingTurn) {
+pub(super) async fn note_worked_on(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    turn: &PendingTurn,
+) {
     for send in late::unproven_before(session, turn) {
         if let Some(status) = svc.chat_send_ledger.release_rpc_kept(
             &send,
@@ -403,8 +407,13 @@ async fn settle_at_turn_end(
     }
     if !(*pending.cancelled.borrow() && pending.observed.load(Ordering::Acquire)) {
         persist(svc, &pending.send_id).await;
-        super::super::inbound::sync_digest_members(svc, session, &pending.context, &pending.send_id)
-            .await;
+        super::super::inbound::sync_digest_members(
+            svc,
+            session,
+            &pending.context,
+            &pending.send_id,
+        )
+        .await;
     }
 }
 

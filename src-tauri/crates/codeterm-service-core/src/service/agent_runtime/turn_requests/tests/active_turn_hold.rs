@@ -788,7 +788,9 @@ fn multiple_queued_sends_behind_active_turn_all_receive_active_turn_hold_and_mer
     assert_eq!(merged["params"]["sendId"], q1.send_id.as_str());
     let body = merged["params"]["text"].as_str().unwrap();
     let i1 = body.find("first queued").expect("first payload in digest");
-    let i2 = body.find("second queued").expect("second payload in digest");
+    let i2 = body
+        .find("second queued")
+        .expect("second payload in digest");
     let i3 = body.find("third queued").expect("third payload in digest");
     assert!(i1 < i2 && i2 < i3, "digest must preserve arrival order");
 
@@ -871,7 +873,7 @@ fn admission_during_active_turn_stamps_active_turn_hold_by_runtime_capability() 
     assert_eq!(s2.state, ChatSendState::Pending);
     assert_eq!(s2.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD));
 
-    // Queued mid-turn runtime (Claude SDK): stamped immediately on admission with no 0-count gap.
+    // A runtime that proves withdrawal stamps queued input on admission with no 0-count gap.
     {
         let mut state = session.state.lock();
         state.mid_turn_input = true;

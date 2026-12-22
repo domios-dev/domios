@@ -817,7 +817,10 @@ fn begin_digest_keeps_owner_and_envelope_classes_separate_while_folding_each_cla
                 .await
                 .unwrap_or_else(|_| panic!("timed out waiting for mixed-class submit #{idx}"))
                 .unwrap();
-            assert!(bytes > 0, "unexpected peer EOF before mixed-class submit #{idx}");
+            assert!(
+                bytes > 0,
+                "unexpected peer EOF before mixed-class submit #{idx}"
+            );
             let req: Value = serde_json::from_str(&line).unwrap();
             seen.push((
                 req["params"]["sendId"].as_str().unwrap().to_owned(),

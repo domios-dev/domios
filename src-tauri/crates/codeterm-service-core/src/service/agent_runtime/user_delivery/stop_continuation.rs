@@ -108,9 +108,13 @@ pub(super) fn on_submit_succeeded(
                 .lock()
                 .turn_opened_by(context.epoch, thread, &record.send_id)
         });
-        let existing_turn = store.stop_continuation(tab)?.and_then(|current| {
-            (current.send_id.as_deref() == Some(record.send_id.as_str())).then_some(current.turn_id)
-        }).flatten();
+        let existing_turn = store
+            .stop_continuation(tab)?
+            .and_then(|current| {
+                (current.send_id.as_deref() == Some(record.send_id.as_str()))
+                    .then_some(current.turn_id)
+            })
+            .flatten();
         let bound_turn = proven_turn.or(existing_turn);
         if let (Some(thread), Some(turn)) = (context.thread_id.as_deref(), bound_turn.as_deref()) {
             if session.completions.lock().contains_natural(thread, turn) {
@@ -198,7 +202,9 @@ pub(in crate::service::agent_runtime) fn on_turn_ended(
                 }
                 Ok(_) => {}
                 Err(reason) => {
-                    log::warn!("[user-delivery] release after continuation failed tab={tab}: {reason}");
+                    log::warn!(
+                        "[user-delivery] release after continuation failed tab={tab}: {reason}"
+                    );
                 }
             }
         }
@@ -252,7 +258,11 @@ pub(in crate::service::agent_runtime) fn reconcile_idle_after_restart(
     {
         return false;
     }
-    if !session.completions.lock().contains_natural(thread, expected_turn) {
+    if !session
+        .completions
+        .lock()
+        .contains_natural(thread, expected_turn)
+    {
         return false;
     }
     match release_and_emit(svc, tab) {

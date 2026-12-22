@@ -28,7 +28,9 @@ static COMPACTION_STOP_WAIT_OVERRIDE_MS: std::sync::atomic::AtomicU64 =
 pub(in crate::service::agent_runtime) fn set_compaction_stop_wait_for_test(
     duration: Option<Duration>,
 ) {
-    let ms = duration.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1));
+    let ms = duration.map_or(0, |d| {
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1)
+    });
     COMPACTION_STOP_WAIT_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Release);
 }
 
@@ -481,7 +483,11 @@ fn interrupt_pressed(
                 before_first_sends,
             );
             let store = &svc.pending_delivery_payloads.user_sends;
-            session.state.lock().tool_boundary.consume_completion_flush();
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
             if super::super::turn_requests::holds_busy_submits(&session) {
                 for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
                     if let Some(status) = svc

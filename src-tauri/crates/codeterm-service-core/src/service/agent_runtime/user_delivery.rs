@@ -540,8 +540,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         return Ok(UserDrain::Idle);
     }
     if queued.iter().all(|record| record.held_after_stop) {
-        let released = ready_session(svc, tab)
-            .is_some_and(|session| stop_continuation::reconcile_idle_after_restart(svc, tab, &session));
+        let released = ready_session(svc, tab).is_some_and(|session| {
+            stop_continuation::reconcile_idle_after_restart(svc, tab, &session)
+        });
         if released {
             queued = store.queued(tab)?;
         } else {
@@ -651,7 +652,8 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             let max_seq = queued
                 .iter()
                 .filter(|record| {
-                    !record.held_after_stop && (!peer_hold.is_some() || !limited_peer::waits(record))
+                    !record.held_after_stop
+                        && (!peer_hold.is_some() || !limited_peer::waits(record))
                 })
                 .map(|record| record.acceptance_sequence)
                 .max();
@@ -660,11 +662,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     let ctx = session.context.lock();
                     (ctx.epoch, ctx.active_turn_id.clone())
                 };
-                session.state.lock().tool_boundary.begin_completion_snapshot(
-                    epoch,
-                    active_turn.as_deref(),
-                    max_seq,
-                )
+                session
+                    .state
+                    .lock()
+                    .tool_boundary
+                    .begin_completion_snapshot(epoch, active_turn.as_deref(), max_seq)
             })
         } else {
             None
@@ -685,7 +687,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             skip_owners_this_drain,
             envelope_priority_through,
         ) else {
-            session.state.lock().tool_boundary.consume_completion_flush();
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
             break;
         };
         svc.chat_send_ledger.restore_user_record(&record);
@@ -808,7 +814,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     continue;
                 }
             }
-            session.state.lock().tool_boundary.consume_completion_flush();
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
             mark_active_turn_hold(
                 svc,
                 tab,
@@ -914,9 +924,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             || !super::turn_requests::boundary::has_tool_boundary(&session);
         let is_stop_continuation =
             stop_continuation::is_continuation_candidate(svc, tab, &session, &context, &record)?;
-        let batch_max_seq = digest.as_ref().map_or(record.acceptance_sequence, |digest| {
-            digest.max_acceptance_sequence(record.acceptance_sequence)
-        });
+        let batch_max_seq = digest
+            .as_ref()
+            .map_or(record.acceptance_sequence, |digest| {
+                digest.max_acceptance_sequence(record.acceptance_sequence)
+            });
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =
@@ -940,7 +952,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                             || (!item.is_person_message() && !next_envelopes_done))
                 });
                 if !more_in_snapshot {
-                    session.state.lock().tool_boundary.consume_completion_flush();
+                    session
+                        .state
+                        .lock()
+                        .tool_boundary
+                        .consume_completion_flush();
                 }
             } else {
                 boundary.tool_boundary.consume_completion_flush();

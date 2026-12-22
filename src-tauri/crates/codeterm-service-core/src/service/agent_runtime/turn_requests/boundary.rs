@@ -91,11 +91,11 @@ pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
     }
     if has_tool_boundary(session) {
         let withdraws = proves_withdrawal(session);
-        return session
-            .state
-            .lock()
-            .tool_boundary
-            .allows_mid_turn_join(epoch, active_turn_id.as_deref(), withdraws);
+        return session.state.lock().tool_boundary.allows_mid_turn_join(
+            epoch,
+            active_turn_id.as_deref(),
+            withdraws,
+        );
     }
     true
 }
@@ -152,13 +152,20 @@ impl ToolBoundaryState {
         self.envelope_priority_through = None;
     }
 
-    pub(in crate::service::agent_runtime) fn envelope_priority_through(&self, epoch: u64) -> Option<u64> {
+    pub(in crate::service::agent_runtime) fn envelope_priority_through(
+        &self,
+        epoch: u64,
+    ) -> Option<u64> {
         (self.epoch == epoch)
             .then_some(self.envelope_priority_through)
             .flatten()
     }
 
-    pub(in crate::service::agent_runtime) fn note_passed_envelopes(&mut self, epoch: u64, through: u64) {
+    pub(in crate::service::agent_runtime) fn note_passed_envelopes(
+        &mut self,
+        epoch: u64,
+        through: u64,
+    ) {
         if self.epoch != epoch {
             self.epoch = epoch;
             self.turn_id = None;

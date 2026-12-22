@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-fn mixed_queue_owner_envelope_owner_flushes_separately_at_boundary_natural_end_and_stop_for_both_modes() {
+fn mixed_queue_owner_envelope_owner_flushes_separately_at_boundary_natural_end_and_stop_for_both_modes(
+) {
     for proves_withdrawal in [true, false] {
         let caps = FixtureCapabilities {
             holds_busy_sends: true,
@@ -171,7 +172,11 @@ fn mixed_queue_owner_envelope_owner_flushes_separately_at_boundary_natural_end_a
 
             let t1 = r1["params"]["text"].as_str().unwrap();
             assert!(t1.contains("OWNER_BEFORE_SLASH"));
-            assert!(!t1.contains("/review") && !t1.contains("OWNER_AFTER_SLASH") && !t1.contains("ENV_CMD"));
+            assert!(
+                !t1.contains("/review")
+                    && !t1.contains("OWNER_AFTER_SLASH")
+                    && !t1.contains("ENV_CMD")
+            );
             let t2 = r2["params"]["text"].as_str().unwrap();
             assert!(t2.contains("ENV_CMD"));
             assert!(!t2.contains("/review") && !t2.contains("OWNER_AFTER_SLASH"));
@@ -253,7 +258,10 @@ fn mixed_queue_owner_envelope_owner_flushes_separately_at_boundary_natural_end_a
             }
             let (mut peer, steer) = crate::async_runtime::block_on(server_env).unwrap();
             assert_eq!(steer["method"], "fixture/steer");
-            assert!(steer["params"]["text"].as_str().unwrap().contains("NAT_ENV"));
+            assert!(steer["params"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("NAT_ENV"));
             assert_no_pending_rpc(&mut peer);
         }
 
@@ -332,14 +340,18 @@ fn mixed_queue_owner_envelope_owner_flushes_separately_at_boundary_natural_end_a
             crate::async_runtime::block_on(publish_idle(svc, &session, Some(&cont_turn_id), None));
             let (mut peer, env_turn) = crate::async_runtime::block_on(server_after).unwrap();
             crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-            assert!(env_turn["params"]["text"].as_str().unwrap().contains("STOP_ENV"));
+            assert!(env_turn["params"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("STOP_ENV"));
             assert_no_pending_rpc(&mut peer);
         }
     }
 }
 
 #[test]
-fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_restart_and_double_stop() {
+fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_restart_and_double_stop(
+) {
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -408,7 +420,10 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
             .expect("stop continuation must persist across daemon restart");
         assert!(persisted_cont.submitted);
         assert_eq!(persisted_cont.thread_id.as_deref(), Some("own-thread"));
-        assert_eq!(persisted_cont.turn_id.as_deref(), Some(cont_turn_id.as_str()));
+        assert_eq!(
+            persisted_cont.turn_id.as_deref(),
+            Some(cont_turn_id.as_str())
+        );
 
         // Simulate a fresh restarted daemon resuming the thread while idle:
         // Without restored completion proof of `cont_turn_id`, parked envelopes MUST stay parked;
@@ -430,7 +445,11 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
             user_delivery_mod::reconcile_idle_after_restart(svc, &tab, &session),
             "restarting idle with verified natural completion of the continuation turn must release parked envelopes"
         );
-        let after = svc.pending_delivery_payloads.user_sends.queued(&tab).unwrap();
+        let after = svc
+            .pending_delivery_payloads
+            .user_sends
+            .queued(&tab)
+            .unwrap();
         assert_eq!(after.len(), 1);
         assert!(!after[0].held_after_stop);
         assert!(svc
@@ -480,9 +499,10 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
                 (peer, cont)
             }
         });
-        let s1 = crate::async_runtime::block_on(
-            crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
-        )
+        let s1 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+            svc.clone(),
+            tab.clone(),
+        ))
         .unwrap();
         assert_eq!(s1["stopped"], json!(true));
         let (mut peer, cont) = crate::async_runtime::block_on(server1).unwrap();
@@ -508,9 +528,10 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
                 peer
             }
         });
-        let s2 = crate::async_runtime::block_on(
-            crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
-        )
+        let s2 = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+            svc.clone(),
+            tab.clone(),
+        ))
         .unwrap();
         assert_eq!(s2["stopped"], json!(true));
         let mut peer = crate::async_runtime::block_on(server2).unwrap();
@@ -532,7 +553,8 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
 }
 
 #[test]
-fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_codex_stop_and_on_deadline() {
+fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_runtime_stop_and_on_deadline(
+) {
     // Sub-case A: Provider error notification without a turn id clears the compaction hold and
     // flushes queued messages as ONE merged turn.
     {
@@ -549,12 +571,11 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -574,11 +595,16 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         let rpc = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(rpc["method"], "fixture/compact");
         crate::async_runtime::block_on(reply_ok(&mut peer, &rpc["id"], json!({})));
-        crate::async_runtime::block_on(compact_task).unwrap().unwrap();
+        crate::async_runtime::block_on(compact_task)
+            .unwrap()
+            .unwrap();
 
         let _m1 = admit_person(svc, &tab, "ERR_CMP_1");
         let _m2 = admit_person(svc, &tab, "ERR_CMP_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         assert_no_pending_rpc(&mut peer);
 
         // Turnless provider error item clears the compaction hold and flushes [M1, M2] as one turn.
@@ -606,13 +632,16 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         .unwrap();
         let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
         let text = merged["params"]["text"].as_str().unwrap();
-        assert!(text.contains("ERR_CMP_1") && text.contains("ERR_CMP_2"), "{text}");
+        assert!(
+            text.contains("ERR_CMP_1") && text.contains("ERR_CMP_2"),
+            "{text}"
+        );
         assert!(!session.compaction.lock().is_compacting(ctx.epoch));
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_no_pending_rpc(&mut peer);
     }
 
-    // Sub-case B: Turnless Codex compaction (no `beforeFirstTurn` interrupt support) that never
+    // Sub-case B: Turnless compaction without `beforeFirstTurn` interrupt support that never
     // exposes a turn or confirms completion + owner presses Stop -> Stop succeeds (never refuses
     // or degrades), marks outcome Unknown, tells user honestly, and flushes [M1, M2] as ONE turn.
     {
@@ -640,12 +669,11 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -665,14 +693,19 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         let rpc = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(rpc["method"], "fixture/compact");
         crate::async_runtime::block_on(reply_ok(&mut peer, &rpc["id"], json!({})));
-        crate::async_runtime::block_on(compact_task).unwrap().unwrap();
+        crate::async_runtime::block_on(compact_task)
+            .unwrap()
+            .unwrap();
 
-        let _m1 = admit_person(svc, &tab, "CODEX_STOP_CMP_1");
-        let _m2 = admit_person(svc, &tab, "CODEX_STOP_CMP_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        let _m1 = admit_person(svc, &tab, "TURNLESS_STOP_CMP_1");
+        let _m2 = admit_person(svc, &tab, "TURNLESS_STOP_CMP_2");
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         assert_no_pending_rpc(&mut peer);
 
-        // No interrupt RPC can be sent (turnless Codex), yet Stop MUST release the hold and flush!
+        // Stop releases the hold and flushes while the runtime has no interruptible turn.
         let server = crate::async_runtime::spawn(async move {
             let merged = read_rpc(&mut peer).await;
             reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
@@ -682,12 +715,16 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
             crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
         )
         .unwrap();
-        assert_eq!(stopped["stopped"], json!(true), "turnless Codex compaction Stop must succeed");
+        assert_eq!(
+            stopped["stopped"],
+            json!(true),
+            "turnless compaction Stop must succeed"
+        );
         let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
         assert_eq!(merged["method"], "fixture/submit");
         let text = merged["params"]["text"].as_str().unwrap();
         assert!(
-            text.contains("CODEX_STOP_CMP_1") && text.contains("CODEX_STOP_CMP_2"),
+            text.contains("TURNLESS_STOP_CMP_1") && text.contains("TURNLESS_STOP_CMP_2"),
             "{text}"
         );
         assert_eq!(
@@ -738,7 +775,10 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
         );
         let _m1 = admit_person(svc, &tab, "DEADLINE_CMP_1");
         let _m2 = admit_person(svc, &tab, "DEADLINE_CMP_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         assert!(session.compaction.lock().is_compacting(ctx.epoch));
 
         // When the deadline expires, the watchdog marks outcome Unknown, notifies the user, and
@@ -756,7 +796,10 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
             "{text}"
         );
         assert!(!session.compaction.lock().is_compacting(ctx.epoch));
-        assert!(!session.compaction.lock().observed(ctx.epoch), "must never infer compaction success");
+        assert!(
+            !session.compaction.lock().observed(ctx.epoch),
+            "must never infer compaction success"
+        );
         assert_eq!(
             session.compaction.lock().last_outcome(ctx.epoch),
             Some(subscriber::compaction::CompactionOutcome::Unknown)

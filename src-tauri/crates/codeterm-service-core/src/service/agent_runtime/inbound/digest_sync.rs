@@ -140,9 +140,8 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                         emit_status(svc, status);
                         let owner = svc.clone();
                         let send = member.clone();
-                        let _ =
-                            tokio::task::spawn_blocking(move || persist_outcome(&owner, &send))
-                                .await;
+                        let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &send))
+                            .await;
                     }
                 }
                 return;
@@ -258,8 +257,7 @@ pub(in crate::service::agent_runtime) async fn requeue_withdrawn_digest_members(
                         })
                         .await,
                         Ok(Ok(
-                            WithdrawnRequeue::PersonNextTurn(_)
-                                | WithdrawnRequeue::HeldEnvelope(_)
+                            WithdrawnRequeue::PersonNextTurn(_) | WithdrawnRequeue::HeldEnvelope(_)
                         ))
                     )
                 } else {

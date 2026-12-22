@@ -34,22 +34,20 @@ pub(super) fn next_queued(
         .filter(|record| !limited_peers_wait || !limited_peer::waits(record))
         .filter(|record| !recovering || resumes_interrupted_turn(record))
         .filter(|record| {
-            completion_snapshot
-                .is_none_or(|(through, _, _)| record.acceptance_sequence <= through)
+            completion_snapshot.is_none_or(|(through, _, _)| record.acceptance_sequence <= through)
         })
         .collect::<Vec<_>>();
     if recovering {
         return eligible.into_iter().next();
     }
-    let skip_owners =
-        skip_owners_this_drain || completion_snapshot.is_some_and(|(_, owners_done, _)| owners_done);
+    let skip_owners = skip_owners_this_drain
+        || completion_snapshot.is_some_and(|(_, owners_done, _)| owners_done);
     let skip_envelopes = completion_snapshot.is_some_and(|(_, _, envelopes_done)| envelopes_done);
     if !skip_envelopes {
         if let Some(ceiling) = envelope_priority_through {
-            if let Some(pos) = eligible
-                .iter()
-                .position(|record| !record.is_person_message() && record.acceptance_sequence <= ceiling)
-            {
+            if let Some(pos) = eligible.iter().position(|record| {
+                !record.is_person_message() && record.acceptance_sequence <= ceiling
+            }) {
                 return Some(eligible.remove(pos));
             }
         }

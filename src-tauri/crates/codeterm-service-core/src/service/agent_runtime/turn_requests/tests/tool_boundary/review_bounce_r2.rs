@@ -31,7 +31,10 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
             "<domios from=\"tab\" label=\"Worker\">ENV_OLDER</domios>",
         );
         let _owner_a = admit_person(svc, &tab, "OWNER_PASSES_ONCE");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
 
         // Turn 1 ends naturally: OwnerA passes Env1 once and starts turn 2.
         let server1 = crate::async_runtime::spawn(async move {
@@ -47,7 +50,10 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
 
         // While turn 2 runs, owner queues another message.
         let _owner_b = admit_person(svc, &tab, "OWNER_SECOND_WAVE");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
 
         // Turn 2 ends naturally: Env1 was already passed once, so Env1 MUST go next before OwnerB!
         let server2 = crate::async_runtime::spawn(async move {
@@ -61,7 +67,10 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
         let (mut peer, second, third) = crate::async_runtime::block_on(server2).unwrap();
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert!(
-            second["params"]["text"].as_str().unwrap().contains("ENV_OLDER"),
+            second["params"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("ENV_OLDER"),
             "envelope passed once must go before next owner batch: got {}",
             second["params"]["text"]
         );
@@ -119,13 +128,21 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
             (peer, s1, s2)
         });
         crate::async_runtime::block_on(publish_tool(
-            svc, &session, &turn2, "tool-b2", "completed", false,
+            svc,
+            &session,
+            &turn2,
+            "tool-b2",
+            "completed",
+            false,
         ));
         let (mut peer, s1, s2) = crate::async_runtime::block_on(server2).unwrap();
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_eq!(s1["method"], "fixture/steer");
         assert!(
-            s1["params"]["text"].as_str().unwrap().contains("ENV_BOUNDARY_FIRST"),
+            s1["params"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("ENV_BOUNDARY_FIRST"),
             "previously passed envelope must flush first at turn 2 boundary: got {}",
             s1["params"]["text"]
         );
@@ -136,7 +153,8 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
 }
 
 #[test]
-fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_falls_back_to_next_owner_send() {
+fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_falls_back_to_next_owner_send(
+) {
     use crate::service::pending_delivery_payloads::user_sends::continuity::StopContinuation;
 
     let caps = FixtureCapabilities {
@@ -241,7 +259,9 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
             }),
         )
         .unwrap();
-    assert!(!user_delivery_mod::reconcile_idle_after_restart(svc, &tab, &session));
+    assert!(!user_delivery_mod::reconcile_idle_after_restart(
+        svc, &tab, &session
+    ));
     assert!(store.queued(&tab).unwrap()[0].held_after_stop);
 
     // 5. Fallback: if proof can never arrive (submitted=true, turn_id=None), a fresh owner send
@@ -270,7 +290,10 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
     assert_eq!(first["params"]["text"], "FRESH_OWNER_UNBLOCKS");
     assert!(
-        second["params"]["text"].as_str().unwrap().contains("ENV_NEEDS_PROOF"),
+        second["params"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("ENV_NEEDS_PROOF"),
         "fresh owner send must fall back and release unprovably parked envelopes"
     );
     assert!(store.stop_continuation(&tab).unwrap().is_none());
@@ -278,7 +301,8 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
 }
 
 #[test]
-fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_terminal_error_does() {
+fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_terminal_error_does(
+) {
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -298,7 +322,10 @@ fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_
     // Start compaction attributed to `turn-compact`.
     subscriber::compaction::begin_compacting(svc, &session, ctx.epoch, Some("turn-compact".into()));
     let _queued = admit_person(svc, &tab, "WAIT_FOR_COMPACT");
-    assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+    assert!(matches!(
+        user_delivery_mod::drain(svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
     assert!(session.compaction.lock().is_compacting(ctx.epoch));
 
     // 1. Retryable error on the compacting turn MUST NOT clear the compaction hold.
@@ -414,7 +441,10 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
         Duration::from_millis(30),
     );
     let _queued = admit_person(svc, &tab, "HELD_BY_RUNNING_TURN");
-    assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+    assert!(matches!(
+        user_delivery_mod::drain(svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
 
     // Wait via control_changes (no sleeps) until the deadline both clears compacting and posts its notice.
     crate::async_runtime::block_on(async {
@@ -459,7 +489,9 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
         notice.content
     );
     assert!(
-        notice.content.contains("still waiting for the running turn")
+        notice
+            .content
+            .contains("still waiting for the running turn")
             && notice.content.contains("Stop"),
         "notice must honestly state queue is waiting for running turn with Stop as way out: {}",
         notice.content

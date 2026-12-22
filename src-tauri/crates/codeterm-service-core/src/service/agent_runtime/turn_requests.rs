@@ -1002,8 +1002,8 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
 
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
-pub(crate) use boundary::{holds_new_submit, holds_submit, joins_running_turn};
 pub(super) use boundary::holds_busy_submits;
+pub(crate) use boundary::{holds_new_submit, holds_submit, joins_running_turn};
 
 /// This submit was admitted into a running turn: it opens no turn of its own.
 pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation) -> bool {

@@ -14,9 +14,7 @@ use crate::service::{
     parked_user_delivery::UserDrain,
     pending_delivery_payloads::user_sends::{UserSendAuthority, UserSendRecord, UserSendStore},
 };
-use codeterm_plugin::agent_runtime::{
-    AgentRuntimeEvent, RuntimeTurnDetail, RuntimeTurnState,
-};
+use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnDetail, RuntimeTurnState};
 use codeterm_types::agent::chat_types::ChatMsg;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -140,7 +138,9 @@ fn admit_person(svc: &ServiceContext, tab: &str, text: &str) -> UserSendRecord {
     let authority = svc.user_send_authority(tab).unwrap();
     let token = format!("tok-{}", uuid::Uuid::new_v4());
     let reservation = store
-        .reserve(authority, Some(token), || svc.chat_send_ledger.reserve_identity())
+        .reserve(authority, Some(token), || {
+            svc.chat_send_ledger.reserve_identity()
+        })
         .unwrap();
     let record = store
         .admit_with_follow_up_deferred_with_origin(
@@ -351,7 +351,8 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
     ];
 
     for (label, caps, expected) in cases {
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let mut peer = BufReader::new(peer);
@@ -363,20 +364,33 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
         let m1 = admit_person(svc, &tab, "ALPHA_ONE");
         let m2 = admit_person(svc, &tab, "ALPHA_TWO");
         assert!(
-            matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle),
+            matches!(
+                user_delivery_mod::drain(svc, &tab).unwrap(),
+                UserDrain::Idle
+            ),
             "{label}: sampling must hold queued messages on host"
         );
         for send in [&m1, &m2] {
             let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
             assert_eq!(st.state, ChatSendState::Pending, "{label}");
-            assert_eq!(st.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD), "{label}");
+            assert_eq!(
+                st.pending_reason.as_deref(),
+                Some(ACTIVE_TURN_HOLD),
+                "{label}"
+            );
         }
         assert_no_pending_rpc(&mut peer);
 
         // Two parallel foreground tools start + one backgrounded tool.
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "bg", "running", true));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-1", "t1", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-1", "t2", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-1", "bg", "running", true,
+        ));
 
         match expected {
             FlushPoint::ToolStart => {
@@ -389,7 +403,10 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let req = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req["method"], "fixture/steer", "{label}");
                 let text = req["params"]["text"].as_str().unwrap();
-                assert!(text.contains("ALPHA_ONE") && text.contains("ALPHA_TWO"), "{label}: {text}");
+                assert!(
+                    text.contains("ALPHA_ONE") && text.contains("ALPHA_TWO"),
+                    "{label}: {text}"
+                );
                 assert!(text.find("ALPHA_ONE").unwrap() < text.find("ALPHA_TWO").unwrap());
                 crate::async_runtime::block_on(reply_ok(&mut peer, &req["id"], json!({})));
                 drain.join().unwrap();
@@ -398,7 +415,11 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 for send in [&m1, &m2] {
                     let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
                     assert_eq!(st.state, ChatSendState::Written, "{label}");
-                    assert_eq!(st.pending_reason.as_deref(), Some(RPC_QUEUED_IN_TURN), "{label}");
+                    assert_eq!(
+                        st.pending_reason.as_deref(),
+                        Some(RPC_QUEUED_IN_TURN),
+                        "{label}"
+                    );
                 }
 
                 // Arrival while foreground tool is still open flushes immediately too.
@@ -410,21 +431,49 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 });
                 let req3 = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req3["method"], "fixture/steer", "{label}");
-                assert!(req3["params"]["text"].as_str().unwrap().contains("ALPHA_THREE"));
+                assert!(req3["params"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ALPHA_THREE"));
                 crate::async_runtime::block_on(reply_ok(&mut peer, &req3["id"], json!({})));
                 drain2.join().unwrap();
                 assert_eq!(
-                    svc.chat_send_ledger.status(&m3.send_id).unwrap().pending_reason.as_deref(),
+                    svc.chat_send_ledger
+                        .status(&m3.send_id)
+                        .unwrap()
+                        .pending_reason
+                        .as_deref(),
                     Some(RPC_QUEUED_IN_TURN)
                 );
 
                 // Once both foreground tools finish, sampling resumes -> new message stays held!
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "completed", false));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t1",
+                    "completed",
+                    false,
+                ));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t2",
+                    "completed",
+                    false,
+                ));
                 let m4 = admit_person(svc, &tab, "ALPHA_FOUR");
-                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(
+                    user_delivery_mod::drain(svc, &tab).unwrap(),
+                    UserDrain::Idle
+                ));
                 assert_eq!(
-                    svc.chat_send_ledger.status(&m4.send_id).unwrap().pending_reason.as_deref(),
+                    svc.chat_send_ledger
+                        .status(&m4.send_id)
+                        .unwrap()
+                        .pending_reason
+                        .as_deref(),
                     Some(ACTIVE_TURN_HOLD)
                 );
                 assert_no_pending_rpc(&mut peer);
@@ -432,16 +481,36 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
             FlushPoint::LastToolCompletion => {
                 // While tools run, everything stays held on host (even a 3rd message arriving mid-tool).
                 let m3 = admit_person(svc, &tab, "ALPHA_THREE");
-                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(
+                    user_delivery_mod::drain(svc, &tab).unwrap(),
+                    UserDrain::Idle
+                ));
                 assert_no_pending_rpc(&mut peer);
 
                 // Completing only 1 of 2 parallel tools MUST NOT flush!
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
-                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t1",
+                    "completed",
+                    false,
+                ));
+                assert!(matches!(
+                    user_delivery_mod::drain(svc, &tab).unwrap(),
+                    UserDrain::Idle
+                ));
                 assert_no_pending_rpc(&mut peer);
 
                 // Completing the last foreground tool (open: 1 -> 0) flushes ALL 3 as ONE steer batch!
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "completed", false));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t2",
+                    "completed",
+                    false,
+                ));
                 let drain = std::thread::spawn({
                     let svc = svc.clone();
                     let tab = tab.clone();
@@ -465,20 +534,48 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 for send in [&m1, &m2, &m3] {
                     let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
                     assert_eq!(st.state, ChatSendState::Written, "{label}");
-                    assert_eq!(st.pending_reason.as_deref(), Some(RPC_AWAITS_READ), "{label}");
+                    assert_eq!(
+                        st.pending_reason.as_deref(),
+                        Some(RPC_AWAITS_READ),
+                        "{label}"
+                    );
                 }
                 let m4 = admit_person(svc, &tab, "ALPHA_FOUR");
-                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(
+                    user_delivery_mod::drain(svc, &tab).unwrap(),
+                    UserDrain::Idle
+                ));
                 assert_eq!(
-                    svc.chat_send_ledger.status(&m4.send_id).unwrap().pending_reason.as_deref(),
+                    svc.chat_send_ledger
+                        .status(&m4.send_id)
+                        .unwrap()
+                        .pending_reason
+                        .as_deref(),
                     Some(ACTIVE_TURN_HOLD)
                 );
                 assert_no_pending_rpc(&mut peer);
             }
             FlushPoint::TurnEndOnly => {
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
-                crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "completed", false));
-                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t1",
+                    "completed",
+                    false,
+                ));
+                crate::async_runtime::block_on(publish_tool(
+                    svc,
+                    &session,
+                    "turn-1",
+                    "t2",
+                    "completed",
+                    false,
+                ));
+                assert!(matches!(
+                    user_delivery_mod::drain(svc, &tab).unwrap(),
+                    UserDrain::Idle
+                ));
                 assert_no_pending_rpc(&mut peer);
 
                 // Natural turn end merges both into ONE submit turn.
@@ -491,8 +588,15 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let req = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req["method"], "fixture/submit", "{label}");
                 let text = req["params"]["text"].as_str().unwrap();
-                assert!(text.contains("ALPHA_ONE") && text.contains("ALPHA_TWO"), "{label}: {text}");
-                crate::async_runtime::block_on(reply_ok(&mut peer, &req["id"], json!({ "idle": true })));
+                assert!(
+                    text.contains("ALPHA_ONE") && text.contains("ALPHA_TWO"),
+                    "{label}: {text}"
+                );
+                crate::async_runtime::block_on(reply_ok(
+                    &mut peer,
+                    &req["id"],
+                    json!({ "idle": true }),
+                ));
                 drain.join().unwrap();
             }
         }
@@ -522,10 +626,17 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
             let m1 = admit_person(svc, &tab, "NOTOOL_1");
             let m2 = admit_person(svc, &tab, "NOTOOL_2");
             let m3 = admit_person(svc, &tab, "NOTOOL_3");
-            assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+            assert!(matches!(
+                user_delivery_mod::drain(svc, &tab).unwrap(),
+                UserDrain::Idle
+            ));
             for send in [&m1, &m2, &m3] {
                 assert_eq!(
-                    svc.chat_send_ledger.status(&send.send_id).unwrap().pending_reason.as_deref(),
+                    svc.chat_send_ledger
+                        .status(&send.send_id)
+                        .unwrap()
+                        .pending_reason
+                        .as_deref(),
                     Some(ACTIVE_TURN_HOLD)
                 );
             }
@@ -566,7 +677,11 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                 });
                 assert_eq!(merged["method"], "fixture/submit");
                 let text = merged["params"]["text"].as_str().unwrap();
-                assert!(text.contains("NOTOOL_1") && text.contains("NOTOOL_2") && text.contains("NOTOOL_3"));
+                assert!(
+                    text.contains("NOTOOL_1")
+                        && text.contains("NOTOOL_2")
+                        && text.contains("NOTOOL_3")
+                );
                 assert!(text.find("NOTOOL_1").unwrap() < text.find("NOTOOL_2").unwrap());
                 assert!(text.find("NOTOOL_2").unwrap() < text.find("NOTOOL_3").unwrap());
                 assert_no_pending_rpc(&mut peer);
@@ -576,7 +691,12 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                     reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
                     (peer, merged)
                 });
-                crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-notool"), None));
+                crate::async_runtime::block_on(publish_idle(
+                    svc,
+                    &session,
+                    Some("turn-notool"),
+                    None,
+                ));
                 let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap_or_else(|e| {
                     panic!(
                         "natural end failed (proves_withdrawal={proves_withdrawal}): active={:?} queued={:?} m1={:?} err={e}",
@@ -587,7 +707,11 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                 });
                 assert_eq!(merged["method"], "fixture/submit");
                 let text = merged["params"]["text"].as_str().unwrap();
-                assert!(text.contains("NOTOOL_1") && text.contains("NOTOOL_2") && text.contains("NOTOOL_3"));
+                assert!(
+                    text.contains("NOTOOL_1")
+                        && text.contains("NOTOOL_2")
+                        && text.contains("NOTOOL_3")
+                );
                 assert_no_pending_rpc(&mut peer);
             }
             crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
@@ -605,7 +729,8 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
         proves_withdrawal: true,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+    let (fixture, tab, peer, _cleanup) =
+        runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -614,7 +739,9 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
     crate::async_runtime::block_on(publish_working(svc, &session, "turn-w"));
     let m1 = admit_person(svc, &tab, "WITHDRAW_1");
     let m2 = admit_person(svc, &tab, "WITHDRAW_2");
-    crate::async_runtime::block_on(publish_tool(svc, &session, "turn-w", "t1", "running", false));
+    crate::async_runtime::block_on(publish_tool(
+        svc, &session, "turn-w", "t1", "running", false,
+    ));
 
     let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
     assert_eq!(steer["method"], "fixture/steer");
@@ -622,10 +749,21 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
 
     // Tool finishes (back to sampling), then M3 arrives and stays held on host.
-    crate::async_runtime::block_on(publish_tool(svc, &session, "turn-w", "t1", "completed", false));
+    crate::async_runtime::block_on(publish_tool(
+        svc,
+        &session,
+        "turn-w",
+        "t1",
+        "completed",
+        false,
+    ));
     let m3 = admit_person(svc, &tab, "WITHDRAW_3");
     assert_eq!(
-        svc.chat_send_ledger.status(&m3.send_id).unwrap().pending_reason.as_deref(),
+        svc.chat_send_ledger
+            .status(&m3.send_id)
+            .unwrap()
+            .pending_reason
+            .as_deref(),
         Some(ACTIVE_TURN_HOLD)
     );
 
@@ -652,7 +790,13 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
             .await
             .unwrap();
             reply_ok(&mut peer, &stop_req["id"], json!({})).await;
-            publish_idle(&svc, &session, Some("turn-w"), Some(RuntimeTurnDetail::Interrupted)).await;
+            publish_idle(
+                &svc,
+                &session,
+                Some("turn-w"),
+                Some(RuntimeTurnDetail::Interrupted),
+            )
+            .await;
 
             // ALL THREE (m1 + folded m2 + host-held m3) must go out as ONE single turn!
             let merged = read_rpc(&mut peer).await;
@@ -661,9 +805,10 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
         }
     });
 
-    let stopped = crate::async_runtime::block_on(
-        crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
-    )
+    let stopped = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+        svc.clone(),
+        tab.clone(),
+    ))
     .unwrap();
     assert_eq!(stopped["stopped"], json!(true));
     let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
@@ -683,7 +828,7 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
 
 #[test]
 fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_member() {
-    // Case A: midTurnReply="queued" (Codex model) -> Stop settles all members to agent_may_have_read, never replays.
+    // Case A: queued steering without withdrawal proof settles members to agent_may_have_read.
     {
         let caps = FixtureCapabilities {
             holds_busy_sends: true,
@@ -693,17 +838,27 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-c"));
-        let m1 = admit_person(svc, &tab, "CODEX_1");
-        let m2 = admit_person(svc, &tab, "CODEX_2");
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-c", "t1", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-c", "t1", "completed", false));
+        let m1 = admit_person(svc, &tab, "STEER_1");
+        let m2 = admit_person(svc, &tab, "STEER_2");
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-c", "t1", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc,
+            &session,
+            "turn-c",
+            "t1",
+            "completed",
+            false,
+        ));
 
         let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(steer["method"], "fixture/steer");
@@ -711,7 +866,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
 
         // Admit M3 after the flush: M3 stays held on host and DOES run after Stop.
-        let m3 = admit_person(svc, &tab, "CODEX_3_HELD");
+        let m3 = admit_person(svc, &tab, "STEER_3_HELD");
 
         let server = crate::async_runtime::spawn({
             let svc = svc.clone();
@@ -720,7 +875,13 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
                 let stop_req = read_rpc(&mut peer).await;
                 assert_eq!(stop_req["method"], "fixture/interrupt");
                 reply_ok(&mut peer, &stop_req["id"], json!({})).await;
-                publish_idle(&svc, &session, Some("turn-c"), Some(RuntimeTurnDetail::Interrupted)).await;
+                publish_idle(
+                    &svc,
+                    &session,
+                    Some("turn-c"),
+                    Some(RuntimeTurnDetail::Interrupted),
+                )
+                .await;
                 let next_turn = read_rpc(&mut peer).await;
                 reply_ok(&mut peer, &next_turn["id"], json!({ "idle": true })).await;
                 (peer, next_turn)
@@ -736,13 +897,15 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
 
         // M1 & M2 must NEVER be replayed in next_turn; both are honestly agent_may_have_read.
         let next_text = next_turn["params"]["text"].as_str().unwrap();
-        assert!(next_text.contains("CODEX_3_HELD"));
-        assert!(!next_text.contains("CODEX_1") && !next_text.contains("CODEX_2"));
+        assert!(next_text.contains("STEER_3_HELD"));
+        assert!(!next_text.contains("STEER_1") && !next_text.contains("STEER_2"));
         for send in [&m1, &m2] {
             let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
             assert_eq!(st.state, ChatSendState::Unknown);
             assert!(
-                st.error.as_deref().is_some_and(|e| e.starts_with(RPC_MAY_HAVE_READ)),
+                st.error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(RPC_MAY_HAVE_READ)),
                 "expected agent_may_have_read for {}, got {:?}",
                 send.send_id,
                 st.error
@@ -763,7 +926,8 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
@@ -786,8 +950,17 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         // Queue M1 & M2, then finish a tool to flush them together as one mid-turn digest.
         let m1 = admit_person(svc, &tab, "AG_KEPT_1");
         let m2 = admit_person(svc, &tab, "AG_KEPT_2");
-        crate::async_runtime::block_on(publish_tool(svc, &session, "busy-ag", "t1", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "busy-ag", "t1", "completed", false));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "busy-ag", "t1", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc,
+            &session,
+            "busy-ag",
+            "t1",
+            "completed",
+            false,
+        ));
 
         let drain = std::thread::spawn({
             let svc = svc.clone();
@@ -797,8 +970,16 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(steer["method"], "fixture/steer");
         // Stop hits: both busy-ag and the joined steer return cancelled!
-        crate::async_runtime::block_on(reply_ok(&mut peer, &first["id"], json!({ "idle": true, "interrupted": true })));
-        crate::async_runtime::block_on(reply_ok(&mut peer, &steer["id"], json!({ "idle": true, "interrupted": true })));
+        crate::async_runtime::block_on(reply_ok(
+            &mut peer,
+            &first["id"],
+            json!({ "idle": true, "interrupted": true }),
+        ));
+        crate::async_runtime::block_on(reply_ok(
+            &mut peer,
+            &steer["id"],
+            json!({ "idle": true, "interrupted": true }),
+        ));
         drain.join().unwrap();
         let _ = crate::async_runtime::block_on(busy_req).unwrap();
 
@@ -807,7 +988,9 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
             assert_eq!(st.state, ChatSendState::Unknown);
             assert!(
-                st.error.as_deref().is_some_and(|e| e.starts_with(RPC_KEPT_BY_AGENT)),
+                st.error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(RPC_KEPT_BY_AGENT)),
                 "expected agent_kept_unread for {}, got {:?}",
                 send.send_id,
                 st.error
@@ -825,7 +1008,10 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         });
         let next = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(next["method"], "fixture/submit");
-        assert!(!next["params"]["text"].as_str().unwrap().contains("AG_KEPT_1"));
+        assert!(!next["params"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("AG_KEPT_1"));
         if next_turn_proves {
             // Wait until the next turn's own activity event binds `active_turn_id` before emitting SendEvidence.
             crate::async_runtime::block_on(async {
@@ -879,7 +1065,12 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         for send in [&m1, &m2] {
             let st = svc.chat_send_ledger.status(&send.send_id).unwrap();
             if next_turn_proves {
-                assert_eq!(st.state, ChatSendState::Sent, "next turn must confirm kept digest member {}", send.send_id);
+                assert_eq!(
+                    st.state,
+                    ChatSendState::Sent,
+                    "next turn must confirm kept digest member {}",
+                    send.send_id
+                );
             } else {
                 assert_eq!(st.state, ChatSendState::Unknown);
                 assert!(

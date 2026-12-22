@@ -848,7 +848,9 @@ pub(super) fn finish_digest(
     zero_write: bool,
     outcome: Result<(), String>,
 ) {
-    finish_digest_with_wait(svc, tab, session, digest, zero_write, outcome, false, false, false);
+    finish_digest_with_wait(
+        svc, tab, session, digest, zero_write, outcome, false, false, false,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -904,9 +906,9 @@ pub(super) fn finish_digest_with_wait(
             super::capture::retire(&record.send_id);
         }
         let status = match &outcome {
-            Ok(()) if open_mid_turn_wait && proves_withdrawal => {
-                svc.chat_send_ledger.mark_rpc_queued_by_agent(&record.send_id)
-            }
+            Ok(()) if open_mid_turn_wait && proves_withdrawal => svc
+                .chat_send_ledger
+                .mark_rpc_queued_by_agent(&record.send_id),
             Ok(()) if open_mid_turn_wait => {
                 svc.chat_send_ledger.mark_rpc_awaiting_read(&record.send_id)
             }

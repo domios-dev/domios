@@ -13,16 +13,16 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
             compact_method: Some("fixture/compact"),
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -42,15 +42,24 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let rpc = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(rpc["method"], "fixture/compact");
         crate::async_runtime::block_on(reply_ok(&mut peer, &rpc["id"], json!({})));
-        crate::async_runtime::block_on(compact_task).unwrap().unwrap();
+        crate::async_runtime::block_on(compact_task)
+            .unwrap()
+            .unwrap();
 
         // session.gate is released now, yet async compaction STILL holds queued sends!
         let m1 = admit_person(svc, &tab, "COMPACT_1");
         let m2 = admit_person(svc, &tab, "COMPACT_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         for send in [&m1, &m2] {
             assert_eq!(
-                svc.chat_send_ledger.status(&send.send_id).unwrap().pending_reason.as_deref(),
+                svc.chat_send_ledger
+                    .status(&send.send_id)
+                    .unwrap()
+                    .pending_reason
+                    .as_deref(),
                 Some(ACTIVE_TURN_HOLD)
             );
         }
@@ -76,7 +85,10 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         let text = merged["params"]["text"].as_str().unwrap();
-        assert!(text.contains("COMPACT_1") && text.contains("COMPACT_2"), "{text}");
+        assert!(
+            text.contains("COMPACT_1") && text.contains("COMPACT_2"),
+            "{text}"
+        );
         assert_no_pending_rpc(&mut peer);
     }
 
@@ -88,16 +100,16 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
             async_compaction: true,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -121,10 +133,17 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
 
         let m1 = admit_person(svc, &tab, "OC_COMPACT_1");
         let m2 = admit_person(svc, &tab, "OC_COMPACT_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         for send in [&m1, &m2] {
             assert_eq!(
-                svc.chat_send_ledger.status(&send.send_id).unwrap().pending_reason.as_deref(),
+                svc.chat_send_ledger
+                    .status(&send.send_id)
+                    .unwrap()
+                    .pending_reason
+                    .as_deref(),
                 Some(ACTIVE_TURN_HOLD)
             );
         }
@@ -139,7 +158,10 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         let text = merged["params"]["text"].as_str().unwrap();
-        assert!(text.contains("OC_COMPACT_1") && text.contains("OC_COMPACT_2"), "{text}");
+        assert!(
+            text.contains("OC_COMPACT_1") && text.contains("OC_COMPACT_2"),
+            "{text}"
+        );
         assert_no_pending_rpc(&mut peer);
     }
 
@@ -160,12 +182,11 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -185,11 +206,16 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let rpc = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(rpc["method"], "fixture/compact");
         crate::async_runtime::block_on(reply_ok(&mut peer, &rpc["id"], json!({})));
-        crate::async_runtime::block_on(compact_task).unwrap().unwrap();
+        crate::async_runtime::block_on(compact_task)
+            .unwrap()
+            .unwrap();
 
         let m1 = admit_person(svc, &tab, "STOP_CMP_1");
         let m2 = admit_person(svc, &tab, "STOP_CMP_2");
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         assert_no_pending_rpc(&mut peer);
 
         let server = crate::async_runtime::spawn({
@@ -225,7 +251,8 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
 }
 
 #[test]
-fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_on_next_owner_send() {
+fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_on_next_owner_send()
+{
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -234,7 +261,8 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+    let (fixture, tab, peer, _cleanup) =
+        runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -257,13 +285,20 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
             let stop_req = read_rpc(&mut peer).await;
             assert_eq!(stop_req["method"], "fixture/interrupt");
             reply_ok(&mut peer, &stop_req["id"], json!({})).await;
-            publish_idle(&svc, &session, Some("turn-env"), Some(RuntimeTurnDetail::Interrupted)).await;
+            publish_idle(
+                &svc,
+                &session,
+                Some("turn-env"),
+                Some(RuntimeTurnDetail::Interrupted),
+            )
+            .await;
             peer
         }
     });
-    let stopped = crate::async_runtime::block_on(
-        crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
-    )
+    let stopped = crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+        svc.clone(),
+        tab.clone(),
+    ))
     .unwrap();
     assert_eq!(stopped["stopped"], json!(true));
     let mut peer = crate::async_runtime::block_on(server).unwrap();
@@ -274,9 +309,16 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     let reloaded = restarted_store.queued(&tab).unwrap();
     assert_eq!(reloaded.len(), 1);
     assert_eq!(reloaded[0].send_id, env_msg.send_id);
-    assert!(reloaded[0].held_after_stop, "parked envelope must survive daemon restart");
+    assert!(
+        reloaded[0].held_after_stop,
+        "parked envelope must survive daemon restart"
+    );
     assert_eq!(
-        svc.chat_send_ledger.status(&env_msg.send_id).unwrap().pending_reason.as_deref(),
+        svc.chat_send_ledger
+            .status(&env_msg.send_id)
+            .unwrap()
+            .pending_reason
+            .as_deref(),
         Some("stopped_by_person")
     );
     assert_no_pending_rpc(&mut peer);
@@ -293,7 +335,10 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     svc.wake_user_owner_on_state_change(&tab);
     let (mut peer, r1, r2) = crate::async_runtime::block_on(server2).unwrap();
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-    assert!(r1["params"]["text"].as_str().unwrap().contains("OWNER_FOLLOWUP"));
+    assert!(r1["params"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("OWNER_FOLLOWUP"));
     assert!(r2["params"]["text"].as_str().unwrap().contains("REPORT_1"));
     assert_no_pending_rpc(&mut peer);
     let _ = next_owner;
@@ -309,7 +354,8 @@ fn older_build_uncertain_steered_send_stays_unknown_and_never_replays_across_res
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+    let (fixture, tab, peer, _cleanup) =
+        runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     let mut peer = BufReader::new(peer);
     // Simulate a previous daemon epoch that wrote and left a steered send Uncertain.
@@ -329,7 +375,10 @@ fn older_build_uncertain_steered_send_stays_unknown_and_never_replays_across_res
 
     // Current daemon restarts against the same store directory: never replays old_rec!
     let _ = svc.restore_durable_user_statuses(&tab);
-    assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+    assert!(matches!(
+        user_delivery_mod::drain(svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
     assert_no_pending_rpc(&mut peer);
     let st = svc.chat_send_ledger.status(&old_rec.send_id).unwrap();
     assert_eq!(st.state, ChatSendState::Unknown);
@@ -345,7 +394,8 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+    let (fixture, tab, peer, _cleanup) =
+        runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -354,10 +404,24 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
     crate::async_runtime::block_on(publish_working(svc, &session, "turn-race"));
     let m1 = admit_person(svc, &tab, "RACE_1");
     let m2 = admit_person(svc, &tab, "RACE_2");
-    crate::async_runtime::block_on(publish_tool(svc, &session, "turn-race", "t1", "running", false));
-    crate::async_runtime::block_on(publish_tool(svc, &session, "turn-race", "t1", "completed", false));
+    crate::async_runtime::block_on(publish_tool(
+        svc,
+        &session,
+        "turn-race",
+        "t1",
+        "running",
+        false,
+    ));
+    crate::async_runtime::block_on(publish_tool(
+        svc,
+        &session,
+        "turn-race",
+        "t1",
+        "completed",
+        false,
+    ));
 
-    // Steer races turn completion: provider returns Codex-style steerRefused continuation
+    // Unwithdrawable steering races turn completion and returns a steerRefused continuation
     // (beforeAcceptance=true) which immediately falls back to one merged fixture/submit turn!
     let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
     assert_eq!(steer["method"], "fixture/steer");
@@ -399,15 +463,15 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-cmd"));
@@ -415,8 +479,17 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let _cmd = admit_person(svc, &tab, "/review");
         let _m3 = admit_person(svc, &tab, "AFTER_CMD");
 
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-cmd", "t1", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-cmd", "t1", "completed", false));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-cmd", "t1", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc,
+            &session,
+            "turn-cmd",
+            "t1",
+            "completed",
+            false,
+        ));
 
         // Completion flush sends ONLY BEFORE_CMD (stops at /review, does NOT overtake into AFTER_CMD).
         let drain = std::thread::spawn({
@@ -433,9 +506,21 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         drain.join().unwrap();
 
         // /review is now head of queue: even another tool boundary MUST NOT join /review mid-turn!
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-cmd", "t2", "running", false));
-        crate::async_runtime::block_on(publish_tool(svc, &session, "turn-cmd", "t2", "completed", false));
-        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, "turn-cmd", "t2", "running", false,
+        ));
+        crate::async_runtime::block_on(publish_tool(
+            svc,
+            &session,
+            "turn-cmd",
+            "t2",
+            "completed",
+            false,
+        ));
+        assert!(matches!(
+            user_delivery_mod::drain(svc, &tab).unwrap(),
+            UserDrain::Idle
+        ));
         assert_no_pending_rpc(&mut peer);
 
         // On natural turn end, /review goes alone first, then AFTER_CMD.
@@ -448,11 +533,22 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let req_cmd = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(req_cmd["method"], "fixture/submit");
         assert_eq!(req_cmd["params"]["text"].as_str().unwrap(), "/review");
-        crate::async_runtime::block_on(reply_ok(&mut peer, &req_cmd["id"], json!({ "idle": true })));
+        crate::async_runtime::block_on(reply_ok(
+            &mut peer,
+            &req_cmd["id"],
+            json!({ "idle": true }),
+        ));
         let req_after = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(req_after["method"], "fixture/submit");
-        assert!(req_after["params"]["text"].as_str().unwrap().contains("AFTER_CMD"));
-        crate::async_runtime::block_on(reply_ok(&mut peer, &req_after["id"], json!({ "idle": true })));
+        assert!(req_after["params"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("AFTER_CMD"));
+        crate::async_runtime::block_on(reply_ok(
+            &mut peer,
+            &req_after["id"],
+            json!({ "idle": true }),
+        ));
         drain2.join().unwrap();
     }
 
@@ -466,15 +562,15 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
-        session.state.lock().session_capabilities = Some(
-            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+        session.state.lock().session_capabilities =
+            Some(codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
                 compact: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-img"));
@@ -501,7 +597,9 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let _m3 = admit_person(
             svc,
             &tab,
-            &format!("<domios type=\"attachment\" kind=\"image\" path=\"{img2_str}\" />\nIMG_THREE"),
+            &format!(
+                "<domios type=\"attachment\" kind=\"image\" path=\"{img2_str}\" />\nIMG_THREE"
+            ),
         );
 
         crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-img"), None));
@@ -515,13 +613,25 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         drain.join().unwrap();
 
         let text = merged["params"]["text"].as_str().unwrap();
-        assert!(text.contains("IMG_ONE") && text.contains("TEXT_TWO") && text.contains("IMG_THREE"));
+        assert!(
+            text.contains("IMG_ONE") && text.contains("TEXT_TWO") && text.contains("IMG_THREE")
+        );
         assert!(text.find("IMG_ONE").unwrap() < text.find("TEXT_TWO").unwrap());
         assert!(text.find("TEXT_TWO").unwrap() < text.find("IMG_THREE").unwrap());
         let attachments = merged["params"]["attachments"].as_array().unwrap();
-        assert_eq!(attachments.len(), 2, "both image attachments must travel in the merged turn");
-        assert_eq!(attachments[0]["path"].as_str().unwrap().replace('\\', "/"), img1_str);
-        assert_eq!(attachments[1]["path"].as_str().unwrap().replace('\\', "/"), img2_str);
+        assert_eq!(
+            attachments.len(),
+            2,
+            "both image attachments must travel in the merged turn"
+        );
+        assert_eq!(
+            attachments[0]["path"].as_str().unwrap().replace('\\', "/"),
+            img1_str
+        );
+        assert_eq!(
+            attachments[1]["path"].as_str().unwrap().replace('\\', "/"),
+            img2_str
+        );
     }
 }
 

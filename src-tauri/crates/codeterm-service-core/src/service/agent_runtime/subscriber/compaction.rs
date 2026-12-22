@@ -198,10 +198,7 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
             {
                 return;
             }
-            if ended
-                .as_ref()
-                .is_some_and(|ended| ended.borrow().is_some())
-            {
+            if ended.as_ref().is_some_and(|ended| ended.borrow().is_some()) {
                 if session.compaction.lock().end_compacting(epoch) {
                     session.control_changes.send_replace(());
                 }
