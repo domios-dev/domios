@@ -689,12 +689,27 @@ pub(super) fn begin_digest_for_mode(
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
     let mut trial = vec![(head.clone(), head_text.to_owned())];
-    for next in store.queued(tab).ok()?.into_iter().filter(|next| {
+    for mut next in store.queued(tab).ok()?.into_iter().filter(|next| {
         next.acceptance_sequence > head.acceptance_sequence
             && !next.held_after_stop
             && (!joining_turn || !next.requeued_after_stop)
     }) {
         svc.chat_send_ledger.restore_user_record(&next);
+        if next.authority != head.authority {
+            match store.carry_held_send(&next, head.authority.clone()) {
+                Ok(Some(carried)) => {
+                    if !svc.chat_send_ledger.rebind_queued_user_authority(
+                        &next.send_id,
+                        &next.authority,
+                        &carried.authority,
+                    ) {
+                        break;
+                    }
+                    next = carried;
+                }
+                _ => break,
+            }
+        }
         if (!joining_turn
             && stop_admissions
                 .as_ref()
