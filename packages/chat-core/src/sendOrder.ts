@@ -264,7 +264,7 @@ export function reconcileSends(
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
     const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
       && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
-    if (send.held || liveUnbounded) return false;
+    if (send.held || send.unconfirmed || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, rowIndexById)) return true;
       if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, rowIndexById)) return true;
@@ -366,7 +366,8 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
-      if (foreignSession && !send.held) {
+      if (foreignSession && !send.held
+        && (!loadedSessions.has(sendSession!) || (send.routed && send.delivered && !send.unconfirmed))) {
         outside.add(send.id);
         continue;
       }
