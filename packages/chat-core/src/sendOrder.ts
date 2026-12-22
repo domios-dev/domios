@@ -432,6 +432,9 @@ export function reconcileSends(
         && isRecordedEcho(send.echo!, rows[candidate]))
         ?? users.find((candidate) => !recorded.has(candidate)
           && matchesSession(rows[candidate])
+          && isRecordedEcho(send.echo!, rows[candidate]))
+        // Multiple sends merged into one provider turn share the same persisted echo.
+        ?? users.find((candidate) => matchesSession(rows[candidate])
           && isRecordedEcho(send.echo!, rows[candidate]));
       if (index != null) {
         recorded.add(index);
