@@ -499,7 +499,7 @@ export function useChatScroll({
       observed.clear();
       observerRef.current = null;
     };
-  }, [active, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, setMode, updateScrollDown]);
+  }, [active, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, sessionKey, setMode, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;

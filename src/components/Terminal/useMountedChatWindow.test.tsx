@@ -8,6 +8,7 @@ import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { clearTranscriptWindows, commitTranscriptBatch, useTranscriptWindow } from "./transcriptStore";
 import { useMountedChatWindow } from "./useMountedChatWindow";
+import { useChatMessageSelection } from "./useChatMessageSelection";
 import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
 import { clearPersistedChatScrollState, setPersistedChatScrollState } from "./chatViewport";
 
@@ -505,6 +506,29 @@ describe("mounted chat wiring", () => {
     expect(mounted().some((row) => row.dataset.messageId === "m220")).toBe(true);
     expect(mounted().some((row) => row.dataset.messageId === "m50")).toBe(false);
   });
+  it("restores a checkpoint within 2px after reload when a straddling row above grows by 20px on second commit", async () => {
+    viewportHeight = 900;
+    rows = rows.map((row) => row.msg.id === "m208" ? { ...row, height: 1120 } : row);
+    await render();
+    const m209 = host.querySelector<HTMLElement>('[data-message-id="m209"]')!;
+    await move(m209.offsetTop - 50);
+    expect(followTail.current).toBe(false);
+    expect(host.querySelector<HTMLElement>('[data-message-id="m209"]')!.offsetTop - scroller().scrollTop).toBe(50);
+
+    // Reload with cold collapsible measurement cache: commit 1 renders straddling m208 without its 20px bar.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    followTail = { current: true };
+    rows = rows.map((row) => row.msg.id === "m208" ? { ...row, height: 1100 } : row);
+    await render();
+    expect(followTail.current).toBe(false);
+    expect(host.querySelector<HTMLElement>('[data-message-id="m209"]')!.offsetTop - scroller().scrollTop).toBe(50);
+
+    // Commit 2 mounts the 20px collapsible bar on straddling m208; m209 must stay at exact +50px.
+    rows = rows.map((row) => row.msg.id === "m208" ? { ...row, height: 1120 } : row);
+    await render();
+    expect(host.querySelector<HTMLElement>('[data-message-id="m209"]')!.offsetTop - scroller().scrollTop).toBe(50);
+  });
 });
 
 describe("paged Home viewport intent", () => {
@@ -580,6 +604,7 @@ describe("paged Home viewport intent", () => {
         onNewerEdge: view.revealNewer,
       });
       useOlderRowsReveal(view, scrollApi.gestureOwned);
+      const selection = useChatMessageSelection({ tabId: SESSION, rows: view.enrichedMessages, agent: "Stress", surfaceRef: scrollRef });
       return (
         <div
           data-testid="scroller"
@@ -605,10 +630,13 @@ describe("paged Home viewport intent", () => {
                 {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, index) => (
                   <div key={msg.id} data-chat-window-row={msg.id} data-height={rowHeight}>
                     <div
+                      tabIndex={-1}
                       data-message-id={msg.id}
                       data-source-message-id={msg.sourceMessageId ?? msg.id}
                       data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}
+                      onMouseDown={(event) => selection.rowHandlers.rowMouseDown(msg.id, event)}
                     >
+                      <div data-message-gutter="" data-side="start" />
                       {msg.id}
                     </div>
                   </div>
@@ -780,5 +808,52 @@ describe("paged Home viewport intent", () => {
     expect(harness.view().canBackfillOlder).toBe(false);
     expect(scroller().scrollTop).toBe(0);
     expect(mounted()[0]?.dataset.messageId).toBe("r0-0");
+  });
+
+  it("reaches row zero on the 220-row 28-tail stress fixture after clicking the message gutter from body focus", async () => {
+    const KB = 1024;
+    const all: NormalizedChatMessage[] = Array.from({ length: 220 }, (_, index) => ({
+      id: `stress-row-${String(index).padStart(3, "0")}`,
+      type: index % 2 ? "user" : "assistant",
+      content: `STRESS-${String(index).padStart(3, "0")}`,
+    }));
+    const tail = all.length - 28;
+    const reads: number[] = [];
+    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: tail * KB, end: all.length * KB }, rows: all.slice(tail) });
+    const harness = mountPagedHarness(async (before) => {
+      const end = Math.min(all.length, Math.max(0, Math.floor(before / KB)));
+      const start = Math.max(0, end - 100);
+      reads.push(start);
+      const pageRows = all.slice(start, end);
+      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start: start * KB, end: end * KB }, rows: pageRows }, !followTail.current) === "adopted"
+        ? { cursor: start * KB, consumedBytes: (end - start) * KB, rows: pageRows.length, messages: pageRows }
+        : null;
+    });
+    await harness.render();
+    expect(document.activeElement).toBe(document.body);
+    const tailRow = mounted()[mounted().length - 1]!;
+    expect(tailRow.dataset.messageId).toBe("stress-row-219");
+
+    // Clicking the left message gutter from body focus must move focus into the conversation so Home runs start seek.
+    const gutter = tailRow.querySelector<HTMLElement>("[data-message-gutter]")!;
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => {
+      gutter.dispatchEvent(down);
+      document.body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(down.defaultPrevented).toBe(true);
+    expect(scroller().contains(document.activeElement)).toBe(true);
+
+    const homeEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Home" });
+    await act(async () => {
+      document.activeElement!.dispatchEvent(homeEvent);
+    });
+    expect(homeEvent.defaultPrevented).toBe(true);
+    expect(reads).toEqual([92, 0]);
+    expect(harness.view().canBackfillOlder).toBe(false);
+    expect(harness.view().hasHiddenOlder).toBe(false);
+    expect(mountApi.range.start).toBe(0);
+    expect(scroller().scrollTop).toBe(0);
+    expect(mounted()[0]?.dataset.messageId).toBe("stress-row-000");
   });
 });
