@@ -108,7 +108,9 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
         let turn2 = first["params"]["sendId"].as_str().unwrap().to_owned();
 
         let _owner_b = admit_person(svc, &tab, "OWNER_B2");
-        crate::async_runtime::block_on(publish_tool(svc, &session, &turn2, "tool-b2", "running"));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, &turn2, "tool-b2", "running", false,
+        ));
         let server2 = crate::async_runtime::spawn(async move {
             let s1 = read_rpc(&mut peer).await;
             reply_ok(&mut peer, &s1["id"], json!({})).await;
@@ -116,7 +118,9 @@ fn envelope_passed_by_one_owner_batch_goes_before_next_owner_batch_at_boundary_a
             reply_ok(&mut peer, &s2["id"], json!({})).await;
             (peer, s1, s2)
         });
-        crate::async_runtime::block_on(publish_tool(svc, &session, &turn2, "tool-b2", "completed"));
+        crate::async_runtime::block_on(publish_tool(
+            svc, &session, &turn2, "tool-b2", "completed", false,
+        ));
         let (mut peer, s1, s2) = crate::async_runtime::block_on(server2).unwrap();
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_eq!(s1["method"], "fixture/steer");
