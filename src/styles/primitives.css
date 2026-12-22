@@ -196,20 +196,25 @@
 }
 
 @keyframes ct-deferred-loader-reveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  0% { opacity: 0; visibility: hidden; }
+  1% { visibility: visible; }
+  100% { opacity: 1; visibility: visible; }
 }
 
 .ct-deferred-presence[data-phase="waiting"],
 .ct-deferred-presence[data-phase="entering"] {
   animation: ct-presence-enter var(--ct-duration-liquid-segmented) var(--ct-ease-liquid-settle) 1.2s both;
 }
-.ct-deferred-presence[data-phase="visible"] { opacity: 1; }
+.ct-deferred-presence[data-phase="visible"] { opacity: 1; visibility: visible; }
 .ct-deferred-presence[data-phase="exiting"] {
   animation: ct-presence-exit var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle) both;
 }
-@keyframes ct-presence-enter { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ct-presence-exit { to { opacity: 0; } }
+@keyframes ct-presence-enter {
+  0% { opacity: 0; visibility: hidden; }
+  1% { opacity: 0; visibility: visible; }
+  100% { opacity: 1; visibility: visible; }
+}
+@keyframes ct-presence-exit { to { opacity: 0; visibility: hidden; } }
 .ct-loading-material {
   background: var(--ct-bg);
 }

@@ -21,6 +21,11 @@ import type { ChatResumeResult } from "./chatResume";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { DetachedUnresolvedSends } from "./DetachedUnresolvedSends";
 import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import { ChatSetupState } from "./ChatSetupState";
+import { CHAT_BODY_NONE, chatBodyView } from "./chatBodyVisibility";
+import { AgentStateIndicator } from "./AgentStateIndicator";
+import { tabActivity } from "../../lib/tabActivity";
+import type { Tab } from "../../lib/types";
 import { useChatSession } from "./useChatSession";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -570,5 +575,113 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { latest.revealReadRows(); });
     expect(backfillCalls).toEqual([290_000, 280_000, 270_000]);
     expect(latest.enrichedMessages[0].msg.id).toBe("msg-u-1300");
+  });
+
+  it("defers Connecting/loading on never-opened tab switch and reconnect via DeferredLoader so fast loads never flash", async () => {
+    const readyTab = {
+      id: "never-opened-tab",
+      pty_id: null,
+      title: "Fixture",
+      agent_type: "claude",
+      agent_session_id: "sess-never-opened",
+      session_binding_nonce: "nonce-1",
+      boot_stage: "agent_ready",
+      backing: { kind: "chat_backend", plugin_id: "claude", session_id: "sess-never-opened" },
+    } as unknown as Tab;
+
+    // 1. Switching into a never-opened tab while its 1-row snapshot is in flight:
+    //    body enters `starting`, which renders Connecting behind DeferredPresence (waiting + aria-hidden)
+    //    AND DeferredLoader (.ct-deferred-loader[data-transition-state="present"]).
+    const loadingView = chatBodyView({
+      snapshotReady: false,
+      hasHeldWindow: false,
+      hasTranscript: false,
+      chatLoading: true,
+      unavailable: null,
+      bootView: CHAT_BODY_NONE,
+    });
+    expect(loadingView.kind).toBe("starting");
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(ChatSetupState, {
+        visible: true,
+        tab: readyTab,
+        view: loadingView,
+        providerName: "Claude Code",
+      }));
+    });
+
+    const presence = host.querySelector(".ct-deferred-presence") as HTMLElement | null;
+    expect(presence).not.toBeNull();
+    expect(presence!.getAttribute("data-phase")).toBe("waiting");
+    expect(presence!.getAttribute("aria-hidden")).toBe("true");
+    const deferredLoader = host.querySelector('.ct-deferred-loader[data-transition-state="present"]');
+    expect(deferredLoader).not.toBeNull();
+    expect(deferredLoader!.querySelector('[role="status"][aria-label="Connecting…"]')).not.toBeNull();
+
+    // Fast 1-row snapshot arrives before the reveal delay -> overlay unmounts cleanly without ever revealing.
+    const readyView = chatBodyView({
+      snapshotReady: true,
+      hasHeldWindow: true,
+      hasTranscript: true,
+      chatLoading: false,
+      unavailable: null,
+      bootView: CHAT_BODY_NONE,
+    });
+    expect(readyView).toEqual(CHAT_BODY_NONE);
+    await act(async () => {
+      root!.render(createElement(ChatSetupState, {
+        visible: true,
+        tab: readyTab,
+        view: readyView,
+        providerName: "Claude Code",
+      }));
+    });
+    expect(host.querySelector('[data-testid="chat-setup-state"]')).toBeNull();
+    expect(host.querySelector(".ct-deferred-loader")).toBeNull();
+
+    // Genuinely slow load: once ct-presence-enter begins, aria-hidden clears so Connecting becomes visible.
+    await act(async () => {
+      root!.render(createElement(ChatSetupState, {
+        visible: true,
+        tab: readyTab,
+        view: loadingView,
+        providerName: "Claude Code",
+      }));
+    });
+    const slowPresence = host.querySelector(".ct-deferred-presence") as HTMLElement;
+    await act(async () => {
+      const ev = new Event("animationstart", { bubbles: true });
+      Object.defineProperty(ev, "animationName", { value: "ct-presence-enter" });
+      slowPresence.dispatchEvent(ev);
+    });
+    expect(slowPresence.getAttribute("data-phase")).toBe("entering");
+    expect(slowPresence.getAttribute("aria-hidden")).toBeNull();
+
+    // 2. Reconnect on an already-opened tab (hasHeldWindow: true): never shows Connecting overlay,
+    //    and inline channel-loading indicator is also deferred via `.ct-deferred-loader`.
+    const reconnectView = chatBodyView({
+      snapshotReady: false,
+      hasHeldWindow: true,
+      hasTranscript: true,
+      chatLoading: true,
+      unavailable: null,
+      bootView: CHAT_BODY_NONE,
+    });
+    expect(reconnectView).toEqual(CHAT_BODY_NONE);
+
+    await act(async () => {
+      root!.render(createElement(AgentStateIndicator, {
+        activity: tabActivity({ agent_state: { state: "idle" } }, "Idle"),
+        providerName: "Claude Code",
+        channelLoadingLabel: "Claude Code loading chat",
+      }));
+    });
+    const reconnectLoader = host.querySelector('.ct-deferred-loader[data-transition-state="present"][role="status"]');
+    expect(reconnectLoader).not.toBeNull();
+    expect(reconnectLoader!.getAttribute("aria-label")).toBe("Claude Code loading chat");
   });
 });
