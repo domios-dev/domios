@@ -18,7 +18,7 @@ pub(super) fn waits(record: &UserSendRecord) -> bool {
 /// Why such a message cannot run now; only an agent whose submits own their turn is concerned.
 /// Background work comes first, so the owner's own turns do not change the reason it was told with.
 pub(super) fn hold(svc: &ServiceContext, tab: &str, session: &Session) -> Option<&'static str> {
-    if !turn_requests::submit_owns_turn(session) {
+    if !turn_requests::holds_busy_submits(session) {
         return None;
     }
     let works = svc

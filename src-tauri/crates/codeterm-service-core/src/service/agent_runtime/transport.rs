@@ -347,7 +347,7 @@ pub(crate) async fn submit_loaded(
         .clone()
         .ok_or_else(|| before_write(tab, RuntimeFailure::Superseded))?;
     let digest_head = session.maps.lock().is_digest_head(send_id, &thread);
-    if context.active_turn_id.is_some() && digest_head {
+    if !joins_turn && context.active_turn_id.is_some() && digest_head {
         return Err(before_write(
             tab,
             RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
@@ -464,7 +464,7 @@ pub(crate) async fn submit_loaded(
         {
             return Err(before_write(tab, RuntimeFailure::Superseded));
         }
-        if digest_head && current.active_turn_id.is_some() {
+        if !joins_turn && digest_head && current.active_turn_id.is_some() {
             return Err(before_write(
                 tab,
                 RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
@@ -578,8 +578,15 @@ pub(crate) async fn submit_loaded(
                 );
             }
             let status = if open_until_evidence {
-                svc.chat_send_ledger
-                    .mark_rpc_queued_by_agent(&pending.send_id)
+                let withdraws = super::turn_requests::boundary::proves_withdrawal(session)
+                    || !super::turn_requests::boundary::has_tool_boundary(session);
+                if queued_by_agent && withdraws {
+                    svc.chat_send_ledger
+                        .mark_rpc_queued_by_agent(&pending.send_id)
+                } else {
+                    svc.chat_send_ledger
+                        .mark_rpc_awaiting_read(&pending.send_id)
+                }
             } else {
                 svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id)
             };

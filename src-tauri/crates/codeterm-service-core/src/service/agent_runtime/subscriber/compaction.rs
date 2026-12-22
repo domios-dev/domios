@@ -13,6 +13,7 @@ pub(crate) struct CompactionState {
     requests: HashSet<String>,
     request_epoch: Option<u64>,
     last_request_typed: Option<(u64, bool)>,
+    compacting_epoch: Option<u64>,
     pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
 
@@ -60,6 +61,31 @@ impl CompactionState {
         self.epoch == Some(epoch) && (self.failed || self.restoring > 0)
     }
 
+    pub(crate) fn begin_compacting(&mut self, epoch: u64) {
+        self.compacting_epoch = Some(epoch);
+    }
+
+    pub(crate) fn end_compacting(&mut self, epoch: u64) -> bool {
+        if self.compacting_epoch == Some(epoch) {
+            self.compacting_epoch = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn clear_compacting(&mut self) -> bool {
+        self.compacting_epoch.take().is_some()
+    }
+
+    pub(crate) fn is_compacting(&self, epoch: u64) -> bool {
+        self.compacting_epoch == Some(epoch)
+    }
+
+    pub(crate) fn busy(&self, epoch: u64) -> bool {
+        self.is_compacting(epoch) || self.held(epoch)
+    }
+
     fn finish(&mut self, epoch: u64, failed: bool) {
         if self.epoch == Some(epoch) {
             self.failed = failed;
@@ -81,6 +107,21 @@ fn should_restore(
         && expected.binding_nonce == current.binding_nonce
         && expected.thread_id.is_some()
         && expected.thread_id == current.thread_id
+}
+
+pub(super) fn on_completed(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    thread: &str,
+    item: &str,
+) {
+    let ended = session.compaction.lock().end_compacting(epoch);
+    let restore_task = schedule(svc, session, epoch, thread, item);
+    if ended && restore_task.is_none() {
+        let tab = session.context.lock().tab_id.clone();
+        svc.wake_user_owner_on_state_change(&tab);
+    }
 }
 
 pub(super) fn schedule(

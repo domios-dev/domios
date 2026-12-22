@@ -79,6 +79,20 @@ pub(crate) fn admit(
         }
     };
     let status = svc.chat_send_ledger.admit_user(&record);
+    let status = if record.held_before_readiness {
+        svc.chat_send_ledger
+            .set_user_pending_reason(&record.send_id, Some("awaiting_agent_ready"))
+            .unwrap_or(status)
+    } else if super::user_delivery::waits_behind_active_turn_on_admission(svc, &record, text) {
+        svc.chat_send_ledger
+            .set_user_pending_reason(
+                &record.send_id,
+                Some(super::turn_requests::ACTIVE_TURN_HOLD),
+            )
+            .unwrap_or(status)
+    } else {
+        status
+    };
     svc.ui.emit(
         "chat-send-status",
         serde_json::to_value(&status).unwrap_or_default(),

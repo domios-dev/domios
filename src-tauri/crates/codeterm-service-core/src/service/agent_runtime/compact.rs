@@ -364,12 +364,21 @@ async fn operate_with_source(
         .lock()
         .clone()
         .ok_or_else(|| CompactRefusal::coded("compact_not_ready", "Runtime unavailable"))?;
+    let async_compaction = session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|capability| capability.async_compaction);
     {
         let mut compaction = session.compaction.lock();
         compaction
             .claim_request(context.epoch, &request.operation_id)
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
+        if async_compaction {
+            compaction.begin_compacting(context.epoch);
+        }
     }
     log::debug!("[runtime-compact] tab={tab} request_admitted=true");
     let (result, _) = engine::run_submit_with_origin(
@@ -384,18 +393,26 @@ async fn operate_with_source(
         compaction_origin(svc, source_tab),
     )
     .await;
-    let result = result.map_err(|error| match error {
-        super::model::RuntimeFailure::Refused(reason)
-        | super::model::RuntimeFailure::PrewriteRefused(reason)
-        | super::model::RuntimeFailure::ProtocolError {
-            message: reason, ..
-        } => CompactRefusal::coded("compact_refused", reason),
-        other => CompactRefusal::coded(
-            "compact_unconfirmed",
-            format!("Compaction request was not confirmed: {other}; do not replay"),
-        ),
+    let result = result.map_err(|error| {
+        if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
+            svc.wake_user_owner_on_state_change(tab);
+        }
+        match error {
+            super::model::RuntimeFailure::Refused(reason)
+            | super::model::RuntimeFailure::PrewriteRefused(reason)
+            | super::model::RuntimeFailure::ProtocolError {
+                message: reason, ..
+            } => CompactRefusal::coded("compact_refused", reason),
+            other => CompactRefusal::coded(
+                "compact_unconfirmed",
+                format!("Compaction request was not confirmed: {other}; do not replay"),
+            ),
+        }
     })?;
     if !matches!(result, RuntimeResult::Done) {
+        if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
+            svc.wake_user_owner_on_state_change(tab);
+        }
         return Err(CompactRefusal::coded(
             "compact_unconfirmed",
             "Runtime did not acknowledge the compaction request; do not replay",

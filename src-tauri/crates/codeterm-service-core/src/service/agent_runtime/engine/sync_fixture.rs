@@ -73,6 +73,25 @@ pub fn runtime_fixture_turn_scoped(
     runtime_fixture_options(source, &[], false, true, true, false)
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct FixtureCapabilities {
+    pub turn_scoped: bool,
+    pub holds_busy_sends: bool,
+    pub tool_boundary: bool,
+    pub mid_turn_input: bool,
+    pub mid_turn_reply: Option<&'static str>,
+    pub proves_withdrawal: bool,
+    pub async_compaction: bool,
+    pub compact_method: Option<&'static str>,
+}
+
+pub fn runtime_fixture_with_capabilities(
+    source: &str,
+    caps: FixtureCapabilities,
+) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
+    runtime_fixture_with_manifest_caps(source, &[], false, true, false, caps)
+}
+
 fn runtime_fixture_options(
     source: &str,
     notifications: &[&str],
@@ -80,6 +99,27 @@ fn runtime_fixture_options(
     remote_history: bool,
     turn_scoped: bool,
     host_approvals: bool,
+) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
+    runtime_fixture_with_manifest_caps(
+        source,
+        notifications,
+        stored_history,
+        remote_history,
+        host_approvals,
+        FixtureCapabilities {
+            turn_scoped,
+            ..Default::default()
+        },
+    )
+}
+
+fn runtime_fixture_with_manifest_caps(
+    source: &str,
+    notifications: &[&str],
+    stored_history: bool,
+    remote_history: bool,
+    host_approvals: bool,
+    caps: FixtureCapabilities,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
     const PROVIDER: &str = "sync-send-fixture";
     let (mut mux, tab_id) = MultiplexerState::new();
@@ -109,11 +149,35 @@ fn runtime_fixture_options(
                 "requestMethods":{"control":["fixture/control"],"initialize":["fixture/initialize"],"interrupt":["fixture/interrupt"],"openThread":["fixture/open"],"resumeThread":["fixture/resume"],"readHistory":["fixture/history"],"submitTurn":["fixture/submit"]},"notificationMethods":notifications}},
         "permissions":{"subprocess":{"allow":["fixture-cli"]}}
     });
-    if turn_scoped {
+    if caps.turn_scoped {
         manifest["capabilities"]["agentRuntime"]["turnScopedRequests"] = json!(["submitTurn"]);
         manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});
         manifest["capabilities"]["agentRuntime"]["requestMethods"]["interrupt"] =
             json!(["fixture/cancel"]);
+    }
+    if caps.holds_busy_sends {
+        manifest["capabilities"]["agentRuntime"]["holdsBusySends"] = json!(true);
+        manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});
+    }
+    if caps.tool_boundary {
+        manifest["capabilities"]["agentRuntime"]["toolBoundary"] = json!(true);
+    }
+    if caps.mid_turn_input {
+        manifest["capabilities"]["agentRuntime"]["midTurnInput"] = json!(true);
+        manifest["capabilities"]["agentRuntime"]["requestMethods"]["submitTurn"] =
+            json!(["fixture/submit", "fixture/steer"]);
+    }
+    if let Some(reply) = caps.mid_turn_reply {
+        manifest["capabilities"]["agentRuntime"]["midTurnReply"] = json!(reply);
+    }
+    if caps.proves_withdrawal {
+        manifest["capabilities"]["agentRuntime"]["provesWithdrawal"] = json!(true);
+    }
+    if caps.async_compaction {
+        manifest["capabilities"]["agentRuntime"]["asyncCompaction"] = json!(true);
+    }
+    if let Some(method) = caps.compact_method {
+        manifest["capabilities"]["agentRuntime"]["requestMethods"]["compact"] = json!([method]);
     }
     if host_approvals {
         manifest["capabilities"]["agentRuntime"]["hostApprovals"] = json!(true);

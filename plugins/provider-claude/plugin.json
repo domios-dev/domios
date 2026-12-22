@@ -550,6 +550,8 @@
       "turnScopedRequests": [
         "submitTurn"
       ],
+      "toolBoundary": true,
+      "provesWithdrawal": true,
       "unwrittenRefusalCodes": [
         -32602,
         -32096

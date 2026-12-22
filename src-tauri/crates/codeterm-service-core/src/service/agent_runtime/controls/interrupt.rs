@@ -361,7 +361,8 @@ fn interrupt_pressed(
         }
         let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
         let before_first = before_first_turn(svc, &session, &context);
-        let had_turn = !target.turns.is_empty() || before_first;
+        let had_compaction = session.compaction.lock().is_compacting(context.epoch);
+        let had_turn = !target.turns.is_empty() || before_first || had_compaction;
         if !had_turn && idle_queued_sends_active(svc, tab) {
             if let Some(at_press) = press.as_ref() {
                 let store = &svc.pending_delivery_payloads.user_sends;
@@ -372,7 +373,7 @@ fn interrupt_pressed(
                         .is_some_and(|admissions| admissions.includes(record))
                 }) {
                     Ok(Some(decision)) => {
-                        if session.state.lock().mid_turn_input {
+                        if super::super::turn_requests::holds_busy_submits(&session) {
                             for held_id in
                                 store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
                             {
@@ -449,7 +450,8 @@ fn interrupt_pressed(
                 before_first_sends,
             );
             let store = &svc.pending_delivery_payloads.user_sends;
-            if session.state.lock().mid_turn_input {
+            session.state.lock().tool_boundary.consume_completion_flush();
+            if super::super::turn_requests::holds_busy_submits(&session) {
                 for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
                     if let Some(status) = svc
                         .chat_send_ledger
@@ -831,7 +833,8 @@ async fn wait(
             match state {
                 CompletionState::Complete
                     if !target.turns.is_empty()
-                        || !super::super::turn_requests::waiting(session, target.epoch) =>
+                        || (!super::super::turn_requests::waiting(session, target.epoch)
+                            && !session.compaction.lock().is_compacting(target.epoch)) =>
                 {
                     return Ok(())
                 }

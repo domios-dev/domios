@@ -332,6 +332,28 @@ pub struct AgentRuntimeCapability {
     pub login: Option<RuntimeLoginCapability>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turn_scoped_requests: Vec<String>,
+    /// While a turn or compaction is running, the host holds submits in its durable queue
+    /// rather than writing them immediately. Implied when `turn_scoped_requests` includes `"submitTurn"`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub holds_busy_sends: bool,
+    /// The runtime emits normalized foreground `tool_call` running/terminal boundary updates.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tool_boundary: bool,
+    /// Static declaration that this runtime accepts input into a running turn.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mid_turn_input: bool,
+    /// Static reply semantics for mid-turn input when `mid_turn_input` is declared statically.
+    #[serde(
+        default,
+        skip_serializing_if = "super::RuntimeMidTurnReply::is_delivered"
+    )]
+    pub mid_turn_reply: super::RuntimeMidTurnReply,
+    /// The runtime proves unread mid-turn input was cancelled on Stop via `SendWithdrawn`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub proves_withdrawal: bool,
+    /// Native `compact` control acknowledges before compaction finishes; subsequent events report completion.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub async_compaction: bool,
     /// Error codes a turn-scoped submit returns only before its prompt reaches the agent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(type = "Array<number>")]
@@ -523,6 +545,14 @@ impl AgentRuntimeCapability {
             .and_then(|entry| entry.max_message_bytes)
             .or(self.max_message_bytes)
             .filter(|&limit| limit > 0)
+    }
+
+    pub fn holds_busy_submits(&self) -> bool {
+        self.holds_busy_sends
+            || self
+                .turn_scoped_requests
+                .iter()
+                .any(|kind| kind == "submitTurn")
     }
 }
 

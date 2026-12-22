@@ -1,6 +1,7 @@
 pub use super::sync_fixture::{
     runtime_fixture, runtime_fixture_host_approvals, runtime_fixture_host_approvals_with,
-    runtime_fixture_turn_scoped, runtime_fixture_with,
+    runtime_fixture_turn_scoped, runtime_fixture_with, runtime_fixture_with_capabilities,
+    FixtureCapabilities,
 };
 use super::*;
 use crate::multiplexer::types::Tab;

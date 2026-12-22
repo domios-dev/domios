@@ -1061,3 +1061,71 @@ test("unread turn-starter stays above its own Interrupted divider and separates 
     ["u1", "think-1", "ans-1", "int-1", "m-promoted", "int-2"],
   );
 });
+
+test("Stop waiting count includes every host-held message and bridges admission-to-steer without dropping", () => {
+  const at = 1_800_000_000_000;
+  const tab = "tab-stop-count";
+  const makeSend = (n: number): DeliverySend => ({
+    id: `opt-${n}`, correlationId: `opt-${n}`, content: `queued ${n}`, sentAtMs: at + n * 10,
+  });
+  const makeStatus = (n: number, state: ChatSendStatus["state"], pendingReason?: string): ChatSendStatus => ({
+    tab_id: tab, send_id: `tx-${n}`, correlationId: `opt-${n}`, state, pending_reason: pendingReason,
+    error: null, ledger_id: "ledger", sequence: n, retained_from: 1,
+  });
+  const countWaiting = (sends: readonly DeliverySend[]) => {
+    const ledger = new Map(sends.flatMap(s => s.status ? [[s.status.send_id, s.status] as const] : []));
+    return sends.filter(s => isWaitingSend(s, ledger, "working")).length;
+  };
+
+  // Host-queued runtime (e.g. non-steering ACP): all 3 queued messages carry held_active_turn.
+  const hostHeld = [1, 2, 3].map(n => applyDeliveryStatus(makeSend(n), makeStatus(n, "held", "held_active_turn")));
+  assert.equal(countWaiting(hostHeld), 3);
+
+  // Queued mid-turn runtime (Claude SDK): 2 already queued_in_turn + 3rd newly admitted as held_active_turn
+  // counts all 3 immediately, then keeps counting 3 once the 3rd transitions to queued_in_turn.
+  const mixed = [
+    applyDeliveryStatus(hostHeld[0], makeStatus(1, "written", "queued_in_turn")),
+    applyDeliveryStatus(hostHeld[1], makeStatus(2, "written", "queued_in_turn")),
+    hostHeld[2],
+  ];
+  assert.equal(countWaiting(mixed), 3);
+  const allSteered = [mixed[0], mixed[1], applyDeliveryStatus(mixed[2], makeStatus(3, "written", "queued_in_turn"))];
+  assert.equal(countWaiting(allSteered), 3);
+
+  // After Stop withdraws them for the next turn (sending_after_stop), none count as still waiting behind Turn 1.
+  const afterStop = allSteered.map((send, i) => applyDeliveryStatus(send, makeStatus(i + 1, "held", "sending_after_stop")));
+  assert.equal(countWaiting(afterStop), 0);
+
+  // Flushed unwithdrawable batch (awaiting_agent_read): NOT counted as Stop-queued; Stop settles to
+  // honest submit_unconfirmed (agent_may_have_read) rather than replaying.
+  const flushedAwaiting = [1, 2].map(n =>
+    applyDeliveryStatus(makeSend(n), makeStatus(n, "written", "awaiting_agent_read")),
+  );
+  assert.equal(countWaiting(flushedAwaiting), 0);
+  const flushedAfterStop = flushedAwaiting.map((send, i) =>
+    applyDeliveryStatus(send, {
+      ...makeStatus(i + 1, "submit_unconfirmed"),
+      error: "agent_may_have_read: The agent stopped before it showed it had read this message.",
+    }),
+  );
+  assert.deepEqual(flushedAfterStop.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.equal(countWaiting(flushedAfterStop), 0);
+
+  // Kept-unread batch (agent_kept_unread): every member shows uncertain (neither failed/lost nor counted as waiting),
+  // persists across reload, and confirms delivered when the next turn completes with evidence.
+  const keptBatch = [1, 2].map(n =>
+    applyDeliveryStatus(makeSend(n), {
+      ...makeStatus(n, "submit_unconfirmed"),
+      error: "agent_kept_unread: The turn ended before the agent showed it had read this message.",
+    }),
+  );
+  assert.deepEqual(keptBatch.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.equal(countWaiting(keptBatch), 0);
+  const keptReloaded = keptBatch.map((s, i) => decodeChatSend(encodeChatSend(tab, s, i, i))!);
+  assert.deepEqual(keptReloaded.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.ok(keptReloaded.every(s => s.status?.error?.startsWith("agent_kept_unread:")));
+  const confirmedNextTurn = keptReloaded.map((send, i) =>
+    applyDeliveryStatus(send, makeStatus(i + 1, "delivered")),
+  );
+  assert.deepEqual(confirmedNextTurn.map(s => deliveryState(s, new Map())), ["delivered", "delivered"]);
+});
