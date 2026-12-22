@@ -641,7 +641,8 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         if (record.type === "attributes" && record.target instanceof ElementCtor) {
           const attr = record.attributeName;
           if (attr && record.oldValue === record.target.getAttribute(attr)) continue;
-          lockPendingChatImage(record.target);
+          // Blink updates ImageLoader in a microtask, so img.complete can still reflect the previous image here.
+          lockPendingChatImage(record.target, true);
           continue;
         }
         if (record.type === "childList") {

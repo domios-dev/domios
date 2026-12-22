@@ -807,12 +807,7 @@ describe("useMountedChatWindow spacer drift", () => {
     const beforeTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top;
     expect(beforeTop).toBeCloseTo(-20, 1);
 
-    // Direct DOM img.src mutation (no React re-render) must lock current height via MutationObserver.
-    Object.defineProperties(img210, {
-      naturalWidth: { configurable: true, value: 0 },
-      naturalHeight: { configurable: true, value: 0 },
-      complete: { configurable: true, value: false },
-    });
+    // Direct DOM img.src mutation (no React re-render) must lock current height even while img.complete still reflects the old image.
     await act(async () => {
       img210.src = "/qa-stress-assets/210-resize.png?v=1";
       await Promise.resolve();

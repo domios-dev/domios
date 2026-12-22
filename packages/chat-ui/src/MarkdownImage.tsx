@@ -23,7 +23,7 @@ export function clearRememberedChatImageSizes(): void {
 }
 
 /** Locks an image's current rendered height until its load/error settles through the viewport transaction. */
-export function lockPendingChatImage(target: HTMLElement): boolean {
+export function lockPendingChatImage(target: HTMLElement, force = false): boolean {
   if (target.tagName !== "IMG") return false;
   const img = target as HTMLImageElement;
   if (img.dataset.chatImgPending != null) return false;
@@ -31,7 +31,7 @@ export function lockPendingChatImage(target: HTMLElement): boolean {
   const src = img.getAttribute("src")?.trim();
   const srcset = img.getAttribute("srcset")?.trim();
   if (!src && !srcset) return false;
-  if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) return false;
+  if (!force && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) return false;
   const currentHeight = img.getBoundingClientRect().height;
   img.dataset.chatImgPending = "pending";
   img.style.height = currentHeight > 0 ? `${currentHeight}px` : "0px";
