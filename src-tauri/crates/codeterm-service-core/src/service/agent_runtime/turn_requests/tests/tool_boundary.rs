@@ -157,7 +157,7 @@ fn admit_envelope(svc: &ServiceContext, tab: &str, id: &str, text: &str) -> User
             None,
             false,
             false,
-            crate::service::messenger::WorkOrigin::Agent,
+            crate::service::messenger::WorkOrigin::Owner,
         )
         .unwrap();
     drop(reservation);
