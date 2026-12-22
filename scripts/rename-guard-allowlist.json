@@ -57,11 +57,6 @@
       "reason": "This is the verified Firebase project endpoint retained in a historical QA recipe."
     },
     {
-      "path": "captures/**",
-      "literal": "code\u0074erm",
-      "reason": "Captured historical sessions are evidence and must preserve the original product text."
-    },
-    {
       "path": "evals/**/evidence/**",
       "literal": "code\u0074erm",
       "reason": "Committed evaluation evidence records the exact historical product text."

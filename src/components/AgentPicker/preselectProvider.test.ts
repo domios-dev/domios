@@ -50,7 +50,7 @@ interface AvailabilityFixtureRow {
 
 const FIXTURE = (JSON.parse(
   readFileSync(
-    new URL("../../../fixtures/provider_availability.json", import.meta.url),
+    new URL("../../../tests/fixtures/provider_availability.json", import.meta.url),
     "utf8",
   ),
 ) as AvailabilityFixtureRow[]).map((row) =>

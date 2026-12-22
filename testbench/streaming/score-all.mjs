@@ -1,6 +1,6 @@
 // One-command scoring loop over every provider capture directory.
 //
-// For each captures/streaming/<provider>/ with a rendered motion timeline and
+// For each testbench/streaming/captures/<provider>/ with a rendered motion timeline and
 // chat sidecar, re-runs simulate.ts (the REAL matcher) and prints a compact
 // per-provider summary matrix. Keeps `streaming-report.baseline.json` (first
 // run) so later runs print before -> after deltas per metric.
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
-const base = resolve(process.argv[2] ?? join(repoRoot, "captures/streaming"));
+const base = resolve(process.argv[2] ?? join(repoRoot, "testbench/streaming/captures"));
 
 function readEpochMs(dir) {
   for (const name of ["meta.json", "capture-meta.json"]) {

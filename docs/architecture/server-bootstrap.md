@@ -122,8 +122,7 @@ The old `materialize_restored_backends(wait_frontend, ...)` and
 `report_general_agent_frontend_deadline` helpers are removed. Both production
 launch paths now use `service_initialized(Receiver<()>)`; each has its own
 receiver and composition acknowledges them independently after server setup.
-A disconnected sender refuses launch. `server-test-renames.txt` records three
-semantic test replacements for that production receiver, not name equivalence.
+A disconnected sender refuses launch.
 The existing failure/session ownership, protected/frozen/backing filters and
 restore transport-wave tests remain, plus a saved-session candidate regression.
 
