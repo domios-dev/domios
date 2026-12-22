@@ -266,6 +266,7 @@ export function useChatScroll({
       if (target != null) writeChatScrollPosition(el, target);
       lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
     }
+    lastNativeTopRef.current = chatNativeScrollTop(el, lastViewportRef.current.scrollTop);
     const moved = lastViewportRef.current.scrollTop !== before;
     if (moved) chatScrollDiagnostic(sessionKeyRef.current, "write", { before, after: lastViewportRef.current.scrollTop, owned: false });
     const notice = { ...lastViewportRef.current, pinned: mode === "pinned" };
@@ -301,16 +302,18 @@ export function useChatScroll({
     const currentNativeTop = el ? chatNativeScrollTop(el) : null;
     const alreadyMovedUp = el != null
       && !isChatViewportAtBottom(el)
-      && previousNativeTop != null
-      && currentNativeTop != null
-      && currentNativeTop < previousNativeTop - 0.5;
+      && (
+        (previousNativeTop != null && currentNativeTop != null && currentNativeTop < previousNativeTop - 0.5)
+        || el.scrollTop < lastViewportRef.current.scrollTop - 0.5
+      );
     if (detail?.awayFromBottom && alreadyMovedUp && modeRef.current === "pinned") {
       setMode("detached", el, "scroll");
     }
     if (detail?.detachOnly) return;
     cancelStartSeek();
-    // Preserve an existing baseline so a passive compositor scroll before the wheel callback never erases the upward delta.
-    lastNativeTopRef.current ??= currentNativeTop;
+    // Preserve the pre-gesture baseline when a passive compositor scroll already lowered scrollTop before the listener ran.
+    if (!alreadyMovedUp) lastNativeTopRef.current = currentNativeTop;
+    else lastNativeTopRef.current ??= currentNativeTop;
     gestureReachedBottomRef.current = false;
     if (el) el.style.overflowAnchor = overflowAnchor(modeRef.current, true);
     if (reconcileDetachedLayout) onViewportChange?.();
