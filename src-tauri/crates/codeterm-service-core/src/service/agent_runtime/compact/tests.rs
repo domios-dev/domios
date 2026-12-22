@@ -593,9 +593,9 @@ module.exports = {
                 .unwrap()
                 .unwrap();
             let call: Value = serde_json::from_str(&line).unwrap();
-            let reply =
-                json!({"jsonrpc":"2.0","id":call["id"],"result":{"turnId":turn_id}}).to_string()
-                    + "\n";
+            let reply = json!({"jsonrpc":"2.0","id":call["id"],"result":{"turnId":turn_id}})
+                .to_string()
+                + "\n";
             peer.get_mut().write_all(reply.as_bytes()).await.unwrap();
             received.push(call);
         }
