@@ -249,6 +249,8 @@ fn stop_requeues_waiting_person_messages_in_order_and_delivers_once_below_interr
                 .any(|row| row.system_subtype.as_deref() == Some("turn_interrupted")),
             "Interrupted marker must be appended before the re-queued turn starts"
         );
+        // Wait for the writer receipt before injecting direct evidence.
+        super::super::super::turn_requests::tests::wait_written(&server_session, &m1_id).await;
         super::super::super::subscriber::publish_events(
             &server_svc,
             &server_session,

@@ -416,6 +416,8 @@ fn a_user_send_during_an_active_turn_scoped_prompt_is_held_then_written_once_whe
     assert_eq!(second["method"], "fixture/submit");
     assert_eq!(second["params"]["sendId"], record.send_id.as_str());
 
+    // Wait for the writer receipt and owner handoff before injecting direct evidence.
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
     // Own-session evidence confirms it as today.
     let (thread, epoch) = {
         let context = session.context.lock();
