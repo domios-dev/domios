@@ -141,11 +141,11 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
   assert.equal(afterBackfill.detachedUnresolved.has("send-day2-codex"), true);
   assert.equal(afterBackfill.detachedUnresolved.has("send-day2-failed"), true);
 
-  // 3. Loading deferred archived epoch with durable `codex-prev` boundary reconciles `send-day2-codex`.
+  // 3. Loading deferred archived epoch with proven session ownership & durable `codex-prev` boundary reconciles `send-day2-codex`.
   const codexArchivedPage: NormalizedChatMessage[] = [
-    msg("provider-session:1:0011223344556677:codex-prev", "assistant", "prior codex reply", day2 - 2_000),
-    msg("provider-session:1:0011223344556677:codex-u1", "user", "check codex diff", day2 + 900),
-    msg("provider-session:1:0011223344556677:codex-a1", "assistant", "diff looks good", day2 + 3_000),
+    msg("provider-session:1:0011223344556677:codex-prev", "assistant", "prior codex reply", day2 - 2_000, { sourceSessionId: "codex-epoch-2" }),
+    msg("provider-session:1:0011223344556677:codex-u1", "user", "check codex diff", day2 + 900, { sourceSessionId: "codex-epoch-2" }),
+    msg("provider-session:1:0011223344556677:codex-a1", "assistant", "diff looks good", day2 + 3_000, { sourceSessionId: "codex-epoch-2" }),
   ];
   const archivedEchoes = reconcileArchivedSends(sends, codexArchivedPage, afterBackfill.echoes);
   assert.equal(archivedEchoes.get("send-day2-codex")?.timestampMs, day2 + 900);
@@ -246,8 +246,8 @@ test("P1-2: archived and live reconciliation reserve rows owned by existing echo
 
   // Archived epoch loads A's row: A's persisted echo MUST reserve `row-A`, so B CANNOT steal it!
   const archivedRows: NormalizedChatMessage[] = [
-    msg("provider-session:1:0011223344556677:prev-a", "assistant", "prior", sentB - 5_000),
-    msg("provider-session:1:0011223344556677:row-A", "user", "yes", echoATime),
+    msg("provider-session:1:0011223344556677:prev-a", "assistant", "prior", sentB - 5_000, { sourceSessionId: "codex-epoch-2" }),
+    msg("provider-session:1:0011223344556677:row-A", "user", "yes", echoATime, { sourceSessionId: "codex-epoch-2" }),
   ];
   const archivedEchoes = reconcileArchivedSends([sendB, sendA], archivedRows);
   assert.equal(archivedEchoes.has("send-B"), false, "earlier uncertain send B must never steal delivered send A's archived row");
@@ -275,4 +275,63 @@ test("P1-2: archived and live reconciliation reserve rows owned by existing echo
   assert.equal(liveProjection.echoes.has("send-A"), true, "delivered send A keeps ownership of row-A");
   assert.equal(liveProjection.echoes.has("send-B"), false, "uncertain send B must never confirm from row-A");
   assert.deepEqual(liveProjection.pending.map((s) => s.id), ["send-B"]);
+});
+
+test("P1-4: archived boundary matching rejects cross-epoch candidates, cross-visit candidates, and unknown ownership", () => {
+  const sentAt = BASE_MS;
+  const uncertainEpochA: ChatSend = {
+    id: "unc-epoch-a",
+    content: "yes",
+    sentAtMs: sentAt,
+    uncertain: true,
+    echoBoundary: { sourceSessionId: "epoch-A", sessionBindingNonce: "launch-a", lastRowId: "a-last" },
+  };
+
+  // Scenario 1: archived epoch A ends with assistant row a-last; uncertain "yes" never arrived.
+  // After a harness switch, the user types "yes" in archived epoch B. Combined archivedRows must NOT match b-yes.
+  const twoEpochs: NormalizedChatMessage[] = [
+    msg("provider-session:0:aaaaaaaaaaaaaaaa:a-last", "assistant", "epoch A final reply", sentAt - 5_000, { sourceSessionId: "epoch-A" }),
+    msg("provider-session:1:bbbbbbbbbbbbbbbb:b-yes", "user", "yes", sentAt + 60_000, { sourceSessionId: "epoch-B" }),
+    msg("provider-session:1:bbbbbbbbbbbbbbbb:b-reply", "assistant", "epoch B reply", sentAt + 62_000, { sourceSessionId: "epoch-B" }),
+  ];
+  assert.equal(
+    reconcileArchivedSends([uncertainEpochA], twoEpochs).size,
+    0,
+    "uncertain send anchored at epoch A's a-last must never confirm from epoch B's b-yes",
+  );
+
+  // Scenario 2: same native session id revisited in two distinct archive epochs (different archive keys/visits):
+  // candidate from visit 2 must NEVER confirm a send anchored at visit 1's a-last.
+  const twoVisitsSameSession: NormalizedChatMessage[] = [
+    msg("provider-session:0:aaaaaaaaaaaaaaaa:a-last", "assistant", "visit 1 final reply", sentAt - 5_000, { sourceSessionId: "epoch-A" }),
+    msg("provider-session:1:bbbbbbbbbbbbbbbb:b-yes", "user", "yes", sentAt + 60_000, { sourceSessionId: "epoch-A" }),
+  ];
+  assert.equal(
+    reconcileArchivedSends([uncertainEpochA], twoVisitsSameSession).size,
+    0,
+    "candidate from a later archive visit must never confirm a send anchored in an earlier visit",
+  );
+
+  // Scenario 3: two keyed archived epochs without sourceSessionId (exact pre-fix wire shape):
+  // epoch A's a-last + epoch B's b-yes must NEVER cross-epoch confirm when ownership is absent.
+  const twoKeyedEpochsUnstamped: NormalizedChatMessage[] = [
+    msg("provider-session:0:aaaaaaaaaaaaaaaa:a-last", "assistant", "epoch A final reply", sentAt - 5_000),
+    msg("provider-session:1:bbbbbbbbbbbbbbbb:b-yes", "user", "yes", sentAt + 60_000),
+  ];
+  assert.equal(
+    reconcileArchivedSends([uncertainEpochA], twoKeyedEpochsUnstamped).size,
+    0,
+    "keyed archived rows from two epochs without proven session ownership must never cross-epoch confirm",
+  );
+
+  // Scenario 4: keyed archived rows within the same archive key lacking sourceSessionId (unknown ownership) stay uncertain.
+  const unknownOwnership: NormalizedChatMessage[] = [
+    msg("provider-session:0:aaaaaaaaaaaaaaaa:a-last", "assistant", "unproven owner", sentAt - 5_000),
+    msg("provider-session:0:aaaaaaaaaaaaaaaa:a-yes", "user", "yes", sentAt + 500),
+  ];
+  assert.equal(
+    reconcileArchivedSends([uncertainEpochA], unknownOwnership).size,
+    0,
+    "keyed archived rows with unknown session ownership must never upgrade delivery",
+  );
 });

@@ -96,13 +96,13 @@ pub fn archived_history_page(
                 }
             })?;
         for row in &mut rows {
-            scope_archived(row, session_key);
+            scope_archived(row, session_key, &archive.session_id);
         }
         rows
     } else if before == 0 {
         let mut rows = archived_session_messages(svc, archive);
         for row in &mut rows {
-            scope_archived(row, session_key);
+            scope_archived(row, session_key, &archive.session_id);
         }
         rows
     } else {

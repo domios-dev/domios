@@ -29,7 +29,12 @@ pub(crate) fn project_timeline(segments: Vec<TimelineSegment>) -> Vec<ChatMsg> {
         }
         for mut message in segment.messages {
             if segment.read_only {
-                scope_archived(&mut message, &segment.session_id);
+                let native_session = segment
+                    .session_id
+                    .strip_prefix("visit:")
+                    .and_then(|rest| rest.split_once(':').map(|(_, session)| session))
+                    .unwrap_or(&segment.session_id);
+                scope_archived(&mut message, &segment.session_id, native_session);
             }
             message.seq = sequence(output.len());
             output.push(message);
@@ -943,14 +948,20 @@ pub(crate) fn retained_chat_backend_epoch(
     let mut rows = super::runtime_stored::archived_messages(svc, archive)?
         .ok_or("No retained chat backend history for this epoch")?;
     for row in &mut rows {
-        scope_archived(row, &archive.session_id);
+        scope_archived(row, &archive.session_id, &archive.session_id);
     }
     Ok(rows)
 }
 
 /// Read-only identity of a row from an archived session, whose tools can no longer be running.
-pub(crate) fn scope_archived(message: &mut ChatMsg, session_id: &str) {
-    scope_historical_message(message, session_id);
+pub(crate) fn scope_archived(message: &mut ChatMsg, scope_key: &str, native_session_id: &str) {
+    if message.timeline_marker.is_none()
+        && message.source_session_id.is_none()
+        && !native_session_id.is_empty()
+    {
+        message.source_session_id = Some(native_session_id.to_owned());
+    }
+    scope_historical_message(message, scope_key);
     message.interactive.clear();
     if message.tool_status.as_deref() == Some("running") {
         message.tool_status = Some("interrupted".into());

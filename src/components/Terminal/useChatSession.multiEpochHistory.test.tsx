@@ -103,6 +103,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     const codexRows: NormalizedChatMessage[] = Array.from({ length: 50 }, (_, i) => [
       {
         id: `provider-session:1:1111111111111111:codex-u-${i}`,
+        sourceSessionId: "codex-epoch-2",
         type: "user" as const,
         content: i === 10 ? "unconfirmed codex prompt" : i === 15 ? "dismissed codex prompt" : `codex question ${i}`,
         timestamp: new Date(day2 + i * 5_000).toISOString(),
@@ -110,6 +111,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       },
       {
         id: `provider-session:1:1111111111111111:codex-a-${i}`,
+        sourceSessionId: "codex-epoch-2",
         type: "assistant" as const,
         content: `codex answer ${i}`,
         timestamp: new Date(day2 + i * 5_000 + 1_000).toISOString(),
@@ -119,6 +121,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     const acpRows: NormalizedChatMessage[] = Array.from({ length: 30 }, (_, i) => [
       {
         id: `provider-session:0:0000000000000000:acp-u-${i}`,
+        sourceSessionId: "acp-epoch-1",
         type: "user" as const,
         content: `acp question ${i}`,
         timestamp: new Date(day1 + i * 5_000).toISOString(),
@@ -127,6 +130,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       },
       {
         id: `provider-session:0:0000000000000000:acp-a-${i}`,
+        sourceSessionId: "acp-epoch-1",
         type: "assistant" as const,
         content: `acp answer ${i}`,
         timestamp: new Date(day1 + i * 5_000 + 1_000).toISOString(),
@@ -242,6 +246,25 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       error: null,
       ledger_id: "ledger-old",
       sequence: 2,
+      retained_from: 1,
+    });
+    // Unproven submit_unconfirmed send anchored at the end of acp-epoch-1 whose text matches codex-epoch-2's first user turn:
+    // loading both archived epochs MUST NOT cross-epoch confirm it from codex-epoch-2!
+    addChatSend(tabId, {
+      id: "old-acp-cross-epoch",
+      correlationId: "old-acp-cross-epoch",
+      content: "codex question 0",
+      sentAtMs: day1 + 29 * 5_000 + 2_000,
+      echoBoundary: { sourceSessionId: "acp-epoch-1", sessionBindingNonce: "launch-day1", lastRowId: "acp-a-29", endOffset: 5_000 },
+    });
+    await observeDeliveryStatus({
+      tab_id: tabId,
+      send_id: "tx-acp-cross",
+      correlationId: "old-acp-cross-epoch",
+      state: "submit_unconfirmed",
+      error: null,
+      ledger_id: "ledger-day1",
+      sequence: 1,
       retained_from: 1,
     });
     addChatSend(tabId, {
@@ -377,6 +400,12 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     expect(reconciledCodex.echo).toBeDefined();
     expect(deliveryState(reconciledCodex)).toBe("delivered");
     expect(chatSendRetention(reconciledCodex)).toBe("settled");
+
+    // Cross-epoch uncertain bubble anchored at acp-a-29 MUST NOT confirm from codex-epoch-2's "codex question 0"!
+    const crossEpoch = readChatSends(tabId).find((send) => send.id === "old-acp-cross-epoch")!;
+    expect(crossEpoch.echo).toBeUndefined();
+    expect(deliveryState(crossEpoch)).toBe("uncertain");
+    expect(chatSendRetention(crossEpoch)).toBe("active");
 
     // Dismissed message in codex archived epoch remains hidden!
     const visibleAfterArchive = latest.enrichedMessages.map(({ msg }) => msg.id);

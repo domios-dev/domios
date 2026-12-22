@@ -440,7 +440,7 @@ fn page_scoped(
     }
     if matches!(owner, Owner::Archived { .. } | Owner::Visit(_)) {
         for row in &mut rows {
-            super::session_segments::scope_archived(row, session_id);
+            super::session_segments::scope_archived(row, session_id, native_session);
         }
     }
     Ok(rows)

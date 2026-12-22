@@ -89,32 +89,86 @@ function rowArchivedItemId(row: NormalizedChatMessage): string | undefined {
   return identity?.[2];
 }
 
+function rowArchiveScope(row: NormalizedChatMessage): string | undefined {
+  const keyed = /^(provider-session:\d+:[0-9a-f]{16}):.+$/.exec(row.id);
+  if (keyed) return keyed[1];
+  const visit = /^(provider-session:visit:[^:]+:[^:]+):.+$/.exec(row.id);
+  if (visit) return visit[1];
+  const plain = /^(provider-session:[^:]+):.+$/.exec(row.id);
+  if (plain) return plain[1];
+  return undefined;
+}
+
+interface BoundaryIndex {
+  exactById: Map<string, number>;
+  /** Session-scoped archived raw-id lookup (`${session}\0${itemId}` -> index, or `-1` if ambiguous across archive scopes). */
+  scopedItemBySession: Map<string, number>;
+}
+
+function scopedItemKey(session: string, itemId: string): string {
+  return `${session}\0${itemId}`;
+}
+
+function buildBoundaryIndex(rows: readonly NormalizedChatMessage[]): BoundaryIndex {
+  const exactById = new Map<string, number>();
+  const scopedItemBySession = new Map<string, number>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!exactById.has(row.id)) exactById.set(row.id, i);
+    const session = rowSessionId(row);
+    const archivedId = rowArchivedItemId(row);
+    if (!session || !archivedId) continue;
+    const key = scopedItemKey(session, archivedId);
+    const existing = scopedItemBySession.get(key);
+    if (existing == null) {
+      scopedItemBySession.set(key, i);
+    } else if (existing >= 0 && rowArchiveScope(rows[existing]) !== rowArchiveScope(row)) {
+      scopedItemBySession.set(key, -1);
+    }
+  }
+  return { exactById, scopedItemBySession };
+}
+
+function resolveBoundaryRowIndex(
+  rows: readonly NormalizedChatMessage[],
+  index: BoundaryIndex | undefined,
+  targetSession: string | null | undefined,
+  lastRowId: string | null | undefined,
+): number | undefined {
+  if (!index || !targetSession || !lastRowId) return undefined;
+  const exact = index.exactById.get(lastRowId);
+  if (exact != null && rowSessionId(rows[exact]) === targetSession) return exact;
+  const scoped = index.scopedItemBySession.get(scopedItemKey(targetSession, lastRowId));
+  if (scoped != null && scoped >= 0 && rowSessionId(rows[scoped]) === targetSession) return scoped;
+  return undefined;
+}
+
 /** Exact append-window match for a persisted uncertain send: requires a loaded `lastRowId`
- *  boundary in the send's own session, no intervening user turn, exact normalized text,
- *  and a timestamp at or after the send. Never guesses from timestamps or fuzzy text. */
+ *  boundary proven to belong to the send's exact session and archive epoch/visit, no intervening
+ *  user turn in that epoch, exact normalized text, and a timestamp at or after the send.
+ *  Rejects unknown ownership and cross-epoch candidates; never guesses from timestamps or fuzzy text. */
 function findBoundaryExactMatch(
   rows: readonly NormalizedChatMessage[],
   users: readonly number[],
   recorded: ReadonlySet<number>,
-  rowIndexById: ReadonlyMap<string, number> | undefined,
+  boundaryIndex: BoundaryIndex | undefined,
   send: ChatSend,
   targetSession: string | null | undefined,
-  allowUnknownRowSession: boolean,
 ): number | undefined {
   const lastRowId = send.echoBoundary?.lastRowId;
-  if (!lastRowId || !rowIndexById) return undefined;
-  const boundaryIdx = rowIndexById.get(lastRowId);
+  if (!targetSession || !lastRowId || !boundaryIndex) return undefined;
+  const boundaryIdx = resolveBoundaryRowIndex(rows, boundaryIndex, targetSession, lastRowId);
   if (boundaryIdx == null) return undefined;
+  const boundaryScope = rowArchiveScope(rows[boundaryIdx]);
   const wanted = normalizeChatText(send.content).toLowerCase();
   if (!wanted) return undefined;
   const sendAt = send.flowAtMs ?? send.sentAtMs;
   for (const candidate of users) {
     if (candidate <= boundaryIdx) continue;
     const row = rows[candidate];
-    const rowSession = rowSessionId(row);
-    if (targetSession != null && rowSession != null && rowSession !== targetSession) continue;
-    if (targetSession != null && rowSession == null && !allowUnknownRowSession) continue;
-    // Only the immediate next own-session user turn after `lastRowId` is bounded by it.
+    if (rowSessionId(row) !== targetSession) continue;
+    if (rowArchiveScope(row) !== boundaryScope) continue;
+    // Only the immediate next user turn in the send's exact session & epoch after `lastRowId` is bounded by it.
     if (recorded.has(candidate)) return undefined;
     if (rowEchoContent(row) !== wanted) return undefined;
     const rowAt = timestampMs(row.timestamp);
@@ -235,7 +289,7 @@ function claimPrecedesWindow(
   authority: TranscriptAuthority | null,
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow | null,
-  rowIndexById?: ReadonlyMap<string, number>,
+  boundaryIndex?: BoundaryIndex,
 ): boolean {
   if (window == null || send.matchedRow == null || authority?.sourceSessionId == null
     || send.matchedRow.source.source_session_id !== authority.sourceSessionId) return false;
@@ -244,7 +298,7 @@ function claimPrecedesWindow(
     return record.record_start < window.byteStart;
   }
   const boundary = send.echoBoundary?.sourceSessionId === authority.sourceSessionId ? send.echoBoundary : undefined;
-  return sendPrecedesWindow(send, boundary, rows, window, rowIndexById);
+  return sendPrecedesWindow(send, boundary, rows, window, boundaryIndex);
 }
 
 function sendPrecedesWindow(
@@ -252,10 +306,12 @@ function sendPrecedesWindow(
   boundary: SendEchoBoundary | undefined,
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow,
-  rowIndexById?: ReadonlyMap<string, number>,
+  boundaryIndex?: BoundaryIndex,
 ): boolean {
   const hasBoundaryRow = boundary?.lastRowId != null
-    && (rowIndexById ? rowIndexById.has(boundary.lastRowId) : rows.some(row => row.id === boundary.lastRowId));
+    && (boundaryIndex
+      ? resolveBoundaryRowIndex(rows, boundaryIndex, boundary.sourceSessionId, boundary.lastRowId) != null
+      : rows.some(row => row.id === boundary.lastRowId && rowSessionId(row) === boundary.sourceSessionId));
   if (hasBoundaryRow) return false;
   if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
     && boundary.endOffset >= window.byteStart) return false;
@@ -307,19 +363,12 @@ export function reconcileSends(
   const resolved = new Set<string>();
   const open: ChatSend[] = [];
   const needsRowIndex = sends.some((send) => send.echoBoundary?.lastRowId != null);
-  let rowIndexById: Map<string, number> | undefined;
-  if (needsRowIndex) {
-    rowIndexById = new Map<string, number>();
-    for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].id;
-      if (!rowIndexById.has(id)) rowIndexById.set(id, i);
-      const archivedId = rowArchivedItemId(rows[i]);
-      if (archivedId && !rowIndexById.has(archivedId)) rowIndexById.set(archivedId, i);
-    }
-  }
+  const boundaryIndex = needsRowIndex ? buildBoundaryIndex(rows) : undefined;
   const boundaries = new Map(sends.filter((send) => send.echoBoundary).map((send) => {
     const lastRowId = send.echoBoundary!.lastRowId;
-    const index = lastRowId == null ? -1 : (rowIndexById?.get(lastRowId) ?? -1);
+    const index = lastRowId == null
+      ? -1
+      : (resolveBoundaryRowIndex(rows, boundaryIndex, send.echoBoundary!.sourceSessionId, lastRowId) ?? -1);
     return [send.id, lastRowId != null && index < 0 ? rows.length : index];
   }));
   const sendsById = new Map(sends.map(send => [send.id, send]));
@@ -328,8 +377,8 @@ export function reconcileSends(
       && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
     if (send.held || send.unconfirmed || liveUnbounded) return false;
     if (windowStart != null) {
-      if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, rowIndexById)) return true;
-      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, rowIndexById)) return true;
+      if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;
+      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex)) return true;
     } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null) {
       const at = send.echo?.timestampMs ?? send.sentAtMs;
       if (at < oldestOwnRowMs) return true;
@@ -367,7 +416,7 @@ export function reconcileSends(
         const rowSession = rowSessionId(row);
         return row.id === send.hostSendId
           || ((send.routed || send.uncertain) && archivedItemId === send.hostSendId
-            && (sendSession == null || rowSession == null || rowSession === sendSession));
+            && rowSession != null && (sendSession == null || rowSession === sendSession));
       });
     if (hostRow != null) {
       recorded.add(hostRow);
@@ -490,7 +539,7 @@ export function reconcileSends(
           continue;
         }
         if (send.uncertain || (send.delivered && !send.unconfirmed)) {
-          const byBoundary = findBoundaryExactMatch(rows, users, recorded, rowIndexById, send, boundarySession, false);
+          const byBoundary = findBoundaryExactMatch(rows, users, recorded, boundaryIndex, send, boundarySession);
           if (byBoundary != null) {
             recorded.add(byBoundary);
             claim(send, byBoundary);
@@ -535,7 +584,7 @@ export function reconcileSends(
         continue;
       }
       const sameLaunch = send.echoBoundary?.sessionBindingNonce === authority?.sessionBindingNonce;
-      const byBoundary = findBoundaryExactMatch(rows, users, recorded, rowIndexById, send, session, false)
+      const byBoundary = findBoundaryExactMatch(rows, users, recorded, boundaryIndex, send, session)
         ?? (sameLaunch ? findSameLaunchOffsetExactMatch(rows, users, recorded, rowStarts, send, session) : undefined);
       if (byBoundary != null) {
         recorded.add(byBoundary);
@@ -613,6 +662,11 @@ export function reconcileArchivedSends(
   const users = archivedRows.flatMap((row, index) => (isUserAuthored(row) ? [index] : []));
   if (users.length === 0) return echoes;
   const recorded = new Set<number>();
+  const matchesArchivedSession = (row: NormalizedChatMessage, sendSession: string | null): boolean => {
+    const rowSession = rowSessionId(row);
+    if (rowSession == null) return false;
+    return sendSession == null || rowSession === sendSession;
+  };
 
   // Pass 1A: reserve every archived row already owned by a persisted echo or existing claim.
   for (const send of sends) {
@@ -631,24 +685,21 @@ export function reconcileArchivedSends(
     const byHost = send.hostSendId == null ? undefined : users.find((candidate) => {
       if (recorded.has(candidate)) return false;
       const row = archivedRows[candidate];
-      const rowSession = rowSessionId(row);
-      if (sendSession != null && rowSession != null && rowSession !== sendSession) return false;
+      if (!matchesArchivedSession(row, sendSession)) return false;
       return row.id === send.hostSendId || rowArchivedItemId(row) === send.hostSendId;
     });
     if (byHost != null) { recorded.add(byHost); continue; }
     const byToken = send.correlationId == null ? undefined : users.find((candidate) => {
       if (recorded.has(candidate)) return false;
       const row = archivedRows[candidate];
-      const rowSession = rowSessionId(row);
-      if (sendSession != null && rowSession != null && rowSession !== sendSession) return false;
+      if (!matchesArchivedSession(row, sendSession)) return false;
       return row.correlationId === send.correlationId;
     });
     if (byToken != null) { recorded.add(byToken); continue; }
     const byEcho = users.find((candidate) => {
       if (recorded.has(candidate)) return false;
       const row = archivedRows[candidate];
-      const rowSession = rowSessionId(row);
-      if (sendSession != null && rowSession != null && rowSession !== sendSession) return false;
+      if (!matchesArchivedSession(row, sendSession)) return false;
       return isRecordedEcho(existingEcho, row);
     });
     if (byEcho != null) recorded.add(byEcho);
@@ -663,8 +714,7 @@ export function reconcileArchivedSends(
     const hostRow = send.hostSendId == null ? undefined : users.find((candidate) => {
       if (recorded.has(candidate)) return false;
       const row = archivedRows[candidate];
-      const rowSession = rowSessionId(row);
-      if (sendSession != null && rowSession != null && rowSession !== sendSession) return false;
+      if (!matchesArchivedSession(row, sendSession)) return false;
       return row.id === send.hostSendId || rowArchivedItemId(row) === send.hostSendId;
     });
     if (hostRow != null) {
@@ -676,8 +726,7 @@ export function reconcileArchivedSends(
     const byToken = send.correlationId == null ? undefined : users.find((candidate) => {
       if (recorded.has(candidate)) return false;
       const row = archivedRows[candidate];
-      const rowSession = rowSessionId(row);
-      if (sendSession != null && rowSession != null && rowSession !== sendSession) return false;
+      if (!matchesArchivedSession(row, sendSession)) return false;
       return row.correlationId === send.correlationId;
     });
     if (byToken != null) {
@@ -690,18 +739,12 @@ export function reconcileArchivedSends(
     }
   }
 
-  // Pass 2: durable loaded `lastRowId` append-window exact match against unreserved archived rows only.
+  // Pass 2: durable loaded `lastRowId` append-window exact match against unreserved, session/epoch-proven archived rows only.
   if (pendingBoundary.length === 0) return echoes;
-  const rowIndexById = new Map<string, number>();
-  for (let i = 0; i < archivedRows.length; i++) {
-    const id = archivedRows[i].id;
-    if (!rowIndexById.has(id)) rowIndexById.set(id, i);
-    const archivedId = rowArchivedItemId(archivedRows[i]);
-    if (archivedId && !rowIndexById.has(archivedId)) rowIndexById.set(archivedId, i);
-  }
+  const archivedBoundaryIndex = buildBoundaryIndex(archivedRows);
   for (const send of pendingBoundary) {
     const match = findBoundaryExactMatch(
-      archivedRows, users, recorded, rowIndexById, send, send.echoBoundary!.sourceSessionId, true,
+      archivedRows, users, recorded, archivedBoundaryIndex, send, send.echoBoundary!.sourceSessionId,
     );
     if (match != null) {
       recorded.add(match);
