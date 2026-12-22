@@ -206,18 +206,14 @@ fn quoted_frame_in_owner_body_stays_plain_text_and_attachments_distribute() {
     ]);
     let fallback_attachment = ChatAttachment {
         id: "att-1".into(),
-        name: "note.txt".into(),
         mime_type: "text/plain".into(),
-        size: 12,
         path: None,
         data: None,
         url: None,
     };
     let matched_attachment = ChatAttachment {
         id: "att-2".into(),
-        name: "shot.png".into(),
         mime_type: "image/png".into(),
-        size: 42,
         path: Some("/tmp/shot.png".into()),
         data: None,
         url: None,

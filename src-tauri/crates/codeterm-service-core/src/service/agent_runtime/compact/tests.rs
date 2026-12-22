@@ -731,7 +731,7 @@ async fn sync_compact_publishes_compacting_state_clears_on_done_error_and_retire
         .unwrap()
         .unwrap();
     assert!(session.compaction.lock().is_compacting(epoch));
-    engine::stop_session_scoped(&svc, &tab, Some(epoch));
+    engine::stop(&svc, &tab).await.unwrap();
     assert!(!session.compaction.lock().is_compacting(epoch));
     {
         let mux = svc.mux.read();
