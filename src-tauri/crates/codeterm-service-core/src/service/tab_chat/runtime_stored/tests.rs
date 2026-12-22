@@ -632,3 +632,89 @@ fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
     assert_eq!(window.messages[3].id, "provider-agent-digest");
     assert!(window.messages[3].content.contains("inbound-digest"));
 }
+
+#[test]
+fn stored_owner_digest_serialized_response_preserves_literal_quoted_frames_on_reload() {
+    use crate::service::messenger::{MessageEnvelope, Messenger};
+    use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
+    use std::io::Write;
+
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let frame_only = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">frame-only</domios>"#;
+    let preface_own_line = "Include this marker too. The quoted example is literal owner text:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">example</domios>";
+    let body = format!(
+        "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=6c242ef2-f5e3-4fcb-982f-63e12df7752e ---\nFrom your owner:\n{frame_only}\n\n--- message 2/2 id=5270d373-8a7c-414b-9e77-5b1168df7c3d ---\nFrom your owner:\n{preface_own_line}\n"
+    );
+    let owner_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(&body)
+        .to_message();
+    let agent_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=11111111-1111-4111-8111-111111111111 ---\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">peer note</domios>\n\n--- message 2/2 id=22222222-2222-4222-8222-222222222222 ---\n<domios from=\"cli\">cli note</domios>\n",
+        )
+        .to_message();
+    {
+        let mut handle = file.reopen().unwrap();
+        for (id, wire, at) in [
+            ("provider-owner-quotes", owner_digest_wire, 1000_u64),
+            ("provider-agent-digest", agent_digest_wire, 2000_u64),
+        ] {
+            let record = serde_json::json!({
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "thread_id": "own",
+                    "turn_id": format!("turn-{at}"),
+                    "completed_at_ms": at,
+                    "item": {
+                        "id": id,
+                        "type": "UserMessage",
+                        "status": "completed",
+                        "content": [{"type": "text", "text": wire}],
+                    }
+                }
+            });
+            writeln!(handle, "{record}").unwrap();
+        }
+    }
+
+    let window =
+        read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
+            .unwrap();
+    let response = ChatStartResult {
+        kind: ChatStartKind::Snapshot,
+        file_length: Some(window.end),
+        text: String::new(),
+        offset_kind: ChatOffsetKind::Bytes,
+        start_offset: window.start,
+        offset: window.end,
+        pending: false,
+        messages: Some(window.messages),
+        archived_messages: None,
+        cursor: None,
+        source_session_id: Some("own".into()),
+        session_binding_nonce: Some("nonce".into()),
+        subscription_id: Some("sub".into()),
+        source_missing: false,
+    };
+    let wire = serde_json::to_value(&response).unwrap();
+    let messages = wire["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    for (idx, expected_id, expected_text) in [
+        (0, "6c242ef2-f5e3-4fcb-982f-63e12df7752e", frame_only),
+        (1, "5270d373-8a7c-414b-9e77-5b1168df7c3d", preface_own_line),
+    ] {
+        assert_eq!(messages[idx]["id"], expected_id);
+        assert_eq!(messages[idx]["type"], "user");
+        assert_eq!(messages[idx]["content"], expected_text);
+        assert!(messages[idx].get("inboundKind").is_none());
+        assert_eq!(messages[idx]["segmentsVersion"], ENVELOPE_GRAMMAR_VERSION);
+        assert_eq!(
+            messages[idx]["segments"],
+            serde_json::json!([{ "type": "text", "text": expected_text }])
+        );
+    }
+    assert_eq!(messages[2]["id"], "provider-agent-digest");
+    assert_eq!(messages[2]["segments"][0]["type"], "frame");
+}

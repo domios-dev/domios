@@ -624,6 +624,8 @@ fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
             id: record.send_id.clone(),
             kind: "user".into(),
             content: text.into(),
+            segments: Some(codeterm_wire::envelope::parse_envelope_without_frames(text)),
+            segments_version: Some(codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION),
             ..Default::default()
         }),
     }?;

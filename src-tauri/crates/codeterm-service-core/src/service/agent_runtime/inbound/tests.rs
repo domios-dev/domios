@@ -1031,3 +1031,110 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
     assert_eq!(displayed_head.attachments.unwrap(), input.attachments[..1]);
     assert_eq!(queued(svc, &tab), [later.send_id]);
 }
+
+#[test]
+fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_while_routed_keeps_card(
+) {
+    use crate::service::messenger::WorkOrigin;
+    use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
+
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.as_deref().unwrap();
+    let admit_owner = |text: &str| {
+        let reservation = store
+            .reserve(svc.user_send_authority(&tab).unwrap(), None, || {
+                svc.chat_send_ledger.reserve_identity()
+            })
+            .unwrap();
+        let record = store
+            .admit_with_follow_up_deferred_with_origin(
+                &reservation,
+                text,
+                text,
+                None,
+                None,
+                false,
+                false,
+                WorkOrigin::DirectOwner,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        record
+    };
+
+    let frame_only = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">frame-only</domios>"#;
+    let preface_own_line = "Include this marker too. The quoted example is literal owner text:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">example</domios>";
+    let head = admit_owner(frame_only);
+    let member = admit_owner(preface_own_line);
+    assert!(store.claim(&head, Some(thread)).unwrap());
+
+    let digest = begin_digest(svc, &tab, &session, &head, frame_only, &context).unwrap();
+    let input = super::super::transport::runtime_input(&digest.input).unwrap();
+    let mut head_row = session.maps.lock().written_input_row(
+        &head.send_id,
+        thread,
+        &input.text,
+        &input.attachments,
+    );
+    head_row.id = super::super::events::RuntimeMaps::written_input_id(thread, &head.send_id);
+    session.cache.lock().reconcile(head_row);
+    finish_digest(svc, &tab, &session, digest, false, Ok(()));
+
+    // Exact live-cache reload path (`runtime_stored::start_runtime` reads `session.cache.tail(200)`
+    // and normalizes each row with `ChatMsg::with_segments` before serializing `tab-chat-msg`).
+    let emitted: Vec<serde_json::Value> = session
+        .cache
+        .lock()
+        .tail(200)
+        .into_iter()
+        .map(|row| serde_json::to_value(row.with_segments()).unwrap())
+        .collect();
+    for (id, expected_text) in [
+        (&head.send_id, frame_only),
+        (&member.send_id, preface_own_line),
+    ] {
+        let row = emitted
+            .iter()
+            .find(|row| row["id"].as_str() == Some(id.as_str()))
+            .expect("owner batch row in live cache");
+        assert_eq!(row["type"], "user");
+        assert_eq!(row["content"], expected_text);
+        assert!(row.get("inboundKind").is_none());
+        assert_eq!(row["segmentsVersion"], ENVELOPE_GRAMMAR_VERSION);
+        assert_eq!(
+            row["segments"],
+            serde_json::json!([{ "type": "text", "text": expected_text }])
+        );
+    }
+
+    // Genuine host-framed routed batch keeps its sender card (`inboundKind` and `fromLabel`).
+    let (fixture2, tab2, _peer2, _cleanup2) = runtime_fixture_turn_scoped(SOURCE);
+    let svc2 = &fixture2.service;
+    svc2.bind_user_send_owner();
+    let store2 = &svc2.pending_delivery_payloads.user_sends;
+    let session2 = engine::for_tab(&tab2).unwrap();
+    let context2 = session2.context.lock().clone();
+    let thread2 = context2.thread_id.as_deref().unwrap();
+    let wire_one = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer one</domios>"#;
+    let wire_two = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer two</domios>"#;
+    let routed_head = admit_with_token(svc2, &tab2, wire_one, Some("runtime-envelope:tab-1"));
+    let routed_member = admit_with_token(svc2, &tab2, wire_two, Some("runtime-envelope:tab-2"));
+    assert!(store2.claim(&routed_head, Some(thread2)).unwrap());
+    let routed_digest =
+        begin_digest(svc2, &tab2, &session2, &routed_head, wire_one, &context2).unwrap();
+    finish_digest(svc2, &tab2, &session2, routed_digest, false, Ok(()));
+    let routed_row = session2
+        .cache
+        .lock()
+        .get(&routed_member.send_id)
+        .expect("routed member row in live cache")
+        .clone()
+        .with_segments();
+    assert_eq!(routed_row.inbound_kind.as_deref(), Some("tab"));
+    assert_eq!(routed_row.from_label.as_deref(), Some("Peer"));
+}
