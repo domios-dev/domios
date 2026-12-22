@@ -153,7 +153,7 @@ fn runtime_fixture_with_manifest_caps(
         manifest["capabilities"]["agentRuntime"]["turnScopedRequests"] = json!(["submitTurn"]);
         manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});
         manifest["capabilities"]["agentRuntime"]["requestMethods"]["interrupt"] =
-            json!(["fixture/cancel"]);
+            json!(["fixture/cancel", "fixture/interrupt"]);
     }
     if caps.holds_busy_sends {
         manifest["capabilities"]["agentRuntime"]["holdsBusySends"] = json!(true);

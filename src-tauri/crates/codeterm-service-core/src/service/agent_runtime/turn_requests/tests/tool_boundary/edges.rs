@@ -28,7 +28,7 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
                 thread_id: ctx.thread_id.clone().unwrap(),
                 binding_nonce: ctx.binding_nonce.clone(),
                 epoch: Some(ctx.epoch),
-                operation_id: "op-compact-1".into(),
+                operation_id: uuid::Uuid::new_v4().to_string(),
                 typed: true,
             };
             async move { compact_mod::operate(&svc, &tab, req).await }
@@ -387,16 +387,30 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-img"));
+        // Minimal valid 1x1 PNG on disk so prepare_image_input accepts both image attachments.
+        let png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let img1 = fixture.temp.path().join("one.png");
+        let img2 = fixture.temp.path().join("two.png");
+        std::fs::write(&img1, png_bytes).unwrap();
+        std::fs::write(&img2, png_bytes).unwrap();
+        let img1_str = img1.to_string_lossy().replace('\\', "/");
+        let img2_str = img2.to_string_lossy().replace('\\', "/");
         let _m1 = admit_person(
             svc,
             &tab,
-            "<attachment kind=\"image\" path=\"/tmp/one.png\" />\nIMG_ONE",
+            &format!("<attachment kind=\"image\" path=\"{img1_str}\" />\nIMG_ONE"),
         );
         let _m2 = admit_person(svc, &tab, "TEXT_TWO");
         let _m3 = admit_person(
             svc,
             &tab,
-            "<attachment kind=\"image\" path=\"/tmp/two.png\" />\nIMG_THREE",
+            &format!("<attachment kind=\"image\" path=\"{img2_str}\" />\nIMG_THREE"),
         );
 
         crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-img"), None));
@@ -415,8 +429,8 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         assert!(text.find("TEXT_TWO").unwrap() < text.find("IMG_THREE").unwrap());
         let attachments = merged["params"]["attachments"].as_array().unwrap();
         assert_eq!(attachments.len(), 2, "both image attachments must travel in the merged turn");
-        assert_eq!(attachments[0]["path"], "/tmp/one.png");
-        assert_eq!(attachments[1]["path"], "/tmp/two.png");
+        assert_eq!(attachments[0]["path"].as_str().unwrap().replace('\\', "/"), img1_str);
+        assert_eq!(attachments[1]["path"].as_str().unwrap().replace('\\', "/"), img2_str);
     }
 }
 

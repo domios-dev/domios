@@ -532,7 +532,14 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                 )
                 .unwrap();
                 assert_eq!(stopped["stopped"], json!(true));
-                let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
+                let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap_or_else(|e| {
+                    panic!(
+                        "natural end failed (proves_withdrawal={proves_withdrawal}): active={:?} queued={:?} m1={:?} err={e}",
+                        session.context.lock().active_turn_id,
+                        svc.pending_delivery_payloads.user_sends.queued(&tab).map(|v| v.len()),
+                        svc.chat_send_ledger.status(&m1.send_id),
+                    )
+                });
                 assert_eq!(merged["method"], "fixture/submit");
                 let text = merged["params"]["text"].as_str().unwrap();
                 assert!(text.contains("NOTOOL_1") && text.contains("NOTOOL_2") && text.contains("NOTOOL_3"));
@@ -546,7 +553,14 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                     (peer, merged)
                 });
                 crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-notool"), None));
-                let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
+                let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap_or_else(|e| {
+                    panic!(
+                        "natural end failed (proves_withdrawal={proves_withdrawal}): active={:?} queued={:?} m1={:?} err={e}",
+                        session.context.lock().active_turn_id,
+                        svc.pending_delivery_payloads.user_sends.queued(&tab).map(|v| v.len()),
+                        svc.chat_send_ledger.status(&m1.send_id),
+                    )
+                });
                 assert_eq!(merged["method"], "fixture/submit");
                 let text = merged["params"]["text"].as_str().unwrap();
                 assert!(text.contains("NOTOOL_1") && text.contains("NOTOOL_2") && text.contains("NOTOOL_3"));
