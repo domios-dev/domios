@@ -63,6 +63,16 @@ impl SecretFile {
 
     pub fn new_at(data_root: impl AsRef<Path>, service: &str) -> Self {
         let dir = data_root.as_ref();
+        let path = dir.join(".secrets");
+        let Some(_admitted) = writes::admit(&path) else {
+            return Self {
+                backend: Backend::InMemory {
+                    reason: "secret store closed".into(),
+                },
+                shadow: Arc::new(Mutex::new(std::collections::HashMap::new())),
+                available: false,
+            };
+        };
         if let Err(e) = std::fs::create_dir_all(dir) {
             log::warn!(
                 "[secrets/keychain] failed to create file backend dir {}: {} — falling back to in-memory",
@@ -77,7 +87,6 @@ impl SecretFile {
                 available: false,
             };
         }
-        let path = dir.join(".secrets");
         Self {
             backend: Backend::File {
                 path,
@@ -119,6 +128,7 @@ impl SecretFile {
     }
 
     pub fn set(&self, account: &str, value: &str) -> Result<(), SecretFileError> {
+        let _write = self.admit_write()?;
         let _lock = self.lock_backend()?;
         let mut shadow = self.shadow.lock();
         if let Backend::File { path, service } = &self.backend {
@@ -164,6 +174,7 @@ impl SecretFile {
     }
 
     pub fn delete(&self, account: &str) -> Result<(), SecretFileError> {
+        let _write = self.admit_write()?;
         let _lock = self.lock_backend()?;
         let mut shadow = self.shadow.lock();
         if let Backend::File { path, service } = &self.backend {
@@ -177,6 +188,7 @@ impl SecretFile {
         if prefix.is_empty() {
             return Err(SecretFileError::Other("Secret prefix is required".into()));
         }
+        let _write = self.admit_write()?;
         let _lock = self.lock_backend()?;
         let mut shadow = self.shadow.lock();
         let removed = match &self.backend {
@@ -218,11 +230,94 @@ impl SecretFile {
         Ok(removed)
     }
 
+    fn admit_write(&self) -> Result<Option<writes::Guard>, SecretFileError> {
+        match &self.backend {
+            Backend::File { path, .. } => writes::admit(path)
+                .map(Some)
+                .ok_or_else(|| SecretFileError::Unavailable("secret store closed".into())),
+            Backend::InMemory { .. } => Ok(None),
+        }
+    }
+
     fn lock_backend(&self) -> Result<Option<std::fs::File>, SecretFileError> {
         match &self.backend {
             Backend::File { path, .. } => lock_store(path).map(Some),
             Backend::InMemory { .. } => Ok(None),
         }
+    }
+}
+
+/// Wait for in-flight `.secrets` writes under `root` to finish without refusing later writes.
+pub fn drain_root(root: &Path, deadline: std::time::Duration) -> bool {
+    writes::drain(root, deadline)
+}
+
+/// Refuse new `.secrets` writes under `root` and wait for in-flight ones to finish.
+pub fn seal_root(root: &Path, deadline: std::time::Duration) -> bool {
+    writes::seal(root, deadline)
+}
+
+mod writes {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use parking_lot::{Condvar, Mutex};
+
+    struct State {
+        live: Vec<PathBuf>,
+        sealed: Vec<PathBuf>,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State {
+        live: Vec::new(),
+        sealed: Vec::new(),
+    });
+    static FINISHED: Condvar = Condvar::new();
+
+    pub(super) struct Guard(PathBuf);
+
+    pub(super) fn admit(path: &Path) -> Option<Guard> {
+        let mut state = STATE.lock();
+        if state.sealed.iter().any(|root| path.starts_with(root)) {
+            return None;
+        }
+        state.live.push(path.to_path_buf());
+        Some(Guard(path.to_path_buf()))
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut state = STATE.lock();
+            if let Some(index) = state.live.iter().position(|path| *path == self.0) {
+                state.live.swap_remove(index);
+            }
+            FINISHED.notify_all();
+        }
+    }
+
+    pub(super) fn drain(root: &Path, deadline: Duration) -> bool {
+        let mut state = STATE.lock();
+        !FINISHED
+            .wait_while_for(
+                &mut state,
+                |state| state.live.iter().any(|path| path.starts_with(root)),
+                deadline,
+            )
+            .timed_out()
+    }
+
+    pub(super) fn seal(root: &Path, deadline: Duration) -> bool {
+        let mut state = STATE.lock();
+        if !state.sealed.iter().any(|existing| existing == root) {
+            state.sealed.push(root.to_path_buf());
+        }
+        !FINISHED
+            .wait_while_for(
+                &mut state,
+                |state| state.live.iter().any(|path| path.starts_with(root)),
+                deadline,
+            )
+            .timed_out()
     }
 }
 
@@ -283,6 +378,8 @@ fn write_file_entry(
     account: &str,
     value: Option<&str>,
 ) -> Result<(), SecretFileError> {
+    let _write = writes::admit(path)
+        .ok_or_else(|| SecretFileError::Unavailable("secret store closed".into()))?;
     let _lock = lock_store(path)?;
     write_locked_file_entry(path, account, value)
 }
@@ -329,7 +426,9 @@ fn write_locked_file_entry(
             map.insert(account.to_string(), v.to_string());
         }
         None => {
-            map.remove(account);
+            if map.remove(account).is_none() {
+                return Ok(());
+            }
         }
     }
     let body = serde_json::to_string(&map)

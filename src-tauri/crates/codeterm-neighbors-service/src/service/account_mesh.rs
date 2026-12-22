@@ -41,12 +41,19 @@ pub const ACCOUNT_MESH_CHANGED: &str = "account-mesh-changed";
 #[derive(Default)]
 pub struct AccountMeshCell(OnceCell<Arc<AccountMeshService>>);
 
+impl AccountMeshCell {
+    pub(crate) fn get(&self) -> Option<&Arc<AccountMeshService>> {
+        self.0.get()
+    }
+}
+
 pub struct AccountMeshService {
     installation_id: String,
     pub mesh: Arc<AccountMesh>,
     listener: Arc<ListenerEndpoint>,
     mesh_state: watch::Sender<codeterm_mesh::account_mesh::AccountMeshState>,
     restored: AtomicBool,
+    refresh_tasks: parking_lot::Mutex<(bool, Vec<tokio::task::AbortHandle>)>,
 }
 
 impl AccountMeshService {
@@ -57,6 +64,14 @@ impl AccountMeshService {
 
     pub fn authority(&self) -> Arc<AccountAuthority> {
         Arc::new(AccountAuthority(self.mesh.clone()))
+    }
+
+    pub(crate) fn shutdown_refresh_tasks(&self) {
+        let mut tasks = self.refresh_tasks.lock();
+        tasks.0 = true;
+        for handle in tasks.1.drain(..) {
+            handle.abort();
+        }
     }
 }
 
@@ -442,6 +457,7 @@ impl NeighborsExt for ServiceContext {
                     listener,
                     mesh_state,
                     restored: AtomicBool::new(false),
+                    refresh_tasks: Default::default(),
                 }))
             })
             .await?;
@@ -486,9 +502,16 @@ impl NeighborsExt for ServiceContext {
         else {
             return;
         };
-        tokio::spawn(async move {
-            let _ = service.mesh.refresh(trigger).await;
+        let mut tasks = service.refresh_tasks.lock();
+        if tasks.0 {
+            return;
+        }
+        tasks.1.retain(|handle| !handle.is_finished());
+        let mesh = service.mesh.clone();
+        let task = tokio::spawn(async move {
+            let _ = mesh.refresh(trigger).await;
         });
+        tasks.1.push(task.abort_handle());
     }
 
     /// A plan change may lift the machine limit: re-enroll so a locked machine reopens live.

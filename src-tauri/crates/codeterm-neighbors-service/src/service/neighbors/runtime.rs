@@ -57,6 +57,8 @@ pub struct NeighborRuntimeCell {
     pub restore_access_notices: parking_lot::Mutex<std::collections::HashSet<String>>,
     registry_snapshot: parking_lot::Mutex<Option<Value>>,
     owner: parking_lot::Mutex<Option<tokio::sync::mpsc::Sender<owner::Request>>>,
+    owner_task: parking_lot::Mutex<Option<tokio::task::AbortHandle>>,
+    owner_closed: AtomicBool,
     pub generation: AtomicU64,
     listener_generation: AtomicU64,
     listeners: parking_lot::Mutex<listener::Slots>,

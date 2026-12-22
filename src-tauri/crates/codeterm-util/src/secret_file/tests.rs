@@ -224,3 +224,40 @@ fn credential_prefix_cleanup_preserves_sibling_roots_services_and_default_keys()
         "{invalid"
     );
 }
+
+#[test]
+fn deleting_an_absent_key_never_writes_an_empty_secrets_file() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SecretFile::new_at(root.path(), "domios.account");
+    store.delete("startup-identity").unwrap();
+    assert!(!root.path().join(".secrets").exists());
+}
+
+#[test]
+fn sealing_a_secret_root_waits_for_admitted_writes_and_refuses_later_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().to_path_buf();
+    let existing = SecretFile::new_at(&path, "test");
+    let guard = writes::admit(&path.join(".secrets")).unwrap();
+    assert!(!drain_root(&path, std::time::Duration::ZERO));
+    assert!(!seal_root(&path, std::time::Duration::ZERO));
+    drop(guard);
+    assert!(seal_root(&path, std::time::Duration::ZERO));
+    drop(root);
+    assert!(!path.exists());
+    assert!(matches!(
+        existing.set("k", "v"),
+        Err(SecretFileError::Unavailable(_))
+    ));
+    assert!(matches!(
+        existing.delete("k"),
+        Err(SecretFileError::Unavailable(_))
+    ));
+    assert!(matches!(
+        existing.delete_prefix("k"),
+        Err(SecretFileError::Unavailable(_))
+    ));
+    let reopened = SecretFile::new_at(&path, "test");
+    assert!(!reopened.is_available());
+    assert!(!path.exists());
+}

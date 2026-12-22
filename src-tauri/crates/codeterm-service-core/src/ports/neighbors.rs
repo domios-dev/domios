@@ -116,6 +116,7 @@ pub trait NeighborsPort: Send + Sync {
     ) -> Arc<dyn codeterm_account::session_revocation::SessionRevocationObserver>;
     fn stamp_neighbor_message(&self, envelope: MessageEnvelope) -> MessageEnvelope;
     fn unlock_account_mesh_after_plan_change(&self);
+    fn shutdown(&self) {}
 }
 pub type Factory = fn(ServiceState) -> Arc<dyn NeighborsPort>;
 pub type ExtensionRegistrar = fn(&mut ExtensionsBuilder);
@@ -380,6 +381,9 @@ impl NeighborsPort for RecordingNeighbors {
         self.calls
             .lock()
             .push("unlock_account_mesh_after_plan_change");
+    }
+    fn shutdown(&self) {
+        self.calls.lock().push("shutdown");
     }
 }
 #[cfg(test)]

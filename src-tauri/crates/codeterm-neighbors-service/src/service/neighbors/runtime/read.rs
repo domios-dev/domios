@@ -118,26 +118,32 @@ impl NeighborsExt for ServiceContext {
     }
 
     fn queue_neighbor_read(&self, friendship: &str, through: String, generation: u64) {
-        if self.require_neighbors_enabled().is_err() {
+        if self.require_neighbors_enabled().is_err()
+            || self.require_neighbor_generation(generation).is_err()
+        {
             return;
         }
-        let service = self.clone();
-        let friendship = friendship.to_owned();
-        tokio::spawn(async move {
-            if service.require_neighbor_generation(generation).is_err() {
-                return;
-            }
-            if let Err(error) = service
-                .neighbor_operation(owner::Operation::Read {
-                    friendship_id: friendship,
-                    through_message_id: through,
-                    expected_generation: generation,
-                })
-                .await
-            {
-                log::debug!("[neighbors] read receipt unavailable: {error}");
-            }
-        });
+        let has_account = self
+            .ext::<crate::service::account::AccountCell>()
+            .0
+            .get()
+            .is_some();
+        #[cfg(test)]
+        let has_account = has_account
+            || self
+                .try_ext::<super::FixtureKeyPortBinding>()
+                .and_then(|binding| binding.0.upgrade())
+                .is_some();
+        if !has_account {
+            return;
+        }
+        if let Err(error) = self.try_enqueue_neighbor_operation(owner::Operation::Read {
+            friendship_id: friendship.to_owned(),
+            through_message_id: through,
+            expected_generation: generation,
+        }) {
+            log::debug!("[neighbors] read receipt unavailable: {error}");
+        }
     }
 
     async fn commit_neighbor_incoming_ack(

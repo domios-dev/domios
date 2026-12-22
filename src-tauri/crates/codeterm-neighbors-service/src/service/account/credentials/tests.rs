@@ -20,6 +20,8 @@ fn credentials(root: &std::path::Path) -> AccountCredentials {
     AccountCredentials {
         local: Arc::new(ProtectedCredentials::new(root)),
         root: root.to_path_buf(),
+        migration: parking_lot::Mutex::new(None),
+        closed: AtomicBool::new(false),
     }
 }
 

@@ -37,6 +37,7 @@ fn register_extensions(builder: &mut ExtensionsBuilder) {
     builder.insert_late::<crate::service::account::AccountCredentialCell>();
     builder.insert_late::<crate::service::account::callable_admission::Changes>();
     builder.insert_late::<crate::service::account::startup::IdentityWriter>();
+    builder.insert_late::<crate::service::account::LoginSettlement>();
     builder.insert_late::<crate::service::account::logout::LogoutCell>();
     builder.insert_late::<crate::service::account_mesh::AccountMeshCell>();
     builder.insert_late::<crate::service::cloud_installation::CloudInstallation>();
@@ -222,5 +223,42 @@ impl NeighborsPort for NeighborPortImpl {
     }
     fn unlock_account_mesh_after_plan_change(&self) {
         self.svc().unlock_account_mesh_after_plan_change()
+    }
+    fn shutdown(&self) {
+        let Some(svc) = self.0.upgrade() else {
+            return;
+        };
+        if svc
+            .try_ext::<crate::service::neighbors::NeighborRuntimeCell>()
+            .is_some()
+        {
+            svc.cancel_neighbor_restoration();
+            svc.stop_neighbor_listeners();
+            svc.shutdown_neighbor_owner();
+        }
+        if svc
+            .try_ext::<crate::service::neighbors::updates::UpdateCell>()
+            .is_some()
+        {
+            svc.stop_neighbor_updates();
+        }
+        if let Some(settlement) = svc.try_ext::<crate::service::account::LoginSettlement>() {
+            settlement.abort();
+        }
+        if let Some(mesh) = svc
+            .try_ext::<crate::service::account_mesh::AccountMeshCell>()
+            .and_then(|cell| cell.get())
+        {
+            mesh.shutdown_refresh_tasks();
+        }
+        if let Some(credentials) = svc
+            .try_ext::<crate::service::account::AccountCredentialCell>()
+            .and_then(|cell| cell.get())
+        {
+            credentials.shutdown();
+        }
+        if let Some(writer) = svc.try_ext::<crate::service::account::startup::IdentityWriter>() {
+            writer.shutdown();
+        }
     }
 }

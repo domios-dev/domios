@@ -10,7 +10,12 @@ pub struct Request {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-pub struct IdentityWriter(Result<SyncSender<Request>, String>);
+struct Worker {
+    sender: Option<SyncSender<Request>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+pub struct IdentityWriter(parking_lot::Mutex<Result<Worker, String>>);
 
 impl Default for IdentityWriter {
     fn default() -> Self {
@@ -23,7 +28,14 @@ impl Default for IdentityWriter {
                     let _ = request.reply.send(result);
                 }
             });
-        Self(started.map(|_| sender).map_err(|error| error.to_string()))
+        Self(parking_lot::Mutex::new(
+            started
+                .map(|thread| Worker {
+                    sender: Some(sender),
+                    thread: Some(thread),
+                })
+                .map_err(|error| error.to_string()),
+        ))
     }
 }
 
@@ -34,10 +46,17 @@ impl IdentityWriter {
         backend: String,
         identity: Option<Identity>,
     ) -> Result<(), String> {
+        let sender = {
+            let state = self.0.lock();
+            state
+                .as_ref()
+                .map_err(Clone::clone)?
+                .sender
+                .clone()
+                .ok_or_else(|| "Account identity persistence stopped".to_owned())?
+        };
         let (reply, result) = oneshot::channel();
-        self.0
-            .as_ref()
-            .map_err(Clone::clone)?
+        sender
             .try_send(Request {
                 root,
                 backend,
@@ -48,5 +67,25 @@ impl IdentityWriter {
         result
             .await
             .map_err(|_| "Account identity persistence stopped".to_owned())?
+    }
+
+    pub fn shutdown(&self) {
+        let thread = {
+            let mut state = self.0.lock();
+            let Ok(worker) = state.as_mut() else {
+                return;
+            };
+            worker.sender.take();
+            worker.thread.take()
+        };
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for IdentityWriter {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

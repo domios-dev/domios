@@ -88,6 +88,8 @@ pub trait NeighborsExt {
         &self,
         operation: Operation,
     ) -> impl std::future::Future<Output = Result<Outcome, String>> + Send;
+    fn try_enqueue_neighbor_operation(&self, operation: Operation) -> Result<(), String>;
+    fn shutdown_neighbor_owner(&self);
     fn run_neighbor_operation(
         &self,
         generation: u64,
@@ -167,32 +169,24 @@ impl NeighborsExt for ServiceContext {
     }
 
     async fn neighbor_operation(&self, operation: Operation) -> Result<Outcome, String> {
-        #[cfg(test)]
-        let registry_changed = matches!(&operation, Operation::RegistryChanged);
-        let (reply, response) = oneshot::channel();
-        {
-            let mut owner = self.neighbor_cell().owner.lock();
-            let sender = owner.get_or_insert_with(|| {
-                let (sender, requests) = mpsc::channel::<Request>(32);
-                tokio::spawn(run(requests));
-                sender
-            });
-            sender
-                .try_send(Request {
-                    port: Box::new(self.clone()),
-                    generation: self.neighbor_cell().generation.load(Ordering::Acquire),
-                    operation,
-                    reply,
-                })
-                .map_err(|_| "Neighbor operation queue unavailable")?;
-        }
-        #[cfg(test)]
-        if registry_changed {
-            self.observe_neighbor_operation("activation_queued");
-        }
+        let response = enqueue_neighbor_operation(self, operation)?;
         response
             .await
             .map_err(|_| "Neighbor operation interrupted")?
+    }
+
+    fn try_enqueue_neighbor_operation(&self, operation: Operation) -> Result<(), String> {
+        let _ = enqueue_neighbor_operation(self, operation)?;
+        Ok(())
+    }
+
+    fn shutdown_neighbor_owner(&self) {
+        let cell = self.neighbor_cell();
+        cell.owner_closed.store(true, Ordering::Release);
+        cell.owner.lock().take();
+        if let Some(task) = cell.owner_task.lock().take() {
+            task.abort();
+        }
     }
 
     async fn run_neighbor_operation(
@@ -360,6 +354,44 @@ impl NeighborsExt for ServiceContext {
     }
 }
 
+fn enqueue_neighbor_operation(
+    service: &ServiceContext,
+    operation: Operation,
+) -> Result<oneshot::Receiver<Result<Outcome, String>>, String> {
+    let cell = service.neighbor_cell();
+    if cell.owner_closed.load(Ordering::Acquire) {
+        return Err("Neighbor operation queue closed".into());
+    }
+    #[cfg(test)]
+    let registry_changed = matches!(&operation, Operation::RegistryChanged);
+    let (reply, response) = oneshot::channel();
+    {
+        let mut owner = cell.owner.lock();
+        if cell.owner_closed.load(Ordering::Acquire) {
+            return Err("Neighbor operation queue closed".into());
+        }
+        let sender = owner.get_or_insert_with(|| {
+            let (sender, requests) = mpsc::channel::<Request>(32);
+            let task = tokio::spawn(run(requests));
+            *cell.owner_task.lock() = Some(task.abort_handle());
+            sender
+        });
+        sender
+            .try_send(Request {
+                port: Box::new(service.clone()),
+                generation: cell.generation.load(Ordering::Acquire),
+                operation,
+                reply,
+            })
+            .map_err(|_| "Neighbor operation queue unavailable")?;
+    }
+    #[cfg(test)]
+    if registry_changed {
+        service.observe_neighbor_operation("activation_queued");
+    }
+    Ok(response)
+}
+
 fn receiver_preparation_pending() -> String {
     "Neighbor receiver assignment committed; local preparation pending. Do not repeat receiver selection.".into()
 }
@@ -380,7 +412,9 @@ async fn run(mut requests: mpsc::Receiver<Request>) {
             .port
             .execute(request.generation, request.operation)
             .await;
-        let _ = request.reply.send(result);
+        if let Err(Err(error)) = request.reply.send(result) {
+            log::debug!("[neighbors] queued operation unavailable: {error}");
+        }
     }
 }
 

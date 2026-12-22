@@ -162,3 +162,18 @@ fn paid_startup_gate_crossing_expiry_never_installs_free_locks() {
     assert!(!account.gate().summary().enforcing);
     assert_ne!(account.snapshot().unwrap().entitlements.plan, Plan::Free);
 }
+
+#[tokio::test]
+async fn identity_writer_shutdown_joins_worker_and_refuses_later_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = IdentityWriter::default();
+    writer
+        .remember(root.path().to_path_buf(), "fixture".into(), None)
+        .await
+        .unwrap();
+    writer.shutdown();
+    assert!(writer
+        .remember(root.path().to_path_buf(), "fixture".into(), None)
+        .await
+        .is_err());
+}
