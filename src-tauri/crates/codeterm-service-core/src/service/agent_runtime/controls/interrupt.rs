@@ -558,6 +558,63 @@ fn interrupt_pressed(
             if target.turns.is_empty() && background && !had_compaction {
                 return Ok(());
             }
+            let can_interrupt_compaction_without_turn = had_compaction
+                && session
+                    .adapter
+                    .lock()
+                    .as_ref()
+                    .and_then(|adapter| adapter.agent_runtime())
+                    .is_some_and(|cap| {
+                        cap.async_compaction
+                            && cap
+                                .interrupt
+                                .as_ref()
+                                .is_some_and(|interrupt| interrupt.before_first_turn)
+                    });
+            if had_compaction
+                && target.turns.is_empty()
+                && !before_first
+                && !can_interrupt_compaction_without_turn
+            {
+                // Provider cannot interrupt without a turn id; wait for compaction to settle or expose a turn.
+                let deadline = tokio::time::Instant::now() + PRE_START_INTERRUPT_WAIT;
+                let observed_turn = loop {
+                    if !session.compaction.lock().is_compacting(target.epoch) {
+                        break None;
+                    }
+                    let current = session.context.lock().clone();
+                    if current.epoch != target.epoch
+                        || current.binding_nonce != target.nonce
+                        || current.thread_id.as_deref() != Some(target.thread.as_str())
+                    {
+                        return Err(RuntimeFailure::Superseded);
+                    }
+                    if let Some(turn_id) = current.active_turn_id {
+                        break Some(turn_id);
+                    }
+                    tokio::select! {
+                        changed = changes.changed() => {
+                            if changed.is_err() {
+                                return Err(RuntimeFailure::Superseded);
+                            }
+                        }
+                        changed = ended.changed() => {
+                            if changed.is_err() || ended.borrow().is_some() {
+                                return Err(ended.borrow().clone().unwrap_or(RuntimeFailure::PipeEof));
+                            }
+                        }
+                        _ = tokio::time::sleep_until(deadline) => {
+                            return Err(RuntimeFailure::Refused(
+                                "Compaction did not expose an interruptible turn before timeout".into(),
+                            ));
+                        }
+                    }
+                };
+                if let Some(turn_id) = observed_turn {
+                    run_interrupt(svc, &session, &process, &target.thread, Some(turn_id)).await?;
+                }
+                return Ok(());
+            }
             match run_interrupt(
                 svc,
                 &session,

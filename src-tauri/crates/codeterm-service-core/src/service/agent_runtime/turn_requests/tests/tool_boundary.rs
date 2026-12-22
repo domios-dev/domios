@@ -763,6 +763,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         };
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
+        svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
         let process = session.process.lock().clone().unwrap();
         let mut peer = BufReader::new(peer);
