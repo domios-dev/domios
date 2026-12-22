@@ -482,6 +482,7 @@ try {
       });
       await tick();
       failingQuery.emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Not enough messages to compact."] });
+      failingQuery.end();
       await compactFailed;
       assert.ok((t.mgr as any).compaction, "stalled teardown still owns compaction until bounded timeout");
       mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
