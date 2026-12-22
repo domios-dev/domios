@@ -481,6 +481,7 @@ impl crate::service::ServiceContext {
         let mut status = if held_before_readiness {
             self.chat_send_ledger
                 .set_user_pending_reason(&record.send_id, Some("awaiting_agent_ready"))
+                .or_else(|| self.chat_send_ledger.status(&record.send_id))
                 .unwrap_or(status)
         } else if super::super::agent_runtime::user_delivery::waits_behind_active_turn_on_admission(
             self,
@@ -492,9 +493,12 @@ impl crate::service::ServiceContext {
                     &record.send_id,
                     Some(super::super::agent_runtime::ACTIVE_TURN_HOLD),
                 )
+                .or_else(|| self.chat_send_ledger.status(&record.send_id))
                 .unwrap_or(status)
         } else {
-            status
+            self.chat_send_ledger
+                .status(&record.send_id)
+                .unwrap_or(status)
         };
         let path = store
             .body_path(&record)?

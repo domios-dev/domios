@@ -82,6 +82,7 @@ pub(crate) fn admit(
     let status = if record.held_before_readiness {
         svc.chat_send_ledger
             .set_user_pending_reason(&record.send_id, Some("awaiting_agent_ready"))
+            .or_else(|| svc.chat_send_ledger.status(&record.send_id))
             .unwrap_or(status)
     } else if super::user_delivery::waits_behind_active_turn_on_admission(svc, &record, text) {
         svc.chat_send_ledger
@@ -89,9 +90,12 @@ pub(crate) fn admit(
                 &record.send_id,
                 Some(super::turn_requests::ACTIVE_TURN_HOLD),
             )
+            .or_else(|| svc.chat_send_ledger.status(&record.send_id))
             .unwrap_or(status)
     } else {
-        status
+        svc.chat_send_ledger
+            .status(&record.send_id)
+            .unwrap_or(status)
     };
     svc.ui.emit(
         "chat-send-status",

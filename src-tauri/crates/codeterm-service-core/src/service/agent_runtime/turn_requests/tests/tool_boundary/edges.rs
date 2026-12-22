@@ -13,7 +13,7 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
             compact_method: Some("fixture/compact"),
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
@@ -82,7 +82,7 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
             async_compaction: true,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
@@ -142,7 +142,7 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -223,7 +223,7 @@ fn older_build_uncertain_steered_send_stays_unknown_and_never_replays_across_res
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     let mut peer = BufReader::new(peer);
     // Simulate a previous daemon epoch that wrote and left a steered send Uncertain.
@@ -259,7 +259,7 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
         proves_withdrawal: false,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -320,7 +320,7 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let mut peer = BufReader::new(peer);
@@ -381,7 +381,7 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let mut peer = BufReader::new(peer);
@@ -431,7 +431,7 @@ fn inbound_claim_is_off_when_mid_turn_input_is_true_and_on_when_false() {
             ..Default::default()
         };
         let (fixture, tab, _peer, _cleanup) =
-            runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let nonce = session.context.lock().binding_nonce.clone();

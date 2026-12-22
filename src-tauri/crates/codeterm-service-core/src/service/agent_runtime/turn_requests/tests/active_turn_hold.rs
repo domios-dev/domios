@@ -667,8 +667,8 @@ fn admit_queued_text(
 #[test]
 fn multiple_queued_sends_behind_active_turn_all_receive_active_turn_hold_and_merge_on_stop() {
     let source = SOURCE.replace("turnId:'turn'", "turnId:op.sendId").replace(
-        "params:{threadId:op.threadId}",
-        "params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text}",
+        "method:'fixture/submit',params:{threadId:op.threadId}",
+        "method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text}",
     );
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
     let svc = &fixture.service;

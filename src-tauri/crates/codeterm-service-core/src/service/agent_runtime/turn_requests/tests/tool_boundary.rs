@@ -20,19 +20,31 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+fn boundary_source(caps: FixtureCapabilities) -> String {
+    let turn_scoped = if caps.turn_scoped { "true" } else { "false" };
+    BOUNDARY_SOURCE.replace("__TURN_SCOPED__", turn_scoped)
+}
+
 const BOUNDARY_SOURCE: &str = r#"
+const TURN_SCOPED = __TURN_SCOPED__;
 module.exports = {
   runtimePlan(ctx, op) {
     if (op.kind === 'interrupt') {
       return {
         action: {
           kind: 'request',
-          call: { method: 'fixture/interrupt', params: { threadId: op.threadId, turnId: op.activeTurnId } }
+          call: {
+            method: 'fixture/interrupt',
+            params: { threadId: op.threadId, turnId: op.activeTurnId },
+            target: op.activeTurnId
+              ? { threadId: op.threadId, turnId: op.activeTurnId }
+              : { threadId: op.threadId }
+          }
         },
         state: null
       };
     }
-    if (op.kind === 'compact') {
+    if (op.kind === 'control' && op.action === 'compact') {
       return {
         action: {
           kind: 'request',
@@ -42,6 +54,9 @@ module.exports = {
       };
     }
     const method = op.activeTurnId ? 'fixture/steer' : 'fixture/submit';
+    const target = op.activeTurnId
+      ? { threadId: op.threadId, turnId: op.activeTurnId }
+      : (TURN_SCOPED ? { threadId: op.threadId, turnId: op.sendId } : undefined);
     return {
       action: {
         kind: 'request',
@@ -54,7 +69,7 @@ module.exports = {
             text: op.input.text,
             attachments: op.input.attachments || []
           },
-          target: { threadId: op.threadId, turnId: op.activeTurnId || op.sendId }
+          ...(target ? { target } : {})
         }
       },
       state: null
@@ -62,7 +77,7 @@ module.exports = {
   },
   runtimeResponse(ctx, op, state, reply) {
     if (op.kind === 'interrupt') return { kind: 'complete', result: { kind: 'done' } };
-    if (op.kind === 'compact') return { kind: 'complete', result: { kind: 'done' } };
+    if (op.kind === 'control') return { kind: 'complete', result: { kind: 'done' } };
     if (reply.kind === 'error') {
       return {
         kind: 'refused',
@@ -103,7 +118,18 @@ fn admit_person(svc: &ServiceContext, tab: &str, text: &str) -> UserSendRecord {
     let reservation = store
         .reserve(authority, Some(token), || svc.chat_send_ledger.reserve_identity())
         .unwrap();
-    let record = store.admit(&reservation, text, text, None).unwrap();
+    let record = store
+        .admit_with_follow_up_deferred_with_origin(
+            &reservation,
+            text,
+            text,
+            None,
+            None,
+            false,
+            false,
+            crate::service::messenger::WorkOrigin::Owner,
+        )
+        .unwrap();
     drop(reservation);
     svc.chat_send_ledger.admit_user(&record);
     if user_delivery_mod::waits_behind_active_turn_on_admission(svc, &record, text) {
@@ -122,7 +148,18 @@ fn admit_envelope(svc: &ServiceContext, tab: &str, id: &str, text: &str) -> User
             svc.chat_send_ledger.reserve_identity()
         })
         .unwrap();
-    let record = store.admit(&reservation, text, text, None).unwrap();
+    let record = store
+        .admit_with_follow_up_deferred_with_origin(
+            &reservation,
+            text,
+            text,
+            None,
+            None,
+            false,
+            false,
+            crate::service::messenger::WorkOrigin::Agent,
+        )
+        .unwrap();
     drop(reservation);
     svc.chat_send_ledger.admit_user(&record);
     record
@@ -290,7 +327,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
     ];
 
     for (label, caps, expected) in cases {
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let mut peer = BufReader::new(peer);
@@ -451,7 +488,7 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
                 ..Default::default()
             };
             let (fixture, tab, peer, _cleanup) =
-                runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+                runtime_fixture_with_capabilities(&boundary_source(caps), caps);
             let svc = &fixture.service;
             svc.bind_user_send_owner();
             let session = engine::for_tab(&tab).unwrap();
@@ -530,7 +567,7 @@ fn stop_with_proven_withdrawal_requeues_entire_mid_turn_digest_and_merges_with_h
         proves_withdrawal: true,
         ..Default::default()
     };
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
@@ -618,7 +655,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
@@ -688,7 +725,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             proves_withdrawal: false,
             ..Default::default()
         };
-        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(BOUNDARY_SOURCE, caps);
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         let process = session.process.lock().clone().unwrap();

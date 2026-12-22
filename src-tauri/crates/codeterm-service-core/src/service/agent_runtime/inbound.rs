@@ -665,6 +665,9 @@ pub(super) fn begin_digest_for_mode(
     let stopped_head = stop_admissions
         .as_ref()
         .is_some_and(|admissions| admissions.includes(head));
+    if joining_turn && !turn_requests::boundary::has_tool_boundary(session) {
+        return None;
+    }
     let active_mismatch = if joining_turn {
         session.context.lock().active_turn_id.is_none()
     } else {

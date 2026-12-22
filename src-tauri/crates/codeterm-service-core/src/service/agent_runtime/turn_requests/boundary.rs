@@ -30,7 +30,7 @@ pub(in crate::service::agent_runtime) fn effective_mid_turn_reply(
     session: &Session,
 ) -> RuntimeMidTurnReply {
     let state = session.state.lock();
-    if state.mid_turn_input {
+    if state.mid_turn_input || state.mid_turn_reply != RuntimeMidTurnReply::default() {
         return state.mid_turn_reply;
     }
     drop(state);
