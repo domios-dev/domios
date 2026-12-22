@@ -112,3 +112,23 @@ assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 
 assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, false) === "detached", "reaching the bottom mid-gesture with pinning deferred never pins before settle");
 assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, true) === "pinned", "settling at the bottom with pinning allowed reattaches");
 assert(chatViewportModeAfterScroll("pinned", { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }, { scrollHeight: 1000, scrollTop: 599.999, clientHeight: 400 }) === "pinned", "bottom rounding cannot detach the live tail");
+
+// Truncating dpr=1 scrollports round to the nearest integer pixel instead of flooring -1px on sub-pixel nudges.
+{
+  let top = 1000;
+  let sets = 0;
+  const flooringEl = {
+    scrollHeight: 5000,
+    clientHeight: 720,
+    ownerDocument: { defaultView: { devicePixelRatio: 1 } },
+    get scrollTop() { return top; },
+    set scrollTop(value: number) {
+      sets += 1;
+      top = Math.max(0, Math.min(Math.floor(value), 5000 - 720));
+    },
+  } as unknown as HTMLElement;
+  assert(writeChatScrollPosition(flooringEl, 1635.88, { before: 1000, nativeBefore: 1000 }) === 1636, "rounds .88 up to 1636 on flooring scrollport");
+  const setsBeforeNudge = sets;
+  assert(writeChatScrollPosition(flooringEl, 1635.85, { before: 1636, nativeBefore: 1636 }) === 1636, "sub-pixel -0.15px nudge stays at 1636 without flooring to 1635");
+  assert(sets === setsBeforeNudge, "sub-pixel no-op nudge skips DOM scrollTop write once quantization is known");
+}
