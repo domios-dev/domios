@@ -211,10 +211,14 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         .unwrap();
         assert_eq!(stopped["stopped"], json!(true));
         let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
-        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         let text = merged["params"]["text"].as_str().unwrap();
-        assert!(text.contains("STOP_CMP_1") && text.contains("STOP_CMP_2"), "{text}");
+        assert!(
+            text.contains("STOP_CMP_1") && text.contains("STOP_CMP_2"),
+            "merged={merged} queued={:?}",
+            svc.pending_delivery_payloads.user_sends.queued(&tab)
+        );
         assert!(text.find("STOP_CMP_1").unwrap() < text.find("STOP_CMP_2").unwrap());
+        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_no_pending_rpc(&mut peer);
         let _ = (m1, m2);
     }
