@@ -144,6 +144,8 @@ struct UserIndex {
     runtime_questions: crate::service::agent_runtime::questions::QuestionBook,
     #[serde(default)]
     runtime_observers: runtime_observers::WriteObservers,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stop_continuation: Option<continuity::StopContinuation>,
 }
 
 impl Default for UserIndex {
@@ -157,6 +159,7 @@ impl Default for UserIndex {
             dismissals: Vec::new(),
             runtime_questions: Default::default(),
             runtime_observers: Default::default(),
+            stop_continuation: None,
         }
     }
 }

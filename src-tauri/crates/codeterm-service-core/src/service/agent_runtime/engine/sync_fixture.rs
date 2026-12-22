@@ -83,6 +83,7 @@ pub struct FixtureCapabilities {
     pub proves_withdrawal: bool,
     pub async_compaction: bool,
     pub compact_method: Option<&'static str>,
+    pub no_before_first_turn: bool,
 }
 
 pub fn runtime_fixture_with_capabilities(
@@ -157,7 +158,9 @@ fn runtime_fixture_with_manifest_caps(
     }
     if caps.holds_busy_sends {
         manifest["capabilities"]["agentRuntime"]["holdsBusySends"] = json!(true);
-        manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});
+        if !caps.no_before_first_turn {
+            manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});
+        }
     }
     if caps.tool_boundary {
         manifest["capabilities"]["agentRuntime"]["toolBoundary"] = json!(true);

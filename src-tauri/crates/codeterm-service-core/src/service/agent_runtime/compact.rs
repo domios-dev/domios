@@ -376,9 +376,9 @@ async fn operate_with_source(
             .claim_request(context.epoch, &request.operation_id)
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
-        if async_compaction {
-            compaction.begin_compacting(context.epoch);
-        }
+    }
+    if async_compaction {
+        super::subscriber::compaction::begin_compacting(svc, &session, context.epoch);
     }
     log::debug!("[runtime-compact] tab={tab} request_admitted=true");
     let (result, _) = engine::run_submit_with_origin(
@@ -395,6 +395,7 @@ async fn operate_with_source(
     .await;
     let result = result.map_err(|error| {
         if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
+            session.control_changes.send_replace(());
             svc.wake_user_owner_on_state_change(tab);
         }
         match error {
@@ -411,6 +412,7 @@ async fn operate_with_source(
     })?;
     if !matches!(result, RuntimeResult::Done) {
         if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
+            session.control_changes.send_replace(());
             svc.wake_user_owner_on_state_change(tab);
         }
         return Err(CompactRefusal::coded(

@@ -642,9 +642,10 @@ pub(super) fn begin_digest(
     head_text: &str,
     context: &RuntimeContext,
 ) -> Option<Digest> {
-    begin_digest_for_mode(svc, tab, session, head, head_text, context, false)
+    begin_digest_for_mode(svc, tab, session, head, head_text, context, false, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn begin_digest_for_mode(
     svc: &ServiceContext,
     tab: &str,
@@ -653,6 +654,7 @@ pub(super) fn begin_digest_for_mode(
     head_text: &str,
     context: &RuntimeContext,
     joining_turn: bool,
+    max_acceptance_sequence: Option<u64>,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
     let stop_admissions = {
@@ -691,9 +693,14 @@ pub(super) fn begin_digest_for_mode(
     let mut trial = vec![(head.clone(), head_text.to_owned())];
     for mut next in store.queued(tab).ok()?.into_iter().filter(|next| {
         next.acceptance_sequence > head.acceptance_sequence
+            && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
             && !next.held_after_stop
             && (!joining_turn || !next.requeued_after_stop)
     }) {
+        // Never mix owner text and agent envelopes in one frame; each class batches in its own order.
+        if next.is_person_message() != head.is_person_message() {
+            continue;
+        }
         svc.chat_send_ledger.restore_user_record(&next);
         if next.authority != head.authority {
             match store.carry_held_send(&next, head.authority.clone()) {

@@ -165,4 +165,14 @@ pub(super) fn clear_restored(svc: &ServiceContext, tab: &str, nonce: &str, threa
             target.restored_from_snapshot = false;
         }
     }
+    if let Some(session) = super::for_tab(tab) {
+        let owner = svc.clone();
+        let tab_id = tab.to_owned();
+        drop(crate::async_runtime::spawn_blocking(move || {
+            if super::super::user_delivery::reconcile_idle_after_restart(&owner, &tab_id, &session)
+            {
+                owner.wake_user_owner_on_state_change(&tab_id);
+            }
+        }));
+    }
 }

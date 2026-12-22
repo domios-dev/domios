@@ -5,6 +5,7 @@ use super::super::engine::test_support::{runtime_fixture_with_capabilities, Fixt
 use super::*;
 
 mod edges;
+mod review_bounce;
 use crate::service::{
     chat_send_transaction::{
         ChatSendState, RPC_AWAITS_READ, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ, RPC_QUEUED_IN_TURN,

@@ -16,6 +16,30 @@ use std::{
 };
 
 const PRE_START_INTERRUPT_WAIT: Duration = Duration::from_secs(15);
+const COMPACTION_STOP_WAIT: Duration = Duration::from_secs(3);
+
+#[cfg(test)]
+static COMPACTION_STOP_WAIT_OVERRIDE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(in crate::service::agent_runtime) fn set_compaction_stop_wait_for_test(
+    duration: Option<Duration>,
+) {
+    let ms = duration.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1));
+    COMPACTION_STOP_WAIT_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Release);
+}
+
+fn compaction_stop_wait() -> Duration {
+    #[cfg(test)]
+    {
+        let ms = COMPACTION_STOP_WAIT_OVERRIDE_MS.load(std::sync::atomic::Ordering::Acquire);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    COMPACTION_STOP_WAIT
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum CompletionState {
@@ -387,6 +411,11 @@ fn interrupt_pressed(
                                     );
                                 }
                             }
+                            super::super::user_delivery::record_stop_policy(
+                                svc,
+                                tab,
+                                context.thread_id.clone(),
+                            );
                         }
                         if let IdleStopQueue::Withdrawn(send_id) = decision {
                             drop(svc.chat_send_ledger.take_user_submit_claim(&send_id));
@@ -463,6 +492,11 @@ fn interrupt_pressed(
                         );
                     }
                 }
+                super::super::user_delivery::record_stop_policy(
+                    svc,
+                    tab,
+                    context.thread_id.clone(),
+                );
             }
         }
         let process = session
@@ -554,6 +588,7 @@ fn interrupt_pressed(
             Vec::new()
         };
         let tools = process.capture_tools().await;
+        let mut compaction_unconfirmed = false;
         let interrupted = async {
             if target.turns.is_empty() && background && !had_compaction {
                 return Ok(());
@@ -576,8 +611,9 @@ fn interrupt_pressed(
                 && !before_first
                 && !can_interrupt_compaction_without_turn
             {
-                // Provider cannot interrupt without a turn id; wait for compaction to settle or expose a turn.
-                let deadline = tokio::time::Instant::now() + PRE_START_INTERRUPT_WAIT;
+                // Provider cannot interrupt without a turn id; wait briefly for compaction to settle
+                // or expose a turn, then release the hold honestly rather than refusing Stop.
+                let deadline = tokio::time::Instant::now() + compaction_stop_wait();
                 let observed_turn = loop {
                     if !session.compaction.lock().is_compacting(target.epoch) {
                         break None;
@@ -604,14 +640,18 @@ fn interrupt_pressed(
                             }
                         }
                         _ = tokio::time::sleep_until(deadline) => {
-                            return Err(RuntimeFailure::Refused(
-                                "Compaction did not expose an interruptible turn before timeout".into(),
-                            ));
+                            compaction_unconfirmed = true;
+                            break None;
                         }
                     }
                 };
                 if let Some(turn_id) = observed_turn {
-                    run_interrupt(svc, &session, &process, &target.thread, Some(turn_id)).await?;
+                    if run_interrupt(svc, &session, &process, &target.thread, Some(turn_id))
+                        .await
+                        .is_err()
+                    {
+                        compaction_unconfirmed = true;
+                    }
                 }
                 return Ok(());
             }
@@ -626,6 +666,10 @@ fn interrupt_pressed(
             {
                 Ok(()) => {}
                 Err(RuntimeFailure::Refused(first_refusal)) => {
+                    if had_compaction && target.turns.is_empty() {
+                        compaction_unconfirmed = true;
+                        return Ok(());
+                    }
                     let Some(root_turn) = pre_start_root.as_deref() else {
                         return Err(RuntimeFailure::Refused(first_refusal));
                     };
@@ -677,15 +721,19 @@ fn interrupt_pressed(
                 }
                 Err(other) => return Err(other),
             }
-            wait(
-                svc,
-                &session,
-                &target,
-                &mut changes,
-                &mut ended,
-                Duration::from_secs(30),
-            )
-            .await
+            let wait_bound = if had_compaction && target.turns.is_empty() {
+                compaction_stop_wait()
+            } else {
+                Duration::from_secs(30)
+            };
+            match wait(svc, &session, &target, &mut changes, &mut ended, wait_bound).await {
+                Ok(()) => Ok(()),
+                Err(RuntimeFailure::Deadline) if had_compaction => {
+                    compaction_unconfirmed = true;
+                    Ok(())
+                }
+                Err(other) => Err(other),
+            }
         }
         .await;
         let degrade = |reason: RuntimeFailure| {
@@ -730,9 +778,22 @@ fn interrupt_pressed(
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
             if had_compaction {
-                session.compaction.lock().end_compacting(target.epoch);
+                if compaction_unconfirmed {
+                    session.compaction.lock().mark_outcome_unknown(target.epoch);
+                    super::super::subscriber::tell(
+                        svc,
+                        &session,
+                        &format!("compaction-stop-unconfirmed-{}", target.epoch),
+                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown. Queued messages were released without repeating the compaction request.",
+                    );
+                }
+                if session.compaction.lock().end_compacting(target.epoch) {
+                    session.control_changes.send_replace(());
+                }
             }
             mark_stop_batch(&session, &context, press.as_ref());
+        } else if had_compaction && session.compaction.lock().end_compacting(target.epoch) {
+            session.control_changes.send_replace(());
         }
         drop(permit);
         if had_turn && ended {

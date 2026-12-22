@@ -240,6 +240,24 @@ async fn publish_with_origin(
             }
             _ => None,
         };
+        let idle_turn_for_continuation = match &runtime {
+            RuntimeEvent::TurnUpdated {
+                thread_id,
+                turn_id,
+                state: RuntimeTurnState::Idle,
+                detail,
+                ..
+            } if Some(thread_id) == context.thread_id.as_ref()
+                && super::super::model::accepts_turn_transition(
+                    session.context.lock().active_turn_id.as_deref(),
+                    turn_id.as_deref(),
+                    &RuntimeTurnState::Idle,
+                ) =>
+            {
+                Some((thread_id.clone(), turn_id.clone(), *detail))
+            }
+            _ => None,
+        };
         let chat_item = matches!(runtime, RuntimeEvent::ItemUpdated { .. });
         incomplete = incomplete.and(retry);
         let handling = match &runtime {
@@ -311,6 +329,20 @@ async fn publish_with_origin(
             }
         }
         apply(svc, session, epoch, at, runtime, origin, &evidence);
+        if let Some((thread, turn, detail)) = idle_turn_for_continuation {
+            let owner = svc.clone();
+            let tab = context.tab_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::super::user_delivery::on_turn_ended(
+                    &owner,
+                    &tab,
+                    &thread,
+                    turn.as_deref(),
+                    detail,
+                );
+            })
+            .await;
+        }
         if let Some(stall) = stall {
             super::super::parent_push::dispatch(svc, session, stall);
         }
@@ -523,6 +555,7 @@ fn apply(
         } if owned(&thread_id) => {
             if !matches!(origin, PublishOrigin::HostRows) {
                 super::super::turn_requests::observe_item(svc, session, &context, &item);
+                super::compaction::observe_error_item(svc, session, epoch, &item);
             }
             if item.tool_name.as_deref() == Some("update_plan") {
                 let owner = svc.clone();

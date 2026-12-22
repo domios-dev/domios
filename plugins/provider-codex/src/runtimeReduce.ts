@@ -470,7 +470,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         break;
       }
       case "error": {
-        if (turnId) events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,params.error,params.willRetry === true,ctx.settings.model),params)});
+        const errorTurn = turnId ?? state.activeTurnId;
+        if (errorTurn) {
+          events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,errorTurn,params.error,params.willRetry === true,ctx.settings.model),params)});
+        } else if (params.willRetry !== true) {
+          events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,`thread-error-${state.seq+1}`,params.error,false,ctx.settings.model),params)});
+        }
         break;
       }
       default: {

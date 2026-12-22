@@ -105,11 +105,21 @@ pub(crate) fn holds_submit(session: &Session, text: &str) -> bool {
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
+enum CompletionFlush {
+    #[default]
+    Idle,
+    /// Last foreground tool completed; drain captures the eligible snapshot ceiling on entry.
+    Armed,
+    /// Flushing the captured snapshot: owner batch first, then agent envelopes, then idle.
+    Draining { through: u64, owner_done: bool },
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(in crate::service::agent_runtime) struct ToolBoundaryState {
     epoch: u64,
     turn_id: Option<String>,
     open_tools: HashSet<String>,
-    completion_flush_armed: bool,
+    completion_flush: CompletionFlush,
 }
 
 impl ToolBoundaryState {
@@ -122,14 +132,14 @@ impl ToolBoundaryState {
             self.epoch = epoch;
             self.turn_id = active_turn_id.map(str::to_owned);
             self.open_tools.clear();
-            self.completion_flush_armed = false;
+            self.completion_flush = CompletionFlush::Idle;
         }
     }
 
     pub(in crate::service::agent_runtime) fn clear(&mut self) {
         self.turn_id = None;
         self.open_tools.clear();
-        self.completion_flush_armed = false;
+        self.completion_flush = CompletionFlush::Idle;
     }
 
     /// Observes a normalized `ChatMsg` on the active turn.
@@ -166,14 +176,14 @@ impl ToolBoundaryState {
             (false, Some("running")) => {
                 let was_empty = self.open_tools.is_empty();
                 self.open_tools.insert(item.id.clone());
-                self.completion_flush_armed = false;
+                self.completion_flush = CompletionFlush::Idle;
                 proves_withdrawal && was_empty && has_queued
             }
             (true, _)
             | (false, Some("completed" | "failed" | "error" | "interrupted" | "abandoned")) => {
                 let removed = self.open_tools.remove(&item.id);
                 if removed && self.open_tools.is_empty() && !proves_withdrawal && has_queued {
-                    self.completion_flush_armed = true;
+                    self.completion_flush = CompletionFlush::Armed;
                     true
                 } else {
                     false
@@ -198,12 +208,47 @@ impl ToolBoundaryState {
         if proves_withdrawal {
             !self.open_tools.is_empty()
         } else {
-            self.open_tools.is_empty() && self.completion_flush_armed
+            self.open_tools.is_empty() && !matches!(self.completion_flush, CompletionFlush::Idle)
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn begin_completion_snapshot(
+        &mut self,
+        epoch: u64,
+        active_turn_id: Option<&str>,
+        max_sequence: u64,
+    ) -> Option<(u64, bool)> {
+        if active_turn_id.is_none()
+            || self.epoch != epoch
+            || self.turn_id.as_deref() != active_turn_id
+            || !self.open_tools.is_empty()
+        {
+            return None;
+        }
+        match self.completion_flush {
+            CompletionFlush::Idle => None,
+            CompletionFlush::Armed => {
+                self.completion_flush = CompletionFlush::Draining {
+                    through: max_sequence,
+                    owner_done: false,
+                };
+                Some((max_sequence, false))
+            }
+            CompletionFlush::Draining {
+                through,
+                owner_done,
+            } => Some((through, owner_done)),
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn mark_completion_owner_done(&mut self) {
+        if let CompletionFlush::Draining { owner_done, .. } = &mut self.completion_flush {
+            *owner_done = true;
         }
     }
 
     pub(in crate::service::agent_runtime) fn consume_completion_flush(&mut self) {
-        self.completion_flush_armed = false;
+        self.completion_flush = CompletionFlush::Idle;
     }
 }
 
@@ -243,7 +288,7 @@ pub(in crate::service::agent_runtime) fn observe_item(
 
 pub(in crate::service::agent_runtime) fn observe_turn_update(
     svc: &crate::service::ServiceContext,
-    session: &Session,
+    session: &std::sync::Arc<Session>,
     context: &codeterm_plugin::agent_runtime::RuntimeContext,
     state: &codeterm_plugin::agent_runtime::RuntimeTurnState,
     detail: Option<codeterm_plugin::agent_runtime::RuntimeTurnDetail>,
@@ -253,7 +298,7 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
     match state {
         RuntimeTurnState::Working => {
             if detail == Some(RuntimeTurnDetail::Compacting) {
-                session.compaction.lock().begin_compacting(context.epoch);
+                super::super::subscriber::compaction::begin_compacting(svc, session, context.epoch);
             } else if session.compaction.lock().end_compacting(context.epoch) {
                 session.control_changes.send_replace(());
                 svc.wake_user_owner_on_state_change(&context.tab_id);

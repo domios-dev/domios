@@ -241,7 +241,6 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     let mut peer = BufReader::new(peer);
 
     crate::async_runtime::block_on(publish_working(svc, &session, "turn-env"));
-    let owner_msg = admit_person(svc, &tab, "OWNER_QUEUED");
     let env_msg = admit_envelope(
         svc,
         &tab,
@@ -249,7 +248,8 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
         "<domios from=\"tab\" label=\"Worker\">REPORT_1</domios>",
     );
 
-    // Stop interrupts turn-env: owner_msg goes out, env_msg stays parked with stopped_by_person!
+    // Stop with NO queued owner messages interrupts turn-env and keeps env_msg parked until
+    // the owner sends a new message (surviving a daemon restart).
     let server = crate::async_runtime::spawn({
         let svc = svc.clone();
         let session = session.clone();
@@ -258,9 +258,7 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
             assert_eq!(stop_req["method"], "fixture/interrupt");
             reply_ok(&mut peer, &stop_req["id"], json!({})).await;
             publish_idle(&svc, &session, Some("turn-env"), Some(RuntimeTurnDetail::Interrupted)).await;
-            let owner_turn = read_rpc(&mut peer).await;
-            reply_ok(&mut peer, &owner_turn["id"], json!({ "idle": true })).await;
-            (peer, owner_turn)
+            peer
         }
     });
     let stopped = crate::async_runtime::block_on(
@@ -268,12 +266,8 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     )
     .unwrap();
     assert_eq!(stopped["stopped"], json!(true));
-    let (mut peer, owner_turn) = crate::async_runtime::block_on(server).unwrap();
+    let mut peer = crate::async_runtime::block_on(server).unwrap();
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-
-    let owner_text = owner_turn["params"]["text"].as_str().unwrap();
-    assert!(owner_text.contains("OWNER_QUEUED"));
-    assert!(!owner_text.contains("REPORT_1"), "Stop must park agent envelopes, not send them");
 
     // Verify parked envelope is persisted on disk and survives a simulated daemon restart!
     let restarted_store = UserSendStore::open(fixture.temp.path()).unwrap();
@@ -302,7 +296,7 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     assert!(r1["params"]["text"].as_str().unwrap().contains("OWNER_FOLLOWUP"));
     assert!(r2["params"]["text"].as_str().unwrap().contains("REPORT_1"));
     assert_no_pending_rpc(&mut peer);
-    let _ = (owner_msg, next_owner);
+    let _ = next_owner;
 }
 
 #[test]
