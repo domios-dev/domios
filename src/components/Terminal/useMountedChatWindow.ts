@@ -101,11 +101,24 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const anchorFrameRef = useRef<MountedViewport | null>(null);
   const velocityRef = useRef<ChatScrollVelocityState | null>(null);
   const flushingRef = useRef(false);
+  const topSpacerRef = useRef<HTMLDivElement>(null);
+  const bottomSpacerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const extentGuardRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  // The cache stores content coordinates so native-only movement can reuse its rows.
+  const layoutEpochRef = useRef(0);
+  const measuredRowsRef = useRef<{
+    stamp: ChatRowsLayoutStamp & { elements: readonly HTMLElement[] };
+    measured: MountedRowTops;
+  } | null>(null);
   if (keyRef.current !== sessionKey) {
     keyRef.current = sessionKey;
     driftRef.current = 0;
     translationRef.current = 0;
     anchorFrameRef.current = null;
+    measuredRowsRef.current = null;
+    layoutEpochRef.current += 1;
     velocityRef.current = null;
     heights.current.clear();
     transcriptRef.current = undefined;
@@ -146,11 +159,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     }
     return next;
   }, [rows, sessionKey]);
-  const topSpacerRef = useRef<HTMLDivElement>(null);
-  const bottomSpacerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const extentGuardRef = useRef<HTMLDivElement>(null);
-  const rowsRef = useRef<HTMLDivElement>(null);
   const seekingStart = !followTailRef.current && startIntentRef.current !== "none";
   const anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
   const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
@@ -173,12 +181,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const live = useRef({ transcript, range, active, prependVersion });
   const continuedTopRef = useRef<string | undefined>(undefined);
   const pendingRangeRef = useRef(range);
-  // The cache stores content coordinates so native-only movement can reuse its rows.
-  const layoutEpochRef = useRef(0);
-  const measuredRowsRef = useRef<{
-    stamp: ChatRowsLayoutStamp & { elements: readonly HTMLElement[] };
-    measured: MountedRowTops;
-  } | null>(null);
   const measureRows = useCallback((el: HTMLElement, origin: number): MountedRowTops => {
     const container = rowsRef.current;
     if (!container) return mountedRowTops(el, mountedRowElements(el), origin);
