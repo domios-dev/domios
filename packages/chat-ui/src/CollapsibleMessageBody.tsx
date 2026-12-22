@@ -119,7 +119,8 @@ function useCollapseScrollStability(
   return (container: HTMLElement | null) => {
     const scrollEl = findScrollContainer(container);
     const button = buttonRef.current;
-    if (!scrollEl || !button) return;
+    // Managed chat scrollers own disclosure anchoring so collapse never double-adjusts scrollTop.
+    if (!scrollEl || !button || scrollEl.dataset.chatScrollManaged === "true") return;
     pendingAnchorRef.current = { scrollEl, beforeButtonTop: button.getBoundingClientRect().top };
   };
 }

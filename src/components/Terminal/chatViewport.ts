@@ -16,7 +16,8 @@ export type ChatViewportIntent =
   | { kind: "tail" }
   | { kind: "restore"; bookmark: ChatScrollBookmark }
   | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
-  | { kind: "position"; top: number };
+  | { kind: "position"; top: number }
+  | { kind: "disclosure"; intent: "expand" | "collapse"; shift: number; scrollTopBefore: number };
 
 interface ChatScrollCorrection {
   delta: number;
@@ -81,6 +82,10 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
   sample.delta = previous + actual - nativeBefore;
   sample.expected = actual;
   return actual;
+}
+
+export function isWritingChatScrollPosition(el: HTMLElement): boolean {
+  return scrollCorrections.get(el)?.writing === true;
 }
 
 export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {

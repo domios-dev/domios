@@ -12,6 +12,7 @@ import {
   chatScrollTopAfterPrepend,
   getPersistedChatScrollState,
   isProgrammaticScrollWrite,
+  isWritingChatScrollPosition,
   isChatViewportAtBottom,
   isChatViewportNearBottom,
   writeChatScrollPosition,
@@ -28,8 +29,16 @@ import {
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
 
-import { chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
+import { CHAT_TAIL_TOLERANCE_PX, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
   shouldRevealNewerChatRows, type ChatViewportNotice } from "./chatScrollDecisions";
+import {
+  chatDisclosureAnchorShift,
+  clearPendingChatDisclosure,
+  measureChatDisclosureAfter,
+  reconcilePendingChatDisclosure,
+  registerChatDisclosureHost,
+  type PendingChatDisclosure,
+} from "./chatDisclosureAnchor";
 import { chatOverflowAnchorFor } from "./chatAnchorAuthority";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
@@ -293,8 +302,19 @@ export function useChatScroll({
           if (intent.alignment === "nearest" && top >= before) requested = Math.max(before, top + rect.height - el.clientHeight);
           break;
         }
+        case "disclosure": {
+          const max = Math.max(0, el.scrollHeight - el.clientHeight);
+          const clamped = Math.max(0, Math.min(max, intent.scrollTopBefore + intent.shift));
+          if (intent.intent === "expand" && mode === "pinned" && clamped < max - CHAT_TAIL_TOLERANCE_PX) {
+            mode = "detached";
+          }
+          requested = clamped;
+          break;
+        }
       }
-      const target = chatScrollWriteTarget(el, requested, false);
+      const target = intent.kind === "disclosure"
+        ? (Math.abs(requested - before) >= 0.01 ? requested : null)
+        : chatScrollWriteTarget(el, requested, false);
       if (target != null) writeChatScrollPosition(el, target);
       lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
     }
@@ -330,6 +350,7 @@ export function useChatScroll({
 
   gestureStartRef.current = (detail) => {
     const el = scrollRef.current;
+    clearPendingChatDisclosure(el);
     const previousNativeTop = lastNativeTopRef.current;
     const currentNativeTop = el ? chatNativeScrollTop(el) : null;
     const alreadyMovedUp = el != null
@@ -420,9 +441,30 @@ export function useChatScroll({
     pinToBottom();
   }, [pinToBottom, resetGesture]);
 
+  const applyDisclosureAnchor = useCallback((pending: PendingChatDisclosure): boolean => {
+    const el = scrollRef.current;
+    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0) return false;
+    const shift = chatDisclosureAnchorShift(pending, measureChatDisclosureAfter(el, pending));
+    if (shift == null) return false;
+    cancelStartSeek();
+    if (userScrollingRef.current) resetGesture();
+    const mode = moveViewport(el, {
+      kind: "disclosure",
+      intent: pending.intent,
+      shift,
+      scrollTopBefore: pending.scrollTop,
+    });
+    setMode(mode, el, mode === "pinned" ? "pin" : "scroll");
+    if (mode === "pinned") setShowScrollDown(false);
+    else updateScrollDown(el);
+    return true;
+  }, [cancelStartSeek, moveViewport, resetGesture, scrollRef, setMode, updateScrollDown, userScrollingRef]);
+
   const handleContentLayout = useCallback(() => {
+    const el = scrollRef.current;
+    if (el && reconcilePendingChatDisclosure(el)) return;
     if (activeRef.current && modeRef.current === "pinned") pinToBottom();
-  }, [pinToBottom]);
+  }, [pinToBottom, scrollRef]);
 
   const detach = useCallback(() => {
     const el = scrollRef.current;
@@ -431,7 +473,8 @@ export function useChatScroll({
 
   const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
-    if (!active || loading || el.clientHeight === 0) return;
+    if (!active || loading || el.clientHeight === 0 || isWritingChatScrollPosition(el)) return;
+    reconcilePendingChatDisclosure(el);
     const scrollTop = el.scrollTop;
     const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
     const nativeTop = chatNativeScrollTop(el, scrollTop);
@@ -534,10 +577,13 @@ export function useChatScroll({
   // Geometry outside React commits reaches the writer only here: scroller box, content border box (insets) and rows.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !active || typeof ResizeObserver === "undefined") return;
+    if (!el || !active) return;
+    const unregisterDisclosure = registerChatDisclosureHost(el, "scroll", applyDisclosureAnchor);
+    if (typeof ResizeObserver === "undefined") return unregisterDisclosure;
     const observed = observedRef.current;
     const observer = new ResizeObserver(() => {
       if (el.clientHeight === 0) return;
+      if (reconcilePendingChatDisclosure(el)) return;
       // A finger holding a pinned view (longer than a tap) keeps it where it is: content arriving underneath detaches
       // the view and offers the jump, rather than snapping to the new bottom when the finger lifts. A tap still re-pins.
       if (modeRef.current === "pinned" && holdingView() && !isChatViewportAtBottom(el)) {
@@ -551,11 +597,12 @@ export function useChatScroll({
     observer.observe(el);
     observeContent(el);
     return () => {
+      unregisterDisclosure();
       observer.disconnect();
       observed.clear();
       observerRef.current = null;
     };
-  }, [active, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, sessionKey, setMode, updateScrollDown]);
+  }, [active, applyDisclosureAnchor, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, sessionKey, setMode, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;

@@ -335,6 +335,7 @@
   "src/components/Terminal/useMountedChatWindow.drift.test.tsx",
   "src/components/Terminal/useMountedChatWindow.hideShow.test.tsx",
   "src/components/Terminal/useChatScroll.tail.test.tsx",
+  "src/components/Terminal/useChatScroll.disclosure.test.tsx",
   "src/components/Terminal/useChatScroll.wheelDetach.test.tsx",
   "src/components/Terminal/useChatScroll.separator.test.tsx",
   "src/components/Terminal/useChatScroll.newer.test.tsx",
