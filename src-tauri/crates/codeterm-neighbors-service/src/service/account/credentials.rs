@@ -5,14 +5,7 @@ use codeterm_account::{
 };
 pub use codeterm_service_core::service::neighbor_account::{credential_root, AccountDataRoot};
 use codeterm_service_core::service::ServiceContext;
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub(crate) const MESH_INSTALLATION_KEY: &str = "domios-account-mesh-installation-key";
 pub fn credential_name(provider: &str) -> String {
@@ -22,18 +15,10 @@ pub fn credential_name(provider: &str) -> String {
 pub struct AccountCredentials {
     local: Arc<ProtectedCredentials>,
     root: PathBuf,
-    migration: parking_lot::Mutex<Option<tokio::task::AbortHandle>>,
-    closed: AtomicBool,
 }
 
 #[derive(Default)]
 pub struct AccountCredentialCell(tokio::sync::OnceCell<Arc<AccountCredentials>>);
-
-impl AccountCredentialCell {
-    pub(crate) fn get(&self) -> Option<&Arc<AccountCredentials>> {
-        self.0.get()
-    }
-}
 
 pub trait NeighborsExt {
     fn account_credentials(
@@ -61,18 +46,7 @@ impl AccountCredentials {
             tokio::task::spawn_blocking(move || Arc::new(ProtectedCredentials::new(local_root)))
                 .await
                 .map_err(|_| "Cannot initialize account credential file".to_owned())?;
-        Ok(Self {
-            local,
-            root,
-            migration: parking_lot::Mutex::new(None),
-            closed: AtomicBool::new(false),
-        })
-    }
-    pub fn shutdown(&self) {
-        self.closed.store(true, Ordering::Release);
-        if let Some(task) = self.migration.lock().take() {
-            task.abort();
-        }
+        Ok(Self { local, root })
     }
     async fn blocking<T: Send + 'static>(
         &self,
@@ -110,12 +84,9 @@ impl AccountCredentials {
         provider: String,
         account: Arc<Account>,
     ) {
-        if self.closed.load(Ordering::Acquire) {
-            return;
-        }
         let credentials = self.clone();
         let root = self.root.clone();
-        let task = tokio::spawn(async move {
+        tokio::spawn(async move {
             let legacy = LegacyStores {
                 store,
                 native: Arc::new(NativeLegacy(root.to_string_lossy().into_owned())),
@@ -135,15 +106,6 @@ impl AccountCredentials {
                 let _ = account.refresh().await;
             }
         });
-        let handle = task.abort_handle();
-        if let Some(previous) = self.migration.lock().replace(handle) {
-            previous.abort();
-        }
-        if self.closed.load(Ordering::Acquire) {
-            if let Some(task) = self.migration.lock().take() {
-                task.abort();
-            }
-        }
     }
     async fn migrate_named(&self, name: &str, source: &dyn LegacySource) -> bool {
         let owned = name.to_owned();

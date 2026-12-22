@@ -643,14 +643,6 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
         Err(error) => errors.push(error.to_string()),
     }
     surfaces.wait();
-    running.service.neighbors().shutdown();
-    let secret_root = running
-        .service
-        .account_data_root()
-        .unwrap_or_else(|_| codeterm_paths::data_dir());
-    if !codeterm_util::secret_file::seal_root(&secret_root, std::time::Duration::from_secs(5)) {
-        errors.push("Secret store writes did not finish before shutdown".into());
-    }
     running.service.revoke_all_tab_credentials();
     let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
     if stopped_plugin_execs > 0 {

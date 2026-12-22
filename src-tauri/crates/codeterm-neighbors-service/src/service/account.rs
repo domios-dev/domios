@@ -47,12 +47,6 @@ impl LoginSettlement {
             settlement.await.expect("sign-in settlement task");
         }
     }
-
-    pub(crate) fn abort(&self) {
-        if let Some(settlement) = self.0.lock().take() {
-            settlement.abort();
-        }
-    }
 }
 
 pub struct AnalyticsIdentity(codeterm_analytics::Worker);
@@ -256,10 +250,10 @@ impl NeighborsExt for ServiceContext {
                     }
                     if let Ok(root) = self.account_data_root() {
                         let backend = credential_provider.clone();
-                        let writer = self
-                            .extensions
-                            .get_or_init(startup::IdentityWriter::default);
-                        let _ = writer.remember(root, backend, None).await;
+                        let _ = tokio::task::spawn_blocking(move || {
+                            startup::remember(&root, &backend, None)
+                        })
+                        .await;
                     }
                 }
                 #[cfg(not(any(test, feature = "test-support")))]
@@ -378,15 +372,11 @@ impl NeighborsExt for ServiceContext {
                 }
             }
         });
-        if let Some(previous) = self
+        *self
             .extensions
             .get_or_init(LoginSettlement::default)
             .0
-            .lock()
-            .replace(settlement)
-        {
-            previous.abort();
-        }
+            .lock() = Some(settlement);
         Ok(id)
     }
     async fn finish_account_login_with_browser(

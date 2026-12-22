@@ -59,11 +59,8 @@ impl Drop for FixtureDir {
         // A detached task can outlive the test; its blocking write must not recreate the dir.
         let writes_finished =
             super::data_dir_writes::seal(&path, std::time::Duration::from_secs(5));
-        let secret_writes_finished =
-            codeterm_util::secret_file::seal_root(&path, std::time::Duration::from_secs(5));
         if !std::thread::panicking() {
             assert!(writes_finished, "fixture data dir writes finish");
-            assert!(secret_writes_finished, "fixture secret store writes finish");
         }
         match dir.close() {
             Ok(()) => {}
@@ -862,18 +859,6 @@ impl ServiceFixture {
 
 impl Drop for ServiceFixture {
     fn drop(&mut self) {
-        self.service.neighbors().shutdown();
-        if let Ok(root) = self.service.account_data_root() {
-            if root != self.temp.path() {
-                let drained = codeterm_util::secret_file::drain_root(
-                    &root,
-                    std::time::Duration::from_secs(5),
-                );
-                if !std::thread::panicking() {
-                    assert!(drained, "fixture persistent secret store writes finish");
-                }
-            }
-        }
         if let Some(apps) = self
             .service
             .try_ext::<crate::service::workspace_apps::WorkspaceAppsRegistry>()
