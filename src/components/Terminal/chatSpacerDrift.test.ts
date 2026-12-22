@@ -209,7 +209,8 @@ test("matchChatShiftAnchor prefers a row starting inside the viewport over a str
     [{ ...straddling, height: 420.45 }, { ...visible, top: 520.45 }],
     470,
   );
-  assert.deepEqual(matched, { index: 1, shift: 0.45 });
+  assert.equal(matched?.index, 1);
+  assert.ok(Math.abs((matched?.shift ?? 0) - 0.45) < 1e-9);
 });
 
 test("chatSpacerAfterLayout holds sub-pixel drift idle without folding until accumulated shifts reach 1px", () => {
