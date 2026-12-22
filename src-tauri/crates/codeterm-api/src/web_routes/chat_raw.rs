@@ -77,7 +77,7 @@ pub async fn chat_raw_start(
             subscription_id,
             known_window,
             follow_tail || remote,
-            remote,
+            true,
         );
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",

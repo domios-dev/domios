@@ -278,4 +278,13 @@ test("settled local sends are pruned by age while active and recent sends surviv
     ["fresh-delivered", "legacy-retried-fresh", "old-uncertain", "old-held"],
   );
   assert.equal(decodeChatSend(encodeChatSend("tab", freshDelivered))?.settledAtMs, freshAt);
+
+  // Once a submit_unconfirmed send reconciles to a transcript echo, it becomes settled and expires normally.
+  const reconciledUnconfirmed: DeliverySend = {
+    ...oldActiveUnconfirmed,
+    id: "reconciled-uncertain",
+    echo: { content: "uncertain", timestampMs: oldActiveUnconfirmed.sentAtMs + 500 },
+  };
+  assert.equal(isSettledSendExpired(reconciledUnconfirmed, now), true);
+  assert.deepEqual(retainChatSends([reconciledUnconfirmed], now), []);
 });

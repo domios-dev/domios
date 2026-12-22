@@ -296,12 +296,13 @@ export function isChatSendDismissalMarker(value: unknown): value is ChatSendDism
 }
 
 export function chatSendRetention(send: DeliverySend): "active" | "settled" {
+  const state = deliveryState(send);
+  if (state === "delivered") return "settled";
   const unresolvedStatus = send.status?.state === "held" || send.status?.state === "written"
     || send.status?.state === "submit_unconfirmed" || send.requestUncertain === true;
   if (unresolvedStatus) return "active";
   if (send.dismissed) return "settled";
-  const state = deliveryState(send);
-  return state === "delivered" || state === "failed" ? "settled" : "active";
+  return state === "failed" ? "settled" : "active";
 }
 
 export function settledSendTimestampMs(

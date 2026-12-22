@@ -59,16 +59,26 @@ test("untokened echoes use the source append boundary even when the displayed or
 });
 
 test("a send never reconciles against another bound session or launch", () => {
-  for (const replacement of [
-    { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
-    { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" },
-  ]) {
-    const rotated = reduceTranscript(history, { kind: "delta", authority: replacement, range: null,
-      rows: [{ ...user("foreign"), correlationId: "send-a" }] }).state;
-    const result = projectTranscript(rotated, [send("send-a")]);
-    assert.deepEqual(result.pending.map((row) => row.id), ["send-a"]);
-    assert.equal(result.echoes.size, 0);
-  }
+  const otherSession = reduceTranscript(history, {
+    kind: "delta",
+    authority: { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
+    range: null,
+    rows: [{ ...user("foreign"), correlationId: "send-a" }],
+  }).state;
+  const foreignSessionResult = projectTranscript(otherSession, [send("send-a")]);
+  assert.equal(foreignSessionResult.echoes.size, 0);
+  assert.deepEqual(foreignSessionResult.pending, []);
+  assert.deepEqual([...foreignSessionResult.outside], ["send-a"]);
+
+  const otherLaunch = reduceTranscript(history, {
+    kind: "delta",
+    authority: { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" },
+    range: null,
+    rows: [{ ...user("foreign"), correlationId: "send-a" }],
+  }).state;
+  const otherLaunchResult = projectTranscript(otherLaunch, [send("send-a")]);
+  assert.deepEqual(otherLaunchResult.pending.map((row) => row.id), ["send-a"]);
+  assert.equal(otherLaunchResult.echoes.size, 0);
 });
 
 test("an inherited user row cannot be an appended echo", () => {
@@ -434,7 +444,7 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
     delivered: true,
     echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "launch-1", lastRowId: "today-a1", endOffset: 520_000 },
   };
-  // 4. Truly unsent (failed) send from yesterday: NEVER dropped.
+  // 4. Truly unsent (failed) send from yesterday: stays outside today's page until yesterday's page loads.
   const yesterdayFailed: ChatSend = {
     id: "yesterday-failed",
     correlationId: "yesterday-failed",
@@ -448,8 +458,19 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
   assert.equal(result.outside.has("yesterday-matched"), true, "yesterday's matched JSONL send must be marked outside despite live rows and clock skew");
   assert.equal(result.outside.has("yesterday-echoed"), true, "yesterday's echoed send outside the loaded window must be marked outside");
   assert.equal(result.outside.has("fresh-skewed"), false, "brand-new send with slow phone clock whose boundary is loaded must NOT be hidden");
-  assert.equal(result.outside.has("yesterday-failed"), false, "truly unsent send from yesterday must never be hidden");
-  assert.deepEqual(result.pending.map(item => item.id).sort(), ["fresh-skewed", "yesterday-failed"]);
-  assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed"), false);
-  assert.equal(result.rows.some(row => row.id === "yesterday-failed"), true);
+  assert.equal(result.outside.has("yesterday-failed"), true, "failed send from yesterday's unloaded page stays out of today's page");
+  assert.deepEqual(result.pending.map(item => item.id), ["fresh-skewed"]);
+  assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed" || row.id === "yesterday-failed"), false);
+
+  const withYesterday = reduceTranscript(pagedToday, {
+    kind: "backfill",
+    authority,
+    range: { start: 0, end: 500_000 },
+    rows: [
+      { id: "yesterday-row", type: "assistant", content: "yesterday reply", sourceSessionId: "own-session", timestamp: String(yesterday - 1_000) },
+    ],
+  }).state;
+  const pagedBack = projectTranscript(withYesterday, [yesterdayFailed, freshSkewed], "source");
+  assert.equal(pagedBack.outside.has("yesterday-failed"), false);
+  assert.equal(pagedBack.rows.some(row => row.id === "yesterday-failed"), true);
 });

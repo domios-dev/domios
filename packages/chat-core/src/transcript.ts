@@ -130,6 +130,11 @@ function ownedRows(
   const sourceSessionId = authority.sourceSessionId ?? undefined;
   return rows.map((row) => {
     if (archived) {
+      if (row.sourceRecord?.kind === "structured" && row.sourceRecord.thread_id) {
+        return { ...row, sourceSessionId: row.sourceRecord.thread_id, archivedSourceItemId: row.archivedSourceItemId ?? row.sourceRecord.item_id };
+      }
+      const keyed = /^provider-session:\d+:[0-9a-f]{16}:(.+)$/.exec(row.id);
+      if (keyed) return { ...row, archivedSourceItemId: keyed[1] };
       const identity = /^provider-session:(?:visit:[^:]+:)?([^:]+):(.+)$/.exec(row.id);
       if (identity) return { ...row, sourceSessionId: identity[1], archivedSourceItemId: identity[2] };
     }
@@ -1077,7 +1082,8 @@ function unloadedHistoryWindow(
 ): UnloadedHistoryWindow | null {
   const session = state.authority?.sourceSessionId;
   const backfillCursor = transcriptBackfillCursor(state);
-  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0)) return null;
+  const hasCurrentGap = rows.some(row => row.timelineMarker?.kind === "history_gap" && row.timelineMarker.cursor !== "archived_visit");
+  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0 && !hasCurrentGap)) return null;
   const ranged = state.segments.filter(segment => segment.range != null);
   const held = ranged.length > 0 ? segmentRowIds(ranged) : null;
   let oldest: number | null = null;

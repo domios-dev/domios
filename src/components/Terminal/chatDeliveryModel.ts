@@ -421,6 +421,7 @@ export function deliveryProjectionSends(
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
         unconfirmed: hostDoubtsDelivery(send),
+        uncertain: state === "uncertain" && !hostSaysUnread(send),
         // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
         echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
         echoEligible: state !== "failed",

@@ -142,6 +142,7 @@ export {
   captureSendEchoBoundary,
   matchesMatchedRow,
   outsideClaimedRecordSpace,
+  reconcileArchivedSends,
   type ChatSend,
   type MatchedRow,
   type MatchedRowRecord,

@@ -429,4 +429,41 @@ describe("chatTailWindowModel", () => {
     expect(newerMessageLabel(0, true)).toBe("Show newer messages");
     expect(newerMessageLabel(0, false)).toBe("Scroll to latest");
   });
+
+  it("keeps deep-history anchors inside expanded leading-gap archive pages without falling back to tail mode", () => {
+    const gap: NormalizedChatMessage = {
+      id: "leading-archive-gap",
+      type: "system",
+      content: "Earlier history is not loaded.",
+      timelineMarker: { kind: "history_gap", source: "provider_session", session_id: "0:0011223344556677", before_offset: 0, cursor: "archived_visit" },
+    };
+    const archived: NormalizedChatMessage[] = Array.from({ length: 120 }, (_, i) => ({
+      id: `arch-${i}`,
+      type: i % 2 === 0 ? "user" : "assistant",
+      content: `archived-${i}`,
+      seq: i,
+    }));
+    const messages = [gap, ...syntheticTranscript(600)];
+    const cache = createEnrichmentCache();
+    const result = projectBoundedChatWindow({
+      messages,
+      windowSize: CHAT_READING_SIZE,
+      followTail: false,
+      anchorKey: "arch-80",
+      startIdentity: null,
+      endIdentity: { sourceId: "arch-80" },
+      projectSlice: (rawSlice, includesLeadingGap) => {
+        const expanded = includesLeadingGap && rawSlice[0]?.id === gap.id
+          ? [...archived, ...rawSlice.slice(1)]
+          : rawSlice;
+        const entries = chatWindowRows(enrichTimelineItems(reduceToolEvents(expanded, "/repo", false), cache));
+        return { entries, leadingGap: null };
+      },
+    });
+    expect(result.sliceStart).toBe(0);
+    expect(result.unprojectedOlderCount).toBe(0);
+    expect(result.unprojectedNewerCount).toBeGreaterThan(0);
+    expect(result.projection.entries.some((entry) => entry.msg.id === "arch-80")).toBe(true);
+    expect(result.projection.entries.some((entry) => entry.msg.id === "m-599")).toBe(false);
+  });
 });
