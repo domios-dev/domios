@@ -8,6 +8,8 @@ use super::{
     engine::{self, Session},
     subscriber, turn_requests, user_delivery,
 };
+#[cfg(test)]
+use crate::service::chat_send_transaction::ChatSendState;
 use crate::service::{
     chat_send_transaction::SendLiveBinding,
     messenger::{AgentInput, MessageEnvelope, Messenger},
