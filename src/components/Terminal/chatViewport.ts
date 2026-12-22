@@ -123,9 +123,6 @@ export function chatViewportModeAfterScroll(
   allowPin = true,
 ): ChatViewportMode {
   const layoutChanged = chatViewportLayoutChanged(previous, viewport);
-  if (currentMode === "pinned" && !isChatViewportAtBottom(viewport) && viewport.scrollTop < previous.scrollTop - 0.5) {
-    return "detached";
-  }
   if (layoutChanged && (!userScrolling || !chatUserScrollChanged(previous, viewport))) return currentMode;
   if (currentMode === "pinned" && isChatViewportAtBottom(viewport)) return "pinned";
   if (viewport.scrollTop < previous.scrollTop) return "detached";

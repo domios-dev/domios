@@ -320,15 +320,6 @@ export function useChatScroll({
     setShowScrollDown(false);
   }, [cancelStartSeek, setMode, userScrollingRef, moveViewport]);
 
-  const userScrolledUpFromTail = useCallback((el: HTMLDivElement): boolean => {
-    if (isChatViewportAtBottom(el)) return false;
-    const scrollTop = el.scrollTop;
-    const nativeTop = chatNativeScrollTop(el, scrollTop);
-    const previousNativeTop = lastNativeTopRef.current;
-    if (previousNativeTop != null && nativeTop < previousNativeTop - 0.5) return true;
-    return !isProgrammaticScrollWrite(el, scrollTop) && scrollTop < lastViewportRef.current.scrollTop - 0.5;
-  }, []);
-
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
       chatScrollDiagnostic(sessionKeyRef.current, "jump_ignored_owned", { owned: true });
@@ -382,27 +373,14 @@ export function useChatScroll({
     if (!older) updateScrollDown(el);
   }, [persist, readMountedAnchor, reconcileDetachedLayout, updateScrollDown, userScrollingRef, moveViewport]);
 
-  const repairTail = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el || !activeRef.current || !isChatScrollReady("pinned", loadingRef.current, messageCountRef.current) || userScrollingRef.current) return;
-    if (userScrolledUpFromTail(el)) {
-      lastNativeTopRef.current = chatNativeScrollTop(el, el.scrollTop);
-      lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
-      setMode("detached", el, "scroll");
-      updateScrollDown(el);
-      return;
-    }
-    pinToBottom();
-  }, [pinToBottom, setMode, updateScrollDown, userScrolledUpFromTail, userScrollingRef]);
-
   const followSend = useCallback(() => {
     resetGesture();
     pinToBottom();
   }, [pinToBottom, resetGesture]);
 
   const handleContentLayout = useCallback(() => {
-    if (activeRef.current && modeRef.current === "pinned") repairTail();
-  }, [repairTail]);
+    if (activeRef.current && modeRef.current === "pinned") pinToBottom();
+  }, [pinToBottom]);
 
   const detach = useCallback(() => {
     const el = scrollRef.current;
@@ -523,7 +501,7 @@ export function useChatScroll({
       if (modeRef.current === "pinned" && holdingView() && !isChatViewportAtBottom(el)) {
         setMode("detached", el, "hold");
         updateScrollDown(el);
-      } else if (modeRef.current === "pinned") repairTail();
+      } else if (modeRef.current === "pinned") pinToBottom();
       else if (seekingStartRef.current) moveViewport(el, { kind: "start", seeking: true });
       else holdContentAnchor(el);
     });
@@ -535,7 +513,7 @@ export function useChatScroll({
       observed.clear();
       observerRef.current = null;
     };
-  }, [active, holdContentAnchor, holdingView, moveViewport, observeContent, repairTail, sessionKey, setMode, updateScrollDown]);
+  }, [active, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, sessionKey, setMode, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -606,7 +584,7 @@ export function useChatScroll({
     }
 
     if (modeRef.current === "pinned") {
-      repairTail();
+      pinToBottom();
       return;
     }
     if (seekingStartRef.current) {
@@ -651,7 +629,7 @@ export function useChatScroll({
     olderHistoryStopped,
     overflowAnchor,
     prependVersion,
-    repairTail,
+    pinToBottom,
     requestOlderForStartSeek,
     restoreStartFocus,
     userScrollingRef,

@@ -582,17 +582,19 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         const nativeSample = chatNativeScrollTop(el);
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, nativeSample, performance.now());
         const before = anchorFrameRef.current;
-        if (followTailRef.current && !isChatViewportAtBottom(el) && before != null && nativeSample < before.nativeTop - 0.5) {
+        const contentHeight = contentRef.current?.getBoundingClientRect().height;
+        const heightChanged = before != null && (
+          contentHeight != null
+            ? Math.abs(contentHeight - before.naturalHeight) > 0.5
+            : Math.abs(el.scrollHeight - before.scrollHeight) > 1
+        );
+        const layoutChanged = before != null && (el.clientHeight !== before.clientHeight || heightChanged);
+        if (followTailRef.current && !isChatViewportAtBottom(el) && before != null
+          && nativeSample < before.nativeTop - 0.5 && (userScrollingRef?.current || !layoutChanged)) {
           followTailRef.current = false;
         }
         if (!followTailRef.current || userScrollingRef?.current) {
-          const contentHeight = contentRef.current?.getBoundingClientRect().height;
-          const heightChanged = before != null && (
-            contentHeight != null
-              ? Math.abs(contentHeight - before.naturalHeight) > 0.5
-              : Math.abs(el.scrollHeight - before.scrollHeight) > 1
-          );
-          if (before && (el.clientHeight !== before.clientHeight || heightChanged)) {
+          if (before && layoutChanged) {
             layoutEpochRef.current += 1;
             const placed = reconcileLayout(undefined, false, false);
             syncMeasuredHeights(placed?.measured ?? null, false);
@@ -628,10 +630,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       if (!live.current.active || el.clientHeight === 0) return;
       const row = target.closest<HTMLElement>("[data-chat-window-row]");
       if (!row && !contentRef.current?.contains(target)) return;
-      const before = anchorFrameRef.current;
-      const userMovedUp = !isChatViewportAtBottom(el) && before != null
-        && chatNativeScrollTop(el) < before.nativeTop - 0.5;
-      if (followTailRef.current && !userScrollingRef?.current && !userMovedUp) {
+      if (followTailRef.current && !userScrollingRef?.current) {
         readViewport(false, false, { kind: "tail" });
         return;
       }

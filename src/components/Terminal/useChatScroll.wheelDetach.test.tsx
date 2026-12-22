@@ -339,7 +339,7 @@ describe("chat wheel detach from pinned tail", () => {
     expect(scroller().scrollTop).toBeLessThan(startTop);
   });
 
-  it("does not re-pin when automatic tail repair runs after native scrollTop already moved up", async () => {
+  it("detaches on touch drag and PageUp away from bottom even when tail repair runs on release", async () => {
     await act(async () => root.render(<Harness />));
     await act(async () => {
       scroller().dispatchEvent(new Event("scroll", { bubbles: false }));
@@ -348,17 +348,44 @@ describe("chat wheel detach from pinned tail", () => {
     const startTop = scroller().scrollTop;
     expect(followTail.current).toBe(true);
 
+    // Touch drag: compositor lowers scrollTop before touchstart/scroll; tail repair on touchend/scrollend must detach.
     writtenValues = [];
-    // Simulate a native upward scroll (e.g. touch/scrollbar/compositor) observed by ResizeObserver / layout repair
-    // before handleScroll has run.
-    nativeTop = startTop - 400;
     await act(async () => {
+      nativeTop = startTop - 400;
+      scroller().dispatchEvent(new Event("touchstart", { bubbles: true }));
       scrollApi.handleContentLayout();
+    });
+    await deliverResize(content());
+    await act(async () => {
+      scroller().dispatchEvent(new Event("touchend", { bubbles: true }));
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+
+    expect(followTail.current).toBe(false);
+    expect(scroller().scrollTop).toBe(startTop - 400);
+    expect(writtenValues).toEqual([]);
+
+    // Re-pin via scrollToBottom, then verify PageUp detaches before any tail repair can run.
+    await act(async () => {
+      scrollApi.scrollToBottom();
+      scroller().dispatchEvent(new Event("scroll", { bubbles: false }));
+    });
+    await flushFrames();
+    const repinnedTop = scroller().scrollTop;
+    expect(followTail.current).toBe(true);
+
+    writtenValues = [];
+    scroller().focus();
+    await act(async () => {
+      nativeTop = repinnedTop - 500;
+      scroller().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, code: "PageUp" }));
+      scroller().dispatchEvent(new Event("scroll", { bubbles: false }));
+      scroller().dispatchEvent(new Event("scrollend"));
     });
     await deliverResize(content());
 
     expect(followTail.current).toBe(false);
-    expect(scroller().scrollTop).toBe(startTop - 400);
+    expect(scroller().scrollTop).toBe(repinnedTop - 500);
     expect(writtenValues).toEqual([]);
   });
 
