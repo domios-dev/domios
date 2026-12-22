@@ -141,7 +141,7 @@ beforeEach(() => {
   userScrolling = { current: false };
   rows = Array.from({ length: 220 }, (_, index) => {
     const id = `stress-row-${String(index).padStart(3, "0")}`;
-    const height = index === 208 ? 1120 : index % 6 === 0 ? 186.55 : index % 2 === 0 ? 118.75 : 104.25;
+    const height = index === 208 ? 420 : index % 6 === 0 ? 186.55 : index % 2 === 0 ? 118.75 : 104.25;
     return { msg: { id, sourceMessageId: id }, height };
   });
   frames = new Map();

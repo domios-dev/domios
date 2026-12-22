@@ -206,7 +206,8 @@ export function useChatScroll({
       modeRef.current = liveMode;
       contentAnchorRef.current = anchor;
       const state: ChatScrollState = { mode: liveMode, scrollTop: el.scrollTop, anchor };
-      visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+      if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+      else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
       setPersistedChatScrollState(sessionKeyRef.current, state);
     } else if (modeRef.current === "detached" && readMountedAnchor) {
       const anchor = readMountedAnchor();
@@ -217,7 +218,8 @@ export function useChatScroll({
           scrollTop: visibleSnapshotRef.current.state?.scrollTop ?? lastViewportRef.current.scrollTop,
           anchor,
         };
-        visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+        if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+        else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
         setPersistedChatScrollState(sessionKeyRef.current, state);
       }
     }
