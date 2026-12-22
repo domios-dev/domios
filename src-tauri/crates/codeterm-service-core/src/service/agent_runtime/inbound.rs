@@ -695,11 +695,13 @@ pub(super) fn begin_digest_for_mode(
         next.acceptance_sequence > head.acceptance_sequence
             && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
             && !next.held_after_stop
-            && (!joining_turn || !next.requeued_after_stop)
     }) {
         // Never mix owner text and agent envelopes in one frame; each class batches in its own order.
         if next.is_person_message() != head.is_person_message() {
             continue;
+        }
+        if joining_turn && next.requeued_after_stop {
+            break;
         }
         svc.chat_send_ledger.restore_user_record(&next);
         if next.authority != head.authority {

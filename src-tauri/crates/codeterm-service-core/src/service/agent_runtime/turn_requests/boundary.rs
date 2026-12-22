@@ -303,11 +303,6 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
                 session.control_changes.send_replace(());
                 svc.wake_user_owner_on_state_change(&context.tab_id);
             }
-            if turn_id.is_some() && turn_id != context.active_turn_id.as_deref() {
-                session
-                    .prompts_cancelled
-                    .store(false, std::sync::atomic::Ordering::Release);
-            }
             let active = turn_id.or(context.active_turn_id.as_deref());
             session
                 .state

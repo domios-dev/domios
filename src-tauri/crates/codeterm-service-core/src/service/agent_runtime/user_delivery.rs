@@ -43,6 +43,7 @@ fn next_queued(
     recovering: bool,
     limited_peers_wait: bool,
     completion_snapshot: Option<(u64, bool)>,
+    skip_owners_this_drain: bool,
 ) -> Option<crate::service::pending_delivery_payloads::user_sends::UserSendRecord> {
     let mut eligible = records
         .into_iter()
@@ -57,7 +58,8 @@ fn next_queued(
     if recovering {
         return eligible.into_iter().next();
     }
-    let skip_owners = completion_snapshot.is_some_and(|(_, owner_done)| owner_done);
+    let skip_owners =
+        skip_owners_this_drain || completion_snapshot.is_some_and(|(_, owner_done)| owner_done);
     if !skip_owners {
         if let Some(pos) = eligible.iter().position(UserSendRecord::is_person_message) {
             return Some(eligible.remove(pos));
@@ -219,6 +221,7 @@ fn mark_active_turn_hold(
     head: &UserSendRecord,
     recovering: bool,
     limited_peers_wait: bool,
+    person_only: bool,
     _ensure_diag: Option<(&str, u128)>,
 ) -> Result<(), String> {
     let store = &svc.pending_delivery_payloads.user_sends;
@@ -260,6 +263,7 @@ fn mark_active_turn_hold(
         if other.send_id == head.send_id
             || other.held_after_stop
             || other.requeued_after_stop
+            || (person_only && !other.is_person_message())
             || (limited_peers_wait && limited_peer::waits(&other))
             || (recovering && !resumes_interrupted_turn(&other))
             || other.authority.provider_id != session.provider
@@ -590,7 +594,15 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             return Ok(UserDrain::Idle);
         }
     }
-    if next_queued(queued, svc.runtime_recovery_owns_sends(tab), false, None).is_none() {
+    if next_queued(
+        queued,
+        svc.runtime_recovery_owns_sends(tab),
+        false,
+        None,
+        false,
+    )
+    .is_none()
+    {
         hold_for_recovery(svc, tab)?;
         return Ok(UserDrain::Idle);
     }
@@ -664,8 +676,12 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     };
     #[cfg(debug_assertions)]
     let ensure_us = ensure_started.elapsed().as_micros();
+    let mut skip_owners_this_drain = false;
     for _ in 0..MAX_UNSETTLED * 2 {
         let recovering = svc.runtime_recovery_owns_sends(tab);
+        if skip_owners_this_drain && session.context.lock().active_turn_id.is_none() {
+            skip_owners_this_drain = false;
+        }
         let queued = store.queued(tab)?;
         session.maps.lock().prune_digest_fallback(&queued);
         let peer_hold = limited_peer::hold(svc, tab, &session);
@@ -697,9 +713,13 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         } else {
             None
         };
-        let Some(mut record) =
-            next_queued(queued, recovering, peer_hold.is_some(), completion_snapshot)
-        else {
+        let Some(mut record) = next_queued(
+            queued,
+            recovering,
+            peer_hold.is_some(),
+            completion_snapshot,
+            skip_owners_this_drain,
+        ) else {
             session.state.lock().tool_boundary.consume_completion_flush();
             break;
         };
@@ -787,19 +807,26 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             let ensure_diag = Some((_ensure_mode, ensure_us));
             #[cfg(not(debug_assertions))]
             let ensure_diag: Option<(&str, u128)> = None;
-            if let Some((through, false)) = completion_snapshot.filter(|_| record.is_person_message()) {
+            let envelope_can_join =
+                record.is_person_message() && !super::turn_requests::holds_submit(&session, "");
+            if envelope_can_join {
                 // An owner barrier (e.g. slash command) cannot join mid-turn; keep owner sends held
-                // and let Phase 2 flush any eligible agent envelopes captured in this boundary snapshot.
-                session.state.lock().tool_boundary.mark_completion_owner_done();
-                let has_snapshot_envelopes = store
-                    .queued(tab)?
-                    .into_iter()
-                    .any(|item| {
-                        !item.held_after_stop
-                            && !item.is_person_message()
-                            && item.acceptance_sequence <= through
-                            && (!peer_hold.is_some() || !limited_peer::waits(&item))
-                    });
+                // and let eligible agent envelopes flush at this open boundary.
+                skip_owners_this_drain = true;
+                if completion_snapshot.is_some() {
+                    session
+                        .state
+                        .lock()
+                        .tool_boundary
+                        .mark_completion_owner_done();
+                }
+                let has_eligible_envelopes = store.queued(tab)?.into_iter().any(|item| {
+                    !item.held_after_stop
+                        && !item.is_person_message()
+                        && completion_snapshot
+                            .is_none_or(|(through, _)| item.acceptance_sequence <= through)
+                        && (!peer_hold.is_some() || !limited_peer::waits(&item))
+                });
                 mark_active_turn_hold(
                     svc,
                     tab,
@@ -808,9 +835,10 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     &record,
                     recovering,
                     peer_hold.is_some(),
+                    true,
                     ensure_diag,
                 )?;
-                if has_snapshot_envelopes {
+                if has_eligible_envelopes {
                     continue;
                 }
             }
@@ -823,6 +851,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 &record,
                 recovering,
                 peer_hold.is_some(),
+                false,
                 ensure_diag,
             )?;
             return Ok(UserDrain::Idle);

@@ -81,14 +81,14 @@ pub(in crate::service::agent_runtime) async fn publish_turn_reply(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
-    publish_with_origin(
+    Box::pin(publish_with_origin(
         svc,
         session,
         epoch,
         events,
         at,
         PublishOrigin::TurnReply { request, settles },
-    )
+    ))
     .await
 }
 
@@ -99,7 +99,15 @@ pub(in crate::service::agent_runtime) async fn publish_events(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, PublishOrigin::RuntimeReply).await
+    Box::pin(publish_with_origin(
+        svc,
+        session,
+        epoch,
+        events,
+        at,
+        PublishOrigin::RuntimeReply,
+    ))
+    .await
 }
 
 pub(in crate::service::agent_runtime) async fn publish_live_events(
@@ -109,14 +117,14 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
-    publish_with_origin(
+    Box::pin(publish_with_origin(
         svc,
         session,
         epoch,
         events,
         at,
         PublishOrigin::RuntimeNotification,
-    )
+    ))
     .await
 }
 
@@ -135,5 +143,13 @@ pub(in crate::service::agent_runtime) async fn publish_host_rows(
             item,
         })
         .collect();
-    publish_with_origin(svc, session, epoch, events, at, PublishOrigin::HostRows).await
+    Box::pin(publish_with_origin(
+        svc,
+        session,
+        epoch,
+        events,
+        at,
+        PublishOrigin::HostRows,
+    ))
+    .await
 }

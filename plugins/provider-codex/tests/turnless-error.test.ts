@@ -23,6 +23,8 @@ const ctx: RuntimeContext = {
   epoch: 1,
   settings: { model: "gpt-5.6-luna" },
   claimedSends: [],
+  activeTurns: [],
+  threadParents: [],
 };
 
 for (const [label, hooks] of [

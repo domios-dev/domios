@@ -1651,6 +1651,8 @@
     "turnScopedRequests": [
       "submitTurn"
     ],
+    "toolBoundary": true,
+    "asyncCompaction": true,
     "requestMethods": {
       "initialize": [
         "health",
