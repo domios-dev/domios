@@ -202,9 +202,8 @@ function sendPrecedesWindow(
   const hasBoundaryRow = boundary?.lastRowId != null
     && (rowIndexById ? rowIndexById.has(boundary.lastRowId) : rows.some(row => row.id === boundary.lastRowId));
   if (hasBoundaryRow) return false;
-  if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null) {
-    return boundary.endOffset < window.byteStart;
-  }
+  if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
+    && boundary.endOffset >= window.byteStart) return false;
   const at = send.echo?.timestampMs ?? send.sentAtMs;
   if (typeof window === "number") return at < window;
   if (window.startMs != null) return at < window.startMs;
@@ -378,7 +377,8 @@ export function reconcileSends(
         continue;
       }
     }
-    const foreignBoundary = send.echoBoundary != null && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
+    const foreignBoundary = send.matchedRow == null && send.echoBoundary != null
+      && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
     if (foreignBoundary) {
       const boundarySession = send.echoBoundary!.sourceSessionId;
       if (!send.held && !loadedSessions.has(boundarySession)) {
@@ -423,10 +423,9 @@ export function reconcileSends(
     }
     if (send.echoBoundary && !deliveredWithoutRow
       && send.echoBoundary.sessionBindingNonce !== authority?.sessionBindingNonce) {
-      if (precedesCurrentWindow(send, ownBoundary)) {
-        outside.add(send.id);
-      } else if (!send.echo) {
+      if (!send.echo) {
         if (send.uncertain) open.push(send);
+        else if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
         else pending.push(send);
       } else if (send.unconfirmed) {
         open.push(send);
@@ -434,11 +433,7 @@ export function reconcileSends(
       continue;
     }
     if (!send.echo) {
-      if (precedesCurrentWindow(send, ownBoundary)) {
-        outside.add(send.id);
-      } else {
-        open.push(send);
-      }
+      open.push(send);
       continue;
     }
     const echo = send.echo;
@@ -472,8 +467,10 @@ export function reconcileSends(
   const waiting = new Set(pendingIds);
   for (const send of open) {
     if (!waiting.has(send.id)) continue;
-    const foreign = send.echoBoundary != null && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
-    if (foreign) outside.add(send.id);
+    const foreign = send.matchedRow == null && send.echoBoundary != null
+      && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
+    const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
+    if (foreign || precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
     else pending.push(send);
   }
   return { echoes, pending, outside };

@@ -582,7 +582,7 @@ export function useChatWindowView({
           setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + CHAT_PAGE_SIZE));
           return Promise.resolve();
         }
-        if (loaded >= CHAT_INITIAL_FILL_SIZE || initialFillBudget().exhausted) return false;
+        if (initialFillBudget().exhausted) return false;
       } else if (initialFillRef.current.started || loaded >= CHAT_INITIAL_FILL_SIZE) {
         return false;
       }
@@ -689,8 +689,6 @@ export function useChatWindowView({
     if (backfillNotice === "interrupted" || backfillNotice === "stalled_cursor") return;
     // Let the top sentinel load archive or backend history on demand.
     if (!canReadServer && leadingGap && isDeferredHistoryGap(leadingGap)) return;
-    const loaded = allTimelineItems.length + bounded.unprojectedOlderCount;
-    if (loaded >= CHAT_INITIAL_FILL_SIZE) return;
     const overflow = measureViewOverflow(scrollRef);
     if (overflow === "overflows") return;
     if (overflow === "short") {
@@ -698,7 +696,7 @@ export function useChatWindowView({
       void loadOlder(true);
       return;
     }
-    if (initialFillRef.current.started) return;
+    if (initialFillRef.current.started || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) return;
     void loadOlder(true);
   }, [allTimelineItems.length, attachmentGeneration, backfillLoading, backfillNotice, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
     scrollRef, transcript.authority, windowKey]);

@@ -6,11 +6,10 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import {
   addChatSend,
   __setChatSendRepositoryForTest,
-  dismissChatSend,
   ensureChatSendTabHydrated,
   forgetChatSendsInMemory,
+  observeDeliveryStatus,
   readChatSends,
-  updateChatSendStatus,
 } from "./chatSendStore";
 import { deliveryState } from "./chatDeliveryModel";
 import { chatSendRetention } from "./chatSendDurableModel";
@@ -18,6 +17,7 @@ import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { clearTranscriptWindows } from "./transcriptStore";
 import type { ChatBackfillResult, ChatStartResult, KnownChatWindow } from "./chatSessionAuthority";
 import type { ChatResumeResult } from "./chatResume";
+import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { useChatSession } from "./useChatSession";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -138,6 +138,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       if (command === "chat_start") {
         const res: ChatStartResult = {
           kind: "snapshot",
+          text: "",
           subscription_id: String(args?.subscriptionId ?? "sub-1"),
           source_session_id: currentSession,
           session_binding_nonce: currentNonce,
@@ -154,11 +155,13 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         const before = Number(args?.beforeOffset);
         backfillCalls.push(before);
         const page: ChatBackfillResult = {
+          text: "",
           source_session_id: currentSession,
           session_binding_nonce: currentNonce,
           start_offset: 0,
           end_offset: 100_000,
           offset_kind: "bytes",
+          older_lost: false,
           messages: epoch3Page1,
         };
         return page as T;
@@ -184,7 +187,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       sentAtMs: day3Old + 20 * 5_000 - 400,
       echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: "launch-yesterday", lastRowId: "e3-p1-a-19", endOffset: 50_000 },
     });
-    updateChatSendStatus(tabId, {
+    await observeDeliveryStatus({
       tab_id: tabId,
       send_id: "tx-e3-unc",
       correlationId: "old-e3-unconfirmed",
@@ -201,7 +204,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       sentAtMs: day2 + 10 * 5_000 - 300,
       echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-a-9", endOffset: 10_000 },
     });
-    updateChatSendStatus(tabId, {
+    await observeDeliveryStatus({
       tab_id: tabId,
       send_id: "tx-codex-unc",
       correlationId: "old-codex-unconfirmed",
@@ -216,10 +219,10 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       correlationId: "old-codex-dismissed",
       content: "dismissed codex prompt",
       sentAtMs: day2 + 15 * 5_000 - 200,
+      dismissed: true,
       echo: { content: "dismissed codex prompt", timestampMs: day2 + 15 * 5_000 },
       echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-a-14", endOffset: 15_000 },
     });
-    dismissChatSend(tabId, "old-codex-dismissed");
 
     let latest!: ReturnType<typeof useChatSession>;
     function Harness() {
@@ -313,9 +316,10 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         const known = args?.knownWindow as KnownChatWindow | undefined;
         startCalls.push({ knownWindow: known });
         const tailOffset = TOTAL_PAGES * PAGE_BYTES;
-        if (known && known.source_session_id === session && known.session_binding_nonce === nonce && known.offset === tailOffset) {
+        if (known && known.source_session_id === session && known.session_binding_nonce === nonce && known.end_offset === tailOffset) {
           const unchanged: ChatStartResult = {
             kind: "unchanged",
+            text: "",
             subscription_id: String(args?.subscriptionId ?? "sub"),
             source_session_id: session,
             session_binding_nonce: nonce,
@@ -328,6 +332,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         }
         const snap: ChatStartResult = {
           kind: "snapshot",
+          text: "",
           subscription_id: String(args?.subscriptionId ?? "sub"),
           source_session_id: session,
           session_binding_nonce: nonce,
@@ -341,7 +346,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       }
       if (command === "chat_resume") {
         resumeCalls += 1;
-        const unsupported: ChatResumeResult = { kind: "unsupported", source_kind: "runtime_stored" };
+        const unsupported: ChatResumeResult = { kind: "unsupported", source_kind: "items" };
         return unsupported as T;
       }
       if (command === "chat_backfill") {
@@ -349,11 +354,13 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         backfillCalls.push(before);
         const pageIndex = Math.max(0, Math.floor(before / PAGE_BYTES) - 1);
         const page: ChatBackfillResult = {
+          text: "",
           source_session_id: session,
           session_binding_nonce: nonce,
           start_offset: pageIndex * PAGE_BYTES,
           end_offset: (pageIndex + 1) * PAGE_BYTES,
           offset_kind: "bytes",
+          older_lost: false,
           messages: allPages[pageIndex],
         };
         return page as T;
@@ -397,7 +404,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { root!.render(createElement(Harness, { active: true, history: "complete" })); });
     await act(async () => { await Promise.resolve(); });
     expect(startCalls).toHaveLength(2);
-    expect(startCalls[1].knownWindow?.offset).toBe(300_000);
+    expect(startCalls[1].knownWindow?.end_offset).toBe(300_000);
     expect(loadingSamples.every((value) => value === false)).toBe(true);
 
     // 3. Tab switch away and back: keeps knownWindow, gets Unchanged, zero full refetch, zero loading flicker.
@@ -405,16 +412,20 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { root!.render(createElement(Harness, { active: true, history: "complete" })); });
     await act(async () => { await Promise.resolve(); });
     expect(startCalls).toHaveLength(3);
-    expect(startCalls[2].knownWindow?.offset).toBe(300_000);
+    expect(startCalls[2].knownWindow?.end_offset).toBe(300_000);
     expect(loadingSamples.every((value) => value === false)).toBe(true);
 
-    // 4. Window focus / reconnect triggers chat_resume -> unsupported: keeps knownWindow, gets Unchanged, no repeated chat_resume.
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    // 4. Window focus / stream reconnect triggers chat_resume -> unsupported: keeps knownWindow, gets Unchanged, no repeated chat_resume.
+    await act(async () => {
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+    });
     await act(async () => { await Promise.resolve(); });
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => { window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT)); });
     await act(async () => { await Promise.resolve(); });
     expect(resumeCalls).toBe(1);
-    expect(startCalls.slice(3).every((call) => call.knownWindow?.offset === 300_000)).toBe(true);
+    expect(startCalls.length).toBeGreaterThanOrEqual(5);
+    expect(startCalls.slice(3).every((call) => call.knownWindow?.end_offset === 300_000)).toBe(true);
     expect(loadingSamples.every((value) => value === false)).toBe(true);
     expect(backfillCalls).toEqual([]);
 
