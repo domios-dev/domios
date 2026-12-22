@@ -177,7 +177,8 @@ fn runtime_fixture_with_manifest_caps(
         manifest["capabilities"]["agentRuntime"]["asyncCompaction"] = json!(true);
     }
     if let Some(method) = caps.compact_method {
-        manifest["capabilities"]["agentRuntime"]["requestMethods"]["compact"] = json!([method]);
+        manifest["capabilities"]["agentRuntime"]["requestMethods"]["control"] =
+            json!(["fixture/control", method]);
     }
     if host_approvals {
         manifest["capabilities"]["agentRuntime"]["hostApprovals"] = json!(true);

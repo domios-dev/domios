@@ -1108,7 +1108,7 @@ test("Stop waiting count includes every host-held message and bridges admission-
       error: "agent_may_have_read: The agent stopped before it showed it had read this message.",
     }),
   );
-  assert.deepEqual(flushedAfterStop.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.deepEqual(flushedAfterStop.map(s => deliveryState(s)), ["uncertain", "uncertain"]);
   assert.equal(countWaiting(flushedAfterStop), 0);
 
   // Kept-unread batch (agent_kept_unread): every member shows uncertain (neither failed/lost nor counted as waiting),
@@ -1119,13 +1119,13 @@ test("Stop waiting count includes every host-held message and bridges admission-
       error: "agent_kept_unread: The turn ended before the agent showed it had read this message.",
     }),
   );
-  assert.deepEqual(keptBatch.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.deepEqual(keptBatch.map(s => deliveryState(s)), ["uncertain", "uncertain"]);
   assert.equal(countWaiting(keptBatch), 0);
   const keptReloaded = keptBatch.map((s, i) => decodeChatSend(encodeChatSend(tab, s, i, i))!);
-  assert.deepEqual(keptReloaded.map(s => deliveryState(s, new Map())), ["uncertain", "uncertain"]);
+  assert.deepEqual(keptReloaded.map(s => deliveryState(s)), ["uncertain", "uncertain"]);
   assert.ok(keptReloaded.every(s => s.status?.error?.startsWith("agent_kept_unread:")));
   const confirmedNextTurn = keptReloaded.map((send, i) =>
     applyDeliveryStatus(send, makeStatus(i + 1, "delivered")),
   );
-  assert.deepEqual(confirmedNextTurn.map(s => deliveryState(s, new Map())), ["delivered", "delivered"]);
+  assert.deepEqual(confirmedNextTurn.map(s => deliveryState(s)), ["delivered", "delivered"]);
 });
