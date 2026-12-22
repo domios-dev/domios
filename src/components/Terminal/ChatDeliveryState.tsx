@@ -38,21 +38,44 @@ const FAILURE_COPY: Record<string, string> = {
 };
 
 const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
+const INTERNAL_FAILURE_CODE_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+const RAW_PATH_PATTERN = /(?:^|[\s"'`(])(?:\\\\\?\\|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+\\|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|proc)\/)/;
+const RAW_TOKEN_PATTERN = /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|(?:authorization|token|api[_-]?key|secret|password)\s*[:=]\s*\S+/i;
+const RAW_INTERNAL_ERROR_PATTERN = /\r|\n|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|panicked at|stack backtrace|jsonrpc|method_not_found|invalid_params|internal_error)\b|\b(?:TypeError|ReferenceError|SyntaxError|RangeError):|\bOs\s*\{|\bRuntimeFailure::|^\s*at\s+\S+\s*\(/i;
+const FAILED_REFUSAL_MARKERS = ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"];
+
+function stripFailedRefusalMarker(reason: string): string {
+  const marker = FAILED_REFUSAL_MARKERS.find(prefix => reason.includes(prefix));
+  return marker ? reason.slice(reason.indexOf(marker) + marker.length).trim() : reason;
+}
+
+function isSafeVisibleReason(detail: string): boolean {
+  return Boolean(detail)
+    && detail.length <= 240
+    && !RAW_TRANSPORT_PATTERN.test(detail)
+    && !INTERNAL_FAILURE_CODE_PATTERN.test(detail)
+    && !RAW_PATH_PATTERN.test(detail)
+    && !RAW_TOKEN_PATTERN.test(detail)
+    && !RAW_INTERNAL_ERROR_PATTERN.test(detail);
+}
 
 function sanitizeFailureReason(trimmedError: string, agentName?: string): string | null {
   if (!trimmedError) return null;
   if (trimmedError === WITHDRAWN_UNREAD) return withdrawnNoticeText(agentName);
   if (parseMissingFolderFailure(trimmedError)) return "Not sent — the folder of this chat is gone.";
   if (FAILURE_COPY[trimmedError]) return FAILURE_COPY[trimmedError];
-  if (RAW_TRANSPORT_PATTERN.test(trimmedError)) return "Not sent.";
+  if (!isSafeVisibleReason(trimmedError)) return "Not sent.";
   return trimmedError;
 }
 
 function visibleNotSentText(reason: string): string {
   if (parseMissingFolderFailure(reason)) return "Not sent — the folder of this chat is gone.";
   if (FAILURE_COPY[reason]) return FAILURE_COPY[reason];
-  if (/^not sent\b/i.test(reason)) return reason;
-  return "Not sent";
+  if (reason === "expired_not_delivered" || reason === "wake_deadline_exceeded") return EXPIRED_NOT_DELIVERED;
+  const detail = stripFailedRefusalMarker(reason);
+  if (!isSafeVisibleReason(detail)) return "Not sent";
+  if (/^(?:not sent|not delivered)\b/i.test(detail)) return detail;
+  return `Not sent — ${detail}`;
 }
 
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
@@ -86,12 +109,14 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
 }) {
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
-  const refusalMarker = state === "failed" ? ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"].find(marker => trimmedError.includes(marker))
+  const refusalMarker = state === "failed" ? FAILED_REFUSAL_MARKERS.find(marker => trimmedError.includes(marker))
     : state === "uncertain" ? [REFUSED_WHILE_BUSY, KEPT_BY_AGENT, MAY_HAVE_READ].find(marker => trimmedError.includes(marker)) : null;
   const unanswered = state === "uncertain" && trimmedError.startsWith(TURN_UNANSWERED)
     ? trimmedError.slice(TURN_UNANSWERED.length).trim() : "";
-  const refusal = refusalMarker && trimmedError.includes(refusalMarker)
-    ? trimmedError.slice(trimmedError.indexOf(refusalMarker) + refusalMarker.length).trim()
+  const rawRefusal = refusalMarker && trimmedError.includes(refusalMarker)
+    ? trimmedError.slice(trimmedError.indexOf(refusalMarker) + refusalMarker.length).trim() : null;
+  const refusal = rawRefusal
+    ? (state === "failed" && !isSafeVisibleReason(rawRefusal) ? "Not sent." : rawRefusal)
     : state === "failed" && (trimmedError === "expired_not_delivered" || trimmedError === "wake_deadline_exceeded")
       ? EXPIRED_NOT_DELIVERED : null;
   const resendHint = state === "failed" && resendWithCli;
