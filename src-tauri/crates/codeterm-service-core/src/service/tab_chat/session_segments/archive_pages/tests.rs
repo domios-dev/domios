@@ -74,7 +74,7 @@ fn repeated_native_session_ids_resolve_to_distinct_archive_entries() {
 
 #[test]
 fn scope_archived_preserves_native_session_ownership_alongside_archive_key() {
-    let entry = archive("codex-epoch-2", false);
+    let entry = archive("archived-epoch-2", false);
     let key = archive_key(1, &entry);
     let mut row = ChatMsg {
         id: "turn-1".into(),
@@ -84,7 +84,7 @@ fn scope_archived_preserves_native_session_ownership_alongside_archive_key() {
     };
     scope_archived(&mut row, &key, &entry.session_id);
     assert_eq!(row.id, format!("provider-session:{key}:turn-1"));
-    assert_eq!(row.source_session_id.as_deref(), Some("codex-epoch-2"));
+    assert_eq!(row.source_session_id.as_deref(), Some("archived-epoch-2"));
 
     let mut gap = history_gap::marker(ChatHistorySource::ProviderSession, &key, 40);
     scope_archived(&mut gap, &key, &entry.session_id);
