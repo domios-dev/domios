@@ -85,7 +85,7 @@ can also describe the intended role, but the product-level hierarchy is the
 `AgentRole` value.
 
 For Codex/GPT agents, the cross-vendor behavior source is
-[`AGENTS.md`](../../AGENTS.md). Claude reads [`CLAUDE.md`](../../CLAUDE.md),
+[`AGENTS.md`](../../../AGENTS.md). Claude reads [`CLAUDE.md`](../../../CLAUDE.md),
 which imports the same rules with Claude-specific additions. This document
 describes the architecture and operating model; it is not a prompt template.
 
@@ -193,11 +193,5 @@ be captured as a bug, follow-up, or docs gap when it affects the work.
 
 Prompt templates compiled into the binary live under `src-tauri/prompts/`; the
 full source and loader map is `.agents/skills/prompts/inventory.md`.
-
-## Internal references
-
-Moved out of the embedded `domios docs` pages because they describe Domios's own source:
-
-- [references/attempt-retirement.md](references/attempt-retirement.md) — the attempt retirement fence
 
 <!-- revision: 2 -->

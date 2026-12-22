@@ -325,12 +325,6 @@ verification grant defer the rebuild and live proof to canonical QA.
 If a test fails or a command doesn't work as expected, edit this SKILL.md to fix it.
 The skill lives at: `.agents/skills/dev-testing/SKILL.md`
 
-## Internal references
-
-Moved out of the embedded `domios docs` pages because they describe Domios's own source:
-
-- [references/memory-internals.md](references/memory-internals.md) — memory storage, ranking, wake-up selection, workers and dreaming internals
-
 ## Routed-message first-paint proof (Keel)
 
 Run after integration in canonical DEV; Workers do not start a lane server.

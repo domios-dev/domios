@@ -79,7 +79,7 @@ Published reads, coalesced refresh and stream event order: `domios docs API-EVEN
 
 #### Usage Tracker
 
-Per-provider usage snapshots come from each provider plugin's quota-free `fetchUsage` capability. Claude reads its OAuth usage endpoint, Codex reads its account rate-limit endpoint, and Cursor reads its dashboard endpoint. The poller never starts an agent or sends a metered prompt to observe usage. Plugins reduce account responses to meter percentages and reset timestamps before the core persists them; credentials and unrelated account fields are never stored. The snapshots drive the in-app Usage bubble and history modal.
+Per-provider usage snapshots come from each provider plugin's quota-free `fetchUsage` capability. Claude reads its OAuth usage endpoint, Codex reads its account rate-limit endpoint, and Cursor reads its dashboard endpoint. The poller never starts an agent or sends a metered prompt to observe usage. Plugins reduce account responses to meter percentages and reset timestamps before the core persists them; credentials and unrelated account fields are never stored. Each quota metric selects one authoritative source per provider/account, weekly projections track reset-aware spend envelopes, and session token totals exclude cache reads (fresh input + output + cache write) with subscription cost labeled API-equivalent. The snapshots drive the in-app Usage bubble and history modal.
 
 | Method | Path | Body / Query | Description |
 |--------|------|------|-------------|
@@ -96,7 +96,7 @@ Per-provider usage snapshots come from each provider plugin's quota-free `fetchU
 | POST | `/api/usage/unit/new` | — | Starts a new work unit for the calling tab (`X-CodeTerm-Tab-Id` required). CLI: `domios usage unit new`. |
 | GET | `/api/usage/audit` | — | Read-only gate over `usage_fact`: `{passed, facts, rejects, reject_reasons, checks[{name, violations, examples}], unchecked[]}` covering empty required fields, per-turn duration, child-vs-parent consistency, anomalous units and per-session transcript parity; `unchecked` names bound sessions whose provider or transcript could not be read (non-fatal); `503` when the KPI ledger is not recording. CLI: `domios usage audit` (exit 1 when `passed` is false). |
 
-Usage refresh is quota-free, rebuild is idempotent, projections are estimates, and unsupported providers have no automatic usage probe.
+Usage refresh is quota-free, rebuild is idempotent, projections are estimates, and unsupported providers have no automatic usage probe. `/api/usage/overview`, `/api/usage/compare`, `/api/usage/audit`, `/api/usage/quality/record`, `/api/usage/unit/new`, and `/api/usage/ledger/clean-history` are local-only routes (`clean-history` requires the local owner).
 
 Domios keeps structured daemon logs. Settings → Logs is the canonical UI; the REST shape is identical.
 
@@ -234,4 +234,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 62 -->
+<!-- revision: 63 -->

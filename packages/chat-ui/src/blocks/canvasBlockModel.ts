@@ -1,7 +1,7 @@
 import type { DsCanvas, DsCanvasItem, DsCanvasItemKind, DsCanvasRegion } from "@codeterm/chat-core";
 import type { ViewportBox } from "@codeterm/canvas-camera";
 
-/** Live sandboxed frames one canvas keeps at once; measured in docs/design/ds-canvas-study.md §2.7. */
+/** Live sandboxed frames one canvas keeps at once. */
 export const CANVAS_LIVE_FRAME_BUDGET = 4;
 export const CANVAS_INLINE_HEIGHT = 320;
 export const CANVAS_INLINE_PADDING = 16;

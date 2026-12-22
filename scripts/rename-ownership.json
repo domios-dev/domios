@@ -469,11 +469,9 @@
           "scripts/windows-runner-bootstrap.ps1",
           "scripts/windows-sccache-session.ps1",
           "tests",
-          "debug-scripts",
           "tools",
           "shared",
-          "playground/src",
-          "prototypes"
+          "playground/src"
         ]
       },
       {
@@ -553,7 +551,6 @@
           ".agents",
           "essences",
           "docs",
-          "design",
           ".gitignore",
           "build.sh",
           "build.ps1",

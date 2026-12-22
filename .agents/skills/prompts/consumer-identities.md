@@ -12,11 +12,11 @@ guards. Inspect the executing source before changing any identifier.
 | Official external consumers | Aider startup/primer and Rotterdom history/CLI-bin paths use `~/.domios/` | Sources and independently versioned bundles live in `domios-dev/domios-plugins`; a lane commit alone is not a marketplace release |
 | Rust and npm identifiers | Keep current Cargo/package/import names | `codeterm-*`, `codeterm_*`, `@codeterm/*`, `minCodeterm`, `codeterm-core` and `codeterm-plugins` are technical identities; a product rename does not authorize renaming them |
 | Skill and prompt identifiers | Keep loader and skill ids | `skills/domios`, `codeterm_cli.md`, `CODETERM_CLI` and `codeterm_rule.md` remain source identifiers |
-| Repository and infrastructure paths | Use paths that exist in the checkout | `.codeterm/build-machine/`, `.codeterm/specs/`, upstream repository URLs, runner names, notary profiles and opaque cache/repair filenames are not the per-user data directory |
+| Repository and infrastructure paths | Use paths that exist in the checkout | `.codeterm/build-machine/`, upstream repository URLs, runner names, notary profiles and opaque cache/repair filenames are not the per-user data directory |
 | Relaunch environment scrubbing | Remove inherited instance selectors and integration paths | Former `.codeterm` shell-integration paths and `TERM_PROGRAM=CodeTerm` remain rejection inputs; removing them would weaken isolation |
 | Removed provider | No active install or spawn recipe for the retired plugin | `evals/watcher-health/README.md` records the retired oracle and missing live proof; it supplies no launch command |
 | Endpoint connections | Discover actual installed plugin capabilities | Rotterdom supports OpenAI-compatible endpoints. LM Studio is an endpoint brand, including in `src/help/content/en.ts`; that brand does not establish watcher support |
-| Captured evidence | Preserve bytes and original identifiers | `plugins/*/tests/fixtures/`, `evals/tab-state-jev/screens.jsonl`, its recorded measurements/E2E oracle, `captures/`, `evals/**/evidence/`, `docs/release/` and `.research/` retain historical names |
+| Captured evidence | Preserve bytes and original identifiers | `plugins/*/tests/fixtures/`, `evals/tab-state-jev/screens.jsonl`, its recorded measurements/E2E oracle, `evals/**/evidence/`, `docs/release/` and `.research/` retain historical names |
 | Repository instructions | Follow the human edit boundary | `AGENTS.md` requires an explicit human request before edits; do not treat its historical paths as authority to change runtime contracts |
 
 `scripts/rename-guard.mjs --scope identity` is a strict naming check;
