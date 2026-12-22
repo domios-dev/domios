@@ -383,7 +383,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     continuedTopRef.current = undefined;
     const snapshot = { measured: placed, scrollTop: appliedTop, nativeTop: nativeSample, naturalHeight: contentHeight,
       layoutHeight, padding, clientHeight,
-      scrollHeight: Math.max(clientHeight, Math.round(contentHeight + padding)), prefix, mode };
+      scrollHeight: nextHeight === topHeight && bottom === bottomHeight ? scrollHeight : el.scrollHeight, prefix, mode };
     anchorFrameRef.current = snapshot;
     recordMountedScrollGeometry(el, snapshot);
     return snapshot;

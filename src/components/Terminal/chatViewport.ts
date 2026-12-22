@@ -25,7 +25,7 @@ interface ChatScrollCorrection {
 }
 
 const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
-const scrollQuantizationDpr = new WeakMap<HTMLElement, number>();
+const integerScrollElements = new WeakSet<HTMLElement>();
 const mountedScrollSamples = new WeakMap<HTMLElement, {
   reconciled: ChatViewportGeometry;
   eventTop: number;
@@ -38,12 +38,8 @@ export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatVie
   } else {
     mountedScrollSamples.delete(el);
     scrollCorrections.delete(el);
-    scrollQuantizationDpr.delete(el);
+    integerScrollElements.delete(el);
   }
-}
-
-function quantizeScrollTop(value: number, dpr: number): number {
-  return Math.round(value * dpr) / dpr;
 }
 
 export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
@@ -53,8 +49,8 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
 }): number {
   const before = placement?.before ?? el.scrollTop;
   const nativeBefore = placement?.nativeBefore ?? before;
-  const knownDpr = placement?.request == null ? scrollQuantizationDpr.get(el) : undefined;
-  const target = knownDpr ? quantizeScrollTop(top, knownDpr) : top;
+  const truncates = placement?.request == null && integerScrollElements.has(el);
+  const target = truncates ? Math.round(top) : top;
   if (target === before && before === nativeBefore) return before;
   const previous = scrollCorrections.get(el)?.delta ?? 0;
   const sample: ChatScrollCorrection = {
@@ -66,26 +62,16 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
     if (target !== before) {
       el.scrollTop = placement?.request ?? target;
       actual = el.scrollTop;
-      // Avoid flooring sub-pixel writes by a full device pixel on scrollports that truncate scrollTop.
-      if (placement?.request == null && knownDpr == null && !Number.isInteger(top)) {
+      // Only a scrollport that truncates fractional scrollTop (error > 0.5px to an integer) needs nearest-pixel rounding.
+      if (placement?.request == null && !truncates && !Number.isInteger(top) && Number.isInteger(actual)) {
         const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
-        if (top > 0 && top < maximum - 1 && Math.abs(actual - top) >= 0.01) {
-          const dpr = Math.max(1, el.ownerDocument.defaultView?.devicePixelRatio || 1);
-          let detectedDpr = Math.abs(actual * dpr - Math.round(actual * dpr)) < 0.001 ? dpr : 1;
-          const rounded = quantizeScrollTop(top, detectedDpr);
+        if (top > 0 && top < maximum - 1 && Math.abs(actual - top) > 0.5) {
+          integerScrollElements.add(el);
+          const rounded = Math.round(top);
           if (rounded !== actual && Math.abs(rounded - top) < Math.abs(actual - top)) {
             el.scrollTop = rounded;
             actual = el.scrollTop;
-            if (detectedDpr > 1 && Number.isInteger(actual) && Math.abs(actual - rounded) >= 0.01) {
-              detectedDpr = 1;
-              const intRounded = Math.round(top);
-              if (intRounded !== actual && Math.abs(intRounded - top) < Math.abs(actual - top)) {
-                el.scrollTop = intRounded;
-                actual = el.scrollTop;
-              }
-            }
           }
-          scrollQuantizationDpr.set(el, detectedDpr);
         }
       }
     }
