@@ -121,6 +121,20 @@ impl NeighborsExt for ServiceContext {
         if self.require_neighbors_enabled().is_err() {
             return;
         }
+        let has_account = self
+            .ext::<crate::service::account::AccountCell>()
+            .0
+            .get()
+            .is_some();
+        #[cfg(test)]
+        let has_account = has_account
+            || self
+                .try_ext::<super::FixtureKeyPortBinding>()
+                .and_then(|binding| binding.0.upgrade())
+                .is_some();
+        if !has_account {
+            return;
+        }
         let service = self.clone();
         let friendship = friendship.to_owned();
         tokio::spawn(async move {
