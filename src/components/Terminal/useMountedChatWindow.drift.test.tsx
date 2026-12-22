@@ -508,13 +508,13 @@ describe("useMountedChatWindow spacer drift", () => {
   it("compensates idle image growth above the anchor on load before rAF or ResizeObserver", async () => {
     viewportHeight = 700;
     userScrolling.current = false;
-    followTailRef.current = false;
     heights.set("m0", 305);
     heights.set("m1", 108);
     heights.set("m2", 450);
     heights.set("m3", 100);
     scrollTop = 0;
     await act(async () => root.render(<Harness />));
+    followTailRef.current = false;
     await scrollTo(520);
 
     const above = mountedRows().find((row) => row.dataset.chatWindowRow === "m0")!;
@@ -542,9 +542,9 @@ describe("useMountedChatWindow spacer drift", () => {
   it("holds the reading row through delayed image load during a slow upward scroll step", async () => {
     viewportHeight = 900;
     userScrolling.current = false;
-    followTailRef.current = false;
     scrollTop = 4500;
     await act(async () => root.render(<Harness />));
+    followTailRef.current = false;
     await scrollTo(4500);
 
     const above = mountedRows()[1]!;
@@ -582,9 +582,9 @@ describe("useMountedChatWindow spacer drift", () => {
   it("compensates same-frame growth above the prior viewport top when an upward scroll crosses that row", async () => {
     viewportHeight = 500;
     userScrolling.current = false;
-    followTailRef.current = false;
     scrollTop = 2500;
     await act(async () => root.render(<Harness />));
+    followTailRef.current = false;
     await scrollTo(2500);
 
     const target = mountedRows().find((row) => row.getBoundingClientRect().top >= 0)!;

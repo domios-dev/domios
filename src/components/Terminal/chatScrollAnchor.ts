@@ -15,8 +15,15 @@ function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
 
 export function captureChatContentAnchor(el: HTMLElement): ChatContentAnchor | null {
   const rows = renderedRows(el);
-  const anchor = captureChatAnchor(rows, el.scrollTop);
-  const below = anchor?.id === rows[0]?.id ? captureChatAnchor(rows.slice(1), el.scrollTop) : null;
+  const scrollTop = el.scrollTop;
+  const viewportHeight = el.clientHeight;
+  const visible = viewportHeight > 0
+    ? rows.find((row) => (row.height ?? 0) > 0 && row.top >= scrollTop && row.top < scrollTop + viewportHeight)
+    : undefined;
+  const anchor = visible
+    ? { id: visible.id, key: visible.key, ordinal: visible.ordinal, offset: (visible.contentTop ?? visible.top) - scrollTop }
+    : captureChatAnchor(rows, scrollTop);
+  const below = anchor?.id === rows[0]?.id ? captureChatAnchor(rows.slice(1), scrollTop) : null;
   return anchor && below ? { ...anchor, below } : anchor;
 }
 

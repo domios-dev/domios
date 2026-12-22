@@ -688,16 +688,21 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
 
   const readContentAnchor = useCallback((top?: number): ChatContentAnchor | null => {
     const snapshot = anchorFrameRef.current;
-    if (!snapshot?.measured) return null;
-    const scrollTop = top ?? snapshot.scrollTop;
-    const { rows, heights } = snapshot.measured;
+    const el = scrollRef.current;
+    const measured = snapshot?.measured ?? (el && el.clientHeight > 0
+      ? measureRows(el, el.getBoundingClientRect().top - el.scrollTop)
+      : null);
+    if (!measured) return null;
+    const scrollTop = top ?? snapshot?.scrollTop ?? el?.scrollTop ?? 0;
+    const clientHeight = snapshot?.clientHeight ?? el?.clientHeight ?? 0;
+    const { rows, heights } = measured;
     const { transcript: current } = live.current;
-    const row = chatStableShiftAnchorAt(rows, heights, scrollTop, snapshot.clientHeight);
+    const row = chatStableShiftAnchorAt(rows, heights, scrollTop, clientHeight);
     if (!row) return null;
     const index = current.byId.get(row.id);
     if (index == null) return null;
     return { ...current.identities[index], offset: (row.contentTop ?? row.top) - scrollTop };
-  }, []);
+  }, [measureRows, scrollRef]);
 
   return { range, topSpacerRef, bottomSpacerRef, contentRef, extentGuardRef, rowsRef,
     reconcileDetachedLayout, finishLayoutGesture, applyViewportIntent, readContentAnchor, prepareMessage,
