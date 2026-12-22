@@ -262,7 +262,9 @@ export function reconcileSends(
   }));
   const sendsById = new Map(sends.map(send => [send.id, send]));
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
-    if (send.held) return false;
+    const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
+      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
+    if (send.held || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, rowIndexById)) return true;
       if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, rowIndexById)) return true;
@@ -364,7 +366,7 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
-      if (foreignSession && !send.held && !loadedSessions.has(sendSession!)) {
+      if (foreignSession && !send.held) {
         outside.add(send.id);
         continue;
       }
@@ -377,8 +379,8 @@ export function reconcileSends(
         continue;
       }
     }
-    const foreignBoundary = send.matchedRow == null && send.echoBoundary != null
-      && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
+    const foreignBoundary = authority?.sourceSessionId != null && send.matchedRow == null
+      && send.echoBoundary != null && send.echoBoundary.sourceSessionId !== authority.sourceSessionId;
     if (foreignBoundary) {
       const boundarySession = send.echoBoundary!.sourceSessionId;
       if (!send.held && !loadedSessions.has(boundarySession)) {
@@ -467,8 +469,8 @@ export function reconcileSends(
   const waiting = new Set(pendingIds);
   for (const send of open) {
     if (!waiting.has(send.id)) continue;
-    const foreign = send.matchedRow == null && send.echoBoundary != null
-      && send.echoBoundary.sourceSessionId !== authority?.sourceSessionId;
+    const foreign = authority?.sourceSessionId != null && send.matchedRow == null && send.echoBoundary != null
+      && send.echoBoundary.sourceSessionId !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
     if (foreign || precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
     else pending.push(send);
