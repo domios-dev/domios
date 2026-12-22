@@ -274,6 +274,7 @@
       "turnScopedRequests": [
         "submitTurn"
       ],
+      "toolBoundary": true,
       "hostMcp": {
         "param": "mcpServers",
         "methods": [

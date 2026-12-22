@@ -642,6 +642,12 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
                 store_environment: Vec::new(),
                 login: None,
                 turn_scoped_requests: Vec::new(),
+                holds_busy_sends: false,
+                tool_boundary: false,
+                mid_turn_input: false,
+                mid_turn_reply: Default::default(),
+                proves_withdrawal: false,
+                async_compaction: false,
                 unwritten_refusal_codes: Vec::new(),
                 max_message_bytes: None,
                 request_methods: std::collections::BTreeMap::from([(

@@ -17,8 +17,13 @@ pub(in crate::service::agent_runtime) fn release_lost_turn(
         let turn = context.active_turn_id.take();
         (context.clone(), turn)
     };
+    let cleared_compacting = session.compaction.lock().clear_compacting();
+    session.state.lock().tool_boundary.clear();
     super::super::prompt_answers::expire(svc, session, &expired);
     let Some(thread) = expired.thread_id else {
+        if cleared_compacting {
+            svc.wake_user_owner_on_state_change(&expired.tab_id);
+        }
         return;
     };
     let tab = expired.tab_id;
@@ -29,6 +34,9 @@ pub(in crate::service::agent_runtime) fn release_lost_turn(
         .and_then(|target| target.agent_state.as_ref())
         .is_some_and(|live| live.state != TimelineState::Idle);
     if turn.is_none() && !shown_active {
+        if cleared_compacting {
+            svc.wake_user_owner_on_state_change(&tab);
+        }
         return;
     }
     if turn.is_some() {
@@ -108,7 +116,9 @@ pub(super) fn prepare(
         if turn_id
             .as_deref()
             .is_some_and(|turn| session.completions.lock().contains(thread_id, turn))
-            || (matches!(state, RuntimeTurnState::Working) && turn_id.is_none())
+            || (matches!(state, RuntimeTurnState::Working)
+                && turn_id.is_none()
+                && !matches!(detail, Some(RuntimeTurnDetail::Compacting)))
         {
             return false;
         }

@@ -347,7 +347,7 @@ pub(crate) async fn submit_loaded(
         .clone()
         .ok_or_else(|| before_write(tab, RuntimeFailure::Superseded))?;
     let digest_head = session.maps.lock().is_digest_head(send_id, &thread);
-    if context.active_turn_id.is_some() && digest_head {
+    if !joins_turn && context.active_turn_id.is_some() && digest_head {
         return Err(before_write(
             tab,
             RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
@@ -464,7 +464,7 @@ pub(crate) async fn submit_loaded(
         {
             return Err(before_write(tab, RuntimeFailure::Superseded));
         }
-        if digest_head && current.active_turn_id.is_some() {
+        if !joins_turn && digest_head && current.active_turn_id.is_some() {
             return Err(before_write(
                 tab,
                 RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
@@ -552,17 +552,25 @@ pub(crate) async fn submit_loaded(
             }
             let opened_turn = if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
-                if current.epoch == context.epoch
-                    && session.completions.lock().permits_receipt(
+                if current.epoch == context.epoch {
+                    let completions = session.completions.lock();
+                    if completions.permits_receipt(
                         &thread,
                         &turn,
                         current.active_turn_id.as_deref(),
                         submitted_turn.as_deref(),
                         before_completion,
-                    )
-                {
-                    current.active_turn_id = Some(turn.clone());
-                    (!joins_turn).then_some(turn)
+                    ) {
+                        current.active_turn_id = Some(turn.clone());
+                        (!joins_turn).then_some(turn)
+                    } else if !joins_turn
+                        && completions.sequence() > before_completion
+                        && completions.contains(&thread, &turn)
+                    {
+                        Some(turn)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -578,8 +586,15 @@ pub(crate) async fn submit_loaded(
                 );
             }
             let status = if open_until_evidence {
-                svc.chat_send_ledger
-                    .mark_rpc_queued_by_agent(&pending.send_id)
+                let withdraws = super::turn_requests::boundary::proves_withdrawal(session)
+                    || !super::turn_requests::boundary::has_tool_boundary(session);
+                if queued_by_agent && withdraws {
+                    svc.chat_send_ledger
+                        .mark_rpc_queued_by_agent(&pending.send_id)
+                } else {
+                    svc.chat_send_ledger
+                        .mark_rpc_awaiting_read(&pending.send_id)
+                }
             } else {
                 svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id)
             };

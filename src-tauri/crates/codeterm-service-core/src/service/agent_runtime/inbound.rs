@@ -8,8 +8,10 @@ use super::{
     engine::{self, Session},
     subscriber, turn_requests, user_delivery,
 };
+#[cfg(test)]
+use crate::service::chat_send_transaction::ChatSendState;
 use crate::service::{
-    chat_send_transaction::{ChatSendState, SendLiveBinding},
+    chat_send_transaction::SendLiveBinding,
     messenger::{AgentInput, MessageEnvelope, Messenger},
     pending_delivery_payloads::user_sends::UserSendRecord,
     ServiceContext,
@@ -19,6 +21,11 @@ use codeterm_types::agent::chat_types::ChatMsg;
 use parking_lot::Mutex;
 #[cfg(debug_assertions)]
 use std::time::Instant;
+
+mod digest_sync;
+pub(super) use digest_sync::{
+    confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
+};
 use std::{
     collections::HashMap,
     sync::{atomic::Ordering, Arc, LazyLock},
@@ -244,6 +251,7 @@ impl ServiceContext {
         };
         if context.binding_nonce != nonce
             || !turn_requests::holds_new_submit(&session)
+            || turn_requests::boundary::accepts_mid_turn_input(&session)
             || session.prompts_cancelled.load(Ordering::Acquire)
             || session.compaction.lock().held(context.epoch)
             || self.require_managed_delivery_allowed(tab, None).is_err()
@@ -581,6 +589,13 @@ pub(super) struct Digest {
 }
 
 impl Digest {
+    pub(super) fn max_acceptance_sequence(&self, head_sequence: u64) -> u64 {
+        self.members
+            .iter()
+            .map(|(record, _)| record.acceptance_sequence)
+            .fold(head_sequence, u64::max)
+    }
+
     pub(super) fn keep_sends_separate(&self, session: &Session) {
         let sends = std::iter::once(self.head.clone()).chain(
             self.members
@@ -625,6 +640,7 @@ fn digest_frame(entries: &[(UserSendRecord, String)]) -> crate::service::messeng
 
 /// Folds the sends queued behind an already claimed head into one prompt, so a finished turn costs
 /// one more turn however many messages it held. `None` when the head travels alone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn begin_digest(
     svc: &ServiceContext,
     tab: &str,
@@ -632,6 +648,20 @@ pub(super) fn begin_digest(
     head: &UserSendRecord,
     head_text: &str,
     context: &RuntimeContext,
+) -> Option<Digest> {
+    begin_digest_for_mode(svc, tab, session, head, head_text, context, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn begin_digest_for_mode(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    head: &UserSendRecord,
+    head_text: &str,
+    context: &RuntimeContext,
+    joining_turn: bool,
+    max_acceptance_sequence: Option<u64>,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
     let stop_admissions = {
@@ -644,9 +674,19 @@ pub(super) fn begin_digest(
     let stopped_head = stop_admissions
         .as_ref()
         .is_some_and(|admissions| admissions.includes(head));
-    if session.context.lock().active_turn_id.is_some()
-        || turn_requests::waiting(session, context.epoch)
-        || (!turn_requests::submit_owns_turn(session)
+    if joining_turn && !turn_requests::boundary::has_tool_boundary(session) {
+        return None;
+    }
+    let active_mismatch = if joining_turn {
+        session.context.lock().active_turn_id.is_none()
+    } else {
+        session.context.lock().active_turn_id.is_some()
+            || turn_requests::waiting(session, context.epoch)
+    };
+    if active_mismatch
+        || session.compaction.lock().busy(context.epoch)
+        || (!turn_requests::holds_busy_submits(session)
+            && !turn_requests::boundary::has_async_compaction(session)
             && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text, true)
     {
@@ -658,15 +698,38 @@ pub(super) fn begin_digest(
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
     let mut trial = vec![(head.clone(), head_text.to_owned())];
-    for next in
-        store.queued(tab).ok()?.into_iter().filter(|next| {
-            next.acceptance_sequence > head.acceptance_sequence && !next.held_after_stop
-        })
-    {
+    for mut next in store.queued(tab).ok()?.into_iter().filter(|next| {
+        next.acceptance_sequence > head.acceptance_sequence
+            && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
+            && !next.held_after_stop
+    }) {
+        // Never mix owner text and agent envelopes in one frame; each class batches in its own order.
+        if next.is_person_message() != head.is_person_message() {
+            continue;
+        }
+        if joining_turn && next.requeued_after_stop {
+            break;
+        }
         svc.chat_send_ledger.restore_user_record(&next);
-        if stop_admissions
-            .as_ref()
-            .is_some_and(|admissions| admissions.includes(&next) != stopped_head)
+        if next.authority != head.authority {
+            match store.carry_held_send(&next, head.authority.clone()) {
+                Ok(Some(carried)) => {
+                    if !svc.chat_send_ledger.rebind_queued_user_authority(
+                        &next.send_id,
+                        &next.authority,
+                        &carried.authority,
+                    ) {
+                        break;
+                    }
+                    next = carried;
+                }
+                _ => break,
+            }
+        }
+        if (!joining_turn
+            && stop_admissions
+                .as_ref()
+                .is_some_and(|admissions| admissions.includes(&next) != stopped_head))
             || session.maps.lock().needs_individual_delivery(&next.send_id)
             || !same_digest_queue(head, &next)
             || !store.eligible(&next)
@@ -776,6 +839,7 @@ pub(super) fn begin_digest(
 }
 
 /// Members share the head's write: all return to the queue, or all are settled with its outcome.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn finish_digest(
     svc: &ServiceContext,
     tab: &str,
@@ -783,6 +847,21 @@ pub(super) fn finish_digest(
     digest: Digest,
     zero_write: bool,
     outcome: Result<(), String>,
+) {
+    finish_digest_with_wait(svc, tab, session, digest, zero_write, outcome, false, false, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_digest_with_wait(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    digest: Digest,
+    zero_write: bool,
+    outcome: Result<(), String>,
+    open_mid_turn_wait: bool,
+    proves_withdrawal: bool,
+    keep_for_stop: bool,
 ) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if zero_write {
@@ -813,8 +892,24 @@ pub(super) fn finish_digest(
     }
     let mut rows = Vec::with_capacity(digest.members.len());
     for (record, text) in &digest.members {
-        retire_claim(svc, tab, record);
+        if !keep_for_stop {
+            retire_claim(svc, tab, record);
+        } else {
+            if let Err(reason) = store.finish_handoff(record, false) {
+                log::error!(
+                    "[inbound] tab={tab} send_id={} claim handoff completion failed: {reason}",
+                    record.send_id
+                );
+            }
+            super::capture::retire(&record.send_id);
+        }
         let status = match &outcome {
+            Ok(()) if open_mid_turn_wait && proves_withdrawal => {
+                svc.chat_send_ledger.mark_rpc_queued_by_agent(&record.send_id)
+            }
+            Ok(()) if open_mid_turn_wait => {
+                svc.chat_send_ledger.mark_rpc_awaiting_read(&record.send_id)
+            }
             Ok(()) => svc.chat_send_ledger.mark_rpc_accepted(&record.send_id),
             Err(_) => {
                 crate::flow_trace::record(
@@ -878,90 +973,9 @@ pub(super) fn finish_digest(
             );
             context.clone()
         };
-        // The head may have been confirmed while its member rows were still being published.
-        confirm_digest_members(svc, session, &context, &digest.head).await;
+        // The head may have been confirmed or settled while its member rows were still being published.
+        sync_digest_members(svc, session, &context, &digest.head).await;
     });
-}
-
-/// Exact evidence for the digest prompt is evidence for everything that travelled inside it.
-pub(super) async fn confirm_digest_members(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    context: &RuntimeContext,
-    head: &str,
-) {
-    let head_status = svc.chat_send_ledger.status(head);
-    if let Some(reason) = head_status
-        .as_ref()
-        .filter(|status| status.state == ChatSendState::Failed)
-        .and_then(|status| status.error.clone())
-    {
-        let members = session.maps.lock().take_digest(head);
-        for member in members {
-            let status = if reason == crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD {
-                context.thread_id.as_deref().and_then(|thread| {
-                    svc.chat_send_ledger.withdraw_rpc_send(
-                        &context.tab_id,
-                        thread,
-                        &context.binding_nonce,
-                        &member,
-                    )
-                })
-            } else {
-                svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason)
-            };
-            if let Some(status) = status {
-                super::transcript::withdraw(session, &member);
-                emit_status(svc, status);
-                let owner = svc.clone();
-                let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
-            }
-        }
-        return;
-    }
-    let delivered = head_status.is_some_and(|status| status.state == ChatSendState::Sent);
-    let Some(thread) = context.thread_id.as_deref().filter(|_| delivered) else {
-        return;
-    };
-    let active_turn = session.context.lock().active_turn_id.clone();
-    let members = session.maps.lock().take_digest(head);
-    for member in members {
-        if let Some(turn) = active_turn.as_deref() {
-            svc.chat_send_ledger.trace_rpc_turn(
-                &context.tab_id,
-                thread,
-                &context.binding_nonce,
-                &member,
-                turn,
-                &session.provider,
-            );
-        }
-        let written_id = super::events::RuntimeMaps::written_input_id(thread, &member);
-        let has_row = session
-            .cache
-            .lock()
-            .get(&written_id)
-            .is_some_and(|item| item.kind == "user");
-        if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
-            &context.tab_id,
-            thread,
-            &context.binding_nonce,
-            &member,
-            has_row.then_some(written_id.as_str()),
-        ) {
-            emit_status(svc, status);
-            log::debug!(
-                "[delivery-stage] tab={} head={head} send_id={member} stage=delivered channel=digest",
-                context.tab_id
-            );
-        }
-        let owner = svc.clone();
-        if let Err(reason) =
-            tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await
-        {
-            log::error!("[inbound] digest member outcome task failed: {reason}");
-        }
-    }
 }
 
 #[cfg(test)]

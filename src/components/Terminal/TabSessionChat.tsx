@@ -324,7 +324,9 @@ function TabSessionChatBody({
     history: runtime.state?.history,
     live: isActive || awaitsTranscriptEcho(deliverySends),
     queueSendsBehindTurn: agentActivity.kind === "working" && (tab?.backing?.kind === "pty"
-      || descriptor?.transport === "pty" || descriptor?.agent_runtime?.turnScopedRequests?.includes("submitTurn") === true),
+      || descriptor?.transport === "pty"
+      || descriptor?.agent_runtime?.holdsBusySends === true
+      || descriptor?.agent_runtime?.turnScopedRequests?.includes("submitTurn") === true),
   });
   const transcriptTailId = allMessages[allMessages.length - 1]?.id;
   useTransientChatSend(transientChat, isActive && showChatComposer && !readOnly && !remoteChat.sendUnavailableReason && !ptyComposerPlaceholder

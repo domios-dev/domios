@@ -321,6 +321,9 @@ pub struct RuntimeState {
     /// What the reply to such joined input proves.
     #[serde(skip)]
     pub mid_turn_reply: codeterm_plugin::agent_runtime::RuntimeMidTurnReply,
+    #[serde(skip)]
+    pub(in crate::service::agent_runtime) tool_boundary:
+        super::turn_requests::boundary::ToolBoundaryState,
     #[serde(
         default,
         rename = "sessionCapabilities",
@@ -602,6 +605,7 @@ impl RuntimeState {
             pending_load_notice: None,
             mid_turn_input: false,
             mid_turn_reply: Default::default(),
+            tool_boundary: Default::default(),
             session_capabilities: None,
             pending_prompt_detail: None,
             thread_id,
@@ -687,6 +691,7 @@ impl RuntimeState {
         self.notice = None;
         self.access_failure = None;
         self.pending_load_notice = None;
+        self.tool_boundary.clear();
         self.epoch
     }
     pub fn set_recovering(
@@ -699,6 +704,7 @@ impl RuntimeState {
         if self.epoch != epoch {
             return false;
         }
+        self.tool_boundary.clear();
         self.failure_code = None;
         self.store_mismatch = None;
         self.restore_state = Some(RuntimeRestoreState::Recovering {
@@ -760,6 +766,7 @@ impl RuntimeState {
         if self.epoch != epoch {
             return false;
         }
+        self.tool_boundary.clear();
         let previous_budget = match &self.restore_state {
             Some(RuntimeRestoreState::BudgetExhausted {
                 attempts, limit, ..

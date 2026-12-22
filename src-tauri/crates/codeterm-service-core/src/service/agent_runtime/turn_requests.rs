@@ -13,6 +13,7 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+pub(in crate::service::agent_runtime) mod boundary;
 mod cold_start;
 mod handoff_wait;
 pub(super) mod joined;
@@ -183,10 +184,12 @@ pub(super) fn evidence_with_reply(
 }
 
 pub(super) fn observe_item(
+    svc: &ServiceContext,
     session: &Session,
     context: &RuntimeContext,
     item: &codeterm_types::agent::chat_types::ChatMsg,
 ) {
+    boundary::observe_item(svc, session, context, item);
     if !matches!(
         item.kind.as_str(),
         "user" | "assistant" | "thinking" | "tool" | "tool_call" | "tool_result"
@@ -999,38 +1002,8 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
 
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
-/// A declared turn-scoped submit owns its turn until its reply, so another submit while a turn
-/// is outstanding would be a concurrent prompt the runtime never declared it accepts.
-pub(crate) fn holds_new_submit(session: &Session) -> bool {
-    if !submit_owns_turn(session) {
-        return false;
-    }
-    let (active, epoch) = {
-        let context = session.context.lock();
-        (context.active_turn_id.is_some(), context.epoch)
-    };
-    active || waiting(session, epoch)
-}
-
-/// Input joins a running turn only when this agent declared it. A prompt of ours must own that turn,
-/// except for queued input, which the turn's end settles. A command waits like any other submit.
-pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
-    let declared = session.state.lock().mid_turn_input;
-    if text.starts_with('/') || !declared || !submit_owns_turn(session) || joined::stopped(session)
-    {
-        return false;
-    }
-    let (active, epoch) = {
-        let context = session.context.lock();
-        (context.active_turn_id.is_some(), context.epoch)
-    };
-    let needs_owner = joined::reply_meaning(session) != RuntimeMidTurnReply::Queued;
-    active && (!needs_owner || waiting(session, epoch))
-}
-
-pub(crate) fn holds_submit(session: &Session, text: &str) -> bool {
-    holds_new_submit(session) && !joins_running_turn(session, text)
-}
+pub(crate) use boundary::{holds_new_submit, holds_submit, joins_running_turn};
+pub(super) use boundary::holds_busy_submits;
 
 /// This submit was admitted into a running turn: it opens no turn of its own.
 pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation) -> bool {
@@ -1040,7 +1013,7 @@ pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation)
             active_turn_id: Some(_),
             ..
         }
-    ) && session.state.lock().mid_turn_input
+    ) && boundary::accepts_mid_turn_input(session)
 }
 
 /// A joined request owns input evidence, never completion of the foreground turn.

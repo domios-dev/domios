@@ -174,6 +174,14 @@ fn settle_fresh_launch(
     ended
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StopContinuation {
+    pub(crate) thread_id: Option<String>,
+    pub(crate) turn_id: Option<String>,
+    pub(crate) send_id: Option<String>,
+    pub(crate) submitted: bool,
+}
+
 impl UserSendStore {
     pub(crate) fn discard_queued_from_ended_launch(
         &self,
@@ -483,10 +491,50 @@ impl UserSendStore {
         Ok(held)
     }
 
-    pub(crate) fn release_held_after_stop(&self, tab_id: &str) -> Result<Vec<String>, String> {
-        if !self.has_unsettled(tab_id) {
-            return Ok(Vec::new());
+    pub(crate) fn has_held_after_stop(&self, tab_id: &str) -> bool {
+        self.queued(tab_id)
+            .map(|records| records.iter().any(|record| record.held_after_stop))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn stop_continuation(
+        &self,
+        tab_id: &str,
+    ) -> Result<Option<StopContinuation>, String> {
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(None);
         }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        Ok(loaded.index.stop_continuation.clone())
+    }
+
+    pub(crate) fn set_stop_continuation(
+        &self,
+        tab_id: &str,
+        continuation: Option<StopContinuation>,
+    ) -> Result<(), String> {
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        if loaded.index.stop_continuation == continuation {
+            return Ok(());
+        }
+        let mut next = loaded.index.clone();
+        next.stop_continuation = continuation;
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        Ok(())
+    }
+
+    pub(crate) fn release_held_after_stop(&self, tab_id: &str) -> Result<Vec<String>, String> {
         let tab = self.tab(tab_id);
         if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
             return Ok(Vec::new());
@@ -502,14 +550,17 @@ impl UserSendStore {
                 released.push(record.send_id.clone());
             }
         }
-        if released.is_empty() {
+        let cleared_continuation = next.stop_continuation.take().is_some();
+        if released.is_empty() && !cleared_continuation {
             return Ok(Vec::new());
         }
         validate_index(&next, tab_id)?;
         self.persist(&tab, &next)?;
         loaded.index = next;
         drop(data);
-        self.emit_queue_change(tab_id);
+        if !released.is_empty() {
+            self.emit_queue_change(tab_id);
+        }
         Ok(released)
     }
 

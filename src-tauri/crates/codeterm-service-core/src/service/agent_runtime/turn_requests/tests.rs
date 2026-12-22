@@ -861,6 +861,7 @@ mod busy_refusal;
 mod cancelled_delivery;
 mod early_input;
 mod own_turn_stop;
+mod tool_boundary;
 
 #[tokio::test]
 async fn provider_refusal_before_handoff_is_a_prewrite_failure() {

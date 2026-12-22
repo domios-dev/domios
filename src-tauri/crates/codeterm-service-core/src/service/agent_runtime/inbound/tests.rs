@@ -763,8 +763,9 @@ fn digest_and_abandoned_claim_traces_distinguish_zero_write_release_from_postwri
 }
 
 #[test]
-fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adjacent_envelopes() {
-    // Part 1: [env1, m_requeued, env2] must NOT skip m_requeued to fold env2 ahead of it.
+fn begin_digest_keeps_owner_and_envelope_classes_separate_while_folding_each_class() {
+    // Part 1: [env1, m_requeued, env2] never mixes owner text and agent envelopes in one frame;
+    // the owner message runs first and the envelopes batch together in their own arrival order.
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
@@ -805,22 +806,18 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
     );
     assert!(queued[1].requeued_after_stop);
 
-    let (env1_id, mr_id, env2_id) = (
-        env1.send_id.clone(),
-        m_requeued.send_id.clone(),
-        env2.send_id.clone(),
-    );
+    let (env1_id, mr_id) = (env1.send_id.clone(), m_requeued.send_id.clone());
     mock_turn::track_turn_tasks(&fixture);
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut seen = Vec::new();
-        for idx in 1..=3 {
+        for idx in 1..=2 {
             let mut line = String::new();
             let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
                 .await
-                .unwrap_or_else(|_| panic!("timed out waiting for FIFO submit #{idx}"))
+                .unwrap_or_else(|_| panic!("timed out waiting for mixed-class submit #{idx}"))
                 .unwrap();
-            assert!(bytes > 0, "unexpected peer EOF before FIFO submit #{idx}");
+            assert!(bytes > 0, "unexpected peer EOF before mixed-class submit #{idx}");
             let req: Value = serde_json::from_str(&line).unwrap();
             seen.push((
                 req["params"]["sendId"].as_str().unwrap().to_owned(),
@@ -839,18 +836,17 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
     let (mut peer, seen) = crate::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(5), server)
             .await
-            .expect("timed out waiting for FIFO drain server")
+            .expect("timed out waiting for mixed-class drain server")
             .unwrap()
     });
     mock_turn::settle_turn_tasks(&fixture, &tab, &session);
-    assert_eq!(
-        seen,
-        vec![
-            (env1_id, env1_text.to_owned()),
-            (mr_id, "requeued person".to_owned()),
-            (env2_id, env2_text.to_owned()),
-        ]
-    );
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], (mr_id, "requeued person".to_owned()));
+    assert_eq!(seen[1].0, env1_id);
+    assert!(!seen[1].1.contains("requeued person"));
+    let first_pos = seen[1].1.find("first envelope").expect("env1 in digest");
+    let second_pos = seen[1].1.find("second envelope").expect("env2 in digest");
+    assert!(first_pos < second_pos);
     assert!(matches!(
         Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
         Poll::Pending

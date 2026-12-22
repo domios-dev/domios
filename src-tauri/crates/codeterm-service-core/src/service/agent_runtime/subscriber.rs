@@ -9,7 +9,7 @@ use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
 #[path = "subscriber/compaction.rs"]
-mod compaction;
+pub(in crate::service::agent_runtime) mod compaction;
 pub(super) use compaction::CompactionState;
 
 #[path = "subscriber/apply.rs"]

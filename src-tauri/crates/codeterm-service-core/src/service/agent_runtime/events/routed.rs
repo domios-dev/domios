@@ -278,6 +278,10 @@ impl RuntimeMaps {
         self.digest_members.insert(head.into(), members);
     }
 
+    pub(in crate::service::agent_runtime) fn digest_members(&self, head: &str) -> Vec<String> {
+        self.digest_members.get(head).cloned().unwrap_or_default()
+    }
+
     pub(in crate::service::agent_runtime) fn take_digest(&mut self, head: &str) -> Vec<String> {
         self.digest_members.remove(head).unwrap_or_default()
     }
