@@ -62,6 +62,8 @@ fn raw_digest_live_evidence_confirms_the_projected_head_and_members() {
     assert_eq!(request["params"]["sendId"], head.send_id);
     let wire = request["params"]["text"].as_str().unwrap();
     assert!(wire.contains("opaque first") && wire.contains("opaque second"));
+    // Wait for the writer receipt and digest member handoff before injecting direct evidence.
+    await_owner_idle(&fixture, &tab);
     let context = session.context.lock().clone();
     let thread_id = context.thread_id.clone().unwrap();
     let item_id = "provider-row";

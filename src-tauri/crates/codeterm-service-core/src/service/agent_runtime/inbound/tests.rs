@@ -418,6 +418,8 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
         assert!(from <= id && id < body, "arrival order is preserved");
         from = body;
     }
+    // Wait for the writer receipt and digest member handoff before injecting direct evidence.
+    await_owner_idle(&fixture, &tab);
     let (thread, epoch) = {
         let context = session.context.lock();
         (context.thread_id.clone().unwrap(), context.epoch)
