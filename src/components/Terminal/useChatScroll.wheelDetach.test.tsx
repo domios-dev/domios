@@ -317,7 +317,7 @@ describe("chat wheel detach from pinned tail", () => {
     const startTop = scroller().scrollTop;
     expect(followTail.current).toBe(true);
 
-    const aboveRow = rowElement("stress-row-205")!;
+    const aboveRow = scroller().querySelector<HTMLElement>("[data-chat-window-row] [data-message-id]")!;
     expect(aboveRow).not.toBeNull();
     writtenValues = [];
     const step = 514;

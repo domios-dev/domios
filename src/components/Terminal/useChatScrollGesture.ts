@@ -50,8 +50,13 @@ function innerScrollConsumesDirection(el: HTMLDivElement, path: EventTarget[], d
   return false;
 }
 
+export interface ChatScrollGestureStart {
+  awayFromBottom?: boolean;
+  detachOnly?: boolean;
+}
+
 export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>, active: boolean, sessionKey: string,
-  onEnd: MutableRefObject<() => void>, onStart: MutableRefObject<() => void>, sharedUserScrolling?: MutableRefObject<boolean>,
+  onEnd: MutableRefObject<() => void>, onStart: MutableRefObject<(detail?: ChatScrollGestureStart) => void>, sharedUserScrolling?: MutableRefObject<boolean>,
   onInstantKey?: MutableRefObject<(target: "top" | "bottom") => boolean>) {
   const gesture = useRef(idleChatScrollGesture());
   // Every scroll event re-sets this; a no-op useState dispatch can still render once on a stale fiber lane.
@@ -138,7 +143,11 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       if (event !== "frame" || (wasScrolling && !userScrolling.current)) chatScrollDiagnostic(sessionKey, "gesture", {
         event, supportsScrollEnd: supportsScrollEnd.current, owned: userScrolling.current, scrollTop: el.scrollTop,
       });
-      if (!wasScrolling && userScrolling.current) onStart.current();
+      const awayFromBottom = (event === "wheel" || event === "keydown")
+        && !towardBottom
+        && (canMove !== false || !isChatViewportAtBottom(el));
+      if (!wasScrolling && userScrolling.current) onStart.current({ awayFromBottom });
+      else if (awayFromBottom) onStart.current({ awayFromBottom: true, detachOnly: true });
       if (wasScrolling && !userScrolling.current) onEnd.current();
     };
     const start = (event: TouchEvent) => {
