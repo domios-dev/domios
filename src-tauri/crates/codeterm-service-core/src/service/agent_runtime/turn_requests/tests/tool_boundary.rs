@@ -35,7 +35,7 @@ module.exports = {
           kind: 'request',
           call: {
             method: 'fixture/interrupt',
-            params: { threadId: op.threadId, turnId: op.activeTurnId },
+            params: { threadId: op.threadId, turnId: op.activeTurnId ?? null },
             target: op.activeTurnId
               ? { threadId: op.threadId, turnId: op.activeTurnId }
               : { threadId: op.threadId }
@@ -64,7 +64,7 @@ module.exports = {
           method,
           params: {
             threadId: op.threadId,
-            activeTurnId: op.activeTurnId,
+            activeTurnId: op.activeTurnId ?? null,
             sendId: op.sendId,
             text: op.input.text,
             attachments: op.input.attachments || []
