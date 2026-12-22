@@ -79,13 +79,35 @@ module.exports = {
     if (op.kind === 'interrupt') return { kind: 'complete', result: { kind: 'done' } };
     if (op.kind === 'control') return { kind: 'complete', result: { kind: 'done' } };
     if (reply.kind === 'error') {
+      if (op.activeTurnId && reply.error.data?.steerRefused === true) {
+        return {
+          kind: 'continue',
+          beforeAcceptance: true,
+          plan: {
+            action: {
+              kind: 'request',
+              call: {
+                method: 'fixture/submit',
+                params: {
+                  threadId: op.threadId,
+                  activeTurnId: null,
+                  sendId: op.sendId,
+                  text: op.input.text,
+                  attachments: op.input.attachments || []
+                }
+              }
+            },
+            state: { fallbackStart: true }
+          }
+        };
+      }
       return {
         kind: 'refused',
         reason: { code: reply.error.code || 'provider_refused', message: reply.error.message },
         beforeAcceptance: reply.error.data?.beforeAcceptance === true
       };
     }
-    if (op.activeTurnId) {
+    if (op.activeTurnId && !state?.fallbackStart) {
       return {
         kind: 'complete',
         result: { kind: 'turnAccepted', threadId: op.threadId, sendId: op.sendId, turnId: op.activeTurnId },
@@ -789,7 +811,9 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
             );
         }
 
-        // Next turn runs on the same process.
+        // Next turn runs on the same process:
+        // - next_turn_proves=true: agent emits SendEvidence for the kept digest head -> confirms ALL members.
+        // - next_turn_proves=false: next turn completes without proof -> note_worked_on releases ALL to agent_may_have_read.
         let m3 = admit_person(svc, &tab, "AG_NEXT");
         let drain_next = std::thread::spawn({
             let svc = svc.clone();
@@ -799,11 +823,23 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         let next = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(next["method"], "fixture/submit");
         assert!(!next["params"]["text"].as_str().unwrap().contains("AG_KEPT_1"));
-        crate::async_runtime::block_on(reply_ok(
-            &mut peer,
-            &next["id"],
-            json!({ "idle": true, "interrupted": !next_turn_proves }),
-        ));
+        if next_turn_proves {
+            let ctx = session.context.lock().clone();
+            crate::async_runtime::block_on(subscriber::publish_events(
+                svc,
+                &session,
+                ctx.epoch,
+                vec![AgentRuntimeEvent::SendEvidence {
+                    thread_id: ctx.thread_id.unwrap(),
+                    send_id: m1.send_id.clone(),
+                    turn_id: m3.send_id.clone(),
+                    item_id: None,
+                }],
+                now(),
+            ))
+            .unwrap();
+        }
+        crate::async_runtime::block_on(reply_ok(&mut peer, &next["id"], json!({ "idle": true })));
         drain_next.join().unwrap();
 
         for send in [&m1, &m2] {

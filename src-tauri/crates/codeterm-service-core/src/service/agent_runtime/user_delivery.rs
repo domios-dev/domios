@@ -1000,7 +1000,15 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             store.persist_runtime_status(&status)?;
             super::envelope_delivery::record_write(svc, &status)?;
         }
-        if submit_ok && record.is_person_message() {
+        let releases_stop_parked = submit_ok
+            && record.is_person_message()
+            && !record.requeued_after_stop
+            && !session
+                .maps
+                .lock()
+                .stop_batch_admissions(&context)
+                .is_some_and(|admissions| admissions.includes(&record));
+        if releases_stop_parked {
             for released_id in store.release_held_after_stop(tab)? {
                 if let Some(status) = svc
                     .chat_send_ledger

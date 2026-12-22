@@ -17,6 +17,12 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().session_capabilities = Some(
+            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+                compact: true,
+                ..Default::default()
+            },
+        );
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -86,6 +92,12 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         let svc = &fixture.service;
         svc.bind_user_send_owner();
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().session_capabilities = Some(
+            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+                compact: true,
+                ..Default::default()
+            },
+        );
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
@@ -271,7 +283,8 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
     crate::async_runtime::block_on(publish_tool(svc, &session, "turn-race", "t1", "running", false));
     crate::async_runtime::block_on(publish_tool(svc, &session, "turn-race", "t1", "completed", false));
 
-    // Steer races turn completion: provider returns pre-write refusal, then TurnState(Idle) arrives.
+    // Steer races turn completion: provider returns Codex-style steerRefused continuation
+    // (beforeAcceptance=true) which immediately falls back to one merged fixture/submit turn!
     let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
     assert_eq!(steer["method"], "fixture/steer");
     let err = json!({
@@ -279,7 +292,7 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
         "error": {
             "code": -32000,
             "message": "no active turn to steer",
-            "data": { "beforeAcceptance": true }
+            "data": { "steerRefused": true }
         }
     });
     crate::async_runtime::block_on(async {
@@ -288,16 +301,8 @@ fn steer_racing_turn_end_refuses_zero_write_and_starts_one_merged_turn() {
             .await
             .unwrap();
     });
-    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-
-    // Turn finishes naturally -> both RACE_1 and RACE_2 start ONE merged submit turn!
-    let server = crate::async_runtime::spawn(async move {
-        let merged = read_rpc(&mut peer).await;
-        reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
-        (peer, merged)
-    });
-    crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-race"), None));
-    let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
+    let merged = crate::async_runtime::block_on(read_rpc(&mut peer));
+    crate::async_runtime::block_on(reply_ok(&mut peer, &merged["id"], json!({ "idle": true })));
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
 
     assert_eq!(merged["method"], "fixture/submit");
@@ -323,6 +328,12 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().session_capabilities = Some(
+            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+                compact: true,
+                ..Default::default()
+            },
+        );
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-cmd"));
@@ -384,6 +395,12 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&boundary_source(caps), caps);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().session_capabilities = Some(
+            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+                compact: true,
+                ..Default::default()
+            },
+        );
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-img"));
@@ -401,17 +418,15 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         std::fs::write(&img2, png_bytes).unwrap();
         let img1_str = img1.to_string_lossy().replace('\\', "/");
         let img2_str = img2.to_string_lossy().replace('\\', "/");
-        let _m1 = admit_person(
-            svc,
-            &tab,
-            &format!("<attachment kind=\"image\" path=\"{img1_str}\" />\nIMG_ONE"),
-        );
+        let img1_marker = codeterm_wire::message_markers::Marker::new("photo")
+            .attr("file", &img1_str)
+            .build();
+        let img2_marker = codeterm_wire::message_markers::Marker::new("photo")
+            .attr("file", &img2_str)
+            .build();
+        let _m1 = admit_person(svc, &tab, &format!("{img1_marker}\nIMG_ONE"));
         let _m2 = admit_person(svc, &tab, "TEXT_TWO");
-        let _m3 = admit_person(
-            svc,
-            &tab,
-            &format!("<attachment kind=\"image\" path=\"{img2_str}\" />\nIMG_THREE"),
-        );
+        let _m3 = admit_person(svc, &tab, &format!("{img2_marker}\nIMG_THREE"));
 
         crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-img"), None));
         let drain = std::thread::spawn({
