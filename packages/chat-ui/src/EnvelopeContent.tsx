@@ -1,5 +1,5 @@
 import { ATTACHMENT_KINDS, type AttachmentKind, type ChatAttachment, type MessageSegment, type PlacedAttachmentSegment } from "@codeterm/chat-core";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { InlineAttachmentText } from "./AttachmentCapsule";
 import { VoiceCard } from "./MarkdownBody";
 import { ReplyQuote } from "./ReplyQuote";
@@ -10,6 +10,64 @@ function segmentText(segment: Exclude<MessageSegment, { type: "frame" | "attachm
   return segment.body;
 }
 
+function pairAttachments(segments: readonly MessageSegment[], attachments: readonly ChatAttachment[]): {
+  bySegment: Map<MessageSegment, ChatAttachment>;
+  trailing: ChatAttachment[];
+} {
+  const paths = new Set(segments.flatMap((segment) => segment.type === "attachment" && segment.path ? [segment.path] : []));
+  const bySegment = new Map<MessageSegment, ChatAttachment>();
+  const used = new Set<number>();
+  for (const segment of segments) {
+    if (segment.type !== "attachment" || !segment.path) continue;
+    const index = attachments.findIndex((image, i) => !used.has(i) && image.path === segment.path);
+    if (index >= 0) {
+      used.add(index);
+      bySegment.set(segment, attachments[index]);
+    }
+  }
+  for (let i = 0; i < attachments.length; i++) {
+    if (attachments[i].path && paths.has(attachments[i].path!)) used.add(i);
+  }
+  for (const segment of segments) {
+    if (segment.type !== "attachment" || segment.kind !== "image" || segment.reference || bySegment.has(segment)) continue;
+    const index = attachments.findIndex((image, i) => !used.has(i) && !image.path);
+    if (index >= 0) {
+      used.add(index);
+      bySegment.set(segment, attachments[index]);
+    }
+  }
+  return { bySegment, trailing: attachments.filter((_, i) => !used.has(i)) };
+}
+
+function renderInlineGroup({
+  segments,
+  bySegment,
+  trailing,
+  renderText,
+  renderInlineText,
+  attachmentNames,
+}: {
+  segments: readonly MessageSegment[];
+  bySegment: ReadonlyMap<MessageSegment, ChatAttachment>;
+  trailing: readonly ChatAttachment[];
+  renderText: (text: string) => ReactNode;
+  renderInlineText?: (text: string) => ReactNode;
+  attachmentNames?: Readonly<Record<string, string>>;
+}) {
+  const placed: PlacedAttachmentSegment[] = segments.flatMap((segment): PlacedAttachmentSegment[] => {
+    if (segment.type === "frame") return [];
+    if (segment.type !== "attachment") return [{ text: segmentText(segment) }];
+    const kind: AttachmentKind = (ATTACHMENT_KINDS as readonly string[]).includes(segment.kind) ? segment.kind as AttachmentKind : "file";
+    return [{ attachment: { kind, path: segment.path, label: segment.label ?? undefined }, image: bySegment.get(segment) }];
+  });
+  for (const image of trailing) {
+    placed.push({ attachment: { kind: "image", path: image.path ?? "" }, image });
+  }
+  return placed.some((part) => "attachment" in part)
+    ? <InlineAttachmentText segments={placed} renderText={renderInlineText} attachmentNames={attachmentNames} />
+    : <>{renderText(placed.map((part) => "text" in part ? part.text : "").join(""))}</>;
+}
+
 export function EnvelopeContent({ segments, attachments = [], renderText, renderInlineText, onJumpToMessage, attachmentNames }: {
   attachmentNames?: Readonly<Record<string, string>>;
   segments: readonly MessageSegment[];
@@ -18,21 +76,9 @@ export function EnvelopeContent({ segments, attachments = [], renderText, render
   renderInlineText?: (text: string) => ReactNode;
   onJumpToMessage?: (id: string) => void;
 }) {
-  const paths = new Set(segments.flatMap((segment) => segment.type === "attachment" ? [segment.path] : []));
+  const { bySegment, trailing } = pairAttachments(segments, attachments);
   if (segments.every((segment) => segment.type !== "frame" && (segment.type !== "attachment" || (segment.kind !== "voice" && !segment.reference)))) {
-    const placed: PlacedAttachmentSegment[] = segments.flatMap((segment): PlacedAttachmentSegment[] => {
-      if (segment.type === "frame") return [];
-      if (segment.type !== "attachment") return [{ text: segmentText(segment) }];
-      const kind: AttachmentKind = (ATTACHMENT_KINDS as readonly string[]).includes(segment.kind) ? segment.kind as AttachmentKind : "file";
-      return [{ attachment: { kind, path: segment.path, label: segment.label ?? undefined }, image: attachments.find((image) => image.path === segment.path) }];
-    });
-    for (const image of attachments) {
-      if (image.path && paths.has(image.path)) continue;
-      placed.push({ attachment: { kind: "image", path: image.path ?? "" }, image });
-    }
-    return placed.some((part) => "attachment" in part)
-      ? <InlineAttachmentText segments={placed} renderText={renderInlineText} attachmentNames={attachmentNames} />
-      : <>{renderText(placed.map((part) => "text" in part ? part.text : "").join(""))}</>;
+    return renderInlineGroup({ segments, bySegment, trailing, renderText, renderInlineText, attachmentNames });
   }
   const groups: MessageSegment[][] = [];
   const special = (segment: MessageSegment) => segment.type === "frame" || (segment.type === "attachment" && (segment.kind === "voice" || !!segment.reference));
@@ -45,9 +91,7 @@ export function EnvelopeContent({ segments, attachments = [], renderText, render
     {groups.map((group, index) => {
       const segment = group[0];
       if (!special(segment)) {
-        const groupPaths = new Set(group.flatMap(part => part.type === "attachment" ? [part.path] : []));
-        return <EnvelopeContent key={index} segments={group} attachments={attachments.filter(image => image.path && groupPaths.has(image.path))}
-          renderText={renderText} renderInlineText={renderInlineText} attachmentNames={attachmentNames} />;
+        return <Fragment key={index}>{renderInlineGroup({ segments: group, bySegment, trailing: [], renderText, renderInlineText, attachmentNames })}</Fragment>;
       }
       if (segment.type === "frame") return null;
       if (segment.type !== "attachment") return <span key={index}>{renderText(segmentText(segment))}</span>;
@@ -62,10 +106,10 @@ export function EnvelopeContent({ segments, attachments = [], renderText, render
       const kind: AttachmentKind = (ATTACHMENT_KINDS as readonly string[]).includes(segment.kind) ? segment.kind as AttachmentKind : "file";
       return <InlineAttachmentText key={index} segments={[{
         attachment: { kind, path: segment.path, label: segment.label ?? undefined },
-        image: attachments.find((attachment) => attachment.path === segment.path),
+        image: bySegment.get(segment),
       }]} attachmentNames={attachmentNames} />;
     })}
-    {attachments.filter((attachment) => !attachment.path || !paths.has(attachment.path)).map((image) =>
+    {trailing.map((image) =>
       <InlineAttachmentText key={image.id} segments={[{ attachment: { kind: "image", path: image.path ?? "" }, image }]} attachmentNames={attachmentNames} />)}
   </>;
 }

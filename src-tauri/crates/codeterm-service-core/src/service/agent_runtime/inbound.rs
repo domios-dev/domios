@@ -784,16 +784,28 @@ pub(super) fn begin_digest_for_mode(
     if members.is_empty() {
         return None;
     }
+    let mut entries = Vec::with_capacity(members.len() + 1);
+    entries.push((head.clone(), head_text.to_owned()));
+    entries.extend(members.iter().cloned());
+    let body = section(&entries);
+    let framed = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
+        .framed_delivery(&body)
+        .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head));
+    let wire = framed.to_message();
+    let owner_digest_wire = (!is_framed(head)).then_some((wire.as_str(), body.as_str()));
     let row_result = {
         let current = session.context.lock();
         if current.epoch == context.epoch
             && current.binding_nonce == context.binding_nonce
             && current.thread_id == context.thread_id
         {
-            session
-                .maps
-                .lock()
-                .stage_digest_head(&current, &head.send_id, &thread, row)
+            session.maps.lock().stage_digest_head(
+                &current,
+                &head.send_id,
+                &thread,
+                row,
+                owner_digest_wire,
+            )
         } else {
             Err("runtime binding changed before staging the digest head".into())
         }
@@ -817,10 +829,6 @@ pub(super) fn begin_digest_for_mode(
             None,
         );
     }
-    let mut entries = Vec::with_capacity(members.len() + 1);
-    entries.push((head.clone(), head_text.to_owned()));
-    entries.extend(members.iter().cloned());
-    let body = section(&entries);
     if !is_framed(head) {
         let recorded = entries
             .iter()
@@ -840,11 +848,7 @@ pub(super) fn begin_digest_for_mode(
         members.len()
     );
     Some(Digest {
-        input: AgentInput::Framed(
-            Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
-                .framed_delivery(&body)
-                .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head)),
-        ),
+        input: AgentInput::Framed(framed),
         head: head.send_id.clone(),
         thread,
         nonce: context.binding_nonce.clone(),
@@ -964,6 +968,18 @@ pub(super) fn finish_digest_with_wait(
         outcome.is_ok(),
         digest.started.elapsed().as_micros()
     );
+    let head_missing = session.cache.lock().get(&digest.head).is_none();
+    let head_row = head_missing
+        .then(|| {
+            session
+                .maps
+                .lock()
+                .owner_digest_row(&digest.head, &digest.thread)
+        })
+        .flatten();
+    if let Some(head_row) = head_row {
+        rows.insert(0, head_row);
+    }
     crate::async_runtime::block_on(async {
         if let Err(reason) =
             subscriber::publish_host_rows(svc, session, digest.epoch, &digest.thread, rows, now())
