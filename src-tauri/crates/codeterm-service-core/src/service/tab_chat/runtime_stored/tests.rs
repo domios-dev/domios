@@ -564,12 +564,12 @@ fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let owner_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
         .framed_delivery(
-            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/3 id=send-aurel ---\nFrom your owner:\nAUREL\n\n--- message 2/3 id=send-boron ---\nFrom your owner:\nBORON\n\n--- message 3/3 id=send-cygnus ---\nFrom your owner:\nCYGNUS\n",
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/3 id=6c242ef2-f5e3-4fcb-982f-63e12df7752e ---\nFrom your owner:\nAUREL\n\n--- message 2/3 id=a43792da-1c02-40f6-aa9d-71c0a3be72fe ---\nFrom your owner:\nBORON\n\n--- message 3/3 id=5270d373-8a7c-414b-9e77-5b1168df7c3d ---\nFrom your owner:\nCYGNUS\n",
         )
         .to_message();
     let agent_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
         .framed_delivery(
-            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=agent-1 ---\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">peer note</domios>\n\n--- message 2/2 id=agent-2 ---\n<domios from=\"cli\">cli note</domios>\n",
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=11111111-1111-4111-8111-111111111111 ---\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">peer note</domios>\n\n--- message 2/2 id=22222222-2222-4222-8222-222222222222 ---\n<domios from=\"cli\">cli note</domios>\n",
         )
         .to_message();
     {
@@ -618,9 +618,9 @@ fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
             .map(|row| (row.id.as_str(), row.kind.as_str(), row.content.as_str()))
             .collect::<Vec<_>>(),
         vec![
-            ("send-aurel", "user", "AUREL"),
-            ("send-boron", "user", "BORON"),
-            ("send-cygnus", "user", "CYGNUS"),
+            ("6c242ef2-f5e3-4fcb-982f-63e12df7752e", "user", "AUREL"),
+            ("a43792da-1c02-40f6-aa9d-71c0a3be72fe", "user", "BORON"),
+            ("5270d373-8a7c-414b-9e77-5b1168df7c3d", "user", "CYGNUS"),
         ]
     );
     assert_eq!(

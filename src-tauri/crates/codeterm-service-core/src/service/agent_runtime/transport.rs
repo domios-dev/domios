@@ -444,6 +444,24 @@ pub(crate) async fn submit_loaded(
             });
         }
     }
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_)) {
+        if let Some(lookalike_body) =
+            super::inbound::extract_single_owner_lookalike_body(&input.text)
+        {
+            let provider = session.provider.clone();
+            let thread_id = thread.clone();
+            let literal = input.text.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::inbound::record_single_owner_digest_lookalike(
+                    &provider,
+                    &thread_id,
+                    &lookalike_body,
+                    &literal,
+                );
+            })
+            .await;
+        }
+    }
     let origin = classified.work_origin();
     let auth_guard =
         super::login::verify_send_auth_authority(svc, session, process, &context, origin)

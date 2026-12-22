@@ -186,8 +186,18 @@ pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) 
     (row, true)
 }
 
+#[cfg(test)]
 pub(super) fn settle_restored_rows(rows: Vec<ChatMsg>, at: u64) -> Vec<ChatMsg> {
-    super::inbound::expand_owner_digest_rows(rows)
+    settle_restored_rows_for_session(None, None, rows, at)
+}
+
+fn settle_restored_rows_for_session(
+    provider: Option<&str>,
+    thread: Option<&str>,
+    rows: Vec<ChatMsg>,
+    at: u64,
+) -> Vec<ChatMsg> {
+    super::inbound::expand_owner_digest_rows_for_session(provider, thread, rows)
         .into_iter()
         .map(|row| settle_restored_row(row, at).0)
         .collect()
@@ -202,7 +212,9 @@ pub(crate) fn persisted(
         return Ok(None);
     }
     match chatbackend_history::read_tail(&chatbackend_history::runtime_path(provider, thread)) {
-        Ok(window) => Ok(Some(settle_restored_rows(
+        Ok(window) => Ok(Some(settle_restored_rows_for_session(
+            Some(provider),
+            Some(thread),
             window.keep_last(REREADABLE_CACHE_ROWS).messages,
             now_ms(),
         ))),
@@ -248,8 +260,12 @@ pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Opt
         provider, thread,
     )) {
         Ok(window) => {
-            let rows =
-                settle_restored_rows(window.keep_last(REREADABLE_CACHE_ROWS).messages, now_ms());
+            let rows = settle_restored_rows_for_session(
+                Some(provider),
+                Some(thread),
+                window.keep_last(REREADABLE_CACHE_ROWS).messages,
+                now_ms(),
+            );
             Ok((!rows.is_empty()).then_some(rows))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -339,13 +355,17 @@ fn retained_paths(provider: &str, thread: &str) -> [PathBuf; 3] {
 
 /// Every retained row of one host-kept session, newest record winning. `None` when none exists.
 pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
-    retained::all(&retained_paths(provider, thread))
-        .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
+    retained::all(&retained_paths(provider, thread)).map(|rows| {
+        rows.map(|rows| {
+            settle_restored_rows_for_session(Some(provider), Some(thread), rows, now_ms())
+        })
+    })
 }
 
 const OLDER_PAGE_ROWS: usize = 200;
 
 /// The page ending `skip` rows above the first `loaded` row.
+#[cfg(test)]
 pub(super) fn older_rows(
     paths: &[PathBuf; 3],
     loaded: &LoadedRows,
@@ -374,7 +394,21 @@ pub(super) fn older_thread_rows(
     loaded: &LoadedRows,
     skip: usize,
 ) -> std::io::Result<RetainedPage> {
-    older_rows(&retained_paths(provider, thread), loaded, skip)
+    let mut page = retained::page_before(
+        &retained_paths(provider, thread),
+        loaded,
+        skip,
+        OLDER_PAGE_ROWS,
+        chatbackend_history::PAGE_BYTES,
+    )?
+    .unwrap_or(RetainedPage {
+        messages: Vec::new(),
+        more: false,
+        lost: true,
+    });
+    page.messages =
+        settle_restored_rows_for_session(Some(provider), Some(thread), page.messages, now_ms());
+    Ok(page)
 }
 
 /// Takes back a row shown for a message that never reached the agent, from the session log too.
@@ -496,10 +530,17 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
         if !current || !worker.maps.lock().prepare_restore(&context) {
             return Err(RuntimeFailure::Superseded);
         }
-        let ordinal = apply_restored_rows(&worker.cache, &worker.maps, &context, rows, || {
-            let current = worker.context.lock();
-            same_binding(&current, &context)
-        })?;
+        let ordinal = apply_restored_rows_with_provider(
+            &worker.cache,
+            &worker.maps,
+            &context,
+            Some(&worker.provider),
+            rows,
+            || {
+                let current = worker.context.lock();
+                same_binding(&current, &context)
+            },
+        )?;
         let mut current = worker.context.lock();
         if !same_binding(&current, &context) {
             return Err(RuntimeFailure::Superseded);
@@ -526,13 +567,36 @@ pub(super) fn apply_restored_rows(
     rows: Vec<ChatMsg>,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
-    apply_restored_rows_at(cache, maps, context, rows, now_ms(), is_current)
+    apply_restored_rows_with_provider(cache, maps, context, None, rows, is_current)
+}
+
+fn apply_restored_rows_with_provider(
+    cache: &Mutex<ItemCache>,
+    maps: &Mutex<events::RuntimeMaps>,
+    context: &RuntimeContext,
+    provider: Option<&str>,
+    rows: Vec<ChatMsg>,
+    is_current: impl Fn() -> bool,
+) -> Result<u64, RuntimeFailure> {
+    apply_restored_rows_at_with_provider(cache, maps, context, provider, rows, now_ms(), is_current)
 }
 
 pub(super) fn apply_restored_rows_at(
     cache: &Mutex<ItemCache>,
     maps: &Mutex<events::RuntimeMaps>,
     context: &RuntimeContext,
+    rows: Vec<ChatMsg>,
+    at: u64,
+    is_current: impl Fn() -> bool,
+) -> Result<u64, RuntimeFailure> {
+    apply_restored_rows_at_with_provider(cache, maps, context, None, rows, at, is_current)
+}
+
+fn apply_restored_rows_at_with_provider(
+    cache: &Mutex<ItemCache>,
+    maps: &Mutex<events::RuntimeMaps>,
+    context: &RuntimeContext,
+    provider: Option<&str>,
     rows: Vec<ChatMsg>,
     at: u64,
     is_current: impl Fn() -> bool,
@@ -545,16 +609,17 @@ pub(super) fn apply_restored_rows_at(
         return Err(RuntimeFailure::Superseded);
     }
     let mut settled = Vec::new();
-    let rows: Vec<ChatMsg> = super::inbound::expand_owner_digest_rows(rows)
-        .into_iter()
-        .map(|row| {
-            let (row, changed) = settle_restored_row(row, at);
-            if changed {
-                settled.push(row.clone());
-            }
-            row
-        })
-        .collect();
+    let rows: Vec<ChatMsg> =
+        super::inbound::expand_owner_digest_rows_for_session(provider, Some(thread), rows)
+            .into_iter()
+            .map(|row| {
+                let (row, changed) = settle_restored_row(row, at);
+                if changed {
+                    settled.push(row.clone());
+                }
+                row
+            })
+            .collect();
     let ordinal = {
         let mut cache = cache.lock();
         cache.restore_transcript(rows.clone());

@@ -31,7 +31,8 @@ pub(crate) struct CompactionState {
     compacting_epoch: Option<u64>,
     compacting_turn_id: Option<String>,
     compacting_generation: u64,
-    stopping_epoch: Option<u64>,
+    compacting_deadline_armed: bool,
+    stopping_generation: Option<(u64, u64)>,
     last_outcome: Option<(u64, CompactionOutcome)>,
     pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
@@ -90,38 +91,58 @@ impl CompactionState {
         self.compacting_epoch = Some(epoch);
         self.compacting_turn_id = turn_id;
         self.compacting_generation = self.compacting_generation.wrapping_add(1).max(1);
-        self.stopping_epoch = None;
+        self.compacting_deadline_armed = false;
+        self.stopping_generation = None;
         self.last_outcome = None;
         Some(self.compacting_generation)
     }
 
-    pub(crate) fn note_stopping(&mut self, epoch: u64) {
-        if self.compacting_epoch == Some(epoch) {
-            self.stopping_epoch = Some(epoch);
+    pub(crate) fn compacting_generation(&self, epoch: u64) -> Option<u64> {
+        (self.compacting_epoch == Some(epoch)).then_some(self.compacting_generation)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_deadline_watchdog(&self, epoch: u64) -> bool {
+        self.compacting_epoch == Some(epoch) && self.compacting_deadline_armed
+    }
+
+    pub(crate) fn note_stopping(&mut self, epoch: u64, expected_generation: Option<u64>) {
+        if self.compacting_epoch == Some(epoch)
+            && expected_generation.is_none_or(|gen| gen == self.compacting_generation)
+        {
+            self.stopping_generation = Some((epoch, self.compacting_generation));
         }
     }
 
     pub(crate) fn end_compacting(&mut self, epoch: u64) -> bool {
-        if self.compacting_epoch == Some(epoch) {
-            self.compacting_epoch = None;
-            self.compacting_turn_id = None;
-            self.stopping_epoch = None;
-            true
-        } else {
-            false
-        }
+        self.end_compacting_generation(epoch, None).0
     }
 
-    pub(crate) fn end_compacting_with_stopping(&mut self, epoch: u64) -> (bool, bool) {
-        let stopping = self.stopping_epoch == Some(epoch);
-        (self.end_compacting(epoch), stopping)
+    pub(crate) fn end_compacting_generation(
+        &mut self,
+        epoch: u64,
+        expected_generation: Option<u64>,
+    ) -> (bool, bool) {
+        if self.compacting_epoch == Some(epoch)
+            && expected_generation.is_none_or(|gen| gen == self.compacting_generation)
+        {
+            let stopping = self.stopping_generation == Some((epoch, self.compacting_generation));
+            self.compacting_epoch = None;
+            self.compacting_turn_id = None;
+            self.compacting_deadline_armed = false;
+            self.stopping_generation = None;
+            (true, stopping)
+        } else {
+            (false, false)
+        }
     }
 
     pub(crate) fn expire_compacting(&mut self, epoch: u64, generation: u64) -> bool {
         if self.compacting_epoch == Some(epoch) && self.compacting_generation == generation {
             self.compacting_epoch = None;
             self.compacting_turn_id = None;
-            self.stopping_epoch = None;
+            self.compacting_deadline_armed = false;
+            self.stopping_generation = None;
             self.last_outcome = Some((epoch, CompactionOutcome::Unknown));
             true
         } else {
@@ -142,7 +163,8 @@ impl CompactionState {
 
     pub(crate) fn clear_compacting(&mut self) -> bool {
         self.compacting_turn_id = None;
-        self.stopping_epoch = None;
+        self.compacting_deadline_armed = false;
+        self.stopping_generation = None;
         self.compacting_epoch.take().is_some()
     }
 
@@ -247,9 +269,16 @@ pub(in crate::service::agent_runtime) fn begin_compacting_live(
     session: &Arc<Session>,
     epoch: u64,
     turn_id: Option<String>,
-) {
-    begin_compacting(svc, session, epoch, turn_id);
-    publish_compacting_live(svc, session, epoch);
+    deadline: Option<Duration>,
+) -> Option<u64> {
+    let generation = match deadline {
+        Some(limit) => begin_compacting_with_deadline(svc, session, epoch, turn_id, limit),
+        None => session.compaction.lock().begin_compacting(epoch, turn_id),
+    };
+    if generation.is_some() {
+        publish_compacting_live(svc, session, epoch);
+    }
+    generation
 }
 
 pub(in crate::service::agent_runtime) fn finish_compacting(
@@ -258,20 +287,31 @@ pub(in crate::service::agent_runtime) fn finish_compacting(
     epoch: u64,
     detail: Option<RuntimeTurnDetail>,
 ) -> bool {
+    finish_compacting_generation(svc, session, epoch, None, detail)
+}
+
+pub(in crate::service::agent_runtime) fn finish_compacting_generation(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    expected_generation: Option<u64>,
+    detail: Option<RuntimeTurnDetail>,
+) -> bool {
     let (ended, stopping) = session
         .compaction
         .lock()
-        .end_compacting_with_stopping(epoch);
+        .end_compacting_generation(epoch, expected_generation);
+    if !ended {
+        return false;
+    }
     let effective = if stopping && detail == Some(RuntimeTurnDetail::Failed) {
         Some(RuntimeTurnDetail::Interrupted)
     } else {
         detail
     };
     clear_compacting_live(svc, session, epoch, effective);
-    if ended {
-        session.control_changes.send_replace(());
-    }
-    ended
+    session.control_changes.send_replace(());
+    true
 }
 
 pub(in crate::service::agent_runtime) fn clear_on_session_end(
@@ -314,7 +354,7 @@ pub(in crate::service::agent_runtime) fn begin_compacting(
     epoch: u64,
     turn_id: Option<String>,
 ) {
-    begin_compacting_with_deadline(svc, session, epoch, turn_id, COMPACTION_HOLD_DEADLINE);
+    let _ = begin_compacting_with_deadline(svc, session, epoch, turn_id, COMPACTION_HOLD_DEADLINE);
 }
 
 pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
@@ -323,9 +363,12 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
     epoch: u64,
     turn_id: Option<String>,
     deadline: Duration,
-) {
-    let Some(generation) = session.compaction.lock().begin_compacting(epoch, turn_id) else {
-        return;
+) -> Option<u64> {
+    let generation = {
+        let mut compaction = session.compaction.lock();
+        let generation = compaction.begin_compacting(epoch, turn_id)?;
+        compaction.compacting_deadline_armed = true;
+        generation
     };
     let svc = svc.clone();
     let session = Arc::clone(session);
@@ -345,7 +388,13 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
                 return;
             }
             if ended.as_ref().is_some_and(|ended| ended.borrow().is_some()) {
-                if finish_compacting(&svc, &session, epoch, Some(RuntimeTurnDetail::Failed)) {
+                if finish_compacting_generation(
+                    &svc,
+                    &session,
+                    epoch,
+                    Some(generation),
+                    Some(RuntimeTurnDetail::Failed),
+                ) {
                     let tab = session.context.lock().tab_id.clone();
                     svc.wake_user_owner_on_state_change(&tab);
                 }
@@ -399,6 +448,7 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
         session.control_changes.send_replace(());
         svc.wake_user_owner_on_state_change(&tab);
     }));
+    Some(generation)
 }
 
 /// Clears a compaction hold only on a non-retryable terminal error that is either turnless while

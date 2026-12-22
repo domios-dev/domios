@@ -249,6 +249,7 @@ struct SyncCompactionGuard {
     session: Arc<engine::Session>,
     tab: String,
     epoch: u64,
+    generation: Option<u64>,
     armed: bool,
 }
 
@@ -261,10 +262,11 @@ impl SyncCompactionGuard {
 impl Drop for SyncCompactionGuard {
     fn drop(&mut self) {
         if self.armed
-            && super::subscriber::compaction::finish_compacting(
+            && super::subscriber::compaction::finish_compacting_generation(
                 &self.svc,
                 &self.session,
                 self.epoch,
+                self.generation,
                 Some(RuntimeTurnDetail::Failed),
             )
         {
@@ -412,17 +414,20 @@ async fn operate_with_source(
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
     }
-    super::subscriber::compaction::begin_compacting_live(
+    let generation = super::subscriber::compaction::begin_compacting_live(
         svc,
         &session,
         context.epoch,
         context.active_turn_id.clone(),
+        // Sync compaction is bounded by its own request deadline (`opening_limit`), never the shorter async hold.
+        async_compaction.then_some(super::subscriber::compaction::COMPACTION_HOLD_DEADLINE),
     );
     let mut sync_guard = SyncCompactionGuard {
         svc: svc.clone(),
         session: Arc::clone(&session),
         tab: tab.to_owned(),
         epoch: context.epoch,
+        generation,
         armed: !async_compaction,
     };
     // Admission and compacting state are committed; release gate so Stop can interrupt compaction.
@@ -442,10 +447,11 @@ async fn operate_with_source(
     .await;
     sync_guard.disarm();
     let result = result.map_err(|error| {
-        if super::subscriber::compaction::finish_compacting(
+        if super::subscriber::compaction::finish_compacting_generation(
             svc,
             &session,
             context.epoch,
+            generation,
             Some(RuntimeTurnDetail::Failed),
         ) {
             svc.wake_user_owner_on_state_change(tab);
@@ -463,10 +469,11 @@ async fn operate_with_source(
         }
     })?;
     if !matches!(result, RuntimeResult::Done) {
-        if super::subscriber::compaction::finish_compacting(
+        if super::subscriber::compaction::finish_compacting_generation(
             svc,
             &session,
             context.epoch,
+            generation,
             Some(RuntimeTurnDetail::Failed),
         ) {
             svc.wake_user_owner_on_state_change(tab);
@@ -477,7 +484,13 @@ async fn operate_with_source(
         ));
     }
     if !async_compaction
-        && super::subscriber::compaction::finish_compacting(svc, &session, context.epoch, None)
+        && super::subscriber::compaction::finish_compacting_generation(
+            svc,
+            &session,
+            context.epoch,
+            generation,
+            None,
+        )
     {
         svc.wake_user_owner_on_state_change(tab);
     }

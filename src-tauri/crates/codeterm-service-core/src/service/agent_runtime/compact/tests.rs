@@ -674,6 +674,10 @@ module.exports = {
         assert_eq!(live.phase.as_deref(), Some("compacting"));
     }
     assert!(session.compaction.lock().is_compacting(epoch));
+    assert!(
+        !session.compaction.lock().has_deadline_watchdog(epoch),
+        "sync compaction must rely on its own request deadline, not the 180s async watchdog"
+    );
     let concurrent = operate_typed(&svc, &tab, request(&tab)).await.unwrap_err();
     assert_eq!(concurrent.code, Some("compact_already_running"));
 

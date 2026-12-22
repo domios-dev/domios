@@ -185,13 +185,16 @@ struct StopPress {
     session: Option<(u64, String, Option<String>)>,
     turns: HashSet<String>,
     sends: HashSet<String>,
-    compacting: bool,
+    compacting_generation: Option<u64>,
     admissions: Option<super::super::events::StopAdmissions>,
 }
 
 impl StopPress {
     fn of(svc: &ServiceContext, session: &engine::Session, context: &RuntimeContext) -> Self {
-        let compacting = session.compaction.lock().is_compacting(context.epoch);
+        let compacting_generation = session
+            .compaction
+            .lock()
+            .compacting_generation(context.epoch);
         let mut turns = super::super::turn_requests::open_turns(session, context)
             .into_iter()
             .collect::<HashSet<_>>();
@@ -209,7 +212,7 @@ impl StopPress {
                 }
             }
         }
-        if !compacting
+        if compacting_generation.is_none()
             && turns.is_empty()
             && sends.is_empty()
             && idle_queued_sends_active(svc, &context.tab_id)
@@ -230,7 +233,7 @@ impl StopPress {
             )),
             turns,
             sends,
-            compacting,
+            compacting_generation,
             admissions: None,
         }
     }
@@ -256,10 +259,10 @@ impl StopPress {
     }
 
     fn dropped(&self, now: &Self, active: Option<&str>) -> Option<InterruptDropped> {
-        let same_work = if self.compacting {
-            now.compacting
+        let same_work = if let Some(generation) = self.compacting_generation {
+            now.compacting_generation == Some(generation)
         } else if self.turns.is_empty() && self.sends.is_empty() {
-            now.turns.is_empty() && now.sends.is_empty()
+            now.compacting_generation.is_none() && now.turns.is_empty() && now.sends.is_empty()
         } else if self.turns.is_empty() {
             !self.sends.is_disjoint(&now.sends)
         } else {
@@ -270,7 +273,10 @@ impl StopPress {
         };
         if self.session == now.session && same_work {
             None
-        } else if !now.compacting && now.turns.is_empty() && now.sends.is_empty() {
+        } else if now.compacting_generation.is_none()
+            && now.turns.is_empty()
+            && now.sends.is_empty()
+        {
             Some(InterruptDropped::TurnEnded)
         } else {
             Some(InterruptDropped::TurnChanged)
@@ -398,7 +404,11 @@ fn interrupt_pressed(
         }
         let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
         let before_first = before_first_turn(svc, &session, &context);
-        let had_compaction = session.compaction.lock().is_compacting(context.epoch);
+        let compaction_generation = session
+            .compaction
+            .lock()
+            .compacting_generation(context.epoch);
+        let had_compaction = compaction_generation.is_some();
         let had_turn = !target.turns.is_empty() || before_first || had_compaction;
         if !had_turn && idle_queued_sends_active(svc, tab) {
             if let Some(at_press) = press.as_ref() {
@@ -671,7 +681,10 @@ fn interrupt_pressed(
                 return Ok(());
             }
             if had_compaction {
-                session.compaction.lock().note_stopping(target.epoch);
+                session
+                    .compaction
+                    .lock()
+                    .note_stopping(target.epoch, compaction_generation);
             }
             match run_interrupt(
                 svc,
@@ -796,10 +809,11 @@ fn interrupt_pressed(
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
             if had_compaction {
-                super::super::subscriber::compaction::finish_compacting(
+                super::super::subscriber::compaction::finish_compacting_generation(
                     svc,
                     &session,
                     target.epoch,
+                    compaction_generation,
                     Some(RuntimeTurnDetail::Interrupted),
                 );
                 if compaction_unconfirmed {
@@ -821,10 +835,11 @@ fn interrupt_pressed(
             }
             mark_stop_batch(&session, &context, press.as_ref());
         } else if had_compaction {
-            super::super::subscriber::compaction::finish_compacting(
+            super::super::subscriber::compaction::finish_compacting_generation(
                 svc,
                 &session,
                 target.epoch,
+                compaction_generation,
                 Some(RuntimeTurnDetail::Interrupted),
             );
         }

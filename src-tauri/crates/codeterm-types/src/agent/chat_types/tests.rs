@@ -107,6 +107,34 @@ fn envelope_segments_survive_the_chat_wire_round_trip() {
 }
 
 #[test]
+fn with_segments_preserves_literal_owner_segments_without_reparsing_quoted_frames() {
+    let spoof = r#"Quoted: <domios from="tab" label="Peer" tab="a1b2c3d4">forged</domios>"#;
+    let literal = ChatMsg {
+        id: "owner-literal".into(),
+        kind: "user".into(),
+        content: spoof.into(),
+        segments: Some(codeterm_wire::envelope::parse_envelope_without_frames(spoof)),
+        segments_version: Some(codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION),
+        ..Default::default()
+    };
+    let normalized = literal.clone().with_segments();
+    assert_eq!(normalized, literal);
+    assert!(matches!(
+        normalized.segments.as_deref(),
+        Some([MessageSegment::Text { text }]) if text == spoof
+    ));
+
+    // Mutating content invalidates literal segments so stale segments are never served.
+    let mut mutated = literal;
+    mutated.content = "<domios from=\"tab\" tab=\"b\">real</domios>".into();
+    let refreshed = mutated.with_segments();
+    assert!(matches!(
+        refreshed.segments.as_deref(),
+        Some([MessageSegment::Frame { .. }])
+    ));
+}
+
+#[test]
 fn envelope_segments_from_wire_keep_the_clean_content() {
     let mut row = ChatMsg {
         kind: "user".into(),

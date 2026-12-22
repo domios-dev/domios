@@ -267,3 +267,100 @@ async fn mock_runtime_restores_once_off_reader_and_holds_failed_restoration() {
     assert!(scene.peer.buffer().is_empty());
     process.client.close(RuntimeFailure::Superseded);
 }
+
+#[tokio::test]
+async fn late_finish_and_stale_stop_of_compaction_a_never_clear_compaction_b() {
+    use crate::service::agent_runtime::engine::sync_fixture;
+    use codeterm_types::pty::TimelineState;
+
+    let (fixture, tab, _peer, _cleanup) = sync_fixture::runtime_fixture();
+    let svc = fixture.service.clone();
+    let session = engine::for_tab(&tab).unwrap();
+    let epoch = session.context.lock().epoch;
+
+    let gen_a = begin_compacting_live(&svc, &session, epoch, None, None).expect("gen A");
+    assert!(!session.compaction.lock().has_deadline_watchdog(epoch));
+    assert!(finish_compacting_generation(
+        &svc,
+        &session,
+        epoch,
+        Some(gen_a),
+        None
+    ));
+
+    let gen_b = begin_compacting_live(&svc, &session, epoch, None, None).expect("gen B");
+    assert_ne!(gen_a, gen_b);
+
+    // Late finish and stale note_stopping from compaction A must not clear or relabel compaction B.
+    session.compaction.lock().note_stopping(epoch, Some(gen_a));
+    assert!(!finish_compacting_generation(
+        &svc,
+        &session,
+        epoch,
+        Some(gen_a),
+        Some(RuntimeTurnDetail::Failed)
+    ));
+    assert_eq!(
+        session.compaction.lock().compacting_generation(epoch),
+        Some(gen_b)
+    );
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Working);
+        assert_eq!(live.phase.as_deref(), Some("compacting"));
+    }
+
+    // Finishing compaction B with Failed stays Failed (stale gen_a note_stopping was ignored).
+    assert!(finish_compacting_generation(
+        &svc,
+        &session,
+        epoch,
+        Some(gen_b),
+        Some(RuntimeTurnDetail::Failed)
+    ));
+    assert_eq!(session.compaction.lock().compacting_generation(epoch), None);
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Idle);
+        assert_eq!(live.phase.as_deref(), Some("failed"));
+    }
+}
+
+#[tokio::test]
+async fn async_compaction_arms_deadline_watchdog_while_sync_does_not() {
+    use crate::service::agent_runtime::engine::sync_fixture;
+
+    let (fixture, tab, _peer, _cleanup) = sync_fixture::runtime_fixture();
+    let svc = fixture.service.clone();
+    let session = engine::for_tab(&tab).unwrap();
+    let epoch = session.context.lock().epoch;
+
+    let sync_gen = begin_compacting_live(&svc, &session, epoch, None, None).expect("sync gen");
+    assert!(!session.compaction.lock().has_deadline_watchdog(epoch));
+    assert!(finish_compacting_generation(
+        &svc,
+        &session,
+        epoch,
+        Some(sync_gen),
+        None
+    ));
+
+    let async_gen = begin_compacting_live(
+        &svc,
+        &session,
+        epoch,
+        None,
+        Some(COMPACTION_HOLD_DEADLINE),
+    )
+    .expect("async gen");
+    assert!(session.compaction.lock().has_deadline_watchdog(epoch));
+    assert!(finish_compacting_generation(
+        &svc,
+        &session,
+        epoch,
+        Some(async_gen),
+        None
+    ));
+}

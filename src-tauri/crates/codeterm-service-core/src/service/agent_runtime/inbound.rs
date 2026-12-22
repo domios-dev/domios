@@ -27,7 +27,11 @@ mod owner_digest;
 pub(super) use digest_sync::{
     confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
 };
-pub(crate) use owner_digest::expand_rows as expand_owner_digest_rows;
+pub(crate) use owner_digest::{
+    expand_rows_for_session as expand_owner_digest_rows_for_session,
+    extract_single_owner_lookalike_body, record_owner_batch as record_owner_digest_batch,
+    record_single_owner as record_single_owner_digest_lookalike,
+};
 use std::{
     collections::HashMap,
     sync::{atomic::Ordering, Arc, LazyLock},
@@ -814,6 +818,14 @@ pub(super) fn begin_digest_for_mode(
     let mut entries = Vec::with_capacity(members.len() + 1);
     entries.push((head.clone(), head_text.to_owned()));
     entries.extend(members.iter().cloned());
+    let body = section(&entries);
+    if !is_framed(head) {
+        let recorded = entries
+            .iter()
+            .map(|(record, text)| (record.send_id.clone(), text.clone()))
+            .collect();
+        record_owner_digest_batch(&session.provider, &thread, &body, recorded);
+    }
     log::info!(
         "[inbound] tab={tab} head={} members={} folded into one digest",
         head.send_id,
@@ -827,7 +839,8 @@ pub(super) fn begin_digest_for_mode(
     );
     Some(Digest {
         input: AgentInput::Framed(
-            digest_frame(&entries)
+            Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
+                .framed_delivery(&body)
                 .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head)),
         ),
         head: head.send_id.clone(),

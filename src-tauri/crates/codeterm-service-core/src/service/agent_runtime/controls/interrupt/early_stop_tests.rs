@@ -1136,4 +1136,26 @@ fn stop_refused_before_turn_started_settles_if_turn_completes_idle() {
     let _peer = crate::async_runtime::block_on(server).unwrap();
 }
 
+#[test]
+fn stop_press_for_compaction_a_drops_when_compaction_b_replaces_it() {
+    let session = Some((7, "nonce".to_owned(), Some("thread".to_owned())));
+    let press_for = |compacting_generation: Option<u64>| StopPress {
+        session: session.clone(),
+        turns: HashSet::new(),
+        sends: HashSet::new(),
+        compacting_generation,
+        admissions: None,
+    };
+    let press_a = press_for(Some(1));
+    assert_eq!(press_a.dropped(&press_for(Some(1)), None), None);
+    assert_eq!(
+        press_a.dropped(&press_for(None), None),
+        Some(InterruptDropped::TurnEnded)
+    );
+    assert_eq!(
+        press_a.dropped(&press_for(Some(2)), None),
+        Some(InterruptDropped::TurnChanged)
+    );
+}
+
 mod idle_queue_stop_race;

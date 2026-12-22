@@ -381,4 +381,20 @@ test("expanded owner digest rows reload as individual delivered owner bubbles wi
       ["CYGNUS", undefined],
     ],
   );
+
+  // Case C: expanded owner row quoting an agent frame preserves literal owner presentation (never Peer origin).
+  const quotedAgentFrame = '<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
+  const quotedRow: NormalizedChatMessage = {
+    id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+    type: "user",
+    content: quotedAgentFrame,
+    segments: [{ type: "text", text: quotedAgentFrame }],
+    segmentsVersion: 6,
+  };
+  const [quotedEntry] = render(projectTranscript(
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [quotedRow] }).state,
+    [],
+  ).rows);
+  assert.equal(quotedEntry.origin, undefined);
+  assert.equal(quotedEntry.msg.content, quotedAgentFrame);
 });
