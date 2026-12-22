@@ -297,3 +297,19 @@ export function startSessionCompaction({
   operation.done = result.then(settle, settle);
   return result;
 }
+
+/** Holds a turn start until an active or tearing-down compaction settles, unless stopped or closed. */
+export async function awaitCompactionBeforeTurn({
+  getOperation, starting, isClosed, getSession, requireInitialized, cancel, fail,
+}) {
+  while (getOperation() && !starting.stopped && !isClosed() && getSession() === starting.sessionRef) {
+    await Promise.race([getOperation().done, starting.stopSignal]);
+  }
+  starting.waitingForCompaction = false;
+  requireInitialized();
+  if (starting.stopped) return { ...cancel(), status: "interrupted" };
+  if (getSession() !== starting.sessionRef) {
+    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude session changed before turn started");
+  }
+  return null;
+}

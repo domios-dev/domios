@@ -377,6 +377,109 @@ try {
     }
   }
 
+  // 6. A turn sent right after Compact (while compaction query teardown is still finishing)
+  //    or during Compact waits for compaction to settle and delivers exactly once.
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.ownResult();
+    await t.turn;
+    t.events.length = 0;
+
+    const compactPromise = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const compactQuery = t.queries.at(-1);
+    let releaseClose!: () => void;
+    compactQuery.query.close = () => new Promise<void>((resolve) => {
+      compactQuery.closed = true;
+      compactQuery.end();
+      releaseClose = resolve;
+    });
+    compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-teardown-1", compact_metadata: { trigger: "manual", pre_tokens: 53400, post_tokens: 7600 } });
+    const compacted = await compactPromise;
+    assert.equal(compacted.compacted, true);
+    assert.ok((t.mgr as any).compaction, "compaction teardown is still settling right after boundary");
+
+    const queriesBefore = t.queries.length;
+    const received = t.nextUser();
+    let settled = false;
+    const afterCompact = t.mgr.handle("turn/start", {
+      prompt: "reply with codeword",
+      turnId: "t-after-compact",
+      sendId: "s-after-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    }).finally(() => { settled = true; });
+    await tick();
+    assert.equal(settled, false, "turn right after compact must wait for teardown rather than failing");
+    assert.equal(t.queries.length, queriesBefore, "turn waits until compaction teardown finishes");
+
+    releaseClose();
+    const user: any = await received;
+    assert.equal(t.queries.length, queriesBefore + 1);
+    const active = t.queries.at(-1);
+    active.emit({ type: "user", isReplay: true, uuid: user.uuid, parent_tool_use_id: null, message: user.message });
+    active.emit({ type: "assistant", message: { id: "msg-after-compact", content: [{ type: "text", text: "LARCH" }] } });
+    active.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: user.uuid, user_message_uuids: [user.uuid] });
+    const result = await afterCompact;
+    assert.equal(result.status, "completed");
+    assert.equal(result.sendId, "s-after-compact");
+    assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-after-compact").length, 1);
+
+    // A turn sent during an in-progress compaction is held until compaction finishes,
+    // and Stop withdraws a turn waiting on compaction without waiting for compaction to end.
+    const duringCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const activeCompact = t.queries.at(-1);
+    const stoppedWaiter = t.mgr.handle("turn/start", {
+      prompt: "withdraw during compact",
+      turnId: "t-stop-during-compact",
+      sendId: "s-stop-during-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await tick();
+    const interrupted = await t.mgr.handle("turn/interrupt", { turnId: "t-stop-during-compact" });
+    assert.equal(interrupted.interrupted, true);
+    const stoppedResult = await stoppedWaiter;
+    assert.equal(stoppedResult.status, "interrupted");
+    assert.ok(t.events.some((e) => e.method === "user/withdrawn" && e.params.sendId === "s-stop-during-compact"));
+
+    const queuedReceived = t.nextUser();
+    const queuedDuringCompact = t.mgr.handle("turn/start", {
+      prompt: "deliver after in-flight compact",
+      turnId: "t-during-compact",
+      sendId: "s-during-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await tick();
+    activeCompact.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-during-1", compact_metadata: { trigger: "manual", pre_tokens: 12000, post_tokens: 4000 } });
+    assert.equal((await duringCompact).compacted, true);
+    const queuedUser: any = await queuedReceived;
+    const postCompactQuery = t.queries.at(-1);
+    postCompactQuery.emit({ type: "user", isReplay: true, uuid: queuedUser.uuid, parent_tool_use_id: null, message: queuedUser.message });
+    postCompactQuery.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: queuedUser.uuid, user_message_uuids: [queuedUser.uuid] });
+    assert.equal((await queuedDuringCompact).status, "completed");
+    assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-during-compact").length, 1);
+
+    // If the session changes while a turn waits on compaction, the waiting turn never delivers to the new session.
+    const thirdCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const sessionSwitchWaiter = assert.rejects(
+      t.mgr.handle("turn/start", {
+        prompt: "must not cross session",
+        turnId: "t-cross-session",
+        sendId: "s-cross-session",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+    );
+    await tick();
+    const compactAborted = assert.rejects(thirdCompact, /session closed or changed/);
+    await t.mgr.handle("session/start", { cwd: tmpDir });
+    await compactAborted;
+    await sessionSwitchWaiter;
+    await t.mgr.close();
+  }
+
   console.log("sdk-host-process-reuse.test.ts: all assertions passed");
 } finally {
   cleanup();

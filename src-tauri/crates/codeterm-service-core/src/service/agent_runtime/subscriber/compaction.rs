@@ -136,6 +136,8 @@ pub(super) fn schedule(
                     "[agent-runtime] tab={} context restore failed: {reason}; sends held",
                     expected.tab_id
                 );
+            } else {
+                owner.wake_user_owner_on_state_change(&expected.tab_id);
             }
         });
     Some(crate::async_runtime::spawn(task))

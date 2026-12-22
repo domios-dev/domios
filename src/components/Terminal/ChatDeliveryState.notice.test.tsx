@@ -156,6 +156,13 @@ test("a message Stop took back unread is sent again by one click, and no other f
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Stopped before Claude read it");
   await render("launch_ended_before_write", "Claude");
   assert.equal(host.querySelector("button"), null);
+  assert.equal(host.querySelector("span")?.textContent, "Not sent");
+  await render("Context compaction is still in progress", "Claude");
+  assert.equal(host.querySelector("span")?.textContent, "Not sent — Context compaction is still in progress");
+  await render("runtime_rejected_before_write: Image exceeds size limit", "Claude");
+  assert.equal(host.querySelector("span")?.textContent, "Not sent — Image exceeds size limit");
+  await render('{"ok":false,"error":{"code":"internal"}}', "Claude");
+  assert.equal(host.querySelector("span")?.textContent, "Not sent");
   await act(async () => root.unmount());
 });
 

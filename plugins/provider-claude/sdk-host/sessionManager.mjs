@@ -78,7 +78,7 @@ import {
   readHistoryPage,
 } from "./transcriptWindow.mjs";
 import { createNoticeLedger } from "./claudeNotices.mjs";
-import { startSessionCompaction } from "./compaction.mjs";
+import { awaitCompactionBeforeTurn, startSessionCompaction } from "./compaction.mjs";
 import { announceLostBackgroundWork, leaveFullAccess, reuseWithSettings, SETTINGS_TIMEOUT_MS } from "./liveSettings.mjs";
 import { changeModel, changeSettings, commitSettings, requestedSettings, sessionWith, shownSettings } from "./sessionSettings.mjs";
 import { loadPinnedSdk, requireRecordedSession } from "./sessionStartup.mjs";
@@ -576,10 +576,18 @@ export class ClaudeSdkSessionManager {
   }
 
   async startTurn(params = {}) {
-    const starting = this.startingTurns.begin(params, this.session);
+    const starting = this.startingTurns.begin(params, this.session, { waitingForCompaction: Boolean(this.compaction) });
     const { turnId, sendId } = starting;
     let begun;
-    try { begun = await this.#inOrder(() => this.#beginTurn(params, starting)); } finally { starting.done(); }
+    try {
+      const cancelled = this.compaction && await awaitCompactionBeforeTurn({
+        getOperation: () => this.compaction, starting, isClosed: () => this.closed, getSession: () => this.session,
+        requireInitialized: () => this.#requireInitialized(), fail: (...args) => this.#fail(...args),
+        cancel: () => cancelStartingTurn(starting, { emit: this.emit, session: this.session, isClosed: () => this.closed }),
+      });
+      if (cancelled) return cancelled;
+      begun = await this.#inOrder(() => this.#beginTurn(params, starting));
+    } finally { starting.done(); }
     if (begun.withdrawn) {
       return { threadId: begun.threadId ?? this.session?.sessionId ?? "", turnId, sendId, status: "interrupted" };
     }
@@ -597,16 +605,10 @@ export class ClaudeSdkSessionManager {
       emit: this.emit, session: this.session, isClosed: () => this.closed, revert,
     });
     this.#requireInitialized();
-    if (!this.session) {
-      this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
-    }
-    if (this.activeTurn) {
-      this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
-    }
-    if (this.compaction) {
-      this.#fail(RPC_ERROR.BACKPRESSURE, "Context compaction is still in progress");
-    }
+    if (!this.session) this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
     if (starting.stopped) return cancelBeforeWrite();
+    if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
+    if (this.compaction) this.#fail(RPC_ERROR.BACKPRESSURE, "Context compaction is still in progress");
     // Such a message runs in a process of its own, which would end the owner's background work.
     if (params.hostTurnOrigin === LIMITED_PEER_ORIGIN && hasLiveBackgroundTasks(this.session)) {
       this.#fail(RPC_ERROR.BACKPRESSURE, "This message waits for the background work to end");
@@ -1092,7 +1094,7 @@ export class ClaudeSdkSessionManager {
     return startSessionCompaction({
       params, session: this.session, sdk: this.sdk, executablePath: this.executablePath,
       getOperation: () => this.compaction, setOperation: (operation) => { this.compaction = operation; },
-      isBusy: () => Boolean(this.activeTurn), streamContext: this.#streamContext(),
+      isBusy: () => Boolean(this.activeTurn || this.startingTurns.hasUnblocked()), streamContext: this.#streamContext(),
       fail: (code, message, data) => this.#fail(code, message, data),
       settingsQueue: this.settingsQueue, getAccount: (signal) => this.authState || this.readAccount({ signal }),
       authorize: (auth) => this.#assertTurnScopeAndAuthority({ ...params, hostTurnOrigin: origin }, auth, "Compaction requires verified account authority"),

@@ -489,3 +489,121 @@ async fn compact_refuses_working_and_question_states_with_typed_codes() {
         .unwrap_err();
     assert_eq!(question_plain, question.message);
 }
+
+#[test]
+fn user_send_during_compact_waits_for_gate_and_delivers_once() {
+    use crate::service::{
+        agent_runtime::user_delivery, chat_send_transaction::ChatSendState,
+        parked_user_delivery::UserDrain,
+    };
+    use std::time::Duration;
+
+    const CONTROL_AND_SUBMIT: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    if (op.kind === 'submitTurn') {
+      return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
+    }
+    return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    if (op.kind === 'submitTurn') {
+      return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId,turnId:reply.value.turnId},events:[]};
+    }
+    return {kind:'complete',result:{kind:'done'},events:[]};
+  },
+  runtimeReduce() { return {state:null,events:[]}; }
+};
+"#;
+
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL_AND_SUBMIT);
+    let svc = fixture.service.clone();
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact": true})).unwrap());
+
+    let compact_svc = svc.clone();
+    let compact_tab = tab.clone();
+    let compact_req = request(&tab);
+    let compact_task = crate::async_runtime::spawn(async move {
+        operate(&compact_svc, &compact_tab, compact_req).await
+    });
+
+    let mut peer = BufReader::new(peer);
+    let compact_call: Value = crate::async_runtime::block_on(async {
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    });
+    assert_eq!(compact_call["method"], "fixture/control");
+    assert_eq!(compact_call["params"]["action"], "compact");
+
+    // Admit a user message while compaction holds the session gate: it must stay held, never fail.
+    let authority = svc.user_send_authority(&tab).unwrap();
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let reservation = store
+        .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+        .unwrap();
+    let record = store
+        .admit(&reservation, "after compact", "after compact", None)
+        .unwrap();
+    drop(reservation);
+    svc.chat_send_ledger.admit_user(&record);
+    let send_id = record.send_id.clone();
+
+    assert!(matches!(
+        user_delivery::drain(&svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
+    assert_eq!(
+        svc.chat_send_ledger.status(&send_id).unwrap().state,
+        ChatSendState::Pending
+    );
+    let mut unexpected = String::new();
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
+
+    // Complete compaction; the waiting user send must wake and submit exactly once.
+    let submit_call: Value = crate::async_runtime::block_on(async {
+        let response =
+            json!({"jsonrpc":"2.0","id":compact_call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), compact_task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()["status"],
+            "requested"
+        );
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"jsonrpc":"2.0","id":call["id"],"result":{"turnId":"post-compact-turn"}})
+            .to_string() + "\n";
+        peer.get_mut().write_all(reply.as_bytes()).await.unwrap();
+        call
+    });
+    assert_eq!(submit_call["method"], "fixture/submit");
+    assert_eq!(submit_call["params"]["sendId"], send_id);
+    assert_eq!(submit_call["params"]["input"]["text"], "after compact");
+
+    // Wait for drain to finish completing the durable queue entry and verify no duplicate submit.
+    crate::async_runtime::block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !store.queued(&tab).unwrap().is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "queued send did not settle"
+            );
+            tokio::task::yield_now().await;
+        }
+    });
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
+}
