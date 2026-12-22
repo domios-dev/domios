@@ -378,7 +378,11 @@ pub fn validate_runtime_call(
                 .claimed_sends
                 .iter()
                 .any(|claim| Some(&claim.thread_id) == ctx.thread_id.as_ref())
-                || cap.async_compaction);
+                || cap.async_compaction
+                || cap
+                    .request_methods
+                    .get("control")
+                    .is_some_and(|methods| !methods.is_empty()));
         if !active && !before_first {
             return Err(mismatch("interrupt targets an inactive or unowned turn"));
         }

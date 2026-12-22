@@ -773,7 +773,7 @@ module.exports = {
       return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
     }
     if (op.kind === 'interrupt') {
-      return {action:{kind:'request',call:{method:'fixture/interrupt',params:op}},state:null};
+      return {action:{kind:'request',call:{method:'fixture/interrupt',params:op,target:{threadId:op.threadId}}},state:null};
     }
     return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
   },
