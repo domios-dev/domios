@@ -585,7 +585,7 @@ fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
                     "id": "provider-merged-1",
                     "type": "UserMessage",
                     "status": "completed",
-                    "text": owner_digest_wire,
+                    "content": [{"type": "text", "text": owner_digest_wire}],
                 }
             }
         });
@@ -600,7 +600,7 @@ fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
                     "id": "provider-agent-digest",
                     "type": "UserMessage",
                     "status": "completed",
-                    "text": agent_digest_wire,
+                    "content": [{"type": "text", "text": agent_digest_wire}],
                 }
             }
         });

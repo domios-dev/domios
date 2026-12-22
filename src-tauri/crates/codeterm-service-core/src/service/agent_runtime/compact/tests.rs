@@ -630,7 +630,22 @@ async fn sync_compact_publishes_compacting_state_clears_on_done_error_and_retire
     use codeterm_types::pty::TimelineState;
     use std::time::Duration;
 
-    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    const CONTROL_WITH_ERROR: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    if (reply.kind === 'error') {
+      return {kind:'refused',reason:{code:'provider_refused',message:reply.error.message},beforeAcceptance:false};
+    }
+    return {kind:'complete',result:{kind:'done'},events:[]};
+  },
+  runtimeReduce() { return {state:null,events:[]}; }
+};
+"#;
+
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL_WITH_ERROR);
     let svc = fixture.service.clone();
     let session = engine::for_tab(&tab).unwrap();
     session.state.lock().session_capabilities =
@@ -775,8 +790,13 @@ module.exports = {
 };
 "#;
 
-    let (fixture, tab, peer, _cleanup) =
-        sync_fixture::runtime_fixture_with(CONTROL_SUBMIT_INTERRUPT);
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with_capabilities(
+        CONTROL_SUBMIT_INTERRUPT,
+        sync_fixture::FixtureCapabilities {
+            holds_busy_sends: true,
+            ..Default::default()
+        },
+    );
     let svc = fixture.service.clone();
     svc.bind_user_send_owner();
     let session = engine::for_tab(&tab).unwrap();
