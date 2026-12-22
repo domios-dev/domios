@@ -617,7 +617,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     const presence = host.querySelector(".ct-deferred-presence") as HTMLElement | null;
     expect(presence).not.toBeNull();
     expect(presence!.getAttribute("data-phase")).toBe("waiting");
-    expect(presence!.getAttribute("aria-hidden")).toBe("true");
+    expect(presence!.style.pointerEvents).toBe("none");
     const deferredLoader = host.querySelector('.ct-deferred-loader[data-transition-state="present"]');
     expect(deferredLoader).not.toBeNull();
     expect(deferredLoader!.querySelector('[role="status"][aria-label="Connecting…"]')).not.toBeNull();
@@ -659,7 +659,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       slowPresence.dispatchEvent(ev);
     });
     expect(slowPresence.getAttribute("data-phase")).toBe("entering");
-    expect(slowPresence.getAttribute("aria-hidden")).toBeNull();
+    expect(slowPresence.style.pointerEvents).toBe("");
 
     // 2. Reconnect on an already-opened tab (hasHeldWindow: true): never shows Connecting overlay,
     //    and inline channel-loading indicator is also deferred via `.ct-deferred-loader`.

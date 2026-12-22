@@ -178,36 +178,6 @@ function findBoundaryExactMatch(
   return undefined;
 }
 
-/** Same-launch byte-offset append match for an uncertain send whose `lastRowId` was evicted
- *  within the same live binding: requires the immediate first own-session user turn at or after
- *  `endOffset`, exact normalized text, and non-backward time. */
-function findSameLaunchOffsetExactMatch(
-  rows: readonly NormalizedChatMessage[],
-  users: readonly number[],
-  recorded: ReadonlySet<number>,
-  rowStarts: ReadonlyMap<string, number>,
-  send: ChatSend,
-  targetSession: string | null | undefined,
-): number | undefined {
-  const endOffset = send.echoBoundary?.endOffset;
-  if (endOffset == null || targetSession == null) return undefined;
-  const wanted = normalizeChatText(send.content).toLowerCase();
-  if (!wanted) return undefined;
-  const sendAt = send.flowAtMs ?? send.sentAtMs;
-  for (const candidate of users) {
-    const row = rows[candidate];
-    if (rowSessionId(row) !== targetSession) continue;
-    const start = rowStarts.get(row.id);
-    if (start == null || start < endOffset) continue;
-    if (recorded.has(candidate)) return undefined;
-    if (rowEchoContent(row) !== wanted) return undefined;
-    const rowAt = timestampMs(row.timestamp);
-    if (rowAt != null && rowAt < sendAt) return undefined;
-    return candidate;
-  }
-  return undefined;
-}
-
 export function matchesMatchedRow(row: NormalizedChatMessage, matchedRow: MatchedRow): boolean {
   if (!isUserAuthored(row)) return false;
   const session = rowSessionId(row);
@@ -450,24 +420,6 @@ export function reconcileSends(
         continue;
       }
     }
-    if (send.correlationId != null && !send.matchedRow && !send.unconfirmed) {
-      const targetSession = sendSession ?? authority?.sourceSessionId ?? null;
-      const byToken = users.find((candidate) => {
-        if (recorded.has(candidate)) return false;
-        const row = rows[candidate];
-        const rowSession = rowSessionId(row);
-        if (targetSession != null && rowSession !== targetSession && !(rowSession == null && authority == null)) {
-          return false;
-        }
-        return row.correlationId === send.correlationId;
-      });
-      if (byToken != null) {
-        recorded.add(byToken);
-        claim(send, byToken);
-        resolved.add(send.id);
-        continue;
-      }
-    }
     if (send.echo && !send.unconfirmed) {
       const targetSession = sendSession ?? authority?.sourceSessionId ?? null;
       const matchesSession = (row: NormalizedChatMessage) => {
@@ -574,25 +526,34 @@ export function reconcileSends(
       }
     }
     if (send.uncertain && !send.echo) {
-      const session = authority?.sourceSessionId;
-      const byToken = send.correlationId == null ? undefined : users.find((candidate) => !recorded.has(candidate)
-        && (session == null || rowSessionId(rows[candidate]) === session)
-        && rows[candidate].correlationId === send.correlationId);
-      if (byToken != null) {
-        recorded.add(byToken);
-        claim(send, byToken);
+      const oldLaunch = send.echoBoundary != null
+        && send.echoBoundary.sessionBindingNonce !== authority?.sessionBindingNonce;
+      if (oldLaunch) {
+        const session = authority?.sourceSessionId;
+        const byToken = send.correlationId == null ? undefined : users.find((candidate) => !recorded.has(candidate)
+          && (session == null || rowSessionId(rows[candidate]) === session)
+          && rows[candidate].correlationId === send.correlationId);
+        if (byToken != null) {
+          recorded.add(byToken);
+          claim(send, byToken);
+          continue;
+        }
+        const byBoundary = findBoundaryExactMatch(rows, users, recorded, boundaryIndex, send, session);
+        if (byBoundary != null) {
+          recorded.add(byBoundary);
+          claim(send, byBoundary);
+          continue;
+        }
+        pending.push(send);
+        if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
         continue;
       }
-      const sameLaunch = send.echoBoundary?.sessionBindingNonce === authority?.sessionBindingNonce;
-      const byBoundary = findBoundaryExactMatch(rows, users, recorded, boundaryIndex, send, session)
-        ?? (sameLaunch ? findSameLaunchOffsetExactMatch(rows, users, recorded, rowStarts, send, session) : undefined);
-      if (byBoundary != null) {
-        recorded.add(byBoundary);
-        claim(send, byBoundary);
+      if (precedesCurrentWindow(send, ownBoundary)) {
+        pending.push(send);
+        detachedUnresolved.add(send.id);
         continue;
       }
-      pending.push(send);
-      if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
+      open.push(send);
       continue;
     }
     if (send.echoBoundary && !deliveredWithoutRow
