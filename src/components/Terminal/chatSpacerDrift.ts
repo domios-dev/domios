@@ -57,6 +57,7 @@ export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffse
     // Keep an upward native step available to reach the start after a partial fold.
     return upward ? chatSpacerFold(base, next, Math.max(0, foldAt - 1)) : { drift: next, scrollBy: 0 };
   }
+  if (!gestureOwned && Math.abs(next) < 1 && (base > 0 || foldAt > 0)) return { drift: next, scrollBy: 0 };
   return chatSpacerFold(base, next, foldAt);
 }
 
@@ -69,6 +70,7 @@ export function chatAnchorShift(anchor: ChatShiftAnchor | null, measured: ChatSh
 }
 
 export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: readonly ChatShiftAnchor[], viewportTop = Infinity) {
+  let straddling: { index: number; shift: number } | null = null;
   let resized: { index: number; shift: number } | null = null;
   const byId = new Map(rows.map((row, index) => [row.id, index]));
   for (const anchor of anchors) {
@@ -77,10 +79,15 @@ export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: 
     if (index < 0) continue;
     const row = rows[index];
     const match = { index, shift: chatAnchorShift(anchor, row) };
-    if (anchor.top >= viewportTop || anchor.height == null || row.height == null || Math.abs(anchor.height - row.height) <= 0.5) return match;
-    resized ??= match;
+    if (anchor.top >= viewportTop) return match;
+    if (anchor.height == null || row.height == null || Math.abs(anchor.height - row.height) <= 0.5) {
+      if (!Number.isFinite(viewportTop)) return match;
+      straddling ??= match;
+    } else {
+      resized ??= match;
+    }
   }
-  return resized;
+  return straddling ?? resized;
 }
 
 /** The first row that still reaches into the viewport; content above it is what may shift the view. */

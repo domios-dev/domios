@@ -201,6 +201,31 @@ test("chatStableShiftAnchorAt prefers the first row starting inside the viewport
   assert.equal(chatStableShiftAnchorAt([{ id: "tall", top: 0 }, { id: "below", top: 2000 }], [2000, 100], 400, 500)?.id, "tall");
 });
 
+test("matchChatShiftAnchor prefers a row starting inside the viewport over a straddling row with sub-pixel height change", () => {
+  const straddling = { id: "row-208", top: 100, height: 420 };
+  const visible = { id: "row-209", top: 520, height: 100 };
+  const matched = matchChatShiftAnchor(
+    [straddling, visible],
+    [{ ...straddling, height: 420.45 }, { ...visible, top: 520.45 }],
+    470,
+  );
+  assert.deepEqual(matched, { index: 1, shift: 0.45 });
+});
+
+test("chatSpacerAfterLayout holds sub-pixel drift idle without folding until accumulated shifts reach 1px", () => {
+  const held = chatSpacerAfterLayout({
+    base: 1000, drift: 0.47, shift: 0, absorb: true, currentOffset: 1000.47, foldAt: 2433,
+  });
+  assert.equal(held.scrollBy, 0);
+  assert.ok(Math.abs(held.drift - 0.47) < 1e-9);
+
+  const folded = chatSpacerAfterLayout({
+    base: 1000, drift: held.drift, shift: 121.53, absorb: true, currentOffset: 1000 + held.drift, foldAt: 2433,
+  });
+  assert.equal(folded.drift, 0);
+  assert.ok(Math.abs(folded.scrollBy - 121.06) < 1e-9);
+});
+
 test("reaching scrollTop 0 upward at base 0 folds negative growth drift instead of dropping it", () => {
   // An image above the reader grew +559px during upward momentum at base 0 (held in translateY(-559px)).
   // When upward momentum reaches scrollTop 0, folding translates it into +559 scrollTop rather than teleporting rows down.

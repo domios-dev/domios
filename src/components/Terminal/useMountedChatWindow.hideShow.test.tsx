@@ -20,6 +20,27 @@ let userScrolling = { current: false };
 let mountApi: ReturnType<typeof useMountedChatWindow>;
 let scrollApi: UseChatScrollResult;
 let frames: Map<number, FrameRequestCallback>;
+let scrollWrites = 0;
+
+class FakeResizeObserver {
+  private readonly targets = new Set<Element>();
+  static instances: FakeResizeObserver[] = [];
+  constructor(private readonly callback: ResizeObserverCallback) {
+    FakeResizeObserver.instances.push(this);
+  }
+  observe(target: Element) { this.targets.add(target); }
+  unobserve(target: Element) { this.targets.delete(target); }
+  disconnect() { this.targets.clear(); }
+  deliver(changed: readonly Element[]) {
+    const entries = changed
+      .filter((target) => this.targets.has(target))
+      .map((target) => {
+        const height = extent(target as HTMLElement);
+        return { target, borderBoxSize: [{ blockSize: Math.round(height), inlineSize: 0 }] };
+      });
+    if (entries.length) this.callback(entries as unknown as ResizeObserverEntry[], this as unknown as ResizeObserver);
+  }
+}
 
 function extent(element: HTMLElement): number {
   if (element.dataset.height) return Number(element.dataset.height);
@@ -89,6 +110,7 @@ function PhoneHarness({ active }: { active: boolean }) {
             configurable: true,
             get: () => Math.min(top, max()),
             set: (value: number) => {
+              scrollWrites += 1;
               // Mirrors Chromium dpr=1 scrollTop truncation.
               top = Math.max(0, Math.min(Math.floor(value), max()));
             },
@@ -137,6 +159,8 @@ async function flushFrames() {
 
 beforeEach(() => {
   viewportHeight = 720;
+  scrollWrites = 0;
+  FakeResizeObserver.instances = [];
   followTail = { current: true };
   userScrolling = { current: false };
   rows = Array.from({ length: 220 }, (_, index) => {
@@ -153,6 +177,7 @@ beforeEach(() => {
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
     frames.delete(id);
   });
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   clearPersistedChatScrollState(SESSION);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
     const top = this === scroller() ? 0 : offset(this) - scroller().scrollTop;
@@ -167,6 +192,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   clearPersistedChatScrollState(SESSION);
 });
 
@@ -262,5 +288,78 @@ describe("phone hide/show restore parity with reload", () => {
     await flushFrames();
     expect(followTail.current).toBe(false);
     expect(Math.abs(rowTop("stress-row-209") - topBeforeCollapse)).toBeLessThanOrEqual(2);
+  });
+
+  it("holds row 209 within 2px on HoldWhileHidden remount when rows above settle sequentially at fractional phone heights", async () => {
+    // Give row 208 a modest straddling height so rows 196..207 remain mounted above row 209 on remount.
+    rows = rows.map((row, index) => ({
+      ...row,
+      height: index === 208 ? 160 : index >= 196 && index < 208 ? 82 : row.height,
+    }));
+    await render(true);
+    while (!host.querySelector('[data-chat-window-row="stress-row-209"]') && scroller().scrollTop > 0) {
+      await act(async () => {
+        scroller().scrollTop = Math.max(0, scroller().scrollTop - 400);
+        scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+      await flushFrames();
+    }
+    await act(async () => {
+      const target = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-209"]')!;
+      scroller().scrollTop += target.getBoundingClientRect().top - 50;
+      scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await flushFrames();
+    const topBeforeSwitch = rowTop("stress-row-209");
+    expect(Math.abs(topBeforeSwitch - 50)).toBeLessThanOrEqual(1);
+
+    // Hide via HoldWhileHidden while keeping the exact same rows array reference, then show again.
+    await render(false);
+    expect(host.querySelectorAll("[data-chat-window-row]")).toHaveLength(0);
+    await render(true);
+    await flushFrames();
+
+    // Sequential fractional phone settles above row 209 (mirroring 360x125 -> 121.53px and 2200x1200 -> 190.91px
+    // images + straddling row 208 sub-pixel settle) must not accumulate dpr=1 quantization drift (~6px).
+    let settledCount = 0;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const aboveMounted = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]"))
+        .filter((el) => Number(el.dataset.chatWindowRow!.slice(-3)) < 208)
+        .reverse()
+        .slice(0, 6);
+      for (const el of aboveMounted) {
+        if (!el.isConnected) continue;
+        const img = document.createElement("img");
+        el.appendChild(img);
+        const delta = pass === 0 ? 60.53 : 30.53;
+        await act(async () => {
+          el.dataset.height = String(Number(el.dataset.height) + delta);
+          img.dispatchEvent(new Event("load"));
+        });
+        await act(async () => {
+          for (const observer of FakeResizeObserver.instances) observer.deliver([el, mountApi.contentRef.current!]);
+        });
+        settledCount += 1;
+      }
+    }
+    expect(settledCount).toBeGreaterThanOrEqual(12);
+    const row208 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!;
+    await act(async () => {
+      row208.dataset.height = String(Number(row208.dataset.height) + 0.45);
+      for (const observer of FakeResizeObserver.instances) observer.deliver([row208, mountApi.contentRef.current!]);
+    });
+    await flushFrames();
+
+    const topAfterSwitch = rowTop("stress-row-209");
+    expect(Math.abs(topAfterSwitch - topBeforeSwitch)).toBeLessThanOrEqual(2);
+
+    // Subsequent idle ResizeObserver + rAF frames must not cause integer-scrollport jitter.
+    const writesAfterSettle = scrollWrites;
+    await act(async () => {
+      for (const observer of FakeResizeObserver.instances) observer.deliver([scroller(), mountApi.contentRef.current!]);
+    });
+    await flushFrames();
+    expect(scrollWrites).toBe(writesAfterSettle);
+    expect(Math.abs(rowTop("stress-row-209") - topBeforeSwitch)).toBeLessThanOrEqual(2);
   });
 });
