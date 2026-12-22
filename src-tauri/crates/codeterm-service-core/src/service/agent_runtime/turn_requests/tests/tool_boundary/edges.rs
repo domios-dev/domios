@@ -62,11 +62,7 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
             ctx.epoch,
             vec![AgentRuntimeEvent::ContextCompacted {
                 thread_id: ctx.thread_id.unwrap(),
-                item_id: Some("cmp-1".into()),
-                trigger: Some("manual".into()),
-                pre_tokens: None,
-                summary: None,
-                completed_at: None,
+                item_id: "cmp-1".into(),
             }],
             now(),
         ))

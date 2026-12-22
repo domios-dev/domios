@@ -938,7 +938,7 @@ fn drain_preserves_sending_after_stop_while_marking_regular_followers_active_tur
 
     let store = &svc.pending_delivery_payloads.user_sends;
     let requeued = admit_queued_text(svc, &tab, "requeued after stop", true);
-    assert!(store.claim(&requeued, Some(&thread)).unwrap());
+    assert!(store.claim(&requeued, Some(thread.as_str())).unwrap());
     store.finish_handoff(&requeued, false).unwrap();
     assert!(matches!(
         store

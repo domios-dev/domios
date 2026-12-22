@@ -9,7 +9,7 @@ use super::{
     subscriber, turn_requests, user_delivery,
 };
 use crate::service::{
-    chat_send_transaction::{ChatSendState, SendLiveBinding},
+    chat_send_transaction::SendLiveBinding,
     messenger::{AgentInput, MessageEnvelope, Messenger},
     pending_delivery_payloads::user_sends::UserSendRecord,
     ServiceContext,

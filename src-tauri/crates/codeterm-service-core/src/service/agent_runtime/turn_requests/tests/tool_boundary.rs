@@ -106,7 +106,7 @@ fn admit_person(svc: &ServiceContext, tab: &str, text: &str) -> UserSendRecord {
     let record = store.admit(&reservation, text, text, None).unwrap();
     drop(reservation);
     svc.chat_send_ledger.admit_user(&record);
-    if super::super::user_delivery::waits_behind_active_turn_on_admission(svc, &record, text) {
+    if user_delivery_mod::waits_behind_active_turn_on_admission(svc, &record, text) {
         let _ = svc
             .chat_send_ledger
             .set_user_pending_reason(&record.send_id, Some(ACTIVE_TURN_HOLD));
@@ -302,7 +302,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
         let m1 = admit_person(svc, &tab, "ALPHA_ONE");
         let m2 = admit_person(svc, &tab, "ALPHA_TWO");
         assert!(
-            matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle),
+            matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle),
             "{label}: sampling must hold queued messages on host"
         );
         for send in [&m1, &m2] {
@@ -323,7 +323,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let drain = std::thread::spawn({
                     let svc = svc.clone();
                     let tab = tab.clone();
-                    move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+                    move || user_delivery_mod::drain(&svc, &tab).unwrap()
                 });
                 let req = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req["method"], "fixture/steer", "{label}");
@@ -345,7 +345,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let drain2 = std::thread::spawn({
                     let svc = svc.clone();
                     let tab = tab.clone();
-                    move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+                    move || user_delivery_mod::drain(&svc, &tab).unwrap()
                 });
                 let req3 = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req3["method"], "fixture/steer", "{label}");
@@ -361,7 +361,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
                 crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "completed", false));
                 let m4 = admit_person(svc, &tab, "ALPHA_FOUR");
-                assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
                 assert_eq!(
                     svc.chat_send_ledger.status(&m4.send_id).unwrap().pending_reason.as_deref(),
                     Some(ACTIVE_TURN_HOLD)
@@ -371,12 +371,12 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
             FlushPoint::LastToolCompletion => {
                 // While tools run, everything stays held on host (even a 3rd message arriving mid-tool).
                 let m3 = admit_person(svc, &tab, "ALPHA_THREE");
-                assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
                 assert_no_pending_rpc(&mut peer);
 
                 // Completing only 1 of 2 parallel tools MUST NOT flush!
                 crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
-                assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
                 assert_no_pending_rpc(&mut peer);
 
                 // Completing the last foreground tool (open: 1 -> 0) flushes ALL 3 as ONE steer batch!
@@ -384,7 +384,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let drain = std::thread::spawn({
                     let svc = svc.clone();
                     let tab = tab.clone();
-                    move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+                    move || user_delivery_mod::drain(&svc, &tab).unwrap()
                 });
                 let req = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req["method"], "fixture/steer", "{label}");
@@ -407,7 +407,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                     assert_eq!(st.pending_reason.as_deref(), Some(RPC_AWAITS_READ), "{label}");
                 }
                 let m4 = admit_person(svc, &tab, "ALPHA_FOUR");
-                assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
                 assert_eq!(
                     svc.chat_send_ledger.status(&m4.send_id).unwrap().pending_reason.as_deref(),
                     Some(ACTIVE_TURN_HOLD)
@@ -417,7 +417,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
             FlushPoint::TurnEndOnly => {
                 crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t1", "completed", false));
                 crate::async_runtime::block_on(publish_tool(svc, &session, "turn-1", "t2", "completed", false));
-                assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+                assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
                 assert_no_pending_rpc(&mut peer);
 
                 // Natural turn end merges both into ONE submit turn.
@@ -425,7 +425,7 @@ fn capability_table_flushes_at_declared_tool_boundary_and_merges_parallel_and_lo
                 let drain = std::thread::spawn({
                     let svc = svc.clone();
                     let tab = tab.clone();
-                    move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+                    move || user_delivery_mod::drain(&svc, &tab).unwrap()
                 });
                 let req = crate::async_runtime::block_on(read_rpc(&mut peer));
                 assert_eq!(req["method"], "fixture/submit", "{label}");
@@ -461,7 +461,7 @@ fn no_tool_turn_holds_all_sends_and_merges_on_natural_end_or_stop() {
             let m1 = admit_person(svc, &tab, "NOTOOL_1");
             let m2 = admit_person(svc, &tab, "NOTOOL_2");
             let m3 = admit_person(svc, &tab, "NOTOOL_3");
-            assert!(matches!(super::super::user_delivery::drain(svc, &tab).unwrap(), UserDrain::Idle));
+            assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
             for send in [&m1, &m2, &m3] {
                 assert_eq!(
                     svc.chat_send_ledger.status(&send.send_id).unwrap().pending_reason.as_deref(),
@@ -716,7 +716,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         let drain = std::thread::spawn({
             let svc = svc.clone();
             let tab = tab.clone();
-            move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+            move || user_delivery_mod::drain(&svc, &tab).unwrap()
         });
         let steer = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(steer["method"], "fixture/steer");
@@ -743,7 +743,7 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         let drain_next = std::thread::spawn({
             let svc = svc.clone();
             let tab = tab.clone();
-            move || super::super::user_delivery::drain(&svc, &tab).unwrap()
+            move || user_delivery_mod::drain(&svc, &tab).unwrap()
         });
         let next = crate::async_runtime::block_on(read_rpc(&mut peer));
         assert_eq!(next["method"], "fixture/submit");

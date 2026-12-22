@@ -11,6 +11,7 @@ import type { RuntimeInfrastructureProcess } from "./RuntimeInfrastructureProces
 import type { RuntimeInterruptCapability } from "./RuntimeInterruptCapability";
 import type { RuntimeLaunchProfile } from "./RuntimeLaunchProfile";
 import type { RuntimeLoginCapability } from "./RuntimeLoginCapability";
+import type { RuntimeMidTurnReply } from "./RuntimeMidTurnReply";
 import type { RuntimeModeDescriptor } from "./RuntimeModeDescriptor";
 import type { RuntimeRegistryDefaults } from "./RuntimeRegistryDefaults";
 import type { RuntimeSdkHost } from "./RuntimeSdkHost";
@@ -39,6 +40,31 @@ hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProc
  * preserving their own real user command descendants.
  */
 infrastructureProcesses?: Array<RuntimeInfrastructureProcess>, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, storeEnvironment?: Array<RuntimeStoreEnvironmentEntry>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>,
+/**
+ * While a turn or compaction is running, the host holds submits in its durable queue
+ * rather than writing them immediately. Implied when `turn_scoped_requests` includes `"submitTurn"`.
+ */
+holdsBusySends?: boolean,
+/**
+ * The runtime emits normalized foreground `tool_call` running/terminal boundary updates.
+ */
+toolBoundary?: boolean,
+/**
+ * Static declaration that this runtime accepts input into a running turn.
+ */
+midTurnInput?: boolean,
+/**
+ * Static reply semantics for mid-turn input when `mid_turn_input` is declared statically.
+ */
+midTurnReply?: RuntimeMidTurnReply,
+/**
+ * The runtime proves unread mid-turn input was cancelled on Stop via `SendWithdrawn`.
+ */
+provesWithdrawal?: boolean,
+/**
+ * Native `compact` control acknowledges before compaction finishes; subsequent events report completion.
+ */
+asyncCompaction?: boolean,
 /**
  * Error codes a turn-scoped submit returns only before its prompt reaches the agent.
  */

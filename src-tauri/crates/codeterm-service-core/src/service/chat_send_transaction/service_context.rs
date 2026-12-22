@@ -490,7 +490,7 @@ impl crate::service::ServiceContext {
             self.chat_send_ledger
                 .set_user_pending_reason(
                     &record.send_id,
-                    Some(super::super::agent_runtime::turn_requests::ACTIVE_TURN_HOLD),
+                    Some(super::super::agent_runtime::ACTIVE_TURN_HOLD),
                 )
                 .unwrap_or(status)
         } else {
