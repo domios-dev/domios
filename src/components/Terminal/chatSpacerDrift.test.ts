@@ -200,3 +200,17 @@ test("chatStableShiftAnchorAt prefers the first row starting inside the viewport
   // Falls back to the straddling row when a single tall row spans the entire viewport.
   assert.equal(chatStableShiftAnchorAt([{ id: "tall", top: 0 }, { id: "below", top: 2000 }], [2000, 100], 400, 500)?.id, "tall");
 });
+
+test("reaching scrollTop 0 upward at base 0 folds negative growth drift instead of dropping it", () => {
+  // An image above the reader grew +559px during upward momentum at base 0 (held in translateY(-559px)).
+  // When upward momentum reaches scrollTop 0, folding translates it into +559 scrollTop rather than teleporting rows down.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -559, shift: 0, absorb: false, foldAt: 0, gestureOwned: true, upward: true }),
+    { drift: 0, scrollBy: 559 },
+  );
+  // Idle fold at scrollTop 0 after momentum ends likewise converts negative drift into scrollTop.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -559, shift: 0, absorb: false, foldAt: 0, gestureOwned: false, upward: true }),
+    { drift: 0, scrollBy: 559 },
+  );
+});

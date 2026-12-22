@@ -32,8 +32,12 @@ const mountedScrollSamples = new WeakMap<HTMLElement, {
 }>();
 
 export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
-  if (reconciled) mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
-  else mountedScrollSamples.delete(el);
+  if (reconciled) {
+    mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
+  } else {
+    mountedScrollSamples.delete(el);
+    scrollCorrections.delete(el);
+  }
 }
 
 export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
