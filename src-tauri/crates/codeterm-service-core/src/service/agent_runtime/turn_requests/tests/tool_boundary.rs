@@ -824,6 +824,23 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         assert_eq!(next["method"], "fixture/submit");
         assert!(!next["params"]["text"].as_str().unwrap().contains("AG_KEPT_1"));
         if next_turn_proves {
+            // Wait until the next turn's own activity event binds `active_turn_id` before emitting SendEvidence.
+            crate::async_runtime::block_on(async {
+                let mut changes = session.control_changes.subscribe();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        changes.borrow_and_update();
+                        if session.context.lock().active_turn_id.as_deref()
+                            == Some(m3.send_id.as_str())
+                        {
+                            return;
+                        }
+                        let _ = changes.changed().await;
+                    }
+                })
+                .await
+                .expect("next turn binds active_turn_id");
+            });
             let ctx = session.context.lock().clone();
             crate::async_runtime::block_on(subscriber::publish_events(
                 svc,

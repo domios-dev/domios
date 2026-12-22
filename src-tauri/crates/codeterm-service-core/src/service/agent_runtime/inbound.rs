@@ -677,6 +677,7 @@ pub(super) fn begin_digest_for_mode(
     if active_mismatch
         || session.compaction.lock().busy(context.epoch)
         || (!turn_requests::holds_busy_submits(session)
+            && !turn_requests::boundary::has_async_compaction(session)
             && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text, true)
     {

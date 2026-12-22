@@ -555,7 +555,7 @@ fn interrupt_pressed(
         };
         let tools = process.capture_tools().await;
         let interrupted = async {
-            if target.turns.is_empty() && background {
+            if target.turns.is_empty() && background && !had_compaction {
                 return Ok(());
             }
             match run_interrupt(
@@ -672,6 +672,9 @@ fn interrupt_pressed(
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
+            if had_compaction {
+                session.compaction.lock().end_compacting(target.epoch);
+            }
             mark_stop_batch(&session, &context, press.as_ref());
         }
         drop(permit);

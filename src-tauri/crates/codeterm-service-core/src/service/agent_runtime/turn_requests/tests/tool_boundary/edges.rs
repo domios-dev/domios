@@ -142,6 +142,77 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         assert!(text.contains("OC_COMPACT_1") && text.contains("OC_COMPACT_2"), "{text}");
         assert_no_pending_rpc(&mut peer);
     }
+
+    // Sub-case C: Stop during async compaction interrupts compaction, releases the hold,
+    // and flushes all queued messages as ONE merged turn.
+    {
+        let caps = FixtureCapabilities {
+            holds_busy_sends: true,
+            tool_boundary: true,
+            mid_turn_input: true,
+            mid_turn_reply: Some("queued"),
+            async_compaction: true,
+            compact_method: Some("fixture/compact"),
+            ..Default::default()
+        };
+        let (fixture, tab, peer, _cleanup) =
+            runtime_fixture_with_capabilities(&boundary_source(caps), caps);
+        let svc = &fixture.service;
+        svc.bind_user_send_owner();
+        let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().session_capabilities = Some(
+            codeterm_plugin::agent_runtime::RuntimeSessionCapabilities {
+                compact: true,
+                ..Default::default()
+            },
+        );
+        let mut peer = BufReader::new(peer);
+        let ctx = session.context.lock().clone();
+
+        let compact_task = crate::async_runtime::spawn({
+            let svc = svc.clone();
+            let tab = tab.clone();
+            let req = compact_mod::Request {
+                action: compact_mod::Action::Compact,
+                thread_id: ctx.thread_id.clone().unwrap(),
+                binding_nonce: ctx.binding_nonce.clone(),
+                epoch: Some(ctx.epoch),
+                operation_id: uuid::Uuid::new_v4().to_string(),
+                typed: true,
+            };
+            async move { compact_mod::operate(&svc, &tab, req).await }
+        });
+        let rpc = crate::async_runtime::block_on(read_rpc(&mut peer));
+        assert_eq!(rpc["method"], "fixture/compact");
+        crate::async_runtime::block_on(reply_ok(&mut peer, &rpc["id"], json!({})));
+        crate::async_runtime::block_on(compact_task).unwrap().unwrap();
+
+        let m1 = admit_person(svc, &tab, "STOP_CMP_1");
+        let m2 = admit_person(svc, &tab, "STOP_CMP_2");
+        assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
+        assert_no_pending_rpc(&mut peer);
+
+        let server = crate::async_runtime::spawn(async move {
+            let stop_req = read_rpc(&mut peer).await;
+            assert_eq!(stop_req["method"], "fixture/interrupt");
+            reply_ok(&mut peer, &stop_req["id"], json!({})).await;
+            let merged = read_rpc(&mut peer).await;
+            reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
+            (peer, merged)
+        });
+        let stopped = crate::async_runtime::block_on(
+            crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
+        )
+        .unwrap();
+        assert_eq!(stopped["stopped"], json!(true));
+        let (mut peer, merged) = crate::async_runtime::block_on(server).unwrap();
+        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
+        let text = merged["params"]["text"].as_str().unwrap();
+        assert!(text.contains("STOP_CMP_1") && text.contains("STOP_CMP_2"), "{text}");
+        assert!(text.find("STOP_CMP_1").unwrap() < text.find("STOP_CMP_2").unwrap());
+        assert_no_pending_rpc(&mut peer);
+        let _ = (m1, m2);
+    }
 }
 
 #[test]
@@ -418,15 +489,17 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         std::fs::write(&img2, png_bytes).unwrap();
         let img1_str = img1.to_string_lossy().replace('\\', "/");
         let img2_str = img2.to_string_lossy().replace('\\', "/");
-        let img1_marker = codeterm_wire::message_markers::Marker::new("photo")
-            .attr("file", &img1_str)
-            .build();
-        let img2_marker = codeterm_wire::message_markers::Marker::new("photo")
-            .attr("file", &img2_str)
-            .build();
-        let _m1 = admit_person(svc, &tab, &format!("{img1_marker}\nIMG_ONE"));
+        let _m1 = admit_person(
+            svc,
+            &tab,
+            &format!("<domios type=\"attachment\" kind=\"image\" path=\"{img1_str}\" />\nIMG_ONE"),
+        );
         let _m2 = admit_person(svc, &tab, "TEXT_TWO");
-        let _m3 = admit_person(svc, &tab, &format!("{img2_marker}\nIMG_THREE"));
+        let _m3 = admit_person(
+            svc,
+            &tab,
+            &format!("<domios type=\"attachment\" kind=\"image\" path=\"{img2_str}\" />\nIMG_THREE"),
+        );
 
         crate::async_runtime::block_on(publish_idle(svc, &session, Some("turn-img"), None));
         let drain = std::thread::spawn({

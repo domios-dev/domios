@@ -21,6 +21,10 @@ pub(in crate::service::agent_runtime) fn has_tool_boundary(session: &Session) ->
     runtime_capability(session).is_some_and(|capability| capability.tool_boundary)
 }
 
+pub(in crate::service::agent_runtime) fn has_async_compaction(session: &Session) -> bool {
+    runtime_capability(session).is_some_and(|capability| capability.async_compaction)
+}
+
 pub(in crate::service::agent_runtime) fn accepts_mid_turn_input(session: &Session) -> bool {
     session.state.lock().mid_turn_input
         || runtime_capability(session).is_some_and(|capability| capability.mid_turn_input)
