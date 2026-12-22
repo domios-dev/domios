@@ -143,10 +143,18 @@ function resolveBoundaryRowIndex(
   return undefined;
 }
 
+function hasInterveningAssistant(rows: readonly NormalizedChatMessage[], afterIndex: number, beforeIndex: number): boolean {
+  for (let i = afterIndex + 1; i < beforeIndex; i++) {
+    if (rows[i].type === "assistant") return true;
+  }
+  return false;
+}
+
 /** Exact append-window match for a persisted uncertain send: requires a loaded `lastRowId`
- *  boundary proven to belong to the send's exact session and archive epoch/visit, no intervening
- *  user turn in that epoch, exact normalized text, and a timestamp at or after the send.
- *  Rejects unknown ownership and cross-epoch candidates; never guesses from timestamps or fuzzy text. */
+ *  boundary (or an authoritative empty-transcript boundary) proven to belong to the send's
+ *  exact session and archive epoch/visit, no intervening user turn in that epoch, exact
+ *  normalized text, and a timestamp at or after the send. Rejects unknown ownership and
+ *  cross-epoch candidates; never guesses from timestamps or fuzzy/coverage text. */
 function findBoundaryExactMatch(
   rows: readonly NormalizedChatMessage[],
   users: readonly number[],
@@ -154,25 +162,81 @@ function findBoundaryExactMatch(
   boundaryIndex: BoundaryIndex | undefined,
   send: ChatSend,
   targetSession: string | null | undefined,
+  sameLaunchClaimed?: ReadonlySet<number>,
+  allowEmptyBoundary = false,
 ): number | undefined {
-  const lastRowId = send.echoBoundary?.lastRowId;
-  if (!targetSession || !lastRowId || !boundaryIndex) return undefined;
-  const boundaryIdx = resolveBoundaryRowIndex(rows, boundaryIndex, targetSession, lastRowId);
-  if (boundaryIdx == null) return undefined;
-  const boundaryScope = rowArchiveScope(rows[boundaryIdx]);
+  const boundary = send.echoBoundary;
+  if (!targetSession || !boundary || boundary.sourceSessionId !== targetSession) return undefined;
+  let boundaryIdx: number;
+  let boundaryScope: string | undefined;
+  if (boundary.lastRowId != null) {
+    if (!boundaryIndex) return undefined;
+    const resolved = resolveBoundaryRowIndex(rows, boundaryIndex, targetSession, boundary.lastRowId);
+    if (resolved == null) return undefined;
+    boundaryIdx = resolved;
+    boundaryScope = rowArchiveScope(rows[boundaryIdx]);
+  } else if (allowEmptyBoundary) {
+    boundaryIdx = -1;
+    boundaryScope = undefined;
+  } else {
+    return undefined;
+  }
   const wanted = normalizeChatText(send.content).toLowerCase();
   if (!wanted) return undefined;
   const sendAt = send.flowAtMs ?? send.sentAtMs;
+  let lastSkippedClaimed = -1;
   for (const candidate of users) {
     if (candidate <= boundaryIdx) continue;
     const row = rows[candidate];
     if (rowSessionId(row) !== targetSession) continue;
     if (rowArchiveScope(row) !== boundaryScope) continue;
+    if (sameLaunchClaimed?.has(candidate)) {
+      if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
+      lastSkippedClaimed = candidate;
+      continue;
+    }
+    if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
     // Only the immediate next user turn in the send's exact session & epoch after `lastRowId` is bounded by it.
     if (recorded.has(candidate)) return undefined;
     if (rowEchoContent(row) !== wanted) return undefined;
     const rowAt = timestampMs(row.timestamp);
     if (rowAt != null && rowAt < sendAt) return undefined;
+    return candidate;
+  }
+  return undefined;
+}
+
+/** Same-launch byte-offset exact append match for an uncertain send whose `lastRowId` was evicted
+ *  within the same live binding: requires the immediate first own-session user turn at or after
+ *  `endOffset` and exact normalized text. Never uses fuzzy/coverage matching. */
+function findSameLaunchOffsetExactMatch(
+  rows: readonly NormalizedChatMessage[],
+  users: readonly number[],
+  recorded: ReadonlySet<number>,
+  rowStarts: ReadonlyMap<string, number>,
+  send: ChatSend,
+  targetSession: string | null | undefined,
+  sameLaunchClaimed?: ReadonlySet<number>,
+): number | undefined {
+  const endOffset = send.echoBoundary?.endOffset;
+  if (endOffset == null || !targetSession) return undefined;
+  const wanted = normalizeChatText(send.content).toLowerCase();
+  if (!wanted) return undefined;
+  let lastSkippedClaimed = -1;
+  for (const candidate of users) {
+    const row = rows[candidate];
+    if (rowSessionId(row) !== targetSession) continue;
+    if (rowArchiveScope(row) != null) continue;
+    const start = rowStarts.get(row.id);
+    if (start == null || start < endOffset) continue;
+    if (sameLaunchClaimed?.has(candidate)) {
+      if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
+      lastSkippedClaimed = candidate;
+      continue;
+    }
+    if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
+    if (recorded.has(candidate)) return undefined;
+    if (rowEchoContent(row) !== wanted) return undefined;
     return candidate;
   }
   return undefined;
@@ -445,6 +509,7 @@ export function reconcileSends(
   }
 
   // Pass 2: resolve remaining sends without ever stealing a Pass-1 reserved row or guessing from timestamps.
+  const sameLaunchClaimed = new Set<number>();
   for (const send of sends) {
     if (resolved.has(send.id)) continue;
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
@@ -529,34 +594,33 @@ export function reconcileSends(
       }
     }
     if (send.uncertain && !send.echo) {
-      const oldLaunch = send.echoBoundary != null
-        && send.echoBoundary.sessionBindingNonce !== authority?.sessionBindingNonce;
-      if (oldLaunch) {
-        const session = authority?.sourceSessionId;
-        const byToken = send.correlationId == null ? undefined : users.find((candidate) => !recorded.has(candidate)
-          && (session == null || rowSessionId(rows[candidate]) === session)
-          && rows[candidate].correlationId === send.correlationId);
-        if (byToken != null) {
-          recorded.add(byToken);
-          claim(send, byToken);
-          continue;
-        }
-        const byBoundary = findBoundaryExactMatch(rows, users, recorded, boundaryIndex, send, session);
-        if (byBoundary != null) {
-          recorded.add(byBoundary);
-          claim(send, byBoundary);
-          continue;
-        }
-        pending.push(send);
-        if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
+      const session = authority?.sourceSessionId;
+      const byToken = send.correlationId == null ? undefined : users.find((candidate) => !recorded.has(candidate)
+        && (session == null || rowSessionId(rows[candidate]) === session)
+        && rows[candidate].correlationId === send.correlationId);
+      if (byToken != null) {
+        recorded.add(byToken);
+        claim(send, byToken);
         continue;
       }
-      if (precedesCurrentWindow(send, ownBoundary)) {
-        pending.push(send);
-        detachedUnresolved.add(send.id);
+      const sameLaunch = send.echoBoundary != null
+        && send.echoBoundary.sourceSessionId === session
+        && send.echoBoundary.sessionBindingNonce === authority?.sessionBindingNonce;
+      const allowEmptyBoundary = sameLaunch && windowStart == null && !hasHistoryGap;
+      const byBoundary = findBoundaryExactMatch(
+        rows, users, recorded, boundaryIndex, send, session,
+        sameLaunch ? sameLaunchClaimed : undefined, allowEmptyBoundary,
+      ) ?? (sameLaunch
+        ? findSameLaunchOffsetExactMatch(rows, users, recorded, rowStarts, send, session, sameLaunchClaimed)
+        : undefined);
+      if (byBoundary != null) {
+        recorded.add(byBoundary);
+        if (sameLaunch) sameLaunchClaimed.add(byBoundary);
+        claim(send, byBoundary);
         continue;
       }
-      open.push(send);
+      pending.push(send);
+      if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
       continue;
     }
     if (send.echoBoundary && !deliveredWithoutRow

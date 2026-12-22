@@ -335,3 +335,75 @@ test("P1-4: archived boundary matching rejects cross-epoch candidates, cross-vis
     "keyed archived rows with unknown session ownership must never upgrade delivery",
   );
 });
+
+test("P1-5: same-launch and boundary-less uncertain sends never use fuzzy/coverage matching or skip intervening user turns", () => {
+  const sentAt = BASE_MS;
+
+  // Scenario 1: same-launch uncertain "yes" anchored at `prior` (e.g. frontend reload without daemon restart);
+  // user later types "yes please do that" directly in the terminal. Coverage/fuzzy match MUST NOT confirm it.
+  const sameLaunchUncertain: ChatSend = {
+    id: "unc-same-launch",
+    content: "yes",
+    sentAtMs: sentAt,
+    uncertain: true,
+    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: "prior" },
+  };
+  const sameLaunchFuzzy = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("terminal-user", "user", "yes please do that", sentAt + 500),
+    ],
+  }).state;
+  const fuzzyResult = projectTranscript(sameLaunchFuzzy, [sameLaunchUncertain]);
+  assert.equal(fuzzyResult.echoes.size, 0, "same-launch uncertain send must never confirm via coverage/fuzzy match");
+  assert.deepEqual(fuzzyResult.pending.map((s) => s.id), ["unc-same-launch"]);
+
+  // Scenario 2: same-launch uncertain "yes" anchored at `prior`, with an intervening unrelated user turn before terminal "yes":
+  const sameLaunchIntervened = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("other-u", "user", "different prompt", sentAt + 500),
+      msg("other-a", "assistant", "reply", sentAt + 1_000),
+      msg("terminal-yes", "user", "yes", sentAt + 60_000),
+    ],
+  }).state;
+  assert.equal(
+    projectTranscript(sameLaunchIntervened, [sameLaunchUncertain]).echoes.size,
+    0,
+    "same-launch uncertain send must never skip an intervening user turn",
+  );
+
+  // Scenario 3: boundary-less restored uncertain "yes" (no echoBoundary, no hostSendId/matchedRow/correlationId)
+  // must stay uncertain against both fuzzy and exact-text terminal rows.
+  const boundaryLessUncertain: ChatSend = {
+    id: "unc-no-boundary",
+    content: "yes",
+    sentAtMs: sentAt,
+    uncertain: true,
+  };
+  const exactTerminalYes = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("terminal-yes", "user", "yes", sentAt + 500),
+    ],
+  }).state;
+  assert.equal(
+    projectTranscript(sameLaunchFuzzy, [boundaryLessUncertain]).echoes.size,
+    0,
+    "boundary-less uncertain send must never confirm via coverage/fuzzy match",
+  );
+  assert.equal(
+    projectTranscript(exactTerminalYes, [boundaryLessUncertain]).echoes.size,
+    0,
+    "boundary-less uncertain send without exact token/row identity must stay uncertain",
+  );
+});

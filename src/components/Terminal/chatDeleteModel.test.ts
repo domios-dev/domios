@@ -48,6 +48,7 @@ test("a late transcript echo is consumed by the hidden send across projection", 
   const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
   const { deliveryProjectionSends } = await import("./chatDeliveryModel");
   const hidden: DeliverySend = { ...send, dismissed: true, sentAtMs: 1700000000000,
+    echoBoundary: { sourceSessionId: "session", sessionBindingNonce: "nonce", lastRowId: null },
     status: { ...status, state: "submit_unconfirmed" } };
   const transcript = reduceTranscript(createTranscriptState(), {
     kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" },
