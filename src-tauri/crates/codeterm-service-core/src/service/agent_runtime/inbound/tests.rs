@@ -1038,8 +1038,7 @@ fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_whil
     use crate::service::messenger::WorkOrigin;
     use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
 
-    let (fixture, tab, _peer, _cleanup) =
-        super::super::engine::test_support::runtime_fixture_with(SOURCE);
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
     let store = &svc.pending_delivery_payloads.user_sends;
