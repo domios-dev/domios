@@ -859,6 +859,20 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         }
         crate::async_runtime::block_on(reply_ok(&mut peer, &next["id"], json!({ "idle": true })));
         drain_next.join().unwrap();
+        crate::async_runtime::block_on(async {
+            let mut changes = session.control_changes.subscribe();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    changes.borrow_and_update();
+                    if session.turn_requests.lock().is_empty() {
+                        return;
+                    }
+                    let _ = changes.changed().await;
+                }
+            })
+            .await
+            .expect("next turn request settles");
+        });
 
         for send in [&m1, &m2] {
             let st = svc.chat_send_ledger.status(&send.send_id).unwrap();

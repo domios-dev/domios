@@ -1072,6 +1072,7 @@ pub(crate) fn runtime_stop_pending(svc: &ServiceContext, tab: &str) -> bool {
     let context = session.context.lock().clone();
     context.active_turn_id.is_some()
         || !context.active_turns.is_empty()
+        || session.compaction.lock().is_compacting(context.epoch)
         || super::super::turn_requests::written_pending(&session, &context)
         || !outstanding_claims(svc, &context).is_empty()
         || (idle_queued_sends_active(svc, tab)
