@@ -133,6 +133,7 @@ export function useChatScroll({
   prependVersionRef.current = prependVersion;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const wasActiveRef = useRef(active);
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
   const hasOlderHistory = olderHistory?.hasMore ?? false;
@@ -193,7 +194,37 @@ export function useChatScroll({
   const holdingView = gesture.holding;
   const heldView = gesture.held;
 
-  if (sessionKeyRef.current !== sessionKey) {
+  if (!active && wasActiveRef.current && !loadingRef.current) {
+    const el = scrollRef.current;
+    if (el && el.clientHeight > 0) {
+      const liveMode: ChatViewportMode = modeRef.current === "pinned" && userScrollingRef.current && !isChatViewportAtBottom(el)
+        ? "detached"
+        : modeRef.current;
+      const anchor = liveMode === "detached"
+        ? readMountedAnchor?.(el.scrollTop) ?? captureChatContentAnchor(el) ?? contentAnchorRef.current
+        : null;
+      modeRef.current = liveMode;
+      contentAnchorRef.current = anchor;
+      const state: ChatScrollState = { mode: liveMode, scrollTop: el.scrollTop, anchor };
+      if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+      else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+      setPersistedChatScrollState(sessionKeyRef.current, state);
+    } else if (modeRef.current === "detached" && readMountedAnchor) {
+      const anchor = readMountedAnchor();
+      if (anchor) {
+        contentAnchorRef.current = anchor;
+        const state: ChatScrollState = {
+          mode: "detached",
+          scrollTop: visibleSnapshotRef.current.state?.scrollTop ?? lastViewportRef.current.scrollTop,
+          anchor,
+        };
+        if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+        else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+        setPersistedChatScrollState(sessionKeyRef.current, state);
+      }
+    }
+  }
+  if (sessionKeyRef.current !== sessionKey || (active && !wasActiveRef.current)) {
     sessionKeyRef.current = sessionKey;
     const next = getPersistedChatScrollState(sessionKey);
     const initial = initialChatScrollAnchor(next);
@@ -205,6 +236,7 @@ export function useChatScroll({
     lastNativeTopRef.current = null;
     cancelStartSeek();
   }
+  wasActiveRef.current = active;
   if (followTailRef) followTailRef.current = modeRef.current === "pinned";
 
   const persist = useCallback((el: HTMLDivElement) => {

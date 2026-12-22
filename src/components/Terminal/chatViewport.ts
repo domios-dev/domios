@@ -25,6 +25,7 @@ interface ChatScrollCorrection {
 }
 
 const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
+const integerScrollElements = new WeakSet<HTMLElement>();
 const mountedScrollSamples = new WeakMap<HTMLElement, {
   reconciled: ChatViewportGeometry;
   eventTop: number;
@@ -37,6 +38,7 @@ export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatVie
   } else {
     mountedScrollSamples.delete(el);
     scrollCorrections.delete(el);
+    integerScrollElements.delete(el);
   }
 }
 
@@ -47,18 +49,35 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
 }): number {
   const before = placement?.before ?? el.scrollTop;
   const nativeBefore = placement?.nativeBefore ?? before;
-  if (top === before && before === nativeBefore) return before;
+  const truncates = placement?.request == null && integerScrollElements.has(el);
+  const target = truncates ? Math.round(top) : top;
+  if (target === before && before === nativeBefore) return before;
   const previous = scrollCorrections.get(el)?.delta ?? 0;
   const sample: ChatScrollCorrection = {
-    delta: previous + top - nativeBefore, expected: top, writing: true,
+    delta: previous + target - nativeBefore, expected: target, writing: true,
   };
   scrollCorrections.set(el, sample);
+  let actual = before;
   try {
-    if (top !== before) el.scrollTop = placement?.request ?? top;
+    if (target !== before) {
+      el.scrollTop = placement?.request ?? target;
+      actual = el.scrollTop;
+      // Only a scrollport that truncates fractional scrollTop (error > 0.5px to an integer) needs nearest-pixel rounding.
+      if (placement?.request == null && !truncates && !Number.isInteger(top) && Number.isInteger(actual)) {
+        const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (top > 0 && top < maximum - 1 && Math.abs(actual - top) > 0.5) {
+          integerScrollElements.add(el);
+          const rounded = Math.round(top);
+          if (rounded !== actual && Math.abs(rounded - top) < Math.abs(actual - top)) {
+            el.scrollTop = rounded;
+            actual = el.scrollTop;
+          }
+        }
+      }
+    }
   } finally {
     sample.writing = false;
   }
-  const actual = top === before ? before : el.scrollTop;
   sample.delta = previous + actual - nativeBefore;
   sample.expected = actual;
   return actual;
