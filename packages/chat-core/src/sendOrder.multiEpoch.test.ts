@@ -18,7 +18,7 @@ function msg(
   return { id, type, content, timestamp: new Date(atMs).toISOString(), ...extra };
 }
 
-test("retained user bubbles from unloaded epochs and older pages never form a user-only stretch on today's tail", () => {
+test("settled sends from unloaded pages/epochs stay outside, while unresolved sends stay pending in detachedUnresolved and reconcile only on exact evidence", () => {
   const day1 = BASE_MS - 3 * DAY_MS;
   const day2 = BASE_MS - 2 * DAY_MS;
   const day3Old = BASE_MS - DAY_MS;
@@ -57,25 +57,24 @@ test("retained user bubbles from unloaded epochs and older pages never form a us
   }).state;
 
   const sends: ChatSend[] = [
-    // Epoch 1 (acp) unconfirmed bubble from 3 days ago.
+    // Settled send from archived epoch 1: transcript-backed -> outside.
     {
-      id: "send-day1-acp",
-      correlationId: "send-day1-acp",
+      id: "send-day1-settled",
       content: "deploy staging",
       sentAtMs: day1,
-      uncertain: true,
+      delivered: true,
       echoBoundary: { sourceSessionId: "acp-epoch-1", sessionBindingNonce: "launch-day1", lastRowId: "acp-0", endOffset: 200 },
     },
-    // Epoch 2 (codex) unconfirmed bubble from 2 days ago.
+    // Unconfirmed bubble from archived epoch 2 with durable lastRowId boundary.
     {
       id: "send-day2-codex",
       correlationId: "send-day2-codex",
       content: "check codex diff",
       sentAtMs: day2,
       uncertain: true,
-      echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-0", endOffset: 500 },
+      echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-prev", endOffset: 500 },
     },
-    // Epoch 3 (current claude session) older unloaded page from yesterday, unconfirmed after restart.
+    // Unconfirmed bubble from yesterday's unloaded page of current epoch with durable lastRowId boundary.
     {
       id: "send-day3-old-page",
       correlationId: "send-day3-old-page",
@@ -84,20 +83,21 @@ test("retained user bubbles from unloaded epochs and older pages never form a us
       uncertain: true,
       echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "launch-day3", lastRowId: "claude-prev", endOffset: 10_000 },
     },
-    // Legacy session-less unconfirmed bubble from days ago.
-    {
-      id: "send-legacy-no-boundary",
-      content: "legacy ask",
-      sentAtMs: day1 + 5_000,
-      uncertain: true,
-    },
-    // Failed send from yesterday's unloaded page.
+    // Proven failed send from yesterday's unloaded page: MUST NOT land in outside, stays pending + detachedUnresolved.
     {
       id: "send-day3-failed",
       content: "failed yesterday",
       sentAtMs: day3Old + 5_000,
       echoEligible: false,
       echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "launch-day3", lastRowId: "claude-prev", endOffset: 12_000 },
+    },
+    // Proven failed send from an unloaded earlier epoch: MUST NOT land in outside, stays pending + detachedUnresolved.
+    {
+      id: "send-day2-failed",
+      content: "failed codex epoch",
+      sentAtMs: day2 + 5_000,
+      echoEligible: false,
+      echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-prev", endOffset: 600 },
     },
     // Live in-flight send at today's tail.
     {
@@ -109,19 +109,21 @@ test("retained user bubbles from unloaded epochs and older pages never form a us
     },
   ];
 
-  // 1. On initial tail load: ZERO old retained bubbles appear; only today's transcript + live tail send render.
+  // 1. On initial tail load: settled archived send is in outside; failed & uncertain sends from unloaded windows/epochs
+  //    stay in pending (never losing Retry / Edit and resend) and are flagged in detachedUnresolved (never spliced into history).
   const tail = projectTranscript(state, sends);
+  assert.deepEqual([...tail.outside], ["send-day1-settled"]);
   assert.deepEqual(
-    tail.rows.map((row) => row.id),
-    [archivedGap.id, "today-u1", "today-a1", "today-u2", "today-a2", "send-live-tail"],
+    [...tail.detachedUnresolved].sort(),
+    ["send-day2-codex", "send-day2-failed", "send-day3-failed", "send-day3-old-page"],
   );
-  assert.deepEqual(tail.pending.map((send) => send.id), ["send-live-tail"]);
-  assert.deepEqual(
-    [...tail.outside].sort(),
-    ["send-day1-acp", "send-day2-codex", "send-day3-failed", "send-day3-old-page", "send-legacy-no-boundary"],
-  );
+  assert.equal(tail.pending.some((s) => s.id === "send-day3-failed"), true);
+  assert.equal(tail.pending.some((s) => s.id === "send-day2-failed"), true);
+  assert.equal(tail.pending.some((s) => s.id === "send-live-tail"), true);
+  assert.equal(tail.detachedUnresolved.has("send-live-tail"), false);
 
-  // 2. Backfilling yesterday's page of current epoch reconciles the old unconfirmed send across nonce change.
+  // 2. Backfilling yesterday's page loads `claude-prev` -> exact durable boundary reconciles `send-day3-old-page`,
+  //    and `send-day3-failed` leaves detachedUnresolved to sit in its loaded conversation context.
   const backfilled = reduceTranscript(state, {
     kind: "backfill",
     authority: currentAuthority,
@@ -133,63 +135,144 @@ test("retained user bubbles from unloaded epochs and older pages never form a us
     ],
   }).state;
   const afterBackfill = projectTranscript(backfilled, sends);
-  assert.equal(afterBackfill.echoes.has("send-day3-old-page"), true, "old unconfirmed bubble reconciles when its page loads");
   assert.equal(afterBackfill.echoes.get("send-day3-old-page")?.timestampMs, day3Old + 1_500);
   assert.equal(afterBackfill.pending.some((send) => send.id === "send-day3-old-page"), false);
-  // Archived epochs' bubbles still stay outside while those epochs are unloaded.
-  assert.equal(afterBackfill.outside.has("send-day1-acp"), true);
-  assert.equal(afterBackfill.outside.has("send-day2-codex"), true);
-  assert.equal(afterBackfill.outside.has("send-legacy-no-boundary"), true);
+  assert.equal(afterBackfill.detachedUnresolved.has("send-day3-failed"), false);
+  assert.equal(afterBackfill.detachedUnresolved.has("send-day2-codex"), true);
+  assert.equal(afterBackfill.detachedUnresolved.has("send-day2-failed"), true);
 
-  // 3. Loading deferred archived epoch pages reconciles archived unconfirmed bubbles without cross-matching.
+  // 3. Loading deferred archived epoch with durable `codex-prev` boundary reconciles `send-day2-codex`.
   const codexArchivedPage: NormalizedChatMessage[] = [
+    msg("provider-session:1:0011223344556677:codex-prev", "assistant", "prior codex reply", day2 - 2_000),
     msg("provider-session:1:0011223344556677:codex-u1", "user", "check codex diff", day2 + 900),
     msg("provider-session:1:0011223344556677:codex-a1", "assistant", "diff looks good", day2 + 3_000),
   ];
-  const acpArchivedPage: NormalizedChatMessage[] = [
-    msg("provider-session:0:ffeeddccbbaa9988:acp-u1", "user", "deploy staging", day1 + 1_200, {
-      sourceRecord: { kind: "structured", thread_id: "acp-epoch-1", item_id: "acp-u1" },
-    }),
-    msg("provider-session:0:ffeeddccbbaa9988:acp-a1", "assistant", "deployed", day1 + 4_000),
-  ];
-  const archivedEchoes = reconcileArchivedSends(sends, [...acpArchivedPage, ...codexArchivedPage], afterBackfill.echoes);
+  const archivedEchoes = reconcileArchivedSends(sends, codexArchivedPage, afterBackfill.echoes);
   assert.equal(archivedEchoes.get("send-day2-codex")?.timestampMs, day2 + 900);
-  assert.equal(archivedEchoes.get("send-day1-acp")?.timestampMs, day1 + 1_200);
-  assert.equal(archivedEchoes.has("send-day3-failed"), false);
+  assert.equal(archivedEchoes.has("send-day2-failed"), false);
   assert.equal(archivedEchoes.has("send-live-tail"), false);
 });
 
-test("uncertain reconciliation respects session identity and timestamp bounds", () => {
+test("P1-1: never fabricates delivery from timestamps when an uncertain send's boundary is evicted, backward, intervened, or fuzzy", () => {
   const sentAt = BASE_MS;
-  const oldUncertain: ChatSend = {
-    id: "unc-1",
+  const evictedUncertain: ChatSend = {
+    id: "unc-evicted",
     content: "yes",
     sentAtMs: sentAt,
     uncertain: true,
     echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "old-launch", lastRowId: "evicted-row" },
   };
-  // Pre-send identical row and much-later identical row must NOT falsely reconcile.
-  const state = reduceTranscript(createTranscriptState(), {
+
+  // User typed "yes" directly in the terminal 5 minutes later in the same session: MUST NOT fabricate delivery!
+  const fiveMinLater = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [msg("terminal-yes", "user", "yes", sentAt + 5 * 60 * 1000)],
+  }).state;
+  const noBoundary = projectTranscript(fiveMinLater, [evictedUncertain]);
+  assert.equal(noBoundary.echoes.size, 0, "evicted boundary + old launch must never upgrade from timestamp alone");
+  assert.deepEqual(noBoundary.pending.map((s) => s.id), ["unc-evicted"]);
+
+  // Row 1 second BEFORE the send (even with a loaded boundary): MUST NOT match!
+  const loadedBoundary: ChatSend = {
+    ...evictedUncertain,
+    id: "unc-loaded",
+    echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "old-launch", lastRowId: "prev-a" },
+  };
+  const oneSecBefore = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
     authority: currentAuthority,
     range: { start: 0, end: 1_000 },
     rows: [
-      msg("before", "user", "yes", sentAt - 30_000),
-      msg("much-later", "user", "yes", sentAt + 2 * 60 * 60 * 1000),
+      msg("prev-a", "assistant", "prior", sentAt - 5_000),
+      msg("earlier-yes", "user", "yes", sentAt - 1_000),
     ],
   }).state;
-  const miss = projectTranscript(state, [oldUncertain]);
-  assert.equal(miss.echoes.size, 0);
-  assert.deepEqual(miss.pending.map((send) => send.id), ["unc-1"]);
+  assert.equal(projectTranscript(oneSecBefore, [loadedBoundary]).echoes.size, 0, "row before sentAtMs must not match");
 
-  // Exact-window row reconciles cleanly.
-  const hitState = reduceTranscript(state, {
-    kind: "delta",
+  // Intervening user turn between boundary and a later "yes": MUST NOT match!
+  const intervened = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
     authority: currentAuthority,
-    range: null,
-    rows: [msg("real-echo", "user", "yes", sentAt + 1_500)],
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prev-a", "assistant", "prior", sentAt - 5_000),
+      msg("other-u", "user", "different prompt", sentAt + 500),
+      msg("other-a", "assistant", "reply", sentAt + 1_000),
+      msg("later-yes", "user", "yes", sentAt + 5 * 60 * 1000),
+    ],
   }).state;
-  const hit = projectTranscript(hitState, [oldUncertain]);
-  assert.equal(hit.echoes.get("unc-1")?.timestampMs, sentAt + 1_500);
-  assert.deepEqual(hit.pending, []);
+  assert.equal(projectTranscript(intervened, [loadedBoundary]).echoes.size, 0, "intervening user turn invalidates untokened boundary match");
+
+  // Fuzzy/coverage text after boundary: MUST NOT match!
+  const fuzzy = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prev-a", "assistant", "prior", sentAt - 5_000),
+      msg("fuzzy-yes", "user", "yes please do that", sentAt + 500),
+    ],
+  }).state;
+  assert.equal(projectTranscript(fuzzy, [loadedBoundary]).echoes.size, 0, "fuzzy/coverage text must not upgrade uncertain send");
+
+  // Archived reconciliation also refuses timestamp-only match without exact identity or loaded boundary.
+  const archivedTerminalYes = [msg("provider-session:1:0011223344556677:t1", "user", "yes", sentAt + 5 * 60 * 1000)];
+  assert.equal(reconcileArchivedSends([evictedUncertain], archivedTerminalYes).size, 0);
+});
+
+test("P1-2: archived and live reconciliation reserve rows owned by existing echoes/claims so an earlier unconfirmed send cannot steal a later delivered send's row", () => {
+  const sentB = BASE_MS;
+  const sentA = BASE_MS + 60_000;
+  const echoATime = sentA + 500;
+
+  // B is an earlier uncertain "yes" that never arrived; A is a later delivered "yes" whose echo is persisted.
+  const sendB: ChatSend = {
+    id: "send-B",
+    content: "yes",
+    sentAtMs: sentB,
+    uncertain: true,
+    echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "old-launch", lastRowId: "prev-a" },
+  };
+  const sendA: ChatSend = {
+    id: "send-A",
+    content: "yes",
+    sentAtMs: sentA,
+    delivered: true,
+    echo: { content: "yes", timestampMs: echoATime },
+    echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "old-launch", lastRowId: "prev-a" },
+  };
+
+  // Archived epoch loads A's row: A's persisted echo MUST reserve `row-A`, so B CANNOT steal it!
+  const archivedRows: NormalizedChatMessage[] = [
+    msg("provider-session:1:0011223344556677:prev-a", "assistant", "prior", sentB - 5_000),
+    msg("provider-session:1:0011223344556677:row-A", "user", "yes", echoATime),
+  ];
+  const archivedEchoes = reconcileArchivedSends([sendB, sendA], archivedRows);
+  assert.equal(archivedEchoes.has("send-B"), false, "earlier uncertain send B must never steal delivered send A's archived row");
+  assert.equal(archivedEchoes.size, 0);
+
+  // Same invariant in live reconcileSends when A's persisted echo has an evicted boundary or old launch nonce:
+  const liveB: ChatSend = {
+    ...sendB,
+    echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "old-launch", lastRowId: "prev-a" },
+  };
+  const liveA: ChatSend = {
+    ...sendA,
+    echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "older-launch", lastRowId: "evicted" },
+  };
+  const liveState = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 1_000 },
+    rows: [
+      msg("prev-a", "assistant", "prior", sentB - 5_000),
+      msg("row-A", "user", "yes", echoATime),
+    ],
+  }).state;
+  const liveProjection = projectTranscript(liveState, [liveB, liveA]);
+  assert.equal(liveProjection.echoes.has("send-A"), true, "delivered send A keeps ownership of row-A");
+  assert.equal(liveProjection.echoes.has("send-B"), false, "uncertain send B must never confirm from row-A");
+  assert.deepEqual(liveProjection.pending.map((s) => s.id), ["send-B"]);
 });

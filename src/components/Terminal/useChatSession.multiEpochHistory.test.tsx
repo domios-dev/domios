@@ -7,6 +7,7 @@ import {
   addChatSend,
   __setChatSendRepositoryForTest,
   ensureChatSendTabHydrated,
+  failChatSendRequest,
   forgetChatSendsInMemory,
   observeDeliveryStatus,
   readChatSends,
@@ -18,6 +19,8 @@ import { clearTranscriptWindows } from "./transcriptStore";
 import type { ChatBackfillResult, ChatStartResult, KnownChatWindow } from "./chatSessionAuthority";
 import type { ChatResumeResult } from "./chatResume";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { DetachedUnresolvedSends } from "./DetachedUnresolvedSends";
+import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { useChatSession } from "./useChatSession";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -214,6 +217,33 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       sequence: 1,
       retained_from: 1,
     });
+    // Proven zero-write failed send from an unloaded earlier epoch: must keep Retry accessible in detachedUnresolvedEntries!
+    addChatSend(tabId, {
+      id: "old-codex-failed",
+      correlationId: "old-codex-failed",
+      content: "failed codex prompt",
+      sentAtMs: day2 + 12 * 5_000,
+      echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-a-11", endOffset: 12_000 },
+    });
+    failChatSendRequest(tabId, "old-codex-failed", new Error("launch_degraded_before_write"));
+    // Unproven submit_unconfirmed send with evicted boundary (never arrived): must stay uncertain forever.
+    addChatSend(tabId, {
+      id: "old-unproven-uncertain",
+      correlationId: "old-unproven-uncertain",
+      content: "e3-p2 question 0",
+      sentAtMs: today - 60_000,
+      echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: "launch-yesterday", lastRowId: "evicted-never-loaded", endOffset: 10_000 },
+    });
+    await observeDeliveryStatus({
+      tab_id: tabId,
+      send_id: "tx-unproven",
+      correlationId: "old-unproven-uncertain",
+      state: "submit_unconfirmed",
+      error: null,
+      ledger_id: "ledger-old",
+      sequence: 2,
+      retained_from: 1,
+    });
     addChatSend(tabId, {
       id: "old-codex-dismissed",
       correlationId: "old-codex-dismissed",
@@ -224,6 +254,43 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       echoBoundary: { sourceSessionId: "codex-epoch-2", sessionBindingNonce: "launch-day2", lastRowId: "codex-a-14", endOffset: 15_000 },
     });
 
+    const retriedIds: string[] = [];
+    const noop = () => {};
+    const rowContext: ChatTranscriptRowContext = {
+      tabId,
+      promptAnswers: false,
+      answeredInteractiveIds: new Set(),
+      handlers: {
+        clipFor: () => null,
+        partsFor: () => [],
+        selectedFor: () => false,
+        cursorFor: () => false,
+        joinNextFor: () => false,
+        select: noop,
+        rowMouseDown: noop,
+        toggle: noop,
+        range: noop,
+        endRange: noop,
+        quote: noop,
+        ask: noop,
+      },
+      onContentLayout: noop,
+      resolveTabName: () => undefined,
+      resolvePeerName: () => undefined,
+      onOpenPlan: noop,
+      resolvePlanRef: () => ({ title: "", planTitle: "", state: "loading", rawLabel: "", fullRef: "" }),
+      onRerunShellCommand: noop,
+      onStopReminder: noop,
+      onOpenJobs: noop,
+      onFocusTab: noop,
+      onJumpToMessage: noop,
+      onAnswerAsk: noop,
+      deleteSend: noop,
+      retrySend: (sendId: string) => { retriedIds.push(sendId); },
+      forkFrom: noop,
+      revertTo: noop,
+    };
+
     let latest!: ReturnType<typeof useChatSession>;
     function Harness() {
       latest = useChatSession({
@@ -232,7 +299,17 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         sessionBindingNonce: currentNonce,
         active: true,
       });
-      return createElement("div", null, latest.enrichedMessages.length);
+      return createElement(
+        "div",
+        null,
+        createElement("div", { "data-testid": "timeline-count" }, latest.enrichedMessages.length),
+        createElement(DetachedUnresolvedSends, {
+          entries: latest.detachedUnresolvedEntries,
+          deliverySends: readChatSends(tabId),
+          claimedSendIds: [],
+          rowContext,
+        }),
+      );
     }
 
     const host = document.createElement("div");
@@ -241,15 +318,35 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { root!.render(createElement(Harness)); });
     await act(async () => { await Promise.resolve(); });
 
-    // 1. Initial load fetches ONLY the last page: 0 backfill, 0 history_page, 0 leaked older user bubbles.
+    // 1. Initial load fetches ONLY the last page: 0 backfill, 0 history_page, 0 leaked older user bubbles in timeline.
     expect(backfillCalls).toEqual([]);
     expect(historyPageCalls).toEqual([]);
     expect(latest.enrichedMessages).toHaveLength(100);
     const renderedIds = latest.enrichedMessages.map(({ msg }) => msg.id);
     expect(renderedIds).not.toContain("old-e3-unconfirmed");
     expect(renderedIds).not.toContain("old-codex-unconfirmed");
+    expect(renderedIds).not.toContain("old-codex-failed");
     expect(renderedIds).not.toContain("old-codex-dismissed");
-    expect(latest.allMessages.some((msg) => msg.id === "old-e3-unconfirmed" || msg.id === "old-codex-unconfirmed")).toBe(false);
+    expect(latest.allMessages.some((msg) => msg.id === "old-e3-unconfirmed" || msg.id === "old-codex-unconfirmed" || msg.id === "old-codex-failed")).toBe(false);
+
+    // P1-3: Proven failed send from unloaded earlier epoch stays accessible with Retry in the dedicated unresolved region!
+    const unresolvedRegion = host.querySelector('[data-testid="chat-unresolved-sends"]')!;
+    expect(unresolvedRegion).not.toBeNull();
+    const failedBubble = unresolvedRegion.querySelector('[data-message-id="old-codex-failed"]')!;
+    expect(failedBubble).not.toBeNull();
+    const trigger = failedBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
+    expect(trigger).not.toBeNull();
+    await act(async () => { trigger.click(); });
+    const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+    expect(retryBtn).toBeDefined();
+    await act(async () => { retryBtn!.click(); });
+    expect(retriedIds).toEqual(["old-codex-failed"]);
+
+    // P1-1: Evicted-boundary uncertain send with matching text 60s later in today's tail MUST NOT fabricate delivery!
+    const unproven = readChatSends(tabId).find((send) => send.id === "old-unproven-uncertain")!;
+    expect(unproven.echo).toBeUndefined();
+    expect(deliveryState(unproven)).toBe("uncertain");
+    expect(chatSendRetention(unproven)).toBe("active");
 
     // 2. Scroll up to reveal remaining 60 rows of page 2, then fetch page 1 of current epoch.
     await act(async () => { await latest.loadOlder(false); });

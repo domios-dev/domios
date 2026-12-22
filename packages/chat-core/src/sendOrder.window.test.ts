@@ -30,7 +30,7 @@ test("delivered claims recorded before a partial window stay settled in unloaded
   assert.deepEqual([...projection.outside], ["send-early", "send-later"]);
 });
 
-test("legacy sends before a partial window stay outside after a same-session restart or epoch switch", () => {
+test("legacy delivered sends before a partial window stay outside after a same-session restart or epoch switch, while unresolved sends stay pending and detached", () => {
   const early: ChatSend = { id: "early", content: "opaque early", sentAtMs: at + 1_000, delivered: true };
   const restarted: ChatSend = {
     ...early, id: "restarted",
@@ -42,9 +42,10 @@ test("legacy sends before a partial window stay outside after a same-session res
   const undelivered = { ...restarted, id: "unconfirmed", delivered: false };
   const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, undelivered]);
 
-  assert.deepEqual([...projection.outside], ["early", "restarted", "foreign", "unconfirmed"]);
-  assert.deepEqual(projection.pending, []);
-  assert.deepEqual(projection.rows.map(entry => entry.id), ["loaded-reply", "loaded-owner", "latest-reply"]);
+  assert.deepEqual([...projection.outside], ["early", "restarted", "foreign"]);
+  assert.deepEqual(projection.pending.map(send => send.id), ["unconfirmed"]);
+  assert.deepEqual([...projection.detachedUnresolved], ["unconfirmed"]);
+  assert.ok(projection.rows.every(entry => entry.id !== early.id && entry.id !== restarted.id && entry.id !== foreign.id));
 });
 
 test("loaded own rows reconcile legacy delivery by item ID or token across a nonce change", () => {

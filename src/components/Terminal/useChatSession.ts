@@ -1156,6 +1156,7 @@ export function useChatSession({
     allMessages: view.allMessages,
     documentAttachmentNames: view.documentAttachmentNames,
     enrichedMessages: view.enrichedMessages,
+    detachedUnresolvedEntries: view.detachedUnresolvedEntries,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,

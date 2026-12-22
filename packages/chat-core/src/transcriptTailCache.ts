@@ -154,6 +154,7 @@ export function tryProjectTailDelta(
     pending: cached.projection.pending,
     echoes: cached.projection.echoes,
     outside: cached.projection.outside,
+    detachedUnresolved: cached.projection.detachedUnresolved,
   };
   rememberTranscriptProjection(state, sends, order, projection);
   return projection;

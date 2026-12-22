@@ -213,15 +213,25 @@ export function useChatWindowView({
   useEffect(() => {
     if (hydration === "ready") requestChatSendDismissalMarkers(tabId, projection.rows);
   }, [hydration, projection.rows, tabId]);
+  const detachedUnresolvedIds = projection.detachedUnresolved;
+  const timelineOutside = useMemo(() => {
+    if (detachedUnresolvedIds.size === 0) return projection.outside;
+    const merged = new Set(projection.outside);
+    for (const id of detachedUnresolvedIds) merged.add(id);
+    return merged;
+  }, [detachedUnresolvedIds, projection.outside]);
   const allMessages = useMemo(() => {
     const visible = hydration === "ready"
       ? visibleDeliveryRows(projection.rows, sends, projection.echoes)
       : projection.rows;
+    const inTimeline = detachedUnresolvedIds.size > 0
+      ? visible.filter((row) => !detachedUnresolvedIds.has(row.id))
+      : visible;
     const rows=projectContextEpochs(projectCompactionRows(hydration === "ready"
-      ? hideCompactedDismissals(visible, sends, projection.echoes, compactDismissals)
-      : visible, compaction.history));
+      ? hideCompactedDismissals(inTimeline, sends, projection.echoes, compactDismissals)
+      : inTimeline, compaction.history));
     return hostRows?.length ? mergeAccountNoticeRows(rows,hostRows):rows;
-  }, [compactDismissals, hydration, projection, sends, compaction.history,hostRows]);
+  }, [compactDismissals, detachedUnresolvedIds, hydration, projection, sends, compaction.history,hostRows]);
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
   // memo keeps skipping untouched bubbles on every streamed chunk.
@@ -264,6 +274,17 @@ export function useChatWindowView({
     if (hydration !== "ready") return;
     recordChatSendEchoes(tabId, allEchoes);
   }, [allEchoes, hydration, tabId]);
+  const detachedUnresolvedEntries = useMemo(() => {
+    if (detachedUnresolvedIds.size === 0) return EMPTY_ENTRIES;
+    const rows = projection.rows.filter((row) => detachedUnresolvedIds.has(row.id) && !allEchoes.has(row.id));
+    if (rows.length === 0) return EMPTY_ENTRIES;
+    const visible = hydration === "ready" ? visibleDeliveryRows(rows, sends, allEchoes) : rows;
+    if (visible.length === 0) return EMPTY_ENTRIES;
+    const filtered = hydration === "ready"
+      ? hideCompactedDismissals(visible, sends, allEchoes, compactDismissals)
+      : visible;
+    return filtered.length > 0 ? conversationEntries(filtered, undefined, cwd) : EMPTY_ENTRIES;
+  }, [allEchoes, compactDismissals, cwd, detachedUnresolvedIds, hydration, projection.rows, sends]);
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;
@@ -347,7 +368,7 @@ export function useChatWindowView({
           liveSends,
           allEchoes,
           deliveryMemory.current,
-          projection.outside,
+          timelineOutside,
         );
         const base = stableDeliveryEntries(
           chatWindowRows(enrichment.entries),
@@ -385,7 +406,7 @@ export function useChatWindowView({
     historyEnrichRevision,
     liveSends,
     allEchoes,
-    projection.outside,
+    timelineOutside,
     gaps.project,
     hiddenArchivedIds,
     windowKey,
@@ -854,6 +875,7 @@ export function useChatWindowView({
     canBackfillOlder,
     committedRows,
     enrichedMessages,
+    detachedUnresolvedEntries,
     hiddenMessageCount,
     hasHiddenOlder,
     evictedOlder: transcript.evictedOlder,
@@ -884,6 +906,7 @@ export function useOlderRowsReveal({ olderRowsRead, revealReadRows }:
 
 const EMPTY_DISMISSALS: readonly ChatSendDismissalMarker[] = [];
 const EMPTY_ECHOES: ReadonlyMap<string, SendEcho> = new Map();
+const EMPTY_ENTRIES: ReturnType<typeof conversationEntries> = [];
 
 function hideCompactedDismissals(
   rows: NormalizedChatMessage[],
