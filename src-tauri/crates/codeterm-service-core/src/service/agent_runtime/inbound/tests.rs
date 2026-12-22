@@ -1035,12 +1035,15 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
 #[test]
 fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_while_routed_keeps_card(
 ) {
-    use crate::service::agent_runtime::model::WorkOrigin;
+    use crate::service::messenger::WorkOrigin;
     use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
 
-    let (fixture, tab, session) = ready_session();
+    let (fixture, tab, _peer, _cleanup) =
+        super::super::engine::test_support::runtime_fixture_with(SOURCE);
     let svc = &fixture.service;
+    svc.bind_user_send_owner();
     let store = &svc.pending_delivery_payloads.user_sends;
+    let session = engine::for_tab(&tab).unwrap();
     let context = session.context.lock().clone();
     let thread = context.thread_id.as_deref().unwrap();
     let admit_owner = |text: &str| {
@@ -1081,7 +1084,7 @@ fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_whil
     );
     head_row.id = super::super::events::RuntimeMaps::written_input_id(thread, &head.send_id);
     session.cache.lock().reconcile(head_row);
-    settle_digest(svc, &tab, &session, digest, Ok(()), false, false);
+    finish_digest(svc, &tab, &session, digest, false, Ok(()));
 
     // Exact live-cache reload path (`runtime_stored::start_runtime` reads `session.cache.tail(200)`
     // and normalizes each row with `ChatMsg::with_segments` before serializing `tab-chat-msg`).
@@ -1110,42 +1113,22 @@ fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_whil
         );
     }
 
-    // Genuine host-framed routed batch keeps its sender card (`inboundKind` and `frame` segment).
-    let (fixture2, tab2, session2) = ready_session();
+    // Genuine host-framed routed batch keeps its sender card (`inboundKind` and `fromLabel`).
+    let (fixture2, tab2, _peer2, _cleanup2) = runtime_fixture_turn_scoped(SOURCE);
     let svc2 = &fixture2.service;
+    svc2.bind_user_send_owner();
     let store2 = &svc2.pending_delivery_payloads.user_sends;
+    let session2 = engine::for_tab(&tab2).unwrap();
     let context2 = session2.context.lock().clone();
     let thread2 = context2.thread_id.as_deref().unwrap();
-    let admit_routed = |body: &str, token: &str| {
-        let wire = Messenger::from(MessageEnvelope::tab_message("Peer", "a1b2c3d4"))
-            .framed_delivery(body)
-            .to_message();
-        let reservation = store2
-            .reserve(
-                svc2.user_send_authority(&tab2).unwrap(),
-                Some(token),
-                || svc2.chat_send_ledger.reserve_identity(),
-            )
-            .unwrap();
-        let record = store2
-            .admit_with_follow_up_deferred(&reservation, &wire, &wire, None, None, false, false)
-            .unwrap();
-        svc2.chat_send_ledger.admit_user(&record);
-        (record, wire)
-    };
-    let (routed_head, routed_head_wire) = admit_routed("real peer one", "runtime-envelope:1");
-    let (routed_member, _) = admit_routed("real peer two", "runtime-envelope:2");
+    let wire_one = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer one</domios>"#;
+    let wire_two = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer two</domios>"#;
+    let routed_head = admit_with_token(svc2, &tab2, wire_one, Some("runtime-envelope:tab-1"));
+    let routed_member = admit_with_token(svc2, &tab2, wire_two, Some("runtime-envelope:tab-2"));
     assert!(store2.claim(&routed_head, Some(thread2)).unwrap());
-    let routed_digest = begin_digest(
-        svc2,
-        &tab2,
-        &session2,
-        &routed_head,
-        &routed_head_wire,
-        &context2,
-    )
-    .unwrap();
-    settle_digest(svc2, &tab2, &session2, routed_digest, Ok(()), false, false);
+    let routed_digest =
+        begin_digest(svc2, &tab2, &session2, &routed_head, wire_one, &context2).unwrap();
+    finish_digest(svc2, &tab2, &session2, routed_digest, false, Ok(()));
     let routed_row = session2
         .cache
         .lock()
