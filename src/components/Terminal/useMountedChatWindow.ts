@@ -6,6 +6,13 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRe
 import type { ChatContentAnchor } from "./chatAnchorModel";
 import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
+import { CHAT_TAIL_TOLERANCE_PX } from "./chatScrollDecisions";
+import {
+  chatDisclosureAnchorShift,
+  measureChatDisclosureAfter,
+  reconcilePendingChatDisclosure,
+  registerChatDisclosureHost,
+} from "./chatDisclosureAnchor";
 import { chatScrollRestoreTarget, initialChatScrollAnchor } from "./chatScrollMemory";
 import {
   mountedChatWindowCoversViewport,
@@ -256,7 +263,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const before = anchorFrameRef.current;
     const scrollTop = el.scrollTop;
     const scrollHeight = el.scrollHeight;
-    const nativeTop = preserve ? chatScrollAnchorTop(el, scrollTop) : scrollTop;
+    const nativeTop = preserve || effectiveIntent?.kind === "disclosure" ? chatScrollAnchorTop(el, scrollTop) : scrollTop;
     const nativeSample = chatNativeScrollTop(el, scrollTop);
     const topHeight = Number.parseFloat(spacer.style.height) || 0;
     const bottomSpacer = bottomSpacerRef.current;
@@ -277,7 +284,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const insideHeight = surface.height - (Number.parseFloat(style?.borderTopWidth ?? "") || 0)
       - (Number.parseFloat(style?.borderBottomWidth ?? "") || 0);
     const layoutHeight = reused?.layoutHeight ?? (Math.abs(insideHeight - clientHeight) <= 1 ? insideHeight : clientHeight);
-    const prefix = reused?.prefix ?? (preserve || effectiveIntent?.kind === "reveal" || effectiveIntent?.kind === "restore"
+    const prefix = reused?.prefix ?? (preserve || effectiveIntent?.kind === "reveal" || effectiveIntent?.kind === "restore" || effectiveIntent?.kind === "disclosure"
       ? spacer.getBoundingClientRect().top - origin : 0);
 
     let match: ReturnType<typeof matchChatShiftAnchor> = null;
@@ -301,16 +308,18 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         match = matchChatShiftAnchor(retained, measured.rows, stableTop);
       }
     }
-    const next = chatSpacerAfterLayout({
-      base,
-      drift: preserve ? driftRef.current : 0,
-      shift: match?.shift ?? 0,
-      absorb: preserve && (match != null || (measured != null && measured === before?.measured)),
-      currentOffset,
-      foldAt: preserve ? nativeTop : undefined,
-      gestureOwned: owned,
-      upward: before != null && nativeSample < before.nativeTop,
-    });
+    const next = effectiveIntent?.kind === "disclosure"
+      ? { drift: 0, scrollBy: 0 }
+      : chatSpacerAfterLayout({
+          base,
+          drift: preserve ? driftRef.current : 0,
+          shift: match?.shift ?? 0,
+          absorb: preserve && (match != null || (measured != null && measured === before?.measured)),
+          currentOffset,
+          foldAt: preserve ? nativeTop : undefined,
+          gestureOwned: owned,
+          upward: before != null && nativeSample < before.nativeTop,
+        });
     const nextHeight = chatSpacerHeight(base, next.drift);
     const translation = chatSpacerTranslation(base, next.drift);
     const rowDelta = nextHeight + translation - currentOffset;
@@ -322,6 +331,13 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     if (effectiveIntent?.kind === "start") { target = 0; mode = "detached"; }
     if (effectiveIntent?.kind === "tail") { target = naturalMaximum; mode = "pinned"; }
     if (effectiveIntent?.kind === "position") target = effectiveIntent.top;
+    if (effectiveIntent?.kind === "disclosure") {
+      target = effectiveIntent.scrollTopBefore + effectiveIntent.shift + rowDelta;
+      if (effectiveIntent.intent === "expand" && mode === "pinned" && target < naturalMaximum - CHAT_TAIL_TOLERANCE_PX) {
+        mode = "detached";
+        followTailRef.current = false;
+      }
+    }
     if (effectiveIntent?.kind === "restore") {
       const bookmark = effectiveIntent.bookmark;
       const index = bookmark.mode === "detached" ? indexedChatAnchor(current, bookmark.anchor) : -1;
@@ -468,12 +484,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     }
   }, [commitRevision, userScrollingRef, writeMountedRangeKeys]);
 
-  const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, nativeFrame = false) => {
-    const captured = reconcileLayout(intent, false, nativeFrame);
-    if (captured) updateMountedRange(captured, captureAnchor, flush);
-    return captured;
-  }, [reconcileLayout, updateMountedRange]);
-
   const jumpToTop = useCallback((seeking = false) => {
     const el = scrollRef.current;
     followTailRef.current = false;
@@ -572,6 +582,16 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     applyHeightEntries(entries, notify);
   }, [applyHeightEntries]);
 
+  const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, nativeFrame = false) => {
+    if (intent?.kind === "disclosure") layoutEpochRef.current += 1;
+    const captured = reconcileLayout(intent, false, nativeFrame);
+    if (captured) {
+      if (intent?.kind === "disclosure") syncMeasuredHeights(captured.measured, true);
+      updateMountedRange(captured, captureAnchor, flush || intent?.kind === "disclosure");
+    }
+    return captured;
+  }, [reconcileLayout, syncMeasuredHeights, updateMountedRange]);
+
   useLayoutEffect(() => {
     if (!active) {
       translateRows(rowsRef.current, 0);
@@ -588,6 +608,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     // Commit synchronously only when the current mounted slice does not cover the visible viewport (blank imminent).
     const onScroll = () => {
       targetRef.current = null;
+      reconcilePendingChatDisclosure(el);
       const programmatic = isProgrammaticScrollWrite(el);
       if (!programmatic) {
         if (el.scrollTop > 0 || userScrollingRef?.current) startIntentRef.current = "none";
@@ -695,8 +716,20 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const observedRows = useRef(new Set<HTMLElement>());
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!active || !el || typeof ResizeObserver === "undefined") return;
+    if (!active || !el) return;
+    const unregisterDisclosure = registerChatDisclosureHost(el, "window", (pending) => {
+      const shift = chatDisclosureAnchorShift(pending, measureChatDisclosureAfter(el, pending));
+      if (shift == null) return false;
+      return readViewport(true, true, {
+        kind: "disclosure",
+        intent: pending.intent,
+        shift,
+        scrollTopBefore: pending.scrollTop,
+      }) != null;
+    });
+    if (typeof ResizeObserver === "undefined") return unregisterDisclosure;
     const observer = new ResizeObserver((entries) => {
+      if (reconcilePendingChatDisclosure(el)) return;
       const snapshot = anchorFrameRef.current;
       const pinnedIdle = followTailRef.current && !userScrollingRef?.current;
       const measuredRows: Array<readonly [HTMLElement, number]> = [];
@@ -729,6 +762,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     observerRef.current = observer;
     const rows = observedRows.current;
     return () => {
+      unregisterDisclosure();
       observer.disconnect();
       observerRef.current = null;
       rows.clear();

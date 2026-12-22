@@ -16,7 +16,8 @@ export type ChatViewportIntent =
   | { kind: "tail" }
   | { kind: "restore"; bookmark: ChatScrollBookmark }
   | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
-  | { kind: "position"; top: number };
+  | { kind: "position"; top: number }
+  | { kind: "disclosure"; intent: "expand" | "collapse"; shift: number; scrollTopBefore: number };
 
 interface ChatScrollCorrection {
   delta: number;
