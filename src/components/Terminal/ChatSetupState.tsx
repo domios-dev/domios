@@ -287,7 +287,7 @@ export const ChatSetupState = memo(function ChatSetupState({
   return (
     <DeferredPresence present={visible && view.kind === "starting"} className="chat-launch-overlay">
     <div className="h-full" data-testid="chat-setup-state" onKeyDown={handleKeyDown}>
-      <RestoreStatePanel view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
+      <RestoreStatePanel deferred view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
       {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice cause="runtime" severity="red" testId="chat-binding-unconfirmed"
         {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: activeBootFailureReason(tab) }, recovery, fresh)} />}
     </div>

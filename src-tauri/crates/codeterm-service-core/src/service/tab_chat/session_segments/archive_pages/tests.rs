@@ -71,3 +71,22 @@ fn repeated_native_session_ids_resolve_to_distinct_archive_entries() {
         resolve_archive(&archives, "tab", ChatHistorySource::ChatBackend, &first_key).is_none()
     );
 }
+
+#[test]
+fn scope_archived_preserves_native_session_ownership_alongside_archive_key() {
+    let entry = archive("codex-epoch-2", false);
+    let key = archive_key(1, &entry);
+    let mut row = ChatMsg {
+        id: "turn-1".into(),
+        kind: "user".into(),
+        content: "yes".into(),
+        ..Default::default()
+    };
+    scope_archived(&mut row, &key, &entry.session_id);
+    assert_eq!(row.id, format!("provider-session:{key}:turn-1"));
+    assert_eq!(row.source_session_id.as_deref(), Some("codex-epoch-2"));
+
+    let mut gap = history_gap::marker(ChatHistorySource::ProviderSession, &key, 40);
+    scope_archived(&mut gap, &key, &entry.session_id);
+    assert_eq!(gap.source_session_id, None);
+}

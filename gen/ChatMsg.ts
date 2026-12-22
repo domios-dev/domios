@@ -15,7 +15,11 @@ import type { SourceRecord } from "./SourceRecord";
  * `id` must be stable across polls so the UI merges an updated message in
  * place instead of duplicating it.
  */
-export type ChatMsg = { id: string, sourceRecord?: SourceRecord, runtimeSourceItemId?: string, inheritedFromSessionId?: string,
+export type ChatMsg = { id: string,
+/**
+ * Native session id carried on archived rows whose `id` is scoped to an archive key.
+ */
+sourceSessionId?: string, sourceRecord?: SourceRecord, runtimeSourceItemId?: string, inheritedFromSessionId?: string,
 /**
  * Verified provider-owned message cursor for branching from this complete
  * own-session assistant boundary; absent unless explicitly proven.

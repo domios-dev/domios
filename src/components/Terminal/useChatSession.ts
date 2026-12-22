@@ -253,6 +253,7 @@ export function useChatSession({
   const resumeSequenceRef = useRef(0);
   const resumeLifetimeRef = useRef(0);
   const resumeAbortRef = useRef<AbortController | null>(null);
+  const resumeUnsupportedAuthorityRef = useRef<string | null>(null);
   const coldRecoveryRef = useRef(false);
   const pendingLiveEventsRef = useRef<ChatMsgEvent[]>([]);
   const pendingLiveOverflowRef = useRef<TranscriptAuthority | null>(null);
@@ -494,7 +495,8 @@ export function useChatSession({
       coldRecoveryRef.current = false;
       frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "recovery_requested", at: performance.now(),
         state: { cause, forceCold, state: attachmentStateRef.current, cursor: cursor?.token ?? null, authority } } });
-      if (forceCold || attachmentStateRef.current !== "attached" || cursor == null || cursor.authority !== authority) {
+      if (forceCold || attachmentStateRef.current !== "attached" || cursor == null || cursor.authority !== authority
+        || resumeUnsupportedAuthorityRef.current === authority) {
         resumeCursorRef.current = null;
         if (forceCold) forgetTranscriptWindowCursor(windowKeyRef.current);
         requestAttach(cause);
@@ -509,10 +511,12 @@ export function useChatSession({
         if (!isCurrent() || currentCursor?.authority !== authority) return;
         const controller = new AbortController();
         resumeAbortRef.current = controller;
+        let resumeUnsupported = false;
         try {
         const outcome = await resumeChatCursor(currentCursor.token,
           async token => {
             const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token, signal: controller.signal });
+            if (result.kind === "unsupported") resumeUnsupported = true;
             frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "resume_result", at: performance.now(),
               state: { kind: result.kind, ...("reason" in result ? { reason: result.reason } : {}),
                 ...("source_kind" in result ? { sourceKind: result.source_kind } : {}) } } });
@@ -529,7 +533,8 @@ export function useChatSession({
         );
         if (outcome === "attach" && isCurrent()) {
           resumeCursorRef.current = null;
-          if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
+          if (resumeUnsupported) resumeUnsupportedAuthorityRef.current = authority;
+          else if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
         }
         } finally {
@@ -639,7 +644,9 @@ export function useChatSession({
   useLayoutEffect(() => {
     historyRef.current = history;
     if (!attachmentActive || !historySettled) return;
-    forgetTranscriptWindowCursor(windowKey);
+    if (transcriptOffsetKind(readTranscriptWindow(windowKey).transcript) !== "bytes") {
+      forgetTranscriptWindowCursor(windowKey);
+    }
     requestAttach("history_settled");
   }, [attachmentActive, history, historySettled, requestAttach, windowKey]);
 
@@ -1149,6 +1156,7 @@ export function useChatSession({
     allMessages: view.allMessages,
     documentAttachmentNames: view.documentAttachmentNames,
     enrichedMessages: view.enrichedMessages,
+    detachedUnresolvedEntries: view.detachedUnresolvedEntries,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,

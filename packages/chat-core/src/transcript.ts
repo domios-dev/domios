@@ -130,6 +130,11 @@ function ownedRows(
   const sourceSessionId = authority.sourceSessionId ?? undefined;
   return rows.map((row) => {
     if (archived) {
+      if (row.sourceRecord?.kind === "structured" && row.sourceRecord.thread_id) {
+        return { ...row, sourceSessionId: row.sourceRecord.thread_id, archivedSourceItemId: row.archivedSourceItemId ?? row.sourceRecord.item_id };
+      }
+      const keyed = /^provider-session:\d+:[0-9a-f]{16}:(.+)$/.exec(row.id);
+      if (keyed) return { ...row, archivedSourceItemId: keyed[1] };
       const identity = /^provider-session:(?:visit:[^:]+:)?([^:]+):(.+)$/.exec(row.id);
       if (identity) return { ...row, sourceSessionId: identity[1], archivedSourceItemId: identity[2] };
     }
@@ -1057,6 +1062,8 @@ export interface TranscriptProjection {
   echoes: Map<string, SendEcho>;
   /** Sends whose exact record lies in older history this window has not loaded. */
   outside: ReadonlySet<string>;
+  /** Unresolved pending sends (failed/uncertain) belonging to an unloaded page or epoch. */
+  detachedUnresolved: ReadonlySet<string>;
 }
 
 function finiteTimeMs(value: number | undefined): number | null {
@@ -1077,7 +1084,8 @@ function unloadedHistoryWindow(
 ): UnloadedHistoryWindow | null {
   const session = state.authority?.sourceSessionId;
   const backfillCursor = transcriptBackfillCursor(state);
-  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0)) return null;
+  const hasCurrentGap = rows.some(row => row.timelineMarker?.kind === "history_gap" && row.timelineMarker.cursor !== "archived_visit");
+  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0 && !hasCurrentGap)) return null;
   const ranged = state.segments.filter(segment => segment.range != null);
   const held = ranged.length > 0 ? segmentRowIds(ranged) : null;
   let oldest: number | null = null;
@@ -1154,16 +1162,16 @@ export function projectTranscript(
       || (send.correlationId != null && row.correlationId === send.correlationId)
       || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow)));
   // Match every claim before filtering so a hidden echo still settles its bubble.
-  const { echoes, pending, outside } = sends.length > 0
+  const { echoes, pending, outside, detachedUnresolved } = sends.length > 0
     ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows), hiddenByWindow)
-    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
+    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>(), detachedUnresolved: new Set<string>() };
   const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !hiddenByWindow(row));
   const orderedCommittedRows = order === "source"
     ? shownRows
     : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
-    const projection = { rows: placePendingSends(orderTiedRoutes(projectedCommittedRows), pending), pending, echoes, outside };
+    const projection = { rows: placePendingSends(orderTiedRoutes(projectedCommittedRows), pending), pending, echoes, outside, detachedUnresolved };
     rememberTranscriptProjection(state, sends, order, projection);
     return projection;
   }
@@ -1176,7 +1184,7 @@ export function projectTranscript(
   const orderedRows = placeQueuedRows(projectedCommittedRows, row => ownInput(row) && (
     structuredWindow || row.runtimeSourceItemId != null || structuredItems.has(row.id)
   ));
-  const projection = { rows: placePendingSends(orderTiedRoutes(orderedRows), pending), pending, echoes, outside };
+  const projection = { rows: placePendingSends(orderTiedRoutes(orderedRows), pending), pending, echoes, outside, detachedUnresolved };
   rememberTranscriptProjection(state, sends, order, projection);
   return projection;
 }

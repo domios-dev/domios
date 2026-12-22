@@ -124,6 +124,7 @@ fn oversized_row(row: &ChatMsg) -> ChatMsg {
     content.push_str("[This history item exceeds the remote display budget.]");
     ChatMsg {
         id: row.id.clone(),
+        source_session_id: row.source_session_id.clone(),
         kind: match row.kind.as_str() {
             "user" | "assistant" => row.kind.clone(),
             _ => "system".into(),

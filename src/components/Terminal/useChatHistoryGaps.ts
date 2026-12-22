@@ -13,6 +13,7 @@ interface GapPage {
 }
 
 const EMPTY_PAGES = new Map<string, GapPage>();
+const EMPTY_ROWS: NormalizedChatMessage[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 
 type GapMarker = Extract<ChatTimelineMarker, { kind: "history_gap" }>;
@@ -78,6 +79,12 @@ export function useChatHistoryGaps(windowKey: string,
     return new Map([...snapshot.pages].map(([id, page]) => [id, page.cwd === cwd
       ? page : { ...page, cwd, entries: conversationEntries(page.rows, undefined, cwd) }]));
   }, [snapshot, windowKey, cwd]);
+  const loadedRows = useMemo(() => {
+    if (pages.size === 0) return EMPTY_ROWS;
+    const rows: NormalizedChatMessage[] = [];
+    for (const page of pages.values()) rows.push(...page.rows);
+    return rows;
+  }, [pages]);
   const inFlight = useRef(new Map<string, AbortSignal>());
   const currentKey = useRef(windowKey);
   currentKey.current = windowKey;
@@ -87,11 +94,12 @@ export function useChatHistoryGaps(windowKey: string,
       return earlierMessageLabel(page.entries.length - page.revealed, page.next != null);
     }
   }, [pages]);
-  const project = useCallback((entries: EnrichedChatEntry[]) => entries.flatMap(entry => {
+  const project = useCallback((entries: EnrichedChatEntry[], hiddenIds?: ReadonlySet<string>) => entries.flatMap(entry => {
     const page = pages.get(entry.msg.id);
     if (!page) return [entry];
     const visible = page.entries.slice(-page.revealed);
-    return page.revealed < page.entries.length || page.next ? [entry, ...visible] : visible;
+    const filtered = hiddenIds?.size ? visible.filter(item => !hiddenIds.has(item.msg.id)) : visible;
+    return page.revealed < page.entries.length || page.next ? [entry, ...filtered] : filtered;
   }), [pages]);
   const load = async (message: NormalizedChatMessage, signal: AbortSignal): Promise<number> => {
     if (!loadPage || signal.aborted || inFlight.current.get(message.id) === signal) return 0;
@@ -99,11 +107,15 @@ export function useChatHistoryGaps(windowKey: string,
     try {
       const previous = pages.get(message.id);
       let page: GapPage = previous ?? { rows: [], entries: [], revealed: 0, next: message };
+      const startEntries = page.entries.length;
       const target = page.revealed + CHAT_PAGE_SIZE;
       let consumed = 0;
       let deferredRequests = 0;
       for (let request = 0; page.entries.length < target && page.next && request < 8 && consumed < 2 * 1024 * 1024; request++) {
-        if (isDeferredHistoryGap(page.next) && deferredRequests++ > 0) break;
+        if (isDeferredHistoryGap(page.next)) {
+          if (deferredRequests > 0 && page.entries.length > startEntries) break;
+          deferredRequests++;
+        }
         let step: GapStep;
         try {
           step = await fetchStep(loadPage, page.next, signal);
@@ -136,5 +148,5 @@ export function useChatHistoryGaps(windowKey: string,
       if (inFlight.current.get(message.id) === signal) inFlight.current.delete(message.id);
     }
   };
-  return { project, label, load };
+  return { project, label, load, loadedRows };
 }

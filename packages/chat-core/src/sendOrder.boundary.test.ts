@@ -434,7 +434,7 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
     delivered: true,
     echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "launch-1", lastRowId: "today-a1", endOffset: 520_000 },
   };
-  // 4. Truly unsent (failed) send from yesterday: NEVER dropped.
+  // 4. Truly unsent (failed) send from yesterday: NEVER dropped into outside, flagged detachedUnresolved while its page is unloaded.
   const yesterdayFailed: ChatSend = {
     id: "yesterday-failed",
     correlationId: "yesterday-failed",
@@ -449,6 +449,7 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
   assert.equal(result.outside.has("yesterday-echoed"), true, "yesterday's echoed send outside the loaded window must be marked outside");
   assert.equal(result.outside.has("fresh-skewed"), false, "brand-new send with slow phone clock whose boundary is loaded must NOT be hidden");
   assert.equal(result.outside.has("yesterday-failed"), false, "truly unsent send from yesterday must never be hidden");
+  assert.equal(result.detachedUnresolved.has("yesterday-failed"), true, "unloaded-page failure is detached from scrolled history");
   assert.deepEqual(result.pending.map(item => item.id).sort(), ["fresh-skewed", "yesterday-failed"]);
   assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed"), false);
   assert.equal(result.rows.some(row => row.id === "yesterday-failed"), true);

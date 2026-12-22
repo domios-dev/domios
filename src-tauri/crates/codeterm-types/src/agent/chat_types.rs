@@ -330,6 +330,10 @@ pub struct ChatAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct ChatMsg {
     pub id: String,
+    /// Native session id carried on archived rows whose `id` is scoped to an archive key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_record: Option<super::delivery::SourceRecord>,

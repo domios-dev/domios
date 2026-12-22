@@ -56,7 +56,7 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
-    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, false)
+    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, true)
 }
 
 pub fn chat_start_core_with_follow(
@@ -136,12 +136,8 @@ pub fn chat_start_core_with_follow(
                 }) {
                     let current = result.messages.take().unwrap_or_default();
                     let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?;
-                    if !scoped.iter().any(|row| {
-                        row.system_subtype.as_deref()
-                            == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
-                    }) {
-                        result.start_offset = 0;
-                    }
+                    // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
+                    result.start_offset = 0;
                     result.messages = Some(scoped);
                 }
             }

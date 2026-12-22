@@ -741,7 +741,8 @@ export function recordChatSendEchoes(tabId: string, echoes: ReadonlyMap<string, 
   if (!current.some((send) => send.echo == null && echoes.has(send.id))) return;
   publish(tabId, current.map((send) => {
     const echo = echoes.get(send.id);
-    return send.echo != null || echo == null || deliveryState(send) === "failed" ? send : { ...send, echo };
+    if (send.echo != null || echo == null || deliveryState(send) === "failed") return send;
+    return send.requestUncertain ? { ...send, echo, requestUncertain: false } : { ...send, echo };
   }));
 }
 

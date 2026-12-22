@@ -11,6 +11,7 @@ import {
   keepShownRowIds,
   projectContextEpochs,
   projectTranscript,
+  reconcileArchivedSends,
   reduceToolEvents,
   stabilizeTimelineItems,
   timestampMs,
@@ -212,19 +213,25 @@ export function useChatWindowView({
   useEffect(() => {
     if (hydration === "ready") requestChatSendDismissalMarkers(tabId, projection.rows);
   }, [hydration, projection.rows, tabId]);
+  const detachedUnresolvedIds = projection.detachedUnresolved;
+  const timelineOutside = useMemo(() => {
+    if (detachedUnresolvedIds.size === 0) return projection.outside;
+    const merged = new Set(projection.outside);
+    for (const id of detachedUnresolvedIds) merged.add(id);
+    return merged;
+  }, [detachedUnresolvedIds, projection.outside]);
   const allMessages = useMemo(() => {
     const visible = hydration === "ready"
       ? visibleDeliveryRows(projection.rows, sends, projection.echoes)
       : projection.rows;
+    const inTimeline = detachedUnresolvedIds.size > 0
+      ? visible.filter((row) => !detachedUnresolvedIds.has(row.id))
+      : visible;
     const rows=projectContextEpochs(projectCompactionRows(hydration === "ready"
-      ? hideCompactedDismissals(visible, sends, projection.echoes, compactDismissals)
-      : visible, compaction.history));
+      ? hideCompactedDismissals(inTimeline, sends, projection.echoes, compactDismissals)
+      : inTimeline, compaction.history));
     return hostRows?.length ? mergeAccountNoticeRows(rows,hostRows):rows;
-  }, [compactDismissals, hydration, projection, sends, compaction.history,hostRows]);
-  useLayoutEffect(() => {
-    if (hydration !== "ready") return;
-    recordChatSendEchoes(tabId, projection.echoes);
-  }, [hydration, projection, tabId]);
+  }, [compactDismissals, detachedUnresolvedIds, hydration, projection, sends, compaction.history,hostRows]);
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
   // memo keeps skipping untouched bubbles on every streamed chunk.
@@ -233,6 +240,51 @@ export function useChatWindowView({
   // Built only when an older page arrives, never on the stream path.
   const transcriptIds = useLatestCallback(() => new Set(allMessages.map(row => row.id)), [windowKey]);
   const gaps = useChatHistoryGaps(JSON.stringify([windowKey, historyRevision]), loadHistoryPage, cwd, transcriptIds);
+  const archivedEchoes = useMemo(() => (
+    gaps.loadedRows.length > 0 && liveSends.length > 0
+      ? reconcileArchivedSends(liveSends, gaps.loadedRows, projection.echoes)
+      : EMPTY_ECHOES
+  ), [gaps.loadedRows, liveSends, projection.echoes]);
+  const allEchoes = useMemo(() => {
+    if (archivedEchoes.size === 0) return projection.echoes;
+    const merged = new Map(projection.echoes);
+    for (const [id, echo] of archivedEchoes) if (!merged.has(id)) merged.set(id, echo);
+    return merged;
+  }, [archivedEchoes, projection.echoes]);
+  const archivedDismissals = useMemo(() => hydration === "ready" && gaps.loadedRows.length > 0
+    ? readChatSendDismissalMarkers(tabId, gaps.loadedRows)
+    : EMPTY_DISMISSALS, [dismissalRevision, gaps.loadedRows, hydration, tabId]);
+  useEffect(() => {
+    if (hydration === "ready" && gaps.loadedRows.length > 0) requestChatSendDismissalMarkers(tabId, gaps.loadedRows);
+  }, [gaps.loadedRows, hydration, tabId]);
+  const hiddenArchivedIds = useMemo(() => {
+    if (hydration !== "ready" || gaps.loadedRows.length === 0) return undefined;
+    if (!sends.some((send) => send.dismissed) && archivedDismissals.length === 0) return undefined;
+    const visible = hideCompactedDismissals(
+      visibleDeliveryRows(gaps.loadedRows, sends, allEchoes),
+      sends,
+      allEchoes,
+      archivedDismissals,
+    );
+    if (visible.length === gaps.loadedRows.length) return undefined;
+    const kept = new Set(visible.map((row) => row.id));
+    return new Set(gaps.loadedRows.filter((row) => !kept.has(row.id)).map((row) => row.id));
+  }, [allEchoes, archivedDismissals, gaps.loadedRows, hydration, sends]);
+  useLayoutEffect(() => {
+    if (hydration !== "ready") return;
+    recordChatSendEchoes(tabId, allEchoes);
+  }, [allEchoes, hydration, tabId]);
+  const detachedUnresolvedEntries = useMemo(() => {
+    if (detachedUnresolvedIds.size === 0) return EMPTY_ENTRIES;
+    const rows = projection.rows.filter((row) => detachedUnresolvedIds.has(row.id) && !allEchoes.has(row.id));
+    if (rows.length === 0) return EMPTY_ENTRIES;
+    const visible = hydration === "ready" ? visibleDeliveryRows(rows, sends, allEchoes) : rows;
+    if (visible.length === 0) return EMPTY_ENTRIES;
+    const filtered = hydration === "ready"
+      ? hideCompactedDismissals(visible, sends, allEchoes, compactDismissals)
+      : visible;
+    return filtered.length > 0 ? conversationEntries(filtered, undefined, cwd) : EMPTY_ENTRIES;
+  }, [allEchoes, compactDismissals, cwd, detachedUnresolvedIds, hydration, projection.rows, sends]);
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;
@@ -314,18 +366,18 @@ export function useChatWindowView({
           sliceStart,
           sliceEnd,
           liveSends,
-          projection.echoes,
+          allEchoes,
           deliveryMemory.current,
-          projection.outside,
+          timelineOutside,
         );
         const base = stableDeliveryEntries(
           chatWindowRows(enrichment.entries),
           liveSends,
-          projection.echoes,
+          allEchoes,
           deliveryMemory.current,
           sliceOutside,
         );
-        const withGaps = gaps.project(base);
+        const withGaps = gaps.project(base, hiddenArchivedIds);
         const gap = includesLeadingGap && withGaps[0]?.msg.timelineMarker?.kind === "history_gap"
           ? withGaps[0].msg
           : null;
@@ -353,9 +405,10 @@ export function useChatWindowView({
     priorityMessageIds,
     historyEnrichRevision,
     liveSends,
-    projection.echoes,
-    projection.outside,
+    allEchoes,
+    timelineOutside,
     gaps.project,
+    hiddenArchivedIds,
     windowKey,
   ]);
   useLayoutEffect(() => {
@@ -544,6 +597,7 @@ export function useChatWindowView({
     const overflow = fill ? measureViewOverflow(scrollRef) : "unknown";
     if (fill) {
       if (overflow === "overflows") return false;
+      if (!canReadServer && leadingGap && isDeferredHistoryGap(leadingGap)) return false;
       if (overflow === "short") {
         if (hiddenMessageCount > 0 && windowSize < CHAT_READING_SIZE) {
           setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + CHAT_PAGE_SIZE));
@@ -563,7 +617,7 @@ export function useChatWindowView({
     if (fill) return false;
     setPendingReveal(signal);
     return Promise.resolve();
-  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount, scrollRef, windowSize]);
+  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, followTailRef, hasUnprojectedOlder, hiddenMessageCount, leadingGap, scrollRef, windowSize]);
 
   const readOlder = async (signal: AbortSignal, fill: boolean, loaded: number, overflow: ViewOverflowState) => {
     setBackfillNotice(null);
@@ -579,7 +633,11 @@ export function useChatWindowView({
     setBackfillLoading(true);
     try {
       if (!canReadServer && leadingGap) {
-        const count = await gaps.load(leadingGap, signal);
+        // When a re-entered visit carries an inline gap right below the archived-epoch gap, finish the current visit first.
+        const firstEntry = allTimelineItems[0];
+        const targetGap = firstEntry?.kind === "message" && firstEntry.message.timelineMarker?.kind === "history_gap"
+          ? firstEntry.message : leadingGap;
+        const count = await gaps.load(targetGap, signal);
         if (signal.aborted) return;
         if (fill) initialFillRef.current.pages += 1;
         if (count === 0) setBackfillNotice("limit");
@@ -621,7 +679,7 @@ export function useChatWindowView({
       }
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
-      else if (end === "beginning") setBackfillNotice("exhausted");
+      else if (end === "beginning") setBackfillNotice(leadingGap ? null : "exhausted");
       else if (end === "lost") setBackfillNotice("lost");
       else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
     } catch {
@@ -817,6 +875,7 @@ export function useChatWindowView({
     canBackfillOlder,
     committedRows,
     enrichedMessages,
+    detachedUnresolvedEntries,
     hiddenMessageCount,
     hasHiddenOlder,
     evictedOlder: transcript.evictedOlder,
@@ -846,6 +905,8 @@ export function useOlderRowsReveal({ olderRowsRead, revealReadRows }:
 }
 
 const EMPTY_DISMISSALS: readonly ChatSendDismissalMarker[] = [];
+const EMPTY_ECHOES: ReadonlyMap<string, SendEcho> = new Map();
+const EMPTY_ENTRIES: ReturnType<typeof conversationEntries> = [];
 
 function hideCompactedDismissals(
   rows: NormalizedChatMessage[],

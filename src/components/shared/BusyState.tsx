@@ -18,6 +18,8 @@ export interface BusyStateProps {
   indicator?: "dots" | "brand";
   dotSize?: ActivityDotsSize;
   hideLabel?: boolean;
+  /** Defer visibility via `.ct-deferred-loader` so fast loads/reconnects never flash. */
+  deferred?: boolean;
   className?: string;
   style?: React.CSSProperties;
   locale?: string;
@@ -33,6 +35,7 @@ export function BusyState({
   indicator = "dots",
   dotSize = inline ? "small" : "medium",
   hideLabel = false,
+  deferred = false,
   className,
   style,
   locale = "en",
@@ -43,7 +46,8 @@ export function BusyState({
   const base = inline ? `inline-flex ${indicator === "brand" ? "items-center" : "items-baseline"} gap-2` : "ct-agent-row";
   return (
     <span
-      className={`${base} ${className ?? ""}`.trim()}
+      className={[base, deferred ? "ct-deferred-loader" : null, className].filter(Boolean).join(" ")}
+      data-transition-state={deferred ? "present" : undefined}
       data-agent-state={activity?.state ?? "working"}
       data-agent-phase={phase}
       data-testid={testId}
