@@ -655,9 +655,10 @@ test("non-html fences still render as code, not previews", async () => {
 
 test("markdown images hold zero height until load and reserve cached dimensions on remount", async () => {
   const { clearRememberedChatImageSizes } = await import("./MarkdownImage");
+  const { LocalArtifactScope } = await import("./LocalArtifactScope");
   clearRememberedChatImageSizes();
-  const src = "data:image/png;base64,iVBORw0KGgo=";
-  const first = await render(<RichMarkdown text={`<img src="${src}" alt="fixture">`} />);
+  const src = "/qa-stress-assets/126.png";
+  const first = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
   try {
     const img = first.host.querySelector<HTMLImageElement>("img")!;
     assert(img, "markdown image renders");
@@ -674,7 +675,7 @@ test("markdown images hold zero height until load and reserve cached dimensions 
     first.host.remove();
   }
 
-  const second = await render(<RichMarkdown text={`<img src="${src}" alt="fixture">`} />);
+  const second = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
     assert(img.dataset.chatImgPending === "cached", "remounted image reuses cached dimensions");
