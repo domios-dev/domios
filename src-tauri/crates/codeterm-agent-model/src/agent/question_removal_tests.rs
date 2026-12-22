@@ -46,8 +46,7 @@ fn settled(screen: &[String], cursor_hidden: bool) -> ClassifyInput<'_> {
     })
 }
 
-/// Verbatim from `testbench/replays/cursor/systems_design_long_chat_idle_v1
-/// -20260621-systems-cursor-v2-cursor-...-120x32`, frame t_ms=342375 — a real
+/// Verbatim from a captured Cursor 120x32 session (frame t_ms=342375) — a real
 /// cursor follow-ups composer over numbered prose. `confirm_style_footer`
 /// matched `↑` + "enter" + "esc" on the composer hint bar, and the deleted
 /// pre-guard rung turned that into a Question with the cursor visible.
@@ -161,9 +160,8 @@ fn question_removal_bracketed_log_line_does_not_veto_idle() {
 }
 
 /// THE HARM-RANKING GUARD. A false Idle silently closes a worker turn, and
-/// every deletion in this change pushes verdicts toward Idle. Verbatim from
-/// `testbench/replays/claude/snake_incremental_build_browser_v1-20260621-085359`,
-/// frame t_ms=3375, recorded Working with a live status widget.
+/// every deletion in this change pushes verdicts toward Idle. Verbatim from a
+/// captured Claude session (frame t_ms=3375), recorded Working with a live status widget.
 #[test]
 fn question_removal_working_corpus_frame_does_not_become_idle() {
     let bar = "\u{2500}".repeat(120);

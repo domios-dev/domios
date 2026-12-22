@@ -31,7 +31,7 @@ testbench/streaming/drive-recording.sh <TAB> claude
 ```
 
 The driver writes `session.cast`, `chat-timeline.ndjson`, capture start/stop
-responses, and `meta.json` under `captures/streaming/<provider>/`. Keep
+responses, and `meta.json` under `testbench/streaming/captures/<provider>/`. Keep
 `meta.json`'s `captured_at_ms`; it aligns the sidecar's wall clock with the
 cast clock.
 
@@ -69,7 +69,7 @@ report's worst turns (`leftover_sample`) tell you which frames to scrub to.
 ## Cross-provider matrix
 
 Repeat step 1 per provider with the same `questions.json`, keep artifacts
-under `captures/streaming/<provider>/`, and compare `streaming-report.json`
+under `testbench/streaming/captures/<provider>/`, and compare `streaming-report.json`
 summaries side by side. Regressions in the matcher or decoder show up as
 falling lead, rising leftovers, or rising jank on the SAME recordings —
 re-run steps 2-3 only, no re-recording needed.

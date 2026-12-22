@@ -174,7 +174,7 @@ network, subprocess or environment access. Use fixtures only for lifecycle tests
 How to build a JS drop-in agent provider for Domios — the manifest schema, the
 JS exports the host calls, what falls back to what, and what tests you owe.
 General plugin anatomy (build pipeline, QuickJS sandbox, `host.*` API, the
-capability registries) lives in [PLUGINS.md](../PLUGINS.md); this doc covers only
+capability registries) lives in [`packages/plugin-sdk/README.md`](../../../packages/plugin-sdk/README.md); this doc covers only
 the `agentProvider` capability.
 
 Every claim below is transcribed from the Rust source of truth:
@@ -390,7 +390,7 @@ resume).
 Top-level `plugin.json` fields shared with capability plugins (`id`, `version`,
 `displayName`, `description`, `configHelp`, icons, `entry`, `capabilities`,
 `settingsSchema`, `requiresReload`, …) are documented in
-[PLUGINS.md](../PLUGINS.md). Provider-relevant top-level fields:
+[`packages/plugin-sdk/README.md`](../../../packages/plugin-sdk/README.md). Provider-relevant top-level fields:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -588,7 +588,7 @@ attachments are revalidated and shared instructions are materialized again.
 
 ### `permissions`
 
-Provider-relevant subset (full contract in [PLUGINS.md](../PLUGINS.md)):
+Provider-relevant subset (full contract in [`packages/plugin-sdk/README.md`](../../../packages/plugin-sdk/README.md)):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -797,8 +797,6 @@ harness); the promotion-time boundary is the cheap, honest seam.
 Moved out of the embedded `domios docs` pages because they describe Domios's own source:
 
 - [prompt-detection.md](prompt-detection.md) — provider prompt detection architecture
-- [references/session-storage.md](references/session-storage.md) — provider session storage and search scanning
-- [references/secret-backends.md](references/secret-backends.md) — native secret backends and the retired credential erase
 
 Session manifests may declare `sessions.rootEnvironment: {variable, subdir}` for read-only inherited account homes. Empty/unset falls back to `rootDir`; the selected directory still requires sandbox read and environment permission. This does not grant write access or install integrations in that home. Credentials may declare `fileEnvironment` with the same shape; both default and selected credential paths remain denied to plugin reads.
 
