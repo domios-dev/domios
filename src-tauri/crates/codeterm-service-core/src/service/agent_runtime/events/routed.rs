@@ -321,6 +321,28 @@ impl RuntimeMaps {
         send: &str,
         thread: &str,
         row: ChatMsg,
+    ) -> Result<(), String> {
+        self.stage_digest_head_with_wire(context, send, thread, row, None)
+    }
+
+    pub(in crate::service::agent_runtime) fn stage_owner_digest_head(
+        &mut self,
+        context: &RuntimeContext,
+        send: &str,
+        thread: &str,
+        row: ChatMsg,
+        wire: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        self.stage_digest_head_with_wire(context, send, thread, row, Some((wire, body)))
+    }
+
+    fn stage_digest_head_with_wire(
+        &mut self,
+        context: &RuntimeContext,
+        send: &str,
+        thread: &str,
+        row: ChatMsg,
         owner_digest_wire: Option<(&str, &str)>,
     ) -> Result<(), String> {
         self.ensure_epoch(context.epoch);

@@ -792,20 +792,27 @@ pub(super) fn begin_digest_for_mode(
         .framed_delivery(&body)
         .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head));
     let wire = framed.to_message();
-    let owner_digest_wire = (!is_framed(head)).then_some((wire.as_str(), body.as_str()));
     let row_result = {
         let current = session.context.lock();
         if current.epoch == context.epoch
             && current.binding_nonce == context.binding_nonce
             && current.thread_id == context.thread_id
         {
-            session.maps.lock().stage_digest_head(
-                &current,
-                &head.send_id,
-                &thread,
-                row,
-                owner_digest_wire,
-            )
+            if is_framed(head) {
+                session
+                    .maps
+                    .lock()
+                    .stage_digest_head(&current, &head.send_id, &thread, row)
+            } else {
+                session.maps.lock().stage_owner_digest_head(
+                    &current,
+                    &head.send_id,
+                    &thread,
+                    row,
+                    &wire,
+                    &body,
+                )
+            }
         } else {
             Err("runtime binding changed before staging the digest head".into())
         }

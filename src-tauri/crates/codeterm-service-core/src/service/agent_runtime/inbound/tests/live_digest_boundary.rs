@@ -1,5 +1,7 @@
-use super::super::engine::test_support::{runtime_fixture_with_capabilities, FixtureCapabilities};
-use super::super::events::StopAdmissions;
+use super::super::super::engine::test_support::{
+    runtime_fixture_with_capabilities, FixtureCapabilities,
+};
+use super::super::super::events::StopAdmissions;
 use super::*;
 use crate::service::messenger::WorkOrigin;
 use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
