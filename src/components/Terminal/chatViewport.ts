@@ -84,6 +84,10 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
   return actual;
 }
 
+export function isWritingChatScrollPosition(el: HTMLElement): boolean {
+  return scrollCorrections.get(el)?.writing === true;
+}
+
 export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {
   const sample = scrollCorrections.get(el);
   if (sample?.writing || sample?.expected === top) return true;

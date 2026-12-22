@@ -4,7 +4,7 @@ import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity } from "./chatGestureTraceRuntime";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import type { ChatContentAnchor } from "./chatAnchorModel";
-import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, recordMountedScrollGeometry, writeChatScrollPosition,
+import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
 import { CHAT_TAIL_TOLERANCE_PX } from "./chatScrollDecisions";
 import {
@@ -607,6 +607,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     let frame: number | null = null;
     // Commit synchronously only when the current mounted slice does not cover the visible viewport (blank imminent).
     const onScroll = () => {
+      if (isWritingChatScrollPosition(el)) return;
       targetRef.current = null;
       reconcilePendingChatDisclosure(el);
       const programmatic = isProgrammaticScrollWrite(el);

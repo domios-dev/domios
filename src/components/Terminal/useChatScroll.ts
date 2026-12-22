@@ -12,6 +12,7 @@ import {
   chatScrollTopAfterPrepend,
   getPersistedChatScrollState,
   isProgrammaticScrollWrite,
+  isWritingChatScrollPosition,
   isChatViewportAtBottom,
   isChatViewportNearBottom,
   writeChatScrollPosition,
@@ -472,7 +473,7 @@ export function useChatScroll({
 
   const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
-    if (!active || loading || el.clientHeight === 0) return;
+    if (!active || loading || el.clientHeight === 0 || isWritingChatScrollPosition(el)) return;
     reconcilePendingChatDisclosure(el);
     const scrollTop = el.scrollTop;
     const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
