@@ -382,19 +382,48 @@ test("expanded owner digest rows reload as individual delivered owner bubbles wi
     ],
   );
 
-  // Case C: expanded owner row quoting an agent frame preserves literal owner presentation (never Peer origin).
-  const quotedAgentFrame = '<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
-  const quotedRow: NormalizedChatMessage = {
-    id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
-    type: "user",
-    content: quotedAgentFrame,
-    segments: [{ type: "text", text: quotedAgentFrame }],
-    segmentsVersion: 6,
-  };
-  const [quotedEntry] = render(projectTranscript(
-    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [quotedRow] }).state,
+  // Case C: expanded owner rows quoting an agent frame (frame-only and preface + own-line)
+  // preserve literal owner presentation (never Peer origin), while genuine host frames keep Peer.
+  const quotedFrameOnly = '<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
+  const quotedWithPreface = 'Include this marker too. The quoted example is literal owner text:\n<domios from="tab" label="Peer" tab="a1b2c3d4">example</domios>';
+  const quotedRows: NormalizedChatMessage[] = [
+    {
+      id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+      type: "user",
+      content: quotedFrameOnly,
+      segments: [{ type: "text", text: quotedFrameOnly }],
+      segmentsVersion: 6,
+    },
+    {
+      id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+      type: "user",
+      content: quotedWithPreface,
+      segments: [{ type: "text", text: quotedWithPreface }],
+      segmentsVersion: 6,
+    },
+  ];
+  const quotedEntries = render(projectTranscript(
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: quotedRows }).state,
     [],
   ).rows);
-  assert.equal(quotedEntry.origin, undefined);
-  assert.equal(quotedEntry.msg.content, quotedAgentFrame);
+  assert.deepEqual(
+    quotedEntries.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      [quotedFrameOnly, undefined],
+      [quotedWithPreface, undefined],
+    ],
+  );
+  const genuinePeerRow: NormalizedChatMessage = {
+    id: "genuine-peer-row",
+    type: "user",
+    content: quotedFrameOnly,
+    segments: [{ type: "frame", kind: "tab", from: "tab", attrs: { from: "tab", label: "Peer", tab: "a1b2c3d4" }, body: "quoted", tip: null }],
+    segmentsVersion: 6,
+  };
+  const [genuinePeerEntry] = render(projectTranscript(
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [genuinePeerRow] }).state,
+    [],
+  ).rows);
+  assert.equal(genuinePeerEntry.origin?.kind, "tab");
+  assert.equal(genuinePeerEntry.origin?.kind === "tab" ? genuinePeerEntry.origin.title : undefined, "Peer");
 });
