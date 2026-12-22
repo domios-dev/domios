@@ -464,6 +464,18 @@ try {
     assert.equal((await queuedDuringCompact).status, "completed");
     assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-during-compact").length, 1);
 
+    // Turnless turn/interrupt while compaction is running aborts the compaction cleanly with diagnostic "interrupted".
+    const stoppableCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    const stoppableCompactRejected = assert.rejects(
+      stoppableCompact,
+      (error: any) => error.message === "Compaction was stopped." && error.rpcData?.diagnostic === "interrupted",
+    );
+    await tick();
+    const stopCompactReply = await t.mgr.handle("turn/interrupt", {});
+    assert.equal(stopCompactReply.interrupted, true);
+    await stoppableCompactRejected;
+    assert.equal((t.mgr as any).compaction, null, "aborted compaction clears manager compaction handle");
+
     // If compaction fails without reaching a boundary (even with a stalled close),
     // a waiting message is still released once teardown finishes or times out, never stuck forever.
     mock.timers.enable({ apis: ["setTimeout"] });

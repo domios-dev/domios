@@ -265,3 +265,120 @@ test("host-originated app area-question frame resolves to app origin while user-
   assert.equal(forgedEntry.origin, undefined);
   assert.equal(forgedEntry.msg.content, appWire);
 });
+
+test("expanded owner digest rows reload as individual delivered owner bubbles with or without retained sends", () => {
+  const authority = { sourceSessionId: "session-digest", sessionBindingNonce: "launch-1" };
+  const providerRowId = "01a29f41-38ef-79b2-b15e-ad8d4f1ee0d5";
+  const expandedRows: NormalizedChatMessage[] = [
+    {
+      id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+      type: "user",
+      content: "AUREL",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      runtimeSourceItemId: providerRowId,
+      segments: [{ type: "text", text: "AUREL" }],
+    },
+    {
+      id: "a43792da-1c02-40f6-aa9d-71c0a3be72fe",
+      type: "user",
+      content: "BORON",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      segments: [{ type: "text", text: "BORON" }],
+    },
+    {
+      id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+      type: "user",
+      content: "CYGNUS",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      segments: [{ type: "text", text: "CYGNUS" }],
+    },
+  ];
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: null,
+    rows: expandedRows,
+  }).state;
+
+  // Case A: reload with retained sends (head matched providerRowId; members matched their send_ids).
+  const retainedSends: DeliverySend[] = [
+    {
+      id: "opt-1",
+      content: "AUREL",
+      sentAtMs: 1797968180297,
+      status: {
+        tab_id: "tab",
+        send_id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+        matched_row: {
+          source: {
+            source_session_id: "session-digest",
+            record: { kind: "structured", thread_id: "session-digest", item_id: providerRowId },
+          },
+          ordinal: 1,
+        },
+      },
+    },
+    {
+      id: "opt-2",
+      content: "BORON",
+      sentAtMs: 1797968182300,
+      status: {
+        tab_id: "tab",
+        send_id: "a43792da-1c02-40f6-aa9d-71c0a3be72fe",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 2,
+        retained_from: 1,
+        error: null,
+      },
+    },
+    {
+      id: "opt-3",
+      content: "CYGNUS",
+      sentAtMs: 1797968184300,
+      status: {
+        tab_id: "tab",
+        send_id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 3,
+        retained_from: 1,
+        error: null,
+      },
+    },
+  ];
+  const withSends = deliveryProjectionSends(retainedSends);
+  const projectedWith = projectTranscript(transcript, withSends);
+  const entriesWith = stableDeliveryEntries(
+    conversationEntries(projectedWith.rows),
+    withSends,
+    projectedWith.echoes,
+    createDeliveryProjectionMemory("session-digest"),
+    projectedWith.outside,
+  );
+  assert.deepEqual(
+    entriesWith.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      ["AUREL", undefined],
+      ["BORON", undefined],
+      ["CYGNUS", undefined],
+    ],
+  );
+
+  // Case B: another device / cleared storage — zero retained sends; expanded rows still render as 3 owner bubbles in order.
+  const projectedWithout = projectTranscript(transcript, []);
+  const entriesWithout = render(projectedWithout.rows);
+  assert.deepEqual(
+    entriesWithout.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      ["AUREL", undefined],
+      ["BORON", undefined],
+      ["CYGNUS", undefined],
+    ],
+  );
+});

@@ -624,3 +624,291 @@ module.exports = {
     });
     assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
 }
+
+#[tokio::test]
+async fn sync_compact_publishes_compacting_state_clears_on_done_error_and_retirement() {
+    use codeterm_types::pty::TimelineState;
+    use std::time::Duration;
+
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let svc = fixture.service.clone();
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact": true})).unwrap());
+    let epoch = session.context.lock().epoch;
+    let mut peer = BufReader::new(peer);
+
+    // 1. Sync compaction publishes Working/compacting immediately and clears to Idle on completion.
+    let op1 = request(&tab);
+    let task1 = {
+        let svc = svc.clone();
+        let tab = tab.clone();
+        crate::async_runtime::spawn(async move { operate(&svc, &tab, op1).await })
+    };
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let call1: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(call1["params"]["action"], "compact");
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Working);
+        assert_eq!(live.phase.as_deref(), Some("compacting"));
+    }
+    assert!(session.compaction.lock().is_compacting(epoch));
+    let concurrent = operate_typed(&svc, &tab, request(&tab)).await.unwrap_err();
+    assert_eq!(concurrent.code, Some("compact_already_running"));
+
+    let ok_reply = json!({"jsonrpc":"2.0","id":call1["id"],"result":{}}).to_string() + "\n";
+    peer.get_mut().write_all(ok_reply.as_bytes()).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), task1)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()["status"],
+        "requested"
+    );
+    assert!(!session.compaction.lock().is_compacting(epoch));
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Idle);
+        assert_eq!(live.phase, None);
+    }
+
+    // 2. Sync compaction RPC error clears Working/compacting to Idle/failed.
+    let op2 = request(&tab);
+    let task2 = {
+        let svc = svc.clone();
+        let tab = tab.clone();
+        crate::async_runtime::spawn(async move { operate_typed(&svc, &tab, op2).await })
+    };
+    line.clear();
+    tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let call2: Value = serde_json::from_str(&line).unwrap();
+    let err_reply = json!({
+        "jsonrpc": "2.0",
+        "id": call2["id"],
+        "error": {"code": -32000, "message": "Nothing to compact"}
+    })
+    .to_string()
+        + "\n";
+    peer.get_mut()
+        .write_all(err_reply.as_bytes())
+        .await
+        .unwrap();
+    let refusal = tokio::time::timeout(Duration::from_secs(2), task2)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refusal.code, Some("compact_refused"));
+    assert!(!session.compaction.lock().is_compacting(epoch));
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Idle);
+        assert_eq!(live.phase.as_deref(), Some("failed"));
+    }
+
+    // 3. Session retirement during compaction clears Working/compacting so it never sticks.
+    let op3 = request(&tab);
+    let task3 = {
+        let svc = svc.clone();
+        let tab = tab.clone();
+        crate::async_runtime::spawn(async move { operate_typed(&svc, &tab, op3).await })
+    };
+    line.clear();
+    tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(session.compaction.lock().is_compacting(epoch));
+    engine::stop_session_scoped(&svc, &tab, Some(epoch));
+    assert!(!session.compaction.lock().is_compacting(epoch));
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Idle);
+        assert_ne!(live.phase.as_deref(), Some("compacting"));
+    }
+    task3.abort();
+}
+
+#[test]
+fn stop_during_sync_compact_interrupts_immediately_and_releases_queued_send() {
+    use crate::service::{
+        agent_runtime::user_delivery, chat_send_transaction::ChatSendState,
+        parked_user_delivery::UserDrain,
+    };
+    use codeterm_types::pty::TimelineState;
+    use std::time::Duration;
+
+    const CONTROL_SUBMIT_INTERRUPT: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    if (op.kind === 'submitTurn') {
+      return {action:{kind:'request',call:{method:'fixture/submit',params:op}},state:null};
+    }
+    if (op.kind === 'interrupt') {
+      return {action:{kind:'request',call:{method:'fixture/interrupt',params:op}},state:null};
+    }
+    return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    if (reply.kind === 'error') {
+      return {kind:'refused',reason:{code:'provider_refused',message:reply.error.message},beforeAcceptance:false};
+    }
+    if (op.kind === 'submitTurn') {
+      return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId,turnId:reply.value.turnId},events:[]};
+    }
+    return {kind:'complete',result:{kind:'done'},events:[]};
+  },
+  runtimeReduce() { return {state:null,events:[]}; }
+};
+"#;
+
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL_SUBMIT_INTERRUPT);
+    let svc = fixture.service.clone();
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact": true})).unwrap());
+
+    let compact_req = request(&tab);
+    let compact_task = {
+        let svc = svc.clone();
+        let tab = tab.clone();
+        crate::async_runtime::spawn(async move { operate_typed(&svc, &tab, compact_req).await })
+    };
+
+    let mut peer = BufReader::new(peer);
+    let compact_call: Value = crate::async_runtime::block_on(async {
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    });
+    assert_eq!(compact_call["method"], "fixture/control");
+    assert_eq!(compact_call["params"]["action"], "compact");
+    {
+        let mux = svc.mux.read();
+        let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+        assert_eq!(live.state, TimelineState::Working);
+        assert_eq!(live.phase.as_deref(), Some("compacting"));
+    }
+
+    // Queue a user message while compaction is running; it must stay Pending.
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let authority = svc.user_send_authority(&tab).unwrap();
+    let reservation = store
+        .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+        .unwrap();
+    let record = store
+        .admit(&reservation, "deliver after stop", "deliver after stop", None)
+        .unwrap();
+    drop(reservation);
+    svc.chat_send_ledger.admit_user(&record);
+    let send_id = record.send_id;
+    assert!(matches!(
+        user_delivery::drain(&svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
+    assert_eq!(
+        svc.chat_send_ledger.status(&send_id).unwrap().state,
+        ChatSendState::Pending
+    );
+
+    // Press Stop while compaction RPC is still open: interrupt must reach the runtime immediately.
+    let stop_svc = svc.clone();
+    let stop_tab = tab.clone();
+    let stop_thread =
+        std::thread::spawn(move || super::super::controls::interrupt(&stop_svc, &stop_tab));
+
+    let submit_call: Value = crate::async_runtime::block_on(async {
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let interrupt_call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(interrupt_call["method"], "fixture/interrupt");
+
+        // Abort the in-flight compaction RPC with an error, then reply to interrupt.
+        let compact_err = json!({
+            "jsonrpc": "2.0",
+            "id": compact_call["id"],
+            "error": {"code": -32003, "message": "Compaction was stopped."}
+        })
+        .to_string()
+            + "\n";
+        let interrupt_ok =
+            json!({"jsonrpc": "2.0", "id": interrupt_call["id"], "result": {}}).to_string() + "\n";
+        peer.get_mut()
+            .write_all(compact_err.as_bytes())
+            .await
+            .unwrap();
+        peer.get_mut()
+            .write_all(interrupt_ok.as_bytes())
+            .await
+            .unwrap();
+
+        let _ = tokio::time::timeout(Duration::from_secs(2), compact_task)
+            .await
+            .unwrap()
+            .unwrap();
+        {
+            let mux = svc.mux.read();
+            let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
+            assert_eq!(live.state, TimelineState::Idle);
+            assert_eq!(live.phase.as_deref(), Some("interrupted"));
+        }
+
+        // Queued user message must now submit once.
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let submit: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(submit["method"], "fixture/submit");
+        let submit_ok = json!({
+            "jsonrpc": "2.0",
+            "id": submit["id"],
+            "result": {"turnId": "post-stop-turn-1"}
+        })
+        .to_string()
+            + "\n";
+        peer.get_mut()
+            .write_all(submit_ok.as_bytes())
+            .await
+            .unwrap();
+        submit
+    });
+
+    assert_eq!(stop_thread.join().unwrap().unwrap(), true);
+    assert_eq!(submit_call["params"]["sendId"], send_id);
+    assert_eq!(submit_call["params"]["input"]["text"], "deliver after stop");
+
+    crate::async_runtime::block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !store.queued(&tab).unwrap().is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "queued send did not settle after stop"
+            );
+            tokio::task::yield_now().await;
+        }
+    });
+    let mut unexpected = String::new();
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
+}

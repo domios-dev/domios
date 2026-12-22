@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { reduceToolEvents } from "@codeterm/chat-core";
-import { emptyCompactionHistory, observeCompaction, projectCompactionRows, reconcileCompactionRows, type CompactionHistory } from "./contextCompactionModel";
+import { compactionPhase, emptyCompactionHistory, observeCompaction, projectCompactionRows, reconcileCompactionRows, type CompactionHistory } from "./contextCompactionModel";
 import { createCompactionStore, type CompactionPersistence } from "./contextCompactionStore";
 
 const start = { phase: "compacting" as const, at: 1_800_000_000_000, id: "compact-1", afterId: "a" };
@@ -143,4 +143,23 @@ test("reconciled provider compaction keeps /compact before the marker and preser
   assert.equal(projected[2].isCompactSummary, true);
   assert.equal(projected[2].collapsed, true);
   assert.equal(projected[2].content, "Summary carried by provider.");
+});
+
+test("interrupted compaction maps to cancelled and removes the running divider instead of marking it completed", () => {
+  assert.equal(compactionPhase({ state: "working", phase: "compacting" }), "compacting");
+  assert.equal(compactionPhase({ state: "idle", phase: "interrupted" }), "cancelled");
+  assert.equal(compactionPhase({ state: "idle", phase: "failed" }), "failed");
+  assert.equal(compactionPhase({ state: "idle" }), "other");
+  assert.equal(compactionPhase(null), "unknown");
+
+  const started = observeCompaction(emptyCompactionHistory, start);
+  assert.equal(started.compacting, true);
+  assert.equal(started.rows.length, 1);
+  assert.equal(started.rows[0].state, "running");
+
+  const cancelled = observeCompaction(started, { ...start, phase: "cancelled", at: start.at + 400 });
+  assert.equal(cancelled.compacting, false);
+  assert.deepEqual(cancelled.rows, []);
+  assert.deepEqual(projectCompactionRows(rows, cancelled).map((row) => row.id), ["a", "b"]);
+  assert.equal(observeCompaction(cancelled, { ...start, phase: "cancelled", at: start.at + 500 }), cancelled);
 });

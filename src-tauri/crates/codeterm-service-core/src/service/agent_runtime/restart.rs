@@ -812,9 +812,11 @@ async fn restart_inner(
 }
 
 pub fn model_restart_busy(session: &Session) -> bool {
+    let epoch = session.context.lock().epoch;
     super::update::busy(session)
         || !session.prompts.lock().is_empty()
         || !session.turn_requests.lock().is_empty()
+        || session.compaction.lock().is_compacting(epoch)
 }
 
 fn publish_failure(

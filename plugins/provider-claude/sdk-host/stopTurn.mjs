@@ -115,11 +115,19 @@ export async function reportWithdrawn(active, receipt, { env, session, emit, isC
   }
 }
 
-export async function interruptSessionTurn({ params, getActive, startingTurns, session, cancelIdleTail, stopHost }) {
+export async function interruptSessionTurn({
+  params, getActive, getCompaction = () => null, startingTurns, session, cancelIdleTail, stopHost,
+}) {
   const requestedTurnId = typeof params?.turnId === "string" && params.turnId.trim() ? params.turnId.trim() : null;
   let active = getActive();
   const matchingStarting = startingTurns.markMatching(requestedTurnId);
   if (!active) {
+    const compaction = !requestedTurnId ? getCompaction() : null;
+    if (compaction) {
+      compaction.controller.abort("interrupted");
+      await Promise.all([compaction.done, startingTurns.awaitMarked(matchingStarting, getActive)]);
+      return { interrupted: true };
+    }
     const stopped = await startingTurns.awaitMarked(matchingStarting, getActive);
     if (!stopped) {
       if (!hasLiveBackgroundTasks(session)) cancelIdleTail();

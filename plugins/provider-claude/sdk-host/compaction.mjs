@@ -182,6 +182,9 @@ export async function runCompaction({
       }
     }
     if (lifecycle.aborted) {
+      if (lifecycle.reason === "interrupted") {
+        fail(RPC_ERROR.INTERNAL_ERROR, "Compaction was stopped.", diagnostic("interrupted"));
+      }
       fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "The Claude session closed or changed during compaction.", diagnostic("session_ended"));
     }
     if (cancellation === "deadline" || expired()) {

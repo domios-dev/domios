@@ -529,7 +529,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     case "interrupt": {
       const sessionId = ownSession(ctx, state);
       const turnId = op.activeTurnId ?? ctx.activeTurnId;
-      if (turnId ? !ctx.activeTurns.some(turn=>turn.threadId === sessionId && turn.turnId === turnId) : !state.inFlight)
+      if (turnId ? !ctx.activeTurns.some(turn=>turn.threadId === sessionId && turn.turnId === turnId) : (!state.inFlight && !state.nativeCompaction))
         return refusePlan("ACP cancel requires this tab's active prompt");
       return {action:{kind:"notification", notification:{method:methods.cancel, params:{sessionId}, target:{threadId:sessionId,...(turnId ? {turnId} : {})}}}, state:{method:methods.cancel}};
     }

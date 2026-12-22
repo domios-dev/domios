@@ -1,7 +1,7 @@
 use super::engine;
 use crate::multiplexer::types::TabBacking;
 use crate::service::{messenger::WorkOrigin, ServiceContext};
-use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult};
+use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult, RuntimeTurnDetail};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -244,6 +244,35 @@ fn compaction_origin(svc: &ServiceContext, source_tab: Option<&str>) -> WorkOrig
     }
 }
 
+struct SyncCompactionGuard {
+    svc: ServiceContext,
+    session: Arc<engine::Session>,
+    tab: String,
+    epoch: u64,
+    armed: bool,
+}
+
+impl SyncCompactionGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SyncCompactionGuard {
+    fn drop(&mut self) {
+        if self.armed
+            && super::subscriber::compaction::finish_compacting(
+                &self.svc,
+                &self.session,
+                self.epoch,
+                Some(RuntimeTurnDetail::Failed),
+            )
+        {
+            self.svc.wake_user_owner_on_state_change(&self.tab);
+        }
+    }
+}
+
 async fn operate_with_source(
     svc: &ServiceContext,
     tab: &str,
@@ -303,7 +332,7 @@ async fn operate_with_source(
             "Answer the question first, then compact.",
         ));
     }
-    let _permit = session.gate.try_acquire().map_err(|_| {
+    let permit = session.gate.try_acquire().map_err(|_| {
         CompactRefusal::coded(
             "compact_agent_working",
             "The agent is working. Stop it or wait, then compact.",
@@ -372,19 +401,32 @@ async fn operate_with_source(
         .is_some_and(|capability| capability.async_compaction);
     {
         let mut compaction = session.compaction.lock();
+        if compaction.is_compacting(context.epoch) {
+            return Err(CompactRefusal::coded(
+                "compact_already_running",
+                "Context compaction is already in progress",
+            ));
+        }
         compaction
             .claim_request(context.epoch, &request.operation_id)
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
     }
-    if async_compaction {
-        super::subscriber::compaction::begin_compacting(
-            svc,
-            &session,
-            context.epoch,
-            context.active_turn_id.clone(),
-        );
-    }
+    super::subscriber::compaction::begin_compacting_live(
+        svc,
+        &session,
+        context.epoch,
+        context.active_turn_id.clone(),
+    );
+    let mut sync_guard = SyncCompactionGuard {
+        svc: svc.clone(),
+        session: Arc::clone(&session),
+        tab: tab.to_owned(),
+        epoch: context.epoch,
+        armed: !async_compaction,
+    };
+    // Admission and compacting state are committed; release gate so Stop can interrupt compaction.
+    drop(permit);
     log::debug!("[runtime-compact] tab={tab} request_admitted=true");
     let (result, _) = engine::run_submit_with_origin(
         svc,
@@ -398,9 +440,14 @@ async fn operate_with_source(
         compaction_origin(svc, source_tab),
     )
     .await;
+    sync_guard.disarm();
     let result = result.map_err(|error| {
-        if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
-            session.control_changes.send_replace(());
+        if super::subscriber::compaction::finish_compacting(
+            svc,
+            &session,
+            context.epoch,
+            Some(RuntimeTurnDetail::Failed),
+        ) {
             svc.wake_user_owner_on_state_change(tab);
         }
         match error {
@@ -416,14 +463,23 @@ async fn operate_with_source(
         }
     })?;
     if !matches!(result, RuntimeResult::Done) {
-        if async_compaction && session.compaction.lock().end_compacting(context.epoch) {
-            session.control_changes.send_replace(());
+        if super::subscriber::compaction::finish_compacting(
+            svc,
+            &session,
+            context.epoch,
+            Some(RuntimeTurnDetail::Failed),
+        ) {
             svc.wake_user_owner_on_state_change(tab);
         }
         return Err(CompactRefusal::coded(
             "compact_unconfirmed",
             "Runtime did not acknowledge the compaction request; do not replay",
         ));
+    }
+    if !async_compaction
+        && super::subscriber::compaction::finish_compacting(svc, &session, context.epoch, None)
+    {
+        svc.wake_user_owner_on_state_change(tab);
     }
     Ok(json!({"ok":true,"status":"requested"}))
 }

@@ -1,6 +1,9 @@
 use super::{engine, RuntimeFailure, ServiceContext, Session};
 use crate::service::MuxEmitCause;
-use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeOperation, RuntimeResult};
+use codeterm_plugin::agent_runtime::{
+    RuntimeContext, RuntimeOperation, RuntimeResult, RuntimeTurnDetail, RuntimeTurnState,
+};
+use codeterm_types::pty::TimelineState;
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -28,6 +31,7 @@ pub(crate) struct CompactionState {
     compacting_epoch: Option<u64>,
     compacting_turn_id: Option<String>,
     compacting_generation: u64,
+    stopping_epoch: Option<u64>,
     last_outcome: Option<(u64, CompactionOutcome)>,
     pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
@@ -86,24 +90,38 @@ impl CompactionState {
         self.compacting_epoch = Some(epoch);
         self.compacting_turn_id = turn_id;
         self.compacting_generation = self.compacting_generation.wrapping_add(1).max(1);
+        self.stopping_epoch = None;
         self.last_outcome = None;
         Some(self.compacting_generation)
+    }
+
+    pub(crate) fn note_stopping(&mut self, epoch: u64) {
+        if self.compacting_epoch == Some(epoch) {
+            self.stopping_epoch = Some(epoch);
+        }
     }
 
     pub(crate) fn end_compacting(&mut self, epoch: u64) -> bool {
         if self.compacting_epoch == Some(epoch) {
             self.compacting_epoch = None;
             self.compacting_turn_id = None;
+            self.stopping_epoch = None;
             true
         } else {
             false
         }
     }
 
+    pub(crate) fn end_compacting_with_stopping(&mut self, epoch: u64) -> (bool, bool) {
+        let stopping = self.stopping_epoch == Some(epoch);
+        (self.end_compacting(epoch), stopping)
+    }
+
     pub(crate) fn expire_compacting(&mut self, epoch: u64, generation: u64) -> bool {
         if self.compacting_epoch == Some(epoch) && self.compacting_generation == generation {
             self.compacting_epoch = None;
             self.compacting_turn_id = None;
+            self.stopping_epoch = None;
             self.last_outcome = Some((epoch, CompactionOutcome::Unknown));
             true
         } else {
@@ -124,6 +142,7 @@ impl CompactionState {
 
     pub(crate) fn clear_compacting(&mut self) -> bool {
         self.compacting_turn_id = None;
+        self.stopping_epoch = None;
         self.compacting_epoch.take().is_some()
     }
 
@@ -160,6 +179,133 @@ fn should_restore(
         && expected.binding_nonce == current.binding_nonce
         && expected.thread_id.is_some()
         && expected.thread_id == current.thread_id
+}
+
+fn publish_compacting_live(svc: &ServiceContext, session: &Session, epoch: u64) {
+    if engine::validate_binding(svc, session).is_err() {
+        return;
+    }
+    let context = session.context.lock().clone();
+    if context.epoch != epoch || context.active_turn_id.is_some() {
+        return;
+    }
+    let Some(thread) = context.thread_id.as_deref() else {
+        return;
+    };
+    let live = crate::agent::state_verdict::live_state_for_runtime(
+        &RuntimeTurnState::Working,
+        Some(RuntimeTurnDetail::Compacting),
+        None,
+    );
+    let changed = crate::agent::state_verdict::apply_live(&svc.mux, &context.tab_id, thread, live);
+    let started = svc.mark_agent_turn_started(&context.tab_id);
+    if changed || started {
+        engine::publish(svc, &context.tab_id, session);
+        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+    }
+}
+
+pub(in crate::service::agent_runtime) fn clear_compacting_live(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    detail: Option<RuntimeTurnDetail>,
+) {
+    if engine::validate_binding(svc, session).is_err() {
+        return;
+    }
+    let context = session.context.lock().clone();
+    if context.epoch != epoch || context.active_turn_id.is_some() {
+        return;
+    }
+    let Some(thread) = context.thread_id.as_deref() else {
+        return;
+    };
+    let showing_compacting = svc
+        .mux
+        .read()
+        .get_tab(&context.tab_id)
+        .and_then(|target| target.agent_state.as_ref())
+        .is_some_and(|live| {
+            live.state == TimelineState::Working && live.phase.as_deref() == Some("compacting")
+        });
+    if !showing_compacting {
+        return;
+    }
+    let live =
+        crate::agent::state_verdict::live_state_for_runtime(&RuntimeTurnState::Idle, detail, None);
+    let changed = crate::agent::state_verdict::apply_live(&svc.mux, &context.tab_id, thread, live);
+    let ended = svc.mark_agent_turn_complete(&context.tab_id);
+    if changed || ended {
+        engine::publish(svc, &context.tab_id, session);
+        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+    }
+}
+
+pub(in crate::service::agent_runtime) fn begin_compacting_live(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    turn_id: Option<String>,
+) {
+    begin_compacting(svc, session, epoch, turn_id);
+    publish_compacting_live(svc, session, epoch);
+}
+
+pub(in crate::service::agent_runtime) fn finish_compacting(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    detail: Option<RuntimeTurnDetail>,
+) -> bool {
+    let (ended, stopping) = session
+        .compaction
+        .lock()
+        .end_compacting_with_stopping(epoch);
+    let effective = if stopping && detail == Some(RuntimeTurnDetail::Failed) {
+        Some(RuntimeTurnDetail::Interrupted)
+    } else {
+        detail
+    };
+    clear_compacting_live(svc, session, epoch, effective);
+    if ended {
+        session.control_changes.send_replace(());
+    }
+    ended
+}
+
+pub(in crate::service::agent_runtime) fn clear_on_session_end(
+    svc: &ServiceContext,
+    session: &Session,
+) {
+    let cleared = session.compaction.lock().clear_compacting();
+    let context = session.context.lock().clone();
+    if let Some(thread) = context.thread_id.as_deref() {
+        let showing_compacting = svc
+            .mux
+            .read()
+            .get_tab(&context.tab_id)
+            .and_then(|target| target.agent_state.as_ref())
+            .is_some_and(|live| {
+                live.state == TimelineState::Working && live.phase.as_deref() == Some("compacting")
+            });
+        if showing_compacting {
+            let live = crate::agent::state_verdict::live_state_for_runtime(
+                &RuntimeTurnState::Idle,
+                None,
+                None,
+            );
+            let changed =
+                crate::agent::state_verdict::apply_live(&svc.mux, &context.tab_id, thread, live);
+            let ended = svc.mark_agent_turn_complete(&context.tab_id);
+            if changed || ended {
+                svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+            }
+        }
+    }
+    if cleared {
+        session.control_changes.send_replace(());
+    }
 }
 
 pub(in crate::service::agent_runtime) fn begin_compacting(
@@ -199,8 +345,9 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
                 return;
             }
             if ended.as_ref().is_some_and(|ended| ended.borrow().is_some()) {
-                if session.compaction.lock().end_compacting(epoch) {
-                    session.control_changes.send_replace(());
+                if finish_compacting(&svc, &session, epoch, Some(RuntimeTurnDetail::Failed)) {
+                    let tab = session.context.lock().tab_id.clone();
+                    svc.wake_user_owner_on_state_change(&tab);
                 }
                 return;
             }
@@ -235,6 +382,7 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
         {
             return;
         }
+        clear_compacting_live(&svc, &session, epoch, Some(RuntimeTurnDetail::Failed));
         let tab = session.context.lock().tab_id.clone();
         let still_held_by_turn = super::super::turn_requests::holds_submit(&session, "");
         let notice = if still_held_by_turn {
@@ -294,6 +442,7 @@ pub(super) fn observe_error_item(
         attributed && compaction.end_compacting(epoch)
     };
     if cleared {
+        clear_compacting_live(svc, session, epoch, Some(RuntimeTurnDetail::Failed));
         let tab = session.context.lock().tab_id.clone();
         session.control_changes.send_replace(());
         svc.wake_user_owner_on_state_change(&tab);
@@ -307,10 +456,7 @@ pub(super) fn on_completed(
     thread: &str,
     item: &str,
 ) {
-    let ended = session.compaction.lock().end_compacting(epoch);
-    if ended {
-        session.control_changes.send_replace(());
-    }
+    let ended = finish_compacting(svc, session, epoch, None);
     let restore_task = schedule(svc, session, epoch, thread, item);
     if ended && restore_task.is_none() {
         let tab = session.context.lock().tab_id.clone();

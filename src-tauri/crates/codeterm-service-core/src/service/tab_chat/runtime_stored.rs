@@ -498,6 +498,7 @@ fn project_stored_input(
     handoff_origin::restore(provider.id(), session, &mut messages);
     compact_origin::restore(provider.id(), session, &mut messages);
     let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
+    let messages = crate::service::agent_runtime::inbound::expand_owner_digest_rows(messages);
     let projection_us = projecting.elapsed().as_micros();
     Ok(StoredWindow {
         messages,

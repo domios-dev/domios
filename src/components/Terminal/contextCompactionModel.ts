@@ -1,8 +1,9 @@
 import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { TabAgentState } from "../../lib/types";
 
-export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "unknown" {
+export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "cancelled" | "unknown" {
   return failed || live?.phase === "failed" || live?.subtype === "error" ? "failed"
+    : live?.phase === "interrupted" ? "cancelled"
     : !live ? "unknown" : live.state === "working" && live.phase === "compacting" ? "compacting" : "other";
 }
 
@@ -26,9 +27,17 @@ const OBSERVATION_CLOCK_TOLERANCE_MS = 5_000;
 
 export function observeCompaction(
   history: CompactionHistory,
-  input: { phase: "compacting" | "other" | "failed" | "unknown"; at: number; id: string; afterId: string | null },
+  input: { phase: "compacting" | "other" | "failed" | "cancelled" | "unknown"; at: number; id: string; afterId: string | null },
 ): CompactionHistory {
   if (input.phase === "unknown") return history;
+  if (input.phase === "cancelled") {
+    let active = -1;
+    for (let index = history.rows.length - 1; index >= 0; index--) {
+      if (history.rows[index].state === "running") { active = index; break; }
+    }
+    if (active < 0) return history.compacting ? { ...history, compacting: false } : history;
+    return { compacting: false, rows: history.rows.filter((_, index) => index !== active) };
+  }
   const compacting = input.phase === "compacting";
   if (compacting === history.compacting && input.phase !== "failed") {
     const tail = history.rows[history.rows.length - 1];

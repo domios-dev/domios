@@ -23,9 +23,11 @@ use parking_lot::Mutex;
 use std::time::Instant;
 
 mod digest_sync;
+mod owner_digest;
 pub(super) use digest_sync::{
     confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
 };
+pub(crate) use owner_digest::expand_rows as expand_owner_digest_rows;
 use std::{
     collections::HashMap,
     sync::{atomic::Ordering, Arc, LazyLock},

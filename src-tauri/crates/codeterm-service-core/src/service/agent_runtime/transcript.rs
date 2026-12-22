@@ -187,7 +187,8 @@ pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) 
 }
 
 pub(super) fn settle_restored_rows(rows: Vec<ChatMsg>, at: u64) -> Vec<ChatMsg> {
-    rows.into_iter()
+    super::inbound::expand_owner_digest_rows(rows)
+        .into_iter()
         .map(|row| settle_restored_row(row, at).0)
         .collect()
 }
@@ -544,7 +545,7 @@ pub(super) fn apply_restored_rows_at(
         return Err(RuntimeFailure::Superseded);
     }
     let mut settled = Vec::new();
-    let rows: Vec<ChatMsg> = rows
+    let rows: Vec<ChatMsg> = super::inbound::expand_owner_digest_rows(rows)
         .into_iter()
         .map(|row| {
             let (row, changed) = settle_restored_row(row, at);
