@@ -117,6 +117,9 @@ pub(super) fn on_completed(
     item: &str,
 ) {
     let ended = session.compaction.lock().end_compacting(epoch);
+    if ended {
+        session.control_changes.send_replace(());
+    }
     let restore_task = schedule(svc, session, epoch, thread, item);
     if ended && restore_task.is_none() {
         let tab = session.context.lock().tab_id.clone();

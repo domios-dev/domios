@@ -255,6 +255,7 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
             if detail == Some(RuntimeTurnDetail::Compacting) {
                 session.compaction.lock().begin_compacting(context.epoch);
             } else if session.compaction.lock().end_compacting(context.epoch) {
+                session.control_changes.send_replace(());
                 svc.wake_user_owner_on_state_change(&context.tab_id);
             }
             if turn_id.is_some() && turn_id != context.active_turn_id.as_deref() {
@@ -270,7 +271,9 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
                 .observe_turn(context.epoch, active);
         }
         RuntimeTurnState::Idle => {
-            session.compaction.lock().end_compacting(context.epoch);
+            if session.compaction.lock().end_compacting(context.epoch) {
+                session.control_changes.send_replace(());
+            }
             session
                 .state
                 .lock()

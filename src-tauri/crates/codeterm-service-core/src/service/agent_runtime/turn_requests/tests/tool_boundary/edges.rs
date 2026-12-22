@@ -192,13 +192,18 @@ fn compaction_holds_queue_across_async_ack_and_turn_id_none_then_merges_without_
         assert!(matches!(user_delivery_mod::drain(svc, &tab).unwrap(), UserDrain::Idle));
         assert_no_pending_rpc(&mut peer);
 
-        let server = crate::async_runtime::spawn(async move {
-            let stop_req = read_rpc(&mut peer).await;
-            assert_eq!(stop_req["method"], "fixture/interrupt");
-            reply_ok(&mut peer, &stop_req["id"], json!({})).await;
-            let merged = read_rpc(&mut peer).await;
-            reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
-            (peer, merged)
+        let server = crate::async_runtime::spawn({
+            let svc = svc.clone();
+            let session = session.clone();
+            async move {
+                let stop_req = read_rpc(&mut peer).await;
+                assert_eq!(stop_req["method"], "fixture/interrupt");
+                reply_ok(&mut peer, &stop_req["id"], json!({})).await;
+                publish_idle(&svc, &session, None, Some(RuntimeTurnDetail::Interrupted)).await;
+                let merged = read_rpc(&mut peer).await;
+                reply_ok(&mut peer, &merged["id"], json!({ "idle": true })).await;
+                (peer, merged)
+            }
         });
         let stopped = crate::async_runtime::block_on(
             crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
