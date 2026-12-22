@@ -297,6 +297,14 @@ async function scrollUntilMounted(id: string): Promise<HTMLElement> {
   throw new Error(`Row ${id} did not mount while scrolling up`);
 }
 
+async function alignElement(readEl: () => HTMLElement, targetViewportTop: number): Promise<void> {
+  for (let step = 0; step < 6; step += 1) {
+    const currentTop = readEl().getBoundingClientRect().top;
+    if (Math.abs(currentTop - targetViewportTop) <= 1) return;
+    await scrollTo(scroller().scrollTop + currentTop - targetViewportTop);
+  }
+}
+
 beforeEach(() => {
   viewportHeight = 800;
   followTail = { current: true };
@@ -357,28 +365,27 @@ describe("chat disclosure expand and collapse anchoring", () => {
     await flushFrames();
 
     // Move up from tail until row 208 is mounted and visible with rows 209-210 below it.
-    const row208 = await scrollUntilMounted("stress-row-208");
-    const fullView = buttonIn("stress-row-208", "Full view");
+    await scrollUntilMounted("stress-row-208");
     // Place row 208 so its Full view toggle and rows 209-210 are inside the viewport.
-    await scrollTo(scroller().scrollTop + fullView.getBoundingClientRect().top - 360);
+    await alignElement(() => buttonIn("stress-row-208", "Full view"), 360);
     expect(visibleRowIds()).toEqual(["stress-row-208", "stress-row-209", "stress-row-210"]);
 
     // Expand row 208: row 208's top must stay anchored rather than jumping to row 209.
-    const row208TopBeforeExpand = row208.getBoundingClientRect().top;
+    const row208TopBeforeExpand = rowEl("stress-row-208").getBoundingClientRect().top;
     await act(async () => {
-      fullView.click();
+      buttonIn("stress-row-208", "Full view").click();
     });
-    await deliverResize(row208, content());
+    await deliverResize(rowEl("stress-row-208"), content());
     expect(Math.abs(rowEl("stress-row-208").getBoundingClientRect().top - row208TopBeforeExpand)).toBeLessThanOrEqual(2);
 
     // Read downward in five slow 52px steps, then scroll to the Collapse toggle with rows 209-210 visible.
     for (let step = 0; step < 5; step += 1) {
       await scrollTo(scroller().scrollTop + 52);
     }
-    const collapseButton = buttonIn("stress-row-208", "Collapse");
-    await scrollTo(scroller().scrollTop + collapseButton.getBoundingClientRect().top - 360);
+    await alignElement(() => buttonIn("stress-row-208", "Collapse"), 360);
     expect(visibleRowIds()).toEqual(["stress-row-208", "stress-row-209", "stress-row-210"]);
 
+    const collapseButton = buttonIn("stress-row-208", "Collapse");
     const toggleTopBeforeCollapse = collapseButton.getBoundingClientRect().top;
     const row209TopBeforeCollapse = rowEl("stress-row-209").getBoundingClientRect().top;
 
@@ -459,8 +466,8 @@ describe("chat disclosure expand and collapse anchoring", () => {
     await deliverResize(rowEl("row-25"), content());
 
     // Position the Collapse button at the very bottom edge so row-26 is below the viewport.
+    await alignElement(() => buttonIn("row-25", "Collapse"), viewportHeight - TOGGLE_HEIGHT);
     const collapseButton = buttonIn("row-25", "Collapse");
-    await scrollTo(scroller().scrollTop + collapseButton.getBoundingClientRect().top - (viewportHeight - TOGGLE_HEIGHT - 12));
     expect(visibleRowIds()).toEqual(["row-25"]);
     const toggleTopBefore = collapseButton.getBoundingClientRect().top;
 
