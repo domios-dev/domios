@@ -162,7 +162,7 @@ function findBoundaryExactMatch(
   boundaryIndex: BoundaryIndex | undefined,
   send: ChatSend,
   targetSession: string | null | undefined,
-  sameLaunchClaimed?: ReadonlySet<number>,
+  sameLaunchClaimed?: ReadonlyMap<number, number>,
   allowEmptyBoundary = false,
 ): number | undefined {
   const boundary = send.echoBoundary;
@@ -190,7 +190,8 @@ function findBoundaryExactMatch(
     const row = rows[candidate];
     if (rowSessionId(row) !== targetSession) continue;
     if (rowArchiveScope(row) !== boundaryScope) continue;
-    if (sameLaunchClaimed?.has(candidate)) {
+    const claimedAt = sameLaunchClaimed?.get(candidate);
+    if (claimedAt != null && claimedAt <= sendAt) {
       if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
       lastSkippedClaimed = candidate;
       continue;
@@ -216,12 +217,13 @@ function findSameLaunchOffsetExactMatch(
   rowStarts: ReadonlyMap<string, number>,
   send: ChatSend,
   targetSession: string | null | undefined,
-  sameLaunchClaimed?: ReadonlySet<number>,
+  sameLaunchClaimed?: ReadonlyMap<number, number>,
 ): number | undefined {
   const endOffset = send.echoBoundary?.endOffset;
   if (endOffset == null || !targetSession) return undefined;
   const wanted = normalizeChatText(send.content).toLowerCase();
   if (!wanted) return undefined;
+  const sendAt = send.flowAtMs ?? send.sentAtMs;
   let lastSkippedClaimed = -1;
   for (const candidate of users) {
     const row = rows[candidate];
@@ -229,7 +231,8 @@ function findSameLaunchOffsetExactMatch(
     if (rowArchiveScope(row) != null) continue;
     const start = rowStarts.get(row.id);
     if (start == null || start < endOffset) continue;
-    if (sameLaunchClaimed?.has(candidate)) {
+    const claimedAt = sameLaunchClaimed?.get(candidate);
+    if (claimedAt != null && claimedAt <= sendAt) {
       if (lastSkippedClaimed >= 0 && hasInterveningAssistant(rows, lastSkippedClaimed, candidate)) return undefined;
       lastSkippedClaimed = candidate;
       continue;
@@ -438,6 +441,19 @@ export function reconcileSends(
     return index > boundary && rowSession === authority?.sourceSessionId;
   };
 
+  const isSameLaunch = (send: ChatSend): boolean =>
+    authority?.sourceSessionId != null
+    && send.echoBoundary != null
+    && send.echoBoundary.sourceSessionId === authority.sourceSessionId
+    && send.echoBoundary.sessionBindingNonce === authority.sessionBindingNonce;
+  const sameLaunchClaimed = new Map<number, number>();
+  const markSameLaunchClaim = (send: ChatSend, rowIndex: number) => {
+    if (!isSameLaunch(send)) return;
+    const at = send.flowAtMs ?? send.sentAtMs;
+    const existing = sameLaunchClaimed.get(rowIndex);
+    if (existing == null || at < existing) sameLaunchClaimed.set(rowIndex, at);
+  };
+
   // Pass 1: reserve rows owned by exact host/ledger identities and persisted echoes before any unconfirmed send runs.
   for (const send of sends) {
     if (send.echoEligible === false) continue;
@@ -454,6 +470,7 @@ export function reconcileSends(
       });
     if (hostRow != null) {
       recorded.add(hostRow);
+      markSameLaunchClaim(send, hostRow);
       claim(send, hostRow);
       resolved.add(send.id);
       continue;
@@ -463,6 +480,7 @@ export function reconcileSends(
         : users.find((candidate) => !recorded.has(candidate) && rows[candidate].correlationId === send.correlationId);
       if (index != null) {
         recorded.add(index);
+        markSameLaunchClaim(send, index);
         claim(send, index);
         resolved.add(send.id);
       }
@@ -472,6 +490,7 @@ export function reconcileSends(
       const index = users.find(candidate => !recorded.has(candidate) && matchesMatchedRow(rows[candidate], send.matchedRow!));
       if (index != null) {
         recorded.add(index);
+        markSameLaunchClaim(send, index);
         claim(send, index);
         resolved.add(send.id);
         continue;
@@ -479,6 +498,7 @@ export function reconcileSends(
       // Multiple sends can share one merged JSONL record (distinct ordinals).
       const shared = users.find(candidate => matchesMatchedRow(rows[candidate], send.matchedRow!));
       if (shared != null) {
+        markSameLaunchClaim(send, shared);
         claim(send, shared);
         resolved.add(send.id);
         continue;
@@ -502,6 +522,7 @@ export function reconcileSends(
           && isRecordedEcho(send.echo!, rows[candidate]));
       if (index != null) {
         recorded.add(index);
+        markSameLaunchClaim(send, index);
         claim(send, index);
         resolved.add(send.id);
       }
@@ -509,7 +530,6 @@ export function reconcileSends(
   }
 
   // Pass 2: resolve remaining sends without ever stealing a Pass-1 reserved row or guessing from timestamps.
-  const sameLaunchClaimed = new Set<number>();
   for (const send of sends) {
     if (resolved.has(send.id)) continue;
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
@@ -585,6 +605,7 @@ export function reconcileSends(
       });
       if (index != null) {
         recorded.add(index);
+        markSameLaunchClaim(send, index);
         claim(send, index);
         continue;
       }
@@ -600,12 +621,11 @@ export function reconcileSends(
         && rows[candidate].correlationId === send.correlationId);
       if (byToken != null) {
         recorded.add(byToken);
+        markSameLaunchClaim(send, byToken);
         claim(send, byToken);
         continue;
       }
-      const sameLaunch = send.echoBoundary != null
-        && send.echoBoundary.sourceSessionId === session
-        && send.echoBoundary.sessionBindingNonce === authority?.sessionBindingNonce;
+      const sameLaunch = isSameLaunch(send);
       const allowEmptyBoundary = sameLaunch && windowStart == null && !hasHistoryGap;
       const byBoundary = findBoundaryExactMatch(
         rows, users, recorded, boundaryIndex, send, session,
@@ -615,7 +635,7 @@ export function reconcileSends(
         : undefined);
       if (byBoundary != null) {
         recorded.add(byBoundary);
-        if (sameLaunch) sameLaunchClaimed.add(byBoundary);
+        markSameLaunchClaim(send, byBoundary);
         claim(send, byBoundary);
         continue;
       }

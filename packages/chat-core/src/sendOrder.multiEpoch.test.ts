@@ -407,3 +407,124 @@ test("P1-5: same-launch and boundary-less uncertain sends never use fuzzy/covera
     "boundary-less uncertain send without exact token/row identity must stay uncertain",
   );
 });
+
+test("P2: a previously reconciled same-launch sibling never blocks a later queued sibling's exact echo across renders", () => {
+  const sentAt = BASE_MS;
+  const sharedBoundary = {
+    sourceSessionId: currentAuthority.sourceSessionId,
+    sessionBindingNonce: currentAuthority.sessionBindingNonce,
+    lastRowId: "prior",
+    endOffset: 500,
+  };
+  const sendA: ChatSend = {
+    id: "send-A",
+    content: "first",
+    sentAtMs: sentAt,
+    uncertain: true,
+    echoBoundary: sharedBoundary,
+  };
+  const sendB: ChatSend = {
+    id: "send-B",
+    content: "second",
+    sentAtMs: sentAt + 1_000,
+    uncertain: true,
+    echoBoundary: sharedBoundary,
+  };
+
+  // Stage 1: only row-A arrives; A reconciles while B stays pending/uncertain.
+  const stage1State = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 550 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("row-A", "user", "first", sentAt + 500),
+    ],
+  }).state;
+  const stage1 = projectTranscript(stage1State, [sendA, sendB]);
+  const echoA = stage1.echoes.get("send-A");
+  assert.ok(echoA, "stage 1 must reconcile send A to row-A");
+  assert.deepEqual(stage1.pending.map((s) => s.id), ["send-B"]);
+
+  // Stage 2: A now carries its persisted echo from Stage 1 (reserved in Pass 1), and row-B arrives consecutively.
+  const persistedA: ChatSend = { ...sendA, delivered: true, echo: echoA };
+  const stage2State = reduceTranscript(stage1State, {
+    kind: "delta",
+    authority: currentAuthority,
+    range: { start: 550, end: 600 },
+    rows: [msg("row-B", "user", "second", sentAt + 1_500)],
+  }).state;
+  const stage2 = projectTranscript(stage2State, [persistedA, sendB]);
+  assert.equal(stage2.echoes.get("send-A")?.timestampMs, sentAt + 500);
+  assert.equal(stage2.echoes.get("send-B")?.timestampMs, sentAt + 1_500, "stage 2 must reconcile send B to consecutive row-B");
+  assert.deepEqual(stage2.pending, []);
+
+  // Same-launch sibling with an exact ledger matchedRow on A and evicted lastRowId (offset-only) on B:
+  const matchedA: ChatSend = {
+    ...sendA,
+    delivered: true,
+    echoBoundary: { ...sharedBoundary, lastRowId: "evicted-prior" },
+    matchedRow: {
+      source: {
+        source_session_id: currentAuthority.sourceSessionId,
+        record: { kind: "structured", thread_id: currentAuthority.sourceSessionId, item_id: "row-A" },
+      },
+      ordinal: 1,
+    },
+  };
+  const evictedB: ChatSend = {
+    ...sendB,
+    echoBoundary: { ...sharedBoundary, lastRowId: "evicted-prior" },
+  };
+  const offsetOnlyState = reduceTranscript(
+    reduceTranscript(createTranscriptState(), {
+      kind: "snapshot",
+      authority: currentAuthority,
+      range: { start: 500, end: 550 },
+      rows: [msg("row-A", "user", "first", sentAt + 500)],
+    }).state,
+    {
+      kind: "delta",
+      authority: currentAuthority,
+      range: { start: 550, end: 600 },
+      rows: [msg("row-B", "user", "second", sentAt + 1_500)],
+    },
+  ).state;
+  const offsetResult = projectTranscript(offsetOnlyState, [matchedA, evictedB]);
+  assert.equal(offsetResult.echoes.get("send-A")?.timestampMs, sentAt + 500);
+  assert.equal(offsetResult.echoes.get("send-B")?.timestampMs, sentAt + 1_500, "offset matcher must skip Pass-1 same-launch sibling row-A");
+  assert.deepEqual(offsetResult.pending, []);
+
+  // Assistant-boundary guard: an intervening assistant reply between row-A and row-B blocks B.
+  const withAssistantBetween = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 700 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("row-A", "user", "first", sentAt + 500),
+      msg("reply-A", "assistant", "answer to first", sentAt + 800),
+      msg("row-B", "user", "second", sentAt + 1_500),
+    ],
+  }).state;
+  const blockedByAssistant = projectTranscript(withAssistantBetween, [persistedA, sendB]);
+  assert.equal(blockedByAssistant.echoes.has("send-B"), false, "assistant row between sibling rows must stop consecutive skip");
+  assert.deepEqual(blockedByAssistant.pending.map((s) => s.id), ["send-B"]);
+
+  // Distinct-row ownership guard: identical "yes" sends still cannot share a single row-A.
+  const yesA: ChatSend = { ...persistedA, content: "yes", echo: { content: "yes", timestampMs: sentAt + 500 } };
+  const yesB: ChatSend = { ...sendB, content: "yes" };
+  const singleYes = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 0, end: 550 },
+    rows: [
+      msg("prior", "assistant", "prior reply", sentAt - 5_000),
+      msg("row-A", "user", "yes", sentAt + 500),
+    ],
+  }).state;
+  const singleYesResult = projectTranscript(singleYes, [yesA, yesB]);
+  assert.equal(singleYesResult.echoes.has("send-A"), true);
+  assert.equal(singleYesResult.echoes.has("send-B"), false, "distinct-row ownership prevents B from stealing A's row");
+  assert.deepEqual(singleYesResult.pending.map((s) => s.id), ["send-B"]);
+});
