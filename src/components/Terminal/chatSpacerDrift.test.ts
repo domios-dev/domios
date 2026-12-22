@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
 import { chatAnchorShift, chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerFold, chatSpacerHeight,
-  matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
+  chatStableShiftAnchorAt, matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
 
 test("frame 4494 holds long-666 through a 701px spacer drop and 49px native upward motion", () => {
   const beforeScrollTop = 1273;
@@ -191,4 +191,12 @@ test("chatSpacerAfterLayout computes exact drift from a held currentOffset witho
     chatSpacerAfterLayout({ base: 0, drift: 0, shift: 2400, absorb: true, currentOffset: 1200 }),
     { drift: -1200, scrollBy: 0 },
   );
+});
+
+test("chatStableShiftAnchorAt prefers the first row starting inside the viewport over a straddling row", () => {
+  const rows = [{ id: "straddle", top: 0 }, { id: "visible", top: 450 }, { id: "below", top: 550 }];
+  const heights = [450, 100, 100];
+  assert.equal(chatStableShiftAnchorAt(rows, heights, 400, 500)?.id, "visible");
+  // Falls back to the straddling row when a single tall row spans the entire viewport.
+  assert.equal(chatStableShiftAnchorAt([{ id: "tall", top: 0 }, { id: "below", top: 2000 }], [2000, 100], 400, 500)?.id, "tall");
 });

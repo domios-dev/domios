@@ -87,6 +87,23 @@ export function chatShiftAnchorAt(rows: readonly ChatShiftAnchor[], heights: rea
   return rows[chatVisibleAnchorIndex(rows.map((row, index) => ({ ...row, height: heights[index] })), scrollTop)] ?? null;
 }
 
+/** Prefers the first visible row starting inside the viewport so height changes in a straddling row above never skew restores. */
+export function chatStableShiftAnchorAt(
+  rows: readonly ChatShiftAnchor[],
+  heights: readonly number[],
+  scrollTop: number,
+  viewportHeight: number,
+): ChatShiftAnchor | null {
+  if (viewportHeight > 0) {
+    const bottom = scrollTop + viewportHeight;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      if (heights[index] > 0 && row.top >= scrollTop && row.top < bottom) return row;
+    }
+  }
+  return chatShiftAnchorAt(rows, heights, scrollTop);
+}
+
 export function chatShiftAnchorsForViewport(
   rows: readonly ChatShiftAnchor[], heights: readonly number[], scrollTop: number, viewportHeight: number,
 ): ChatShiftAnchor[] {

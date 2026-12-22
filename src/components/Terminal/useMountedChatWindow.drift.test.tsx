@@ -504,4 +504,124 @@ describe("useMountedChatWindow spacer drift", () => {
     const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${targetAnchorId}"]`)!;
     expect(retained.getBoundingClientRect().top).toBe(topBeforeScroll + 60);
   });
+
+  it("compensates idle image growth above the anchor on load before rAF or ResizeObserver", async () => {
+    viewportHeight = 700;
+    userScrolling.current = false;
+    followTailRef.current = false;
+    heights.set("m0", 305);
+    heights.set("m1", 108);
+    heights.set("m2", 450);
+    heights.set("m3", 100);
+    scrollTop = 0;
+    await act(async () => root.render(<Harness />));
+    await scrollTo(520);
+
+    const above = mountedRows().find((row) => row.dataset.chatWindowRow === "m0")!;
+    const reader = mountedRows().find((row) => row.dataset.chatWindowRow === "m3")!;
+    expect(api.range.start).toBe(0);
+    expect(above.getBoundingClientRect().bottom).toBeLessThan(0);
+    const beforeTop = reader.getBoundingClientRect().top;
+    expect(beforeTop).toBe(343);
+
+    const img = document.createElement("img");
+    above.appendChild(img);
+    frames = [];
+    heights.set("m0", 864);
+    act(() => { img.dispatchEvent(new Event("load")); });
+
+    // Already compensated before any rAF callback or ResizeObserver delivery runs.
+    expect(reader.getBoundingClientRect().top).toBe(beforeTop);
+    expect(scroller!.scrollTop).toBe(520 + (864 - 305));
+
+    resize(above);
+    expect(reader.getBoundingClientRect().top).toBe(beforeTop);
+    expect(scroller!.scrollTop).toBe(520 + (864 - 305));
+  });
+
+  it("holds the reading row through delayed image load during a slow upward scroll step", async () => {
+    viewportHeight = 900;
+    userScrolling.current = false;
+    followTailRef.current = false;
+    scrollTop = 4500;
+    await act(async () => root.render(<Harness />));
+    await scrollTo(4500);
+
+    const above = mountedRows()[1]!;
+    const aboveId = above.dataset.chatWindowRow!;
+    expect(above.getBoundingClientRect().bottom).toBeLessThan(0);
+    const reader = mountedRows().find((row) => row.getBoundingClientRect().top >= 0 && row.getBoundingClientRect().top < viewportHeight)!;
+    const readerId = reader.dataset.chatWindowRow!;
+    const beforeTop = reader.getBoundingClientRect().top;
+
+    const img = document.createElement("img");
+    above.appendChild(img);
+    userScrolling.current = true;
+    writes = 0;
+
+    // Delayed tall image (+675px) finishes loading during an owned upward step before rAF/ResizeObserver.
+    heights.set(aboveId, 775);
+    act(() => { img.dispatchEvent(new Event("load")); });
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop);
+    expect(writes).toBe(0);
+
+    await scrollTo(scrollTop - 56);
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop + 56);
+    expect(writes).toBe(0);
+
+    resize(above);
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop + 56);
+    expect(writes).toBe(0);
+
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop + 56);
+    expect(writes).toBe(1);
+  });
+
+  it("compensates same-frame growth above the prior viewport top when an upward scroll crosses that row", async () => {
+    viewportHeight = 500;
+    userScrolling.current = false;
+    followTailRef.current = false;
+    scrollTop = 2500;
+    await act(async () => root.render(<Harness />));
+    await scrollTo(2500);
+
+    const target = mountedRows().find((row) => row.getBoundingClientRect().top >= 0)!;
+    const straddlingId = target.dataset.chatWindowRow!;
+    const startTop = contentTop(target) + 20;
+    await scrollTo(startTop);
+
+    const straddling = host.querySelector<HTMLElement>(`[data-chat-window-row="${straddlingId}"]`)!;
+    expect(straddling.getBoundingClientRect().top).toBe(-20);
+    expect(straddling.getBoundingClientRect().bottom).toBe(80);
+    const reader = mountedRows().find((row) => row.getBoundingClientRect().top >= 0)!;
+    const readerId = reader.dataset.chatWindowRow!;
+    const beforeReaderTop = reader.getBoundingClientRect().top;
+
+    userScrolling.current = true;
+    writes = 0;
+    frames = [];
+    // Row above before.scrollTop grows +628px in the same frame an upward step (-56px) crosses its top edge.
+    heights.set(straddlingId, 728);
+    await act(async () => {
+      scrollTop = startTop - 56;
+      scroller!.dispatchEvent(new Event("scroll"));
+    });
+
+    // Compensated synchronously on scroll before rAF or ResizeObserver runs.
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeReaderTop + 56);
+    expect(writes).toBe(0);
+
+    await act(async () => {
+      const callbacks = frames.splice(0);
+      for (const callback of callbacks) callback(0);
+    });
+    resize(straddling);
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeReaderTop + 56);
+
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeReaderTop + 56);
+  });
 });

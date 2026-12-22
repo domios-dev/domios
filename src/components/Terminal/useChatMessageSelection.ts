@@ -180,7 +180,9 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
     const blockMode = selectionActive(live.current.state);
     if (blockMode || (event.shiftKey && !nativeTextSelected())) {
       event.preventDefault();
-      if (editable(document.activeElement)) event.currentTarget.focus({ preventScroll: true });
+      if (editable(document.activeElement) || !surfaceRef.current?.contains(document.activeElement)) {
+        event.currentTarget.focus({ preventScroll: true });
+      }
       dispatch({ type: "dragStart", id, order: live.current.index.order, extend: event.shiftKey && blockMode });
       press.current = { id, y: event.clientY, dragging: true };
       track();
@@ -189,11 +191,13 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
     if (!inGutter) return;
     if (!target.closest(INTERACTIVE)) {
       event.preventDefault();
-      if (editable(document.activeElement)) event.currentTarget.focus({ preventScroll: true });
+      if (editable(document.activeElement) || !surfaceRef.current?.contains(document.activeElement)) {
+        event.currentTarget.focus({ preventScroll: true });
+      }
     }
     press.current = { id, y: event.clientY, dragging: false };
     track();
-  }, [track]);
+  }, [surfaceRef, track]);
 
   const onKeyDown = useLatestCallback((event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
