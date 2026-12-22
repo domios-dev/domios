@@ -414,4 +414,44 @@ const baseCtx: RuntimeContext = {
   }
 }
 
+// 7. Turnless interrupt (session/cancel) is permitted while ACP native compaction is running and refused after it settles.
+{
+  const cmpCtx = { ...baseCtx, tabId: "acp-compact-stop" };
+  const initOp: Operation = { kind: "initialize" };
+  const initPlan = runtimePlan(cmpCtx, initOp);
+  runtimeResponse(cmpCtx, initOp, initPlan.state, {
+    kind: "success",
+    value: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+  });
+  const openOp: Operation = { kind: "openThread", instructions: "", settings: {} };
+  const openPlan = runtimePlan(cmpCtx, openOp);
+  runtimeResponse(cmpCtx, openOp, openPlan.state, { kind: "success", value: { sessionId: "sess-acp-cmp" } });
+  const bound = { ...cmpCtx, threadId: "sess-acp-cmp" };
+  runtimeReduce(bound, null, [{
+    kind: "notification",
+    method: "session/update",
+    params: {
+      sessionId: "sess-acp-cmp",
+      update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact" }] },
+    },
+  }]);
+
+  assert.equal(runtimePlan(bound, { kind: "interrupt", threadId: "sess-acp-cmp" }).action.kind, "refused");
+  const compactOp: Operation = { kind: "control", threadId: "sess-acp-cmp", action: "compact", value: { typed: false } };
+  const compactPlan = runtimePlan(bound, compactOp);
+  assert.equal(compactPlan.action.kind, "request");
+
+  const cancelPlan = runtimePlan(bound, { kind: "interrupt", threadId: "sess-acp-cmp" });
+  assert.equal(cancelPlan.action.kind, "notification");
+  if (cancelPlan.action.kind === "notification") {
+    assert.equal(cancelPlan.action.notification.method, "session/cancel");
+  }
+
+  runtimeResponse(bound, compactOp, compactPlan.state, {
+    kind: "error",
+    error: { code: -32603, message: "cancelled" },
+  });
+  assert.equal(runtimePlan(bound, { kind: "interrupt", threadId: "sess-acp-cmp" }).action.kind, "refused");
+}
+
 console.log("✓ ACP UX polish: auto-title, boolean/grouped configOptions, calm stopReason, HTTP MCP fallback, and resume->load fallback");

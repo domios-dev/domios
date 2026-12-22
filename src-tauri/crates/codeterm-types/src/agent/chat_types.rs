@@ -557,9 +557,31 @@ impl ChatMsg {
         self.segments = parsed;
     }
 
+    fn preserves_literal_owner_segments(&self) -> bool {
+        if self.kind != "user"
+            || self.segments_version != Some(codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION)
+        {
+            return false;
+        }
+        let Some(segments) = self.segments.as_deref() else {
+            return false;
+        };
+        let has_frame = segments.iter().any(|segment| {
+            matches!(
+                segment,
+                codeterm_wire::envelope::MessageSegment::Frame { .. }
+                    | codeterm_wire::envelope::MessageSegment::UnknownFrame { .. }
+                    | codeterm_wire::envelope::MessageSegment::PartialFrame { .. }
+            )
+        });
+        !has_frame
+            && segments == codeterm_wire::envelope::parse_envelope_without_frames(&self.content)
+    }
+
     pub fn with_segments(mut self) -> Self {
-        // Host source evidence cannot be reconstructed from a claimed frame in display content.
-        if self.inbound_kind.is_none() {
+        // Host source evidence cannot be reconstructed from a claimed frame in display content,
+        // and literal owner text must never be reparsed into an agent frame across cache/restore.
+        if self.inbound_kind.is_none() && !self.preserves_literal_owner_segments() {
             self.refresh_segments();
         }
         self

@@ -279,7 +279,9 @@ async fn operate_with_policy(
     let context = session.context.lock().clone();
     let current = binding(&context)?;
     if request.action == RuntimeThreadHistoryAction::Fork
-        && (context.active_turn_id.is_some() || !context.active_turns.is_empty())
+        && (context.active_turn_id.is_some()
+            || !context.active_turns.is_empty()
+            || session.compaction.lock().is_compacting(context.epoch))
     {
         return Err("An active source thread cannot be forked".into());
     }

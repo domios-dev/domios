@@ -1059,7 +1059,7 @@ export class ClaudeSdkSessionManager {
     this.#requireInitialized();
     this.#cancelPendingControls("Turn interrupted by owner");
     return interruptSessionTurn({
-      params, getActive: () => this.activeTurn, startingTurns: this.startingTurns, session: this.session,
+      params, getActive: () => this.activeTurn, getCompaction: () => this.compaction, startingTurns: this.startingTurns, session: this.session,
       cancelIdleTail: () => { this.#cancelSuggestionTail(); }, stopHost: (active) => this.#stopHost(active),
     });
   }
