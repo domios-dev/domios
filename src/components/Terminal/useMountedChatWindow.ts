@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { unlockPendingChatImage } from "@codeterm/chat-ui";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity } from "./chatGestureTraceRuntime";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
@@ -563,15 +564,24 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       if (!programmatic) {
         if (el.scrollTop > 0 || userScrollingRef?.current) startIntentRef.current = "none";
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, chatNativeScrollTop(el), performance.now());
-        if (!followTailRef.current || userScrollingRef?.current) {
-          const before = anchorFrameRef.current;
-          if (before && (el.scrollHeight !== before.scrollHeight || el.clientHeight !== before.clientHeight)) {
-            const placed = reconcileLayout(undefined, false, false);
-            syncMeasuredHeights(placed?.measured ?? null, false);
-          }
-        }
       } else if (followTailRef.current && driftRef.current === 0) {
         return;
+      }
+      if (!followTailRef.current || userScrollingRef?.current) {
+        const before = anchorFrameRef.current;
+        const contentHeight = contentRef.current?.getBoundingClientRect().height;
+        if (
+          before
+          && (
+            el.scrollHeight !== before.scrollHeight
+            || el.clientHeight !== before.clientHeight
+            || (contentHeight != null && Math.abs(contentHeight - before.naturalHeight) > 0.5)
+          )
+        ) {
+          layoutEpochRef.current += 1;
+          const placed = reconcileLayout(undefined, false, false);
+          syncMeasuredHeights(placed?.measured ?? null, false);
+        }
       }
       if (frame != null) return;
       frame = window.requestAnimationFrame(() => {
@@ -593,10 +603,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const el = scrollRef.current;
     if (!active || !el) return;
     const ElementCtor = el.ownerDocument.defaultView?.HTMLElement ?? HTMLElement;
-    const onMediaLoad = (event: Event) => {
-      if (!live.current.active || el.clientHeight === 0) return;
+    const onMediaSettle = (event: Event) => {
       const target = event.target;
       if (!(target instanceof ElementCtor)) return;
+      unlockPendingChatImage(target);
+      if (!live.current.active || el.clientHeight === 0) return;
       const row = target.closest<HTMLElement>("[data-chat-window-row]");
       if (!row && !contentRef.current?.contains(target)) return;
       if (followTailRef.current && !userScrollingRef?.current) {
@@ -610,9 +621,11 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
         updateMountedRange(placed, userScrollingRef?.current ?? false, true);
       }
     };
-    el.addEventListener("load", onMediaLoad, true);
+    el.addEventListener("load", onMediaSettle, true);
+    el.addEventListener("error", onMediaSettle, true);
     return () => {
-      el.removeEventListener("load", onMediaLoad, true);
+      el.removeEventListener("load", onMediaSettle, true);
+      el.removeEventListener("error", onMediaSettle, true);
     };
   }, [active, followTailRef, readViewport, reconcileLayout, scrollRef, sessionKey, syncMeasuredHeights, updateMountedRange, userScrollingRef]);
 

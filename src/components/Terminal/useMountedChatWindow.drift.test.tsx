@@ -1,6 +1,7 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
 import { chatNativeScrollTop } from "./chatViewport";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 
@@ -8,6 +9,8 @@ import { useMountedChatWindow } from "./useMountedChatWindow";
 let viewportHeight = 300;
 const rows = Array.from({ length: 60 }, (_, index) => ({ msg: { id: `m${index}` } }));
 const heights = new Map(rows.map(({ msg }) => [msg.id, 100]));
+const imageExtraHeights = new Map<string, number>();
+const rowImages = new Map<string, string>();
 let host: HTMLElement;
 let root: Root;
 let api: ReturnType<typeof useMountedChatWindow>;
@@ -19,7 +22,15 @@ const followTailRef = { current: false };
 
 function extent(element: Element): number {
   const html = element as HTMLElement;
-  if (html.dataset.chatWindowRow) return heights.get(html.dataset.chatWindowRow) ?? 0;
+  if (html.dataset.chatWindowRow) {
+    const id = html.dataset.chatWindowRow;
+    const base = heights.get(id) ?? 0;
+    const img = html.querySelector<HTMLImageElement>("img");
+    if (!img) return base;
+    // Mirrors Blink: while data-chat-img-pending="pending" locks height:0px, IHDR bytes cannot expand the row;
+    // once unlocked on load (or reserved via cached aspect-ratio), the image contributes its decoded height.
+    return img.dataset.chatImgPending === "pending" ? base : base + (imageExtraHeights.get(id) ?? 0);
+  }
   if (html.style.height) return Number.parseFloat(html.style.height) || 0;
   return Math.max(Number.parseFloat(html.style.minHeight) || 0,
     Array.from(element.children).reduce((sum, child) => sum + extent(child), 0));
@@ -84,7 +95,11 @@ function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefix
     {prefixHeight > 0 && <div data-testid="prefix" style={{ height: prefixHeight }} />}
     <div ref={api.topSpacerRef} data-testid="spacer" />
     <div ref={api.rowsRef}>
-    {list.slice(api.range.start, api.range.end).map(({ msg }) => <div key={msg.id} data-chat-window-row={msg.id} />)}
+    {list.slice(api.range.start, api.range.end).map(({ msg }) => (
+      <div key={msg.id} data-chat-window-row={msg.id}>
+        {rowImages.has(msg.id) && <MarkdownImage src={rowImages.get(msg.id)} alt={msg.id} />}
+      </div>
+    ))}
     </div>
     <div ref={api.bottomSpacerRef} />
     </div></div>
@@ -102,6 +117,9 @@ beforeEach(() => {
   onRectRead = null;
   userScrolling.current = true;
   for (const { msg } of rows) heights.set(msg.id, 100);
+  imageExtraHeights.clear();
+  rowImages.clear();
+  clearRememberedChatImageSizes();
   observers = [];
   observeCalls = new Map();
   frames = [];
@@ -623,5 +641,133 @@ describe("useMountedChatWindow spacer drift", () => {
     userScrolling.current = false;
     act(() => { api.finishLayoutGesture(); });
     expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeReaderTop + 56);
+  });
+
+  it("holds newly mounted images during desktop wheel paging after Home then End with zero reversals", async () => {
+    viewportHeight = 900;
+    const longRows = Array.from({ length: 220 }, (_, index) => ({ msg: { id: `stress-row-${String(index).padStart(3, "0")}` } }));
+    for (const { msg } of longRows) heights.set(msg.id, 110);
+    rowImages.set("stress-row-126", "/qa-stress-assets/126.png");
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness list={longRows} />));
+
+    // Home -> End, leaving middle rows 041..179 unmounted until wheel paging reaches them.
+    await act(async () => { api.jumpToTop(false); });
+    await act(async () => { api.applyViewportIntent({ kind: "start" }); });
+    expect(api.range.start).toBe(0);
+    await act(async () => { api.jumpToTail(); });
+    await act(async () => { api.applyViewportIntent({ kind: "tail" }); });
+    expect(host.querySelector('[data-chat-window-row="stress-row-126"]')).toBeNull();
+
+    followTailRef.current = false;
+    userScrolling.current = true;
+    const stepPx = Math.round(viewportHeight * 0.68);
+    // Wheel up until row 126 mounts above row 130.
+    while (!host.querySelector('[data-chat-window-row="stress-row-126"]') && scrollTop > 0) {
+      await scrollTo(Math.max(0, scrollTop - stepPx));
+    }
+    const row126 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-126"]')!;
+    const img126 = row126.querySelector<HTMLImageElement>("img")!;
+    expect(img126.dataset.chatImgPending).toBe("pending");
+    expect(img126.style.height).toBe("0px");
+
+    // Pick a visible row below row 126 (e.g. row 130 or first visible row below 126).
+    const reader = mountedRows().find((row) => row.getBoundingClientRect().top >= 0 && row.getBoundingClientRect().top < viewportHeight && Number(row.dataset.chatWindowRow!.slice(-3)) > 126)!;
+    const readerId = reader.dataset.chatWindowRow!;
+    const beforeTop = reader.getBoundingClientRect().top;
+    const beforeHeight = scroller!.scrollHeight;
+
+    // Simulate Blink parsing IHDR (+615px) before firing load: pending height:0px prevents any uncompensated jump.
+    imageExtraHeights.set("stress-row-126", 615);
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop);
+    expect(scroller!.scrollHeight).toBe(beforeHeight);
+
+    // Load fires: capture-phase listener unlocks the image and compensates in the same turn, with zero reversal.
+    Object.defineProperties(img126, {
+      naturalWidth: { configurable: true, value: 2200 },
+      naturalHeight: { configurable: true, value: 1200 },
+      complete: { configurable: true, value: true },
+    });
+    writes = 0;
+    act(() => { img126.dispatchEvent(new Event("load")); });
+    expect(img126.dataset.chatImgPending).toBeUndefined();
+    expect(img126.style.height).toBe("");
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop);
+    expect(writes).toBe(0);
+
+    // Subsequent upward wheel step moves monotonically with zero reversal, and gesture end folds cleanly.
+    await scrollTo(Math.max(0, scrollTop - stepPx));
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop + stepPx);
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(host.querySelector<HTMLElement>(`[data-chat-window-row="${readerId}"]`)!.getBoundingClientRect().top).toBe(beforeTop + stepPx);
+  });
+
+  it("holds visible row 004 at base 0 when image 002 grows during active touch momentum, including reaching scrollTop 0", async () => {
+    viewportHeight = 844;
+    const phoneRows = Array.from({ length: 60 }, (_, index) => ({ msg: { id: `stress-row-${String(index).padStart(3, "0")}` } }));
+    for (const { msg } of phoneRows) heights.set(msg.id, 120);
+    heights.set("stress-row-000", 260);
+    heights.set("stress-row-001", 90);
+    heights.set("stress-row-002", 305);
+    heights.set("stress-row-003", 90);
+    heights.set("stress-row-004", 200);
+    userScrolling.current = false;
+    scrollTop = 0;
+    await act(async () => root.render(<Harness list={phoneRows} />));
+    followTailRef.current = false;
+    await scrollTo(700);
+
+    const row002 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-002"]')!;
+    const row004 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-004"]')!;
+    expect(api.range.start).toBe(0);
+    expect(row002.getBoundingClientRect().bottom).toBeLessThan(0);
+    const beforeTop = row004.getBoundingClientRect().top;
+
+    // Active touch momentum when delayed image 002 grows from 305px to 864px (+559px).
+    const img = document.createElement("img");
+    row002.appendChild(img);
+    userScrolling.current = true;
+    writes = 0;
+    heights.set("stress-row-002", 864);
+    act(() => { img.dispatchEvent(new Event("load")); });
+
+    expect(row004.getBoundingClientRect().top).toBe(beforeTop);
+    expect(writes).toBe(0);
+
+    // Upward momentum continues all the way to scrollTop 0: negative translation must fold into scrollTop, not drop.
+    await scrollTo(0);
+    expect(row004.getBoundingClientRect().top).toBe(beforeTop + 700);
+    expect(scroller!.scrollTop).toBe(559);
+
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(row004.getBoundingClientRect().top).toBe(beforeTop + 700);
+    expect(scroller!.scrollTop).toBe(559);
+  });
+
+  it("holds detached phone row 205 within 0px when a streaming delta appends below the viewport", async () => {
+    viewportHeight = 844;
+    const phoneRows = Array.from({ length: 220 }, (_, index) => ({ msg: { id: `stress-row-${String(index).padStart(3, "0")}` } }));
+    for (const { msg } of phoneRows) heights.set(msg.id, 140);
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness list={phoneRows} />));
+    followTailRef.current = false;
+
+    // Scroll to stress-row-205.
+    const row205Offset = 205 * 140;
+    await scrollTo(row205Offset - 50);
+    const row205 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-205"]')!;
+    const beforeTop = row205.getBoundingClientRect().top;
+    expect(beforeTop).toBe(50);
+
+    // Append a live streaming message below the viewport while detached.
+    heights.set("STRESS-LIVE-1", 110);
+    const nextRows = [...phoneRows, { msg: { id: "STRESS-LIVE-1" } }];
+    await act(async () => root.render(<Harness list={nextRows} />));
+    const afterTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-205"]')!.getBoundingClientRect().top;
+    expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(2);
   });
 });

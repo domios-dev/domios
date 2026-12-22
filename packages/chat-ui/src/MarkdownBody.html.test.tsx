@@ -653,6 +653,41 @@ test("non-html fences still render as code, not previews", async () => {
   assert(host.querySelector("[data-testid='chat-code-block']"), "ts fence renders a code block");
 });
 
+test("markdown images hold zero height until load and reserve cached dimensions on remount", async () => {
+  const { clearRememberedChatImageSizes } = await import("./MarkdownImage");
+  clearRememberedChatImageSizes();
+  const src = "data:image/png;base64,iVBORw0KGgo=";
+  const first = await render(<RichMarkdown text={`![fixture](${src})`} />);
+  try {
+    const img = first.host.querySelector<HTMLImageElement>("img")!;
+    assert(img, "markdown image renders");
+    assert(img.dataset.chatImgPending === "pending" && img.style.height === "0px", "unloaded image is held at 0px until load");
+    Object.defineProperties(img, {
+      naturalWidth: { configurable: true, value: 2200 },
+      naturalHeight: { configurable: true, value: 1200 },
+      complete: { configurable: true, value: true },
+    });
+    await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
+    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load releases the height hold");
+  } finally {
+    await act(async () => first.root.unmount());
+    first.host.remove();
+  }
+
+  const second = await render(<RichMarkdown text={`![fixture](${src})`} />);
+  try {
+    const img = second.host.querySelector<HTMLImageElement>("img")!;
+    assert(img.dataset.chatImgPending === "cached", "remounted image reuses cached dimensions");
+    assert(img.style.width === "2200px" && img.style.aspectRatio === "2200 / 1200", "remount reserves aspect ratio");
+    await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
+    assert(img.dataset.chatImgPending === undefined && img.style.width === "" && img.style.aspectRatio === "", "error clears reservation");
+  } finally {
+    await act(async () => second.root.unmount());
+    second.host.remove();
+    clearRememberedChatImageSizes();
+  }
+});
+
 let failures = 0;
 for (const [name, fn] of tests) {
   try {
