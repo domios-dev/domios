@@ -288,6 +288,15 @@ async function scrollTo(top: number): Promise<void> {
   await flushFrames();
 }
 
+async function scrollUntilMounted(id: string): Promise<HTMLElement> {
+  for (let step = 0; step < 30; step += 1) {
+    const found = host.querySelector<HTMLElement>(`[data-chat-window-row="${id}"]`);
+    if (found) return found;
+    await scrollTo(Math.max(0, scroller().scrollTop - 400));
+  }
+  throw new Error(`Row ${id} did not mount while scrolling up`);
+}
+
 beforeEach(() => {
   viewportHeight = 800;
   followTail = { current: true };
@@ -347,9 +356,8 @@ describe("chat disclosure expand and collapse anchoring", () => {
     await act(async () => root.render(<MountedHarness list={rows} />));
     await flushFrames();
 
-    // Move up from tail so row 208 is mounted and visible with rows 209-210 below it.
-    await scrollTo(scroller().scrollTop - 2200);
-    const row208 = rowEl("stress-row-208");
+    // Move up from tail until row 208 is mounted and visible with rows 209-210 below it.
+    const row208 = await scrollUntilMounted("stress-row-208");
     const fullView = buttonIn("stress-row-208", "Full view");
     // Place row 208 so its Full view toggle and rows 209-210 are inside the viewport.
     await scrollTo(scroller().scrollTop + fullView.getBoundingClientRect().top - 360);
@@ -443,7 +451,7 @@ describe("chat disclosure expand and collapse anchoring", () => {
     await act(async () => root.render(<MountedHarness list={rows} />));
     await flushFrames();
 
-    await scrollTo(scroller().scrollTop - 2200);
+    await scrollUntilMounted("row-25");
     const fullView = buttonIn("row-25", "Full view");
     await act(async () => {
       fullView.click();
