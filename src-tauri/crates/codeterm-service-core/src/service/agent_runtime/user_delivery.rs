@@ -914,11 +914,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             || !super::turn_requests::boundary::has_tool_boundary(&session);
         let is_stop_continuation =
             stop_continuation::is_continuation_candidate(svc, tab, &session, &context, &record)?;
-        let batch_max_seq = digest
-            .as_ref()
-            .and_then(|d| d.members.iter().map(|(m, _)| m.acceptance_sequence).max())
-            .unwrap_or(record.acceptance_sequence)
-            .max(record.acceptance_sequence);
+        let batch_max_seq = digest.as_ref().map_or(record.acceptance_sequence, |digest| {
+            digest.max_acceptance_sequence(record.acceptance_sequence)
+        });
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =

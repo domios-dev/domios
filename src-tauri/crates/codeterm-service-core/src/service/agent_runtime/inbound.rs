@@ -589,6 +589,13 @@ pub(super) struct Digest {
 }
 
 impl Digest {
+    pub(super) fn max_acceptance_sequence(&self, head_sequence: u64) -> u64 {
+        self.members
+            .iter()
+            .map(|(record, _)| record.acceptance_sequence)
+            .fold(head_sequence, u64::max)
+    }
+
     pub(super) fn keep_sends_separate(&self, session: &Session) {
         let sends = std::iter::once(self.head.clone()).chain(
             self.members

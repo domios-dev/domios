@@ -41,8 +41,9 @@ impl Completions {
         self.sequence
     }
     /// Several observers report one turn end; only the first of them advances the sequence.
+    /// Generic completion stays separate from verified natural completion (`record_with_detail(..., true)`).
     pub fn record(&mut self, thread: &str, turn: &str) {
-        self.record_with_detail(thread, turn, true);
+        self.record_with_detail(thread, turn, false);
     }
     pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) {
         if let Some((tracked, turns)) = &mut self.transcript_turns {

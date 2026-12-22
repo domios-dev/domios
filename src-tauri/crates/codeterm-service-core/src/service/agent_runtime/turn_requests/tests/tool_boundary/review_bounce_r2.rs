@@ -185,8 +185,8 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
     );
     assert!(store.queued(&tab).unwrap()[0].held_after_stop);
 
-    // 3. Even WITH a bound turn_id, an interrupted/failed completion or missing restored completion
-    // MUST NOT release on restart.
+    // 3. Even WITH a bound turn_id, an interrupted/failed completion (including via generic
+    // record_completed_turn / Idle(Interrupted)) MUST NOT mark natural completion or release on restart.
     store
         .set_stop_continuation(
             &tab,
@@ -198,10 +198,27 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
             }),
         )
         .unwrap();
-    session
-        .completions
-        .lock()
-        .record_with_detail("own-thread", "turn-cont-exact", false);
+    engine::record_completed_turn(&session, "own-thread", Some("turn-cont-exact"));
+    assert!(
+        !session
+            .completions
+            .lock()
+            .contains_natural("own-thread", "turn-cont-exact"),
+        "generic record_completed_turn must never mark a turn as naturally completed"
+    );
+    crate::async_runtime::block_on(publish_idle(
+        svc,
+        &session,
+        Some("turn-cont-exact"),
+        Some(RuntimeTurnDetail::Interrupted),
+    ));
+    assert!(
+        !session
+            .completions
+            .lock()
+            .contains_natural("own-thread", "turn-cont-exact"),
+        "interrupted Idle must never mark natural completion"
+    );
     assert!(
         !user_delivery_mod::reconcile_idle_after_restart(svc, &tab, &session),
         "non-natural (interrupted/failed) completion must not release parked envelopes"
