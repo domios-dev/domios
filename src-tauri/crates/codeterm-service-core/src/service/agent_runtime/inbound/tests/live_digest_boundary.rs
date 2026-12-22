@@ -89,7 +89,11 @@ fn capabilities() -> FixtureCapabilities {
     }
 }
 
-fn live_echo(item_id: &str, wire: &str, attachments: &[codeterm_types::agent::chat_types::ChatAttachment]) -> ChatMsg {
+fn live_echo(
+    item_id: &str,
+    wire: &str,
+    attachments: &[codeterm_types::agent::chat_types::ChatAttachment],
+) -> ChatMsg {
     ChatMsg {
         id: item_id.into(),
         kind: "user".into(),
@@ -99,7 +103,10 @@ fn live_echo(item_id: &str, wire: &str, attachments: &[codeterm_types::agent::ch
     }
 }
 
-fn emitted_chat_rows(fixture: &crate::service::test_fixture::ServiceFixture, tab: &str) -> Vec<Value> {
+fn emitted_chat_rows(
+    fixture: &crate::service::test_fixture::ServiceFixture,
+    tab: &str,
+) -> Vec<Value> {
     let topic = format!("tab-chat-msg-{tab}");
     fixture
         .ui
@@ -119,7 +126,10 @@ fn emitted_chat_rows(fixture: &crate::service::test_fixture::ServiceFixture, tab
 
 fn assert_no_raw_owner_digest(rows: &[Value], label: &str) {
     for row in rows {
-        let content = row.get("content").and_then(Value::as_str).unwrap_or_default();
+        let content = row
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let from_context = row.get("fromContext").and_then(Value::as_str);
         let inbound_kind = row.get("inboundKind").and_then(Value::as_str);
         assert!(
@@ -194,7 +204,11 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
 
     match trigger {
         FlushTrigger::Stop => {
-            let queued_records = svc.pending_delivery_payloads.user_sends.queued(&tab).unwrap();
+            let queued_records = svc
+                .pending_delivery_payloads
+                .user_sends
+                .queued(&tab)
+                .unwrap();
             let current = session.context.lock().clone();
             let admissions = StopAdmissions::capture(queued_records, &current.binding_nonce);
             session.maps.lock().mark_stop_batch(&current, admissions);
@@ -341,7 +355,11 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
                 thread_id: thread.clone(),
                 item: live_echo("provider-echo-1", &wire, &wire_attachments),
             }]);
-            send_batch(vec![turn_state(&thread, expected_turn, RuntimeTurnState::Idle)]);
+            send_batch(vec![turn_state(
+                &thread,
+                expected_turn,
+                RuntimeTurnState::Idle,
+            )]);
         }
         EchoOrdering::EchoWithDifferentId => {
             send_batch(vec![
@@ -435,12 +453,18 @@ fn stop_echo_with_different_id_never_emits_raw_owner_digest() {
 
 #[test]
 fn natural_turn_end_echo_before_evidence_never_emits_raw_owner_digest() {
-    run_case(FlushTrigger::NaturalTurnEnd, EchoOrdering::EchoBeforeEvidence);
+    run_case(
+        FlushTrigger::NaturalTurnEnd,
+        EchoOrdering::EchoBeforeEvidence,
+    );
 }
 
 #[test]
 fn natural_turn_end_evidence_before_echo_never_emits_raw_owner_digest() {
-    run_case(FlushTrigger::NaturalTurnEnd, EchoOrdering::EvidenceBeforeEcho);
+    run_case(
+        FlushTrigger::NaturalTurnEnd,
+        EchoOrdering::EvidenceBeforeEcho,
+    );
 }
 
 #[test]

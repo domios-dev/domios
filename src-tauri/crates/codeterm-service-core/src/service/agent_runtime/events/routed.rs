@@ -205,15 +205,16 @@ impl RuntimeMaps {
                         && (stored.item.runtime_source_item_id.as_ref() == Some(item_id)
                             || evidence.contains(&(send_id.clone(), Some(item_id.clone()))))
                 });
-                let matched_digest =
-                    if let Some(digest) = self.owner_digests.iter_mut().find(|digest| {
-                        digest.thread == *thread_id && digest.send_id == *send_id
-                    }) {
-                        digest.remember_source(item_id);
-                        true
-                    } else {
-                        false
-                    };
+                let matched_digest = if let Some(digest) = self
+                    .owner_digests
+                    .iter_mut()
+                    .find(|digest| digest.thread == *thread_id && digest.send_id == *send_id)
+                {
+                    digest.remember_source(item_id);
+                    true
+                } else {
+                    false
+                };
                 if !matched_item && !matched_digest {
                     return None;
                 }
