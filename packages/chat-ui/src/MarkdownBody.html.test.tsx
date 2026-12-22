@@ -657,7 +657,7 @@ test("markdown images hold zero height until load and reserve cached dimensions 
   const { clearRememberedChatImageSizes } = await import("./MarkdownImage");
   clearRememberedChatImageSizes();
   const src = "data:image/png;base64,iVBORw0KGgo=";
-  const first = await render(<RichMarkdown text={`![fixture](${src})`} />);
+  const first = await render(<RichMarkdown text={`<img src="${src}" alt="fixture">`} />);
   try {
     const img = first.host.querySelector<HTMLImageElement>("img")!;
     assert(img, "markdown image renders");
@@ -674,7 +674,7 @@ test("markdown images hold zero height until load and reserve cached dimensions 
     first.host.remove();
   }
 
-  const second = await render(<RichMarkdown text={`![fixture](${src})`} />);
+  const second = await render(<RichMarkdown text={`<img src="${src}" alt="fixture">`} />);
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
     assert(img.dataset.chatImgPending === "cached", "remounted image reuses cached dimensions");

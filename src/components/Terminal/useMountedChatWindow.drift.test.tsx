@@ -756,9 +756,13 @@ describe("useMountedChatWindow spacer drift", () => {
     await act(async () => root.render(<Harness list={phoneRows} />));
     followTailRef.current = false;
 
-    // Scroll to stress-row-205.
-    const row205Offset = 205 * 140;
-    await scrollTo(row205Offset - 50);
+    // Walk up from the tail until stress-row-205 is mounted and position it 50px below the top edge.
+    await scrollTo(scroller!.scrollHeight - viewportHeight);
+    while (!host.querySelector('[data-chat-window-row="stress-row-205"]') && scrollTop > 0) {
+      await scrollTo(Math.max(0, scrollTop - 400));
+    }
+    const mounted205 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-205"]')!;
+    await scrollTo(scrollTop + mounted205.getBoundingClientRect().top - 50);
     const row205 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-205"]')!;
     const beforeTop = row205.getBoundingClientRect().top;
     expect(beforeTop).toBe(50);
