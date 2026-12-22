@@ -297,13 +297,20 @@ export function useChatScroll({
 
   gestureStartRef.current = (detail) => {
     const el = scrollRef.current;
-    if (detail?.awayFromBottom && el && modeRef.current === "pinned") {
+    const previousNativeTop = lastNativeTopRef.current;
+    const currentNativeTop = el ? chatNativeScrollTop(el) : null;
+    const alreadyMovedUp = el != null
+      && !isChatViewportAtBottom(el)
+      && previousNativeTop != null
+      && currentNativeTop != null
+      && currentNativeTop < previousNativeTop - 0.5;
+    if (detail?.awayFromBottom && alreadyMovedUp && modeRef.current === "pinned") {
       setMode("detached", el, "scroll");
     }
     if (detail?.detachOnly) return;
     cancelStartSeek();
     // Preserve an existing baseline so a passive compositor scroll before the wheel callback never erases the upward delta.
-    lastNativeTopRef.current ??= el ? chatNativeScrollTop(el) : null;
+    lastNativeTopRef.current ??= currentNativeTop;
     gestureReachedBottomRef.current = false;
     if (el) el.style.overflowAnchor = overflowAnchor(modeRef.current, true);
     if (reconcileDetachedLayout) onViewportChange?.();
