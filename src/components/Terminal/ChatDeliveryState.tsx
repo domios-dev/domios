@@ -41,7 +41,7 @@ const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
 const INTERNAL_FAILURE_CODE_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
 const RAW_PATH_PATTERN = /(?:^|[\s"'`(])(?:\\\\\?\\|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+\\|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|proc)\/)/;
 const RAW_TOKEN_PATTERN = /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|(?:authorization|token|api[_-]?key|secret|password)\s*[:=]\s*\S+/i;
-const RAW_INTERNAL_ERROR_PATTERN = /\r|\n|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|Os\s*\{|panicked at|stack backtrace|TypeError:|ReferenceError:|SyntaxError:|RangeError:|RuntimeFailure::|jsonrpc|method_not_found|invalid_params|internal_error)\b|^\s*at\s+\S+\s*\(/i;
+const RAW_INTERNAL_ERROR_PATTERN = /\r|\n|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|panicked at|stack backtrace|jsonrpc|method_not_found|invalid_params|internal_error)\b|\b(?:TypeError|ReferenceError|SyntaxError|RangeError):|\bOs\s*\{|\bRuntimeFailure::|^\s*at\s+\S+\s*\(/i;
 const FAILED_REFUSAL_MARKERS = ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"];
 
 function stripFailedRefusalMarker(reason: string): string {
