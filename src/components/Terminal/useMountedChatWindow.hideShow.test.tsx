@@ -227,6 +227,13 @@ describe("phone hide/show restore parity with reload", () => {
 
   it("captures the last reconciled anchor even if display:none collapses clientHeight before hide renders", async () => {
     await render(true);
+    while (!host.querySelector('[data-chat-window-row="stress-row-206"]') && scroller().scrollTop > 0) {
+      await act(async () => {
+        scroller().scrollTop = Math.max(0, scroller().scrollTop - 400);
+        scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+      });
+      await flushFrames();
+    }
     await act(async () => {
       const target = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-209"]')!;
       scroller().scrollTop += target.getBoundingClientRect().top - 50;
@@ -236,6 +243,7 @@ describe("phone hide/show restore parity with reload", () => {
 
     // Above-anchor image settles via load without an intervening scroll event before display:none collapses viewport.
     const row206 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-206"]')!;
+    expect(row206.getBoundingClientRect().bottom).toBeLessThan(0);
     const img = document.createElement("img");
     row206.appendChild(img);
     rows = rows.map((row) => row.msg.id === "stress-row-206" ? { ...row, height: row.height + 300 } : row);
