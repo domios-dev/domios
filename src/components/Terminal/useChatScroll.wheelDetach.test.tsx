@@ -407,4 +407,33 @@ describe("chat wheel detach from pinned tail", () => {
     expect(scroller().scrollTop).toBeGreaterThan(startTop);
     expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBe(0);
   });
+
+  it("keeps tail following when an upward wheel gesture settles without moving the transcript", async () => {
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      scroller().dispatchEvent(new Event("scroll", { bubbles: false }));
+    });
+    await flushFrames();
+    const startTop = scroller().scrollTop;
+    expect(followTail.current).toBe(true);
+
+    // Wheel fires while scrollTop remains at the bottom, content grows during ownership, then scrollend fires unmoved.
+    const lastRow = rowElement("stress-row-219")!;
+    expect(lastRow).not.toBeNull();
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -30 }));
+      lastRow.dataset.height = "360";
+      scrollApi.handleContentLayout();
+    });
+    expect(scroller().scrollTop).toBe(startTop);
+
+    await act(async () => {
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    await flushFrames();
+
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBeGreaterThan(startTop);
+    expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBe(0);
+  });
 });
