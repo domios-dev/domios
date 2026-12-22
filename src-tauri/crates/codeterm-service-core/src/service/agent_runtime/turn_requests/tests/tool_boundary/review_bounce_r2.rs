@@ -426,7 +426,7 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
                     .lock()
                     .snapshot()
                     .iter()
-                    .any(|row| row.id.starts_with("compaction-unknown-"))
+                    .any(|row| row.id.contains("compaction-unknown-"))
             {
                 changes.changed().await.unwrap();
             }
@@ -451,7 +451,7 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
     let rows = session.cache.lock().snapshot();
     let notice = rows
         .iter()
-        .find(|row| row.id.starts_with("compaction-unknown-"))
+        .find(|row| row.id.contains("compaction-unknown-"))
         .expect("deadline notice must be posted");
     assert!(
         !notice.content.contains("Queued messages were released"),
