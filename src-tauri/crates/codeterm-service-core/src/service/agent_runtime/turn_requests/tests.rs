@@ -48,10 +48,26 @@ pub(in crate::service::agent_runtime) fn operation(context: &RuntimeContext) -> 
     }
 }
 
+pub(in crate::service::agent_runtime) async fn wait_written(session: &Session, send_id: &str) {
+    let witness = session
+        .turn_requests
+        .lock()
+        .get(send_id)
+        .map(|pending| pending.witness.clone());
+    if let Some(witness) = witness {
+        tokio::time::timeout(Duration::from_secs(5), witness.wait())
+            .await
+            .expect("pending turn request reaches written witness")
+            .expect("pending turn request write witness succeeds");
+    }
+}
+
 pub(in crate::service::agent_runtime) async fn accept(
     svc: &ServiceContext,
     session: &Arc<Session>,
 ) {
+    // Wait for the writer receipt before injecting direct evidence.
+    wait_written(session, "send").await;
     let context = session.context.lock().clone();
     let thread = context.thread_id.clone().unwrap();
     session.context.lock().claimed_sends.push(ClaimedSend {
@@ -951,6 +967,8 @@ fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfi
             .next()
             .cloned()
             .expect("turn-scoped request must be registered");
+        // Wait for the writer receipt before injecting direct evidence.
+        wait_written(&session_for_driver, &send_id).await;
         let context = session_for_driver.context.lock().clone();
         let thread = context.thread_id.clone().unwrap();
         subscriber::publish_events(
