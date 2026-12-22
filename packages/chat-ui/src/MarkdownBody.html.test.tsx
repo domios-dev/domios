@@ -654,7 +654,7 @@ test("non-html fences still render as code, not previews", async () => {
 });
 
 test("markdown images hold zero height until load and reserve cached dimensions on remount", async () => {
-  const { clearRememberedChatImageSizes } = await import("./MarkdownImage");
+  const { clearRememberedChatImageSizes, lockPendingChatImage } = await import("./MarkdownImage");
   const { LocalArtifactScope } = await import("./LocalArtifactScope");
   clearRememberedChatImageSizes();
   const src = "/qa-stress-assets/126.png";
@@ -670,6 +670,24 @@ test("markdown images hold zero height until load and reserve cached dimensions 
     });
     await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
     assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load releases the height hold");
+
+    // Direct DOM src mutation (e.g. dynamic image swap) locks rendered height and never corrupts the original src cache.
+    img.getBoundingClientRect = () => ({ width: 768, height: 418.9, top: 0, left: 0, bottom: 418.9, right: 768, x: 0, y: 0, toJSON() {} });
+    Object.defineProperties(img, {
+      naturalWidth: { configurable: true, value: 0 },
+      naturalHeight: { configurable: true, value: 0 },
+      complete: { configurable: true, value: false },
+    });
+    img.setAttribute("src", "/qa-stress-assets/126-resize.png?v=1");
+    assert(lockPendingChatImage(img) === true, "direct src mutation locks current rendered height");
+    assert(img.dataset.chatImgPending === "pending" && img.style.height === "418.9px", "locked height preserves prior size");
+    Object.defineProperties(img, {
+      naturalWidth: { configurable: true, value: 370 },
+      naturalHeight: { configurable: true, value: 800 },
+      complete: { configurable: true, value: true },
+    });
+    await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
+    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load unlocks mutated image");
   } finally {
     await act(async () => first.root.unmount());
     first.host.remove();
@@ -678,8 +696,8 @@ test("markdown images hold zero height until load and reserve cached dimensions 
   const second = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
-    assert(img.dataset.chatImgPending === "cached", "remounted image reuses cached dimensions");
-    assert(img.style.width === "2200px" && img.style.aspectRatio === "2200 / 1200", "remount reserves aspect ratio");
+    assert(img.dataset.chatImgPending === "cached", "remounted image reuses original cached dimensions");
+    assert(img.style.width === "min(2200px, 100%)" && img.style.aspectRatio === "2200 / 1200", "remount reserves bounded aspect ratio");
     await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
     assert(img.dataset.chatImgPending === undefined && img.style.width === "" && img.style.aspectRatio === "", "error clears reservation");
   } finally {

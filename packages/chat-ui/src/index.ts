@@ -15,7 +15,7 @@ export {
 } from "./timelineMarkers";
 export { LocalArtifactBlock, parseLocalArtifactDirective } from "./LocalArtifactBlock";
 export { RichMarkdown, parseVoiceMessage } from "./MarkdownBody";
-export { MarkdownImage, unlockPendingChatImage, rememberChatImageSize, clearRememberedChatImageSizes } from "./MarkdownImage";
+export { MarkdownImage, lockPendingChatImage, unlockPendingChatImage, rememberChatImageSize, clearRememberedChatImageSizes } from "./MarkdownImage";
 export { YoutubeEmbedCard, type YoutubeEmbedCardProps } from "./YoutubeEmbedCard";
 export {
   LinkifiedText,

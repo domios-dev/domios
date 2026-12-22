@@ -22,6 +22,22 @@ export function clearRememberedChatImageSizes(): void {
   rememberedImageSizes.clear();
 }
 
+/** Locks an image's current rendered height until its load/error settles through the viewport transaction. */
+export function lockPendingChatImage(target: HTMLElement): boolean {
+  if (target.tagName !== "IMG") return false;
+  const img = target as HTMLImageElement;
+  if (img.dataset.chatImgPending != null) return false;
+  if (img.hasAttribute("height") || img.style.height !== "") return false;
+  const src = img.getAttribute("src")?.trim();
+  const srcset = img.getAttribute("srcset")?.trim();
+  if (!src && !srcset) return false;
+  if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) return false;
+  const currentHeight = img.getBoundingClientRect().height;
+  img.dataset.chatImgPending = "pending";
+  img.style.height = currentHeight > 0 ? `${currentHeight}px` : "0px";
+  return true;
+}
+
 /** Releases a pending layout hold right before the chat viewport reconciles, so reveal and compensation stay atomic. */
 export function unlockPendingChatImage(target: HTMLElement): boolean {
   const mode = target.dataset.chatImgPending;
@@ -52,7 +68,7 @@ export function MarkdownImage({ onLoad, onError, className, style, ...props }: I
     const cached = rememberedImageSizes.get(source);
     if (cached && style?.width == null && style?.aspectRatio == null) {
       img.dataset.chatImgPending = "cached";
-      img.style.width = `${cached.width}px`;
+      img.style.width = `min(${cached.width}px, 100%)`;
       img.style.aspectRatio = `${cached.width} / ${cached.height}`;
       return;
     }
@@ -68,8 +84,9 @@ export function MarkdownImage({ onLoad, onError, className, style, ...props }: I
       {...props}
       onLoad={(event) => {
         const img = event.currentTarget;
-        if (source && img.naturalWidth > 0 && img.naturalHeight > 0) {
-          rememberChatImageSize(source, img.naturalWidth, img.naturalHeight);
+        const activeSource = img.getAttribute("src")?.trim() || source;
+        if (activeSource && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          rememberChatImageSize(activeSource, img.naturalWidth, img.naturalHeight);
         }
         unlockPendingChatImage(img);
         onLoad?.(event);

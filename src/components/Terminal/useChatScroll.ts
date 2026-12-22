@@ -422,10 +422,15 @@ export function useChatScroll({
       moveViewport(el, { kind: "tail" });
     }
     lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
-    if (fromHookWrite || (layoutChanged && !userScrolling) || seekingStartRef.current) persist(el);
+    if (fromHookWrite || (layoutChanged && !userScrolling) || seekingStartRef.current) {
+      if (modeRef.current === "detached" && !seekingStartRef.current && readMountedAnchor) {
+        contentAnchorRef.current = readMountedAnchor(el.scrollTop) ?? contentAnchorRef.current;
+      }
+      persist(el);
+    }
     else if (!userScrolling || mode !== modeRef.current) setMode(mode, el, "scroll");
     updateScrollDown(el);
-  }, [active, cancelStartSeek, loading, holdContentAnchor, persist, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
+  }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 
   const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment) => {
     const el = scrollRef.current;
@@ -548,6 +553,8 @@ export function useChatScroll({
     const el = scrollRef.current;
     if (!active) {
       restoredKeyRef.current = "";
+      lastNativeTopRef.current = null;
+      repairedRef.current = null;
       cancelStartSeek();
       return;
     }

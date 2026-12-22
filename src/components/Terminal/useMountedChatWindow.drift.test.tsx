@@ -22,14 +22,19 @@ const followTailRef = { current: false };
 
 function extent(element: Element): number {
   const html = element as HTMLElement;
+  if (html.tagName === "IMG") {
+    if (html.dataset.chatImgPending === "pending") return Number.parseFloat(html.style.height) || 0;
+    const rowId = html.closest<HTMLElement>("[data-chat-window-row]")?.dataset.chatWindowRow;
+    return rowId ? (imageExtraHeights.get(rowId) ?? 0) : 0;
+  }
   if (html.dataset.chatWindowRow) {
     const id = html.dataset.chatWindowRow;
     const base = heights.get(id) ?? 0;
     const img = html.querySelector<HTMLImageElement>("img");
     if (!img) return base;
-    // Mirrors Blink: while data-chat-img-pending="pending" locks height:0px, IHDR bytes cannot expand the row;
+    // Mirrors Blink: while data-chat-img-pending="pending" locks style.height, IHDR bytes cannot expand the row;
     // once unlocked on load (or reserved via cached aspect-ratio), the image contributes its decoded height.
-    return img.dataset.chatImgPending === "pending" ? base : base + (imageExtraHeights.get(id) ?? 0);
+    return base + extent(img);
   }
   if (html.style.height) return Number.parseFloat(html.style.height) || 0;
   return Math.max(Number.parseFloat(html.style.minHeight) || 0,
@@ -773,5 +778,129 @@ describe("useMountedChatWindow spacer drift", () => {
     await act(async () => root.render(<Harness list={nextRows} />));
     const afterTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-205"]')!.getBoundingClientRect().top;
     expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(2);
+  });
+
+  it("locks direct DOM img.src mutations above desktop reader so stroke-3 IHDR never causes a reverse frame", async () => {
+    viewportHeight = 900;
+    const longRows = Array.from({ length: 220 }, (_, index) => ({ msg: { id: `stress-row-${String(index).padStart(3, "0")}` } }));
+    for (const { msg } of longRows) heights.set(msg.id, 110);
+    rowImages.set("stress-row-210", "/qa-stress-assets/210.png");
+    imageExtraHeights.set("stress-row-210", 418.9);
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness list={longRows} />));
+
+    // Initial load of 210.png settles cleanly at 418.9px before slow reading begins.
+    const row210 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-210"]')!;
+    const img210 = row210.querySelector<HTMLImageElement>("img")!;
+    Object.defineProperties(img210, {
+      naturalWidth: { configurable: true, value: 2200 },
+      naturalHeight: { configurable: true, value: 1200 },
+      complete: { configurable: true, value: true },
+    });
+    act(() => { img210.dispatchEvent(new Event("load")); });
+
+    followTailRef.current = false;
+    const row211 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!;
+    await scrollTo(contentTop(row211) - 40);
+    expect(row210.getBoundingClientRect().bottom).toBeLessThan(0);
+    const beforeTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top;
+    expect(beforeTop).toBeCloseTo(40, 1);
+
+    // Direct DOM img.src mutation (no React re-render) must lock current height via MutationObserver.
+    Object.defineProperties(img210, {
+      naturalWidth: { configurable: true, value: 0 },
+      naturalHeight: { configurable: true, value: 0 },
+      complete: { configurable: true, value: false },
+    });
+    await act(async () => {
+      img210.src = "/qa-stress-assets/210-resize.png?v=1";
+      await Promise.resolve();
+    });
+    expect(img210.dataset.chatImgPending).toBe("pending");
+    expect(img210.style.height).toBe("418.9px");
+
+    // Stroke 3 upward (-56px) while Blink parses IHDR (800px = +381.1px): height lock blocks uncompensated expansion.
+    userScrolling.current = true;
+    writes = 0;
+    imageExtraHeights.set("stress-row-210", 800);
+    await scrollTo(scrollTop - 56);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top).toBeCloseTo(beforeTop + 56, 1);
+    expect(writes).toBe(0);
+
+    // Load settles atomically: unlocks image (+381.1px) and compensates in the same turn with zero reverse frame.
+    Object.defineProperties(img210, {
+      naturalWidth: { configurable: true, value: 370 },
+      naturalHeight: { configurable: true, value: 800 },
+      complete: { configurable: true, value: true },
+    });
+    act(() => { img210.dispatchEvent(new Event("load")); });
+    expect(img210.dataset.chatImgPending).toBeUndefined();
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top).toBeCloseTo(beforeTop + 56, 1);
+    expect(writes).toBe(0);
+
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top).toBeCloseTo(beforeTop + 56, 1);
+  });
+
+  it("holds tall collapsible row 208 within 2px on phone idle when image 206 grows above via DOM src swap", async () => {
+    viewportHeight = 720;
+    const phoneRows = Array.from({ length: 220 }, (_, index) => ({ msg: { id: `stress-row-${String(index).padStart(3, "0")}` } }));
+    for (const { msg } of phoneRows) heights.set(msg.id, 110);
+    heights.set("stress-row-208", 1120);
+    rowImages.set("stress-row-206", "/qa-stress-assets/206.png");
+    imageExtraHeights.set("stress-row-206", 121.5);
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness list={phoneRows} />));
+
+    followTailRef.current = false;
+    await scrollTo(scroller!.scrollHeight - viewportHeight);
+    while (!host.querySelector('[data-chat-window-row="stress-row-206"]') && scrollTop > 0) {
+      await scrollTo(Math.max(0, scrollTop - 400));
+    }
+    const row206 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-206"]')!;
+    const img206 = row206.querySelector<HTMLImageElement>("img")!;
+    Object.defineProperties(img206, {
+      naturalWidth: { configurable: true, value: 360 },
+      naturalHeight: { configurable: true, value: 125 },
+      complete: { configurable: true, value: true },
+    });
+    act(() => { img206.dispatchEvent(new Event("load")); });
+
+    // Position tall row 208 straddling the entire 720px phone viewport while row 206 sits above it.
+    const row208 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!;
+    await scrollTo(contentTop(row208) + 180);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-206"]')!.getBoundingClientRect().bottom).toBeLessThan(0);
+    const beforeTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!.getBoundingClientRect().top;
+    expect(beforeTop).toBeCloseTo(-180, 1);
+
+    Object.defineProperties(img206, {
+      naturalWidth: { configurable: true, value: 0 },
+      naturalHeight: { configurable: true, value: 0 },
+      complete: { configurable: true, value: false },
+    });
+    await act(async () => {
+      img206.src = "/qa-stress-assets/206-resize.png?v=1";
+      await Promise.resolve();
+    });
+    expect(img206.dataset.chatImgPending).toBe("pending");
+    expect(img206.style.height).toBe("121.5px");
+
+    // Idle IHDR arrival (+635.3px) must not shift row 208 before load or after load + ResizeObserver.
+    imageExtraHeights.set("stress-row-206", 756.8);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!.getBoundingClientRect().top).toBeCloseTo(beforeTop, 1);
+
+    Object.defineProperties(img206, {
+      naturalWidth: { configurable: true, value: 370 },
+      naturalHeight: { configurable: true, value: 800 },
+      complete: { configurable: true, value: true },
+    });
+    act(() => { img206.dispatchEvent(new Event("load")); });
+    expect(Math.abs(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!.getBoundingClientRect().top - beforeTop)).toBeLessThanOrEqual(2);
+
+    resize(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-206"]')!);
+    expect(Math.abs(host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-208"]')!.getBoundingClientRect().top - beforeTop)).toBeLessThanOrEqual(2);
   });
 });
