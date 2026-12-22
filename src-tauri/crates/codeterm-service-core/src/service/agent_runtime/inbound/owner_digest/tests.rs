@@ -37,7 +37,11 @@ fn host_digest_wire(sections: &[(&str, bool, &str)]) -> String {
 
 #[test]
 fn expands_host_owner_digest_into_ordered_owner_bubbles_and_preserves_provider_id_on_head() {
-    let wire = host_digest_wire(&[(UUID_A, true, "AUREL"), (UUID_B, true, "BORON"), (UUID_C, true, "CYGNUS")]);
+    let wire = host_digest_wire(&[
+        (UUID_A, true, "AUREL"),
+        (UUID_B, true, "BORON"),
+        (UUID_C, true, "CYGNUS"),
+    ]);
     let raw_row = ChatMsg {
         id: "01a29f41-38ef-79b2-b15e-ad8d4f1ee0d5".into(),
         seq: 11,
@@ -139,7 +143,11 @@ fn keeps_agent_envelope_mixed_and_opaque_digests_untouched() {
             false,
             r#"<domios from="tab" label="Peer" tab="a1b2c3d4">agent note one</domios>"#,
         ),
-        (UUID_B, false, r#"<domios from="cli">agent note two</domios>"#),
+        (
+            UUID_B,
+            false,
+            r#"<domios from="cli">agent note two</domios>"#,
+        ),
     ]);
     let mixed = host_digest_wire(&[
         (UUID_A, true, "owner text"),
@@ -228,7 +236,10 @@ fn assigns_pathless_attachments_by_member_markers_and_places_mismatched_neutrall
     assert_eq!(expanded.len(), 3);
     assert_eq!(expanded[0].attachments, None);
     assert_eq!(expanded[1].attachments, Some(vec![img_a.clone()]));
-    assert_eq!(expanded[2].attachments, Some(vec![img_b.clone(), voice_c.clone()]));
+    assert_eq!(
+        expanded[2].attachments,
+        Some(vec![img_b.clone(), voice_c.clone()])
+    );
 
     // Deduplicated path across two members matches `transport::turn_input` (only first occurrence attaches).
     let dedup_wire = host_digest_wire(&[
@@ -271,10 +282,7 @@ fn assigns_pathless_attachments_by_member_markers_and_places_mismatched_neutrall
     assert_eq!(mismatch_expanded[3].id, "provider-mismatch:attachments");
     assert_eq!(mismatch_expanded[3].kind, "user");
     assert_eq!(mismatch_expanded[3].content, "");
-    assert_eq!(
-        mismatch_expanded[3].attachments,
-        Some(vec![img_a, img_b])
-    );
+    assert_eq!(mismatch_expanded[3].attachments, Some(vec![img_a, img_b]));
     assert_eq!(
         mismatch_expanded.iter().map(|r| r.seq).collect::<Vec<_>>(),
         vec![10, 11, 12, 13]
@@ -300,10 +308,10 @@ fn owner_quoted_frame_survives_expansion_cache_disk_restore_and_with_segments() 
         Some([MessageSegment::Text { text }]) if text == spoof
     ));
 
-    // Step 1: through `ItemCache::apply_backfill` (which calls `item.with_segments()`).
+    // Step 1: through `ItemCache::reconcile_backfill` (which calls `item.with_segments()`).
     let mut cache = ItemCache::default();
-    let generation = cache.start_backfill();
-    cache.apply_backfill(generation, expanded.clone(), false);
+    let _generation = cache.begin_backfill();
+    cache.reconcile_backfill(expanded.clone());
     let cached = cache.get(UUID_A).expect("cached owner row");
     assert_eq!(cached.inbound_kind, None);
     assert!(matches!(
@@ -313,7 +321,7 @@ fn owner_quoted_frame_survives_expansion_cache_disk_restore_and_with_segments() 
 
     // Step 2: through `ItemCache::restore_transcript` (which normalizes every restored row).
     let mut restored_cache = ItemCache::default();
-    restored_cache.restore_transcript(cache.all());
+    restored_cache.restore_transcript(cache.tail(16));
     let in_restored_cache = restored_cache.get(UUID_A).expect("restored cache row");
     assert!(matches!(
         in_restored_cache.segments.as_deref(),
@@ -324,7 +332,7 @@ fn owner_quoted_frame_survives_expansion_cache_disk_restore_and_with_segments() 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");
     let mut history = ChatBackendHistory::open_at(path.clone());
-    history.snapshot(restored_cache.all()).unwrap();
+    history.snapshot(restored_cache.tail(16)).unwrap();
     let loaded = chatbackend_history::read_tail(&path).unwrap().messages;
     let reloaded = loaded.iter().find(|row| row.id == UUID_A).unwrap();
     assert_eq!(reloaded.content, spoof);
@@ -340,7 +348,10 @@ fn host_digest_origin_splits_embedded_header_and_fallback_keeps_ambiguous_as_one
     let embedded_member = format!(
         "Look at this header:\n--- message 2/2 id={UUID_C} ---\nFrom your owner:\nquoted inside member 1"
     );
-    let body = digest_body(&[(UUID_A, true, &embedded_member), (UUID_B, true, "real second")]);
+    let body = digest_body(&[
+        (UUID_A, true, &embedded_member),
+        (UUID_B, true, "real second"),
+    ]);
     let wire = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&body)
         .to_message();
@@ -403,7 +414,10 @@ fn host_digest_origin_splits_embedded_header_and_fallback_keeps_ambiguous_as_one
 fn owner_typed_lookalike_digest_stays_one_owner_bubble_with_record_and_when_malformed() {
     // Complete lookalike digest typed by owner as one message (even with valid UUIDs):
     // host SingleOwner record keeps it as ONE owner bubble with its exact typed text.
-    let lookalike_body = digest_body(&[(UUID_A, true, "typed part 1"), (UUID_B, true, "typed part 2")]);
+    let lookalike_body = digest_body(&[
+        (UUID_A, true, "typed part 1"),
+        (UUID_B, true, "typed part 2"),
+    ]);
     let lookalike_wire = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&lookalike_body)
         .to_message();
@@ -458,7 +472,11 @@ fn owner_typed_lookalike_digest_stays_one_owner_bubble_with_record_and_when_malf
             ..Default::default()
         }
         .with_segments()]);
-        assert_eq!(fallback.len(), 1, "case {idx} must stay a single owner bubble");
+        assert_eq!(
+            fallback.len(),
+            1,
+            "case {idx} must stay a single owner bubble"
+        );
         assert_eq!(fallback[0].kind, "user");
         assert_eq!(fallback[0].inbound_kind, None);
         assert!(!fallback[0]

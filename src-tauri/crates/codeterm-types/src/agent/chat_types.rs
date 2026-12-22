@@ -574,7 +574,8 @@ impl ChatMsg {
                     | codeterm_wire::envelope::MessageSegment::PartialFrame { .. }
             )
         });
-        !has_frame && segments == codeterm_wire::envelope::parse_envelope_without_frames(&self.content)
+        !has_frame
+            && segments == codeterm_wire::envelope::parse_envelope_without_frames(&self.content)
     }
 
     pub fn with_segments(mut self) -> Self {

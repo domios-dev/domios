@@ -347,14 +347,9 @@ async fn async_compaction_arms_deadline_watchdog_while_sync_does_not() {
         None
     ));
 
-    let async_gen = begin_compacting_live(
-        &svc,
-        &session,
-        epoch,
-        None,
-        Some(COMPACTION_HOLD_DEADLINE),
-    )
-    .expect("async gen");
+    let async_gen =
+        begin_compacting_live(&svc, &session, epoch, None, Some(COMPACTION_HOLD_DEADLINE))
+            .expect("async gen");
     assert!(session.compaction.lock().has_deadline_watchdog(epoch));
     assert!(finish_compacting_generation(
         &svc,

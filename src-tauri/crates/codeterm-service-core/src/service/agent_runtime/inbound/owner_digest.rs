@@ -149,7 +149,7 @@ fn classify_without_record(body: &str) -> DigestResolution {
 
     // Never turn an agent-envelope or mixed digest into owner bubbles.
     let mut saw_owner_section = false;
-    for &( _, content_start, _, _, _) in &headers {
+    for &(_, content_start, _, _, _) in &headers {
         let after = &rest[content_start..];
         if after.trim_start().starts_with("<domios ") {
             return DigestResolution::KeepSystem;
@@ -201,10 +201,7 @@ fn classify_without_record(body: &str) -> DigestResolution {
     DigestResolution::OwnerBatch(members)
 }
 
-fn resolve_digest(
-    row: &ChatMsg,
-    store: Option<&origin::DigestOriginStore>,
-) -> DigestResolution {
+fn resolve_digest(row: &ChatMsg, store: Option<&origin::DigestOriginStore>) -> DigestResolution {
     let Some(body) = extract_digest_body(row) else {
         return DigestResolution::KeepSystem;
     };
@@ -256,7 +253,10 @@ fn member_attachment_counts(members: &[DigestMember]) -> Vec<usize> {
 fn distribute_attachments(
     attachments: Option<Vec<ChatAttachment>>,
     members: &[DigestMember],
-) -> (Vec<Option<Vec<ChatAttachment>>>, Option<Vec<ChatAttachment>>) {
+) -> (
+    Vec<Option<Vec<ChatAttachment>>>,
+    Option<Vec<ChatAttachment>>,
+) {
     let empty = || vec![None; members.len()];
     let Some(list) = attachments.filter(|items| !items.is_empty()) else {
         return (empty(), None);

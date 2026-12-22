@@ -113,7 +113,9 @@ fn with_segments_preserves_literal_owner_segments_without_reparsing_quoted_frame
         id: "owner-literal".into(),
         kind: "user".into(),
         content: spoof.into(),
-        segments: Some(codeterm_wire::envelope::parse_envelope_without_frames(spoof)),
+        segments: Some(codeterm_wire::envelope::parse_envelope_without_frames(
+            spoof,
+        )),
         segments_version: Some(codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION),
         ..Default::default()
     };

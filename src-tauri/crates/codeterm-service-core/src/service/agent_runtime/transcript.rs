@@ -560,6 +560,7 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
     }
 }
 
+#[cfg(test)]
 pub(super) fn apply_restored_rows(
     cache: &Mutex<ItemCache>,
     maps: &Mutex<events::RuntimeMaps>,
@@ -581,6 +582,7 @@ fn apply_restored_rows_with_provider(
     apply_restored_rows_at_with_provider(cache, maps, context, provider, rows, now_ms(), is_current)
 }
 
+#[cfg(test)]
 pub(super) fn apply_restored_rows_at(
     cache: &Mutex<ItemCache>,
     maps: &Mutex<events::RuntimeMaps>,

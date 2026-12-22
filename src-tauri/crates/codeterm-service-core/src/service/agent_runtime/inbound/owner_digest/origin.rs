@@ -88,7 +88,9 @@ impl DigestOriginStore {
             Err(error) => return Err(error),
         };
         let fp = entry.body_sha256().to_owned();
-        current.entries.retain(|existing| existing.body_sha256() != fp);
+        current
+            .entries
+            .retain(|existing| existing.body_sha256() != fp);
         current.entries.push(entry);
         while current.entries.len() > MAX_ENTRIES {
             current.entries.remove(0);
@@ -106,7 +108,10 @@ impl DigestOriginStore {
     }
 }
 
-pub(crate) fn load_for_session(provider: Option<&str>, session: Option<&str>) -> Option<DigestOriginStore> {
+pub(crate) fn load_for_session(
+    provider: Option<&str>,
+    session: Option<&str>,
+) -> Option<DigestOriginStore> {
     let (provider, session) = (provider?, session?);
     if provider.is_empty() || session.is_empty() {
         return None;
