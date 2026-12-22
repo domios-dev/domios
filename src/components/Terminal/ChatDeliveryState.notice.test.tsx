@@ -161,8 +161,19 @@ test("a message Stop took back unread is sent again by one click, and no other f
   assert.equal(host.querySelector("span")?.textContent, "Not sent — Context compaction is still in progress");
   await render("runtime_rejected_before_write: Image exceeds size limit", "Claude");
   assert.equal(host.querySelector("span")?.textContent, "Not sent — Image exceeds size limit");
-  await render('{"ok":false,"error":{"code":"internal"}}', "Claude");
-  assert.equal(host.querySelector("span")?.textContent, "Not sent");
+  for (const unsafe of [
+    '{"ok":false,"error":{"code":"internal"}}',
+    "Failed reading C:\\Users\\alice\\secret.png",
+    "Missing /Users/alice/private/file.txt",
+    "runtime_rejected_before_write: Bearer sk-ant-api03-secretvalue1234567890",
+    "token=supersecret123",
+    "ENOENT: no such file or directory",
+    "TypeError: cannot read properties of undefined",
+    "Os { code: 2, kind: NotFound }",
+  ]) {
+    await render(unsafe, "Claude");
+    assert.equal(host.querySelector("span")?.textContent, "Not sent", unsafe);
+  }
   await act(async () => root.unmount());
 });
 

@@ -430,6 +430,8 @@ try {
     const duringCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     await tick();
     const activeCompact = t.queries.at(-1);
+    const queriesDuringCompact = t.queries.length;
+    const writtenBeforeStop = t.written.length;
     const stoppedWaiter = t.mgr.handle("turn/start", {
       prompt: "withdraw during compact",
       turnId: "t-stop-during-compact",
@@ -441,6 +443,8 @@ try {
     assert.equal(interrupted.interrupted, true);
     const stoppedResult = await stoppedWaiter;
     assert.equal(stoppedResult.status, "interrupted");
+    assert.equal(t.queries.length, queriesDuringCompact, "stopped waiter never starts a query");
+    assert.equal(t.written.length, writtenBeforeStop, "stopped waiter never writes its prompt");
     assert.ok(t.events.some((e) => e.method === "user/withdrawn" && e.params.sendId === "s-stop-during-compact"));
 
     const queuedReceived = t.nextUser();
@@ -459,6 +463,37 @@ try {
     postCompactQuery.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: queuedUser.uuid, user_message_uuids: [queuedUser.uuid] });
     assert.equal((await queuedDuringCompact).status, "completed");
     assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-during-compact").length, 1);
+
+    // If compaction fails without reaching a boundary (even with a stalled close),
+    // a waiting message is still released once teardown finishes or times out, never stuck forever.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const failedCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+      const compactFailed = assert.rejects(failedCompact, /enough|compact/i);
+      await tick();
+      const failingQuery = t.queries.at(-1);
+      failingQuery.query.close = () => new Promise(() => {});
+      const afterFailedReceived = t.nextUser();
+      const afterFailedTurn = t.mgr.handle("turn/start", {
+        prompt: "deliver after failed compact",
+        turnId: "t-after-failed-compact",
+        sendId: "s-after-failed-compact",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      });
+      await tick();
+      failingQuery.emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Not enough messages to compact."] });
+      await compactFailed;
+      assert.ok((t.mgr as any).compaction, "stalled teardown still owns compaction until bounded timeout");
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      const afterFailedUser: any = await afterFailedReceived;
+      const resumedQuery = t.queries.at(-1);
+      resumedQuery.emit({ type: "user", isReplay: true, uuid: afterFailedUser.uuid, parent_tool_use_id: null, message: afterFailedUser.message });
+      resumedQuery.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: afterFailedUser.uuid, user_message_uuids: [afterFailedUser.uuid] });
+      assert.equal((await afterFailedTurn).status, "completed");
+      assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-after-failed-compact").length, 1);
+    } finally {
+      mock.timers.reset();
+    }
 
     // If the session changes while a turn waits on compaction, the waiting turn never delivers to the new session.
     const thirdCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });

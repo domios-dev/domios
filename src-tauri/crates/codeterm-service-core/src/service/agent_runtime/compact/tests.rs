@@ -542,32 +542,38 @@ module.exports = {
     assert_eq!(compact_call["method"], "fixture/control");
     assert_eq!(compact_call["params"]["action"], "compact");
 
-    // Admit a user message while compaction holds the session gate: it must stay held, never fail.
-    let authority = svc.user_send_authority(&tab).unwrap();
+    // Admit two user messages while compaction holds the session gate: both stay held, never fail.
     let store = &svc.pending_delivery_payloads.user_sends;
-    let reservation = store
-        .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
-        .unwrap();
-    let record = store
-        .admit(&reservation, "after compact", "after compact", None)
-        .unwrap();
-    drop(reservation);
-    svc.chat_send_ledger.admit_user(&record);
-    let send_id = record.send_id.clone();
+    let admit_user = |text: &str| {
+        let authority = svc.user_send_authority(&tab).unwrap();
+        let reservation = store
+            .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+            .unwrap();
+        let record = store.admit(&reservation, text, text, None).unwrap();
+        drop(reservation);
+        svc.chat_send_ledger.admit_user(&record);
+        record.send_id
+    };
+    let first_id = admit_user("first after compact");
+    let second_id = admit_user("second after compact");
 
     assert!(matches!(
         user_delivery::drain(&svc, &tab).unwrap(),
         UserDrain::Idle
     ));
     assert_eq!(
-        svc.chat_send_ledger.status(&send_id).unwrap().state,
+        svc.chat_send_ledger.status(&first_id).unwrap().state,
+        ChatSendState::Pending
+    );
+    assert_eq!(
+        svc.chat_send_ledger.status(&second_id).unwrap().state,
         ChatSendState::Pending
     );
     let mut unexpected = String::new();
     assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
 
-    // Complete compaction; the waiting user send must wake and submit exactly once.
-    let submit_call: Value = crate::async_runtime::block_on(async {
+    // Complete compaction; both waiting user sends must wake and submit in order, once each.
+    let (first_call, second_call): (Value, Value) = crate::async_runtime::block_on(async {
         let response =
             json!({"jsonrpc":"2.0","id":compact_call["id"],"result":{}}).to_string() + "\n";
         peer.get_mut().write_all(response.as_bytes()).await.unwrap();
@@ -579,20 +585,31 @@ module.exports = {
                 .unwrap()["status"],
             "requested"
         );
-        let mut line = String::new();
-        tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
-        let call: Value = serde_json::from_str(&line).unwrap();
-        let reply = json!({"jsonrpc":"2.0","id":call["id"],"result":{"turnId":"post-compact-turn"}})
-            .to_string() + "\n";
-        peer.get_mut().write_all(reply.as_bytes()).await.unwrap();
-        call
+        let mut received = Vec::new();
+        for turn_id in ["post-compact-turn-1", "post-compact-turn-2"] {
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let call: Value = serde_json::from_str(&line).unwrap();
+            let reply =
+                json!({"jsonrpc":"2.0","id":call["id"],"result":{"turnId":turn_id}}).to_string()
+                    + "\n";
+            peer.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            received.push(call);
+        }
+        (received.remove(0), received.remove(0))
     });
-    assert_eq!(submit_call["method"], "fixture/submit");
-    assert_eq!(submit_call["params"]["sendId"], send_id);
-    assert_eq!(submit_call["params"]["input"]["text"], "after compact");
+    assert_eq!(first_call["method"], "fixture/submit");
+    assert_eq!(first_call["params"]["sendId"], first_id);
+    assert_eq!(first_call["params"]["input"]["text"], "first after compact");
+    assert_eq!(second_call["method"], "fixture/submit");
+    assert_eq!(second_call["params"]["sendId"], second_id);
+    assert_eq!(
+        second_call["params"]["input"]["text"],
+        "second after compact"
+    );
 
     // Wait for drain to finish completing the durable queue entry and verify no duplicate submit.
     crate::async_runtime::block_on(async {
