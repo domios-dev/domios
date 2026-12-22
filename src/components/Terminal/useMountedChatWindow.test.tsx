@@ -536,24 +536,24 @@ describe("mounted chat wiring", () => {
   it("preserves detached reading position within 2px across tab switch away and back after media scroll compensation", async () => {
     viewportHeight = 720;
     await render(true);
-    const m215 = host.querySelector<HTMLElement>('[data-message-id="m215"]')!;
-    await move(m215.offsetTop - 50);
+    const m205 = host.querySelector<HTMLElement>('[data-message-id="m205"]')!;
+    await move(m205.offsetTop - 50);
     expect(followTail.current).toBe(false);
-    const beforeOffset = host.querySelector<HTMLElement>('[data-message-id="m215"]')!.offsetTop - scroller().scrollTop;
+    const beforeOffset = host.querySelector<HTMLElement>('[data-message-id="m205"]')!.offsetTop - scroller().scrollTop;
     expect(beforeOffset).toBe(50);
 
-    // An image above m215 settles and triggers a programmatic scroll write before the tab hides.
-    const above = host.querySelector<HTMLElement>('[data-chat-window-row="m210"]')!;
+    // An image above m205 settles and triggers a programmatic scroll write before the tab hides.
+    const above = host.querySelector<HTMLElement>('[data-chat-window-row="m200"]')!;
     const img = document.createElement("img");
-    img.src = "/qa-stress-assets/210.png";
+    img.src = "/qa-stress-assets/200.png";
     above.appendChild(img);
-    rows = rows.map((row) => row.msg.id === "m210" ? { ...row, height: row.height + 240 } : row);
+    rows = rows.map((row) => row.msg.id === "m200" ? { ...row, height: row.height + 240 } : row);
     await render(true);
     await act(async () => {
       img.dispatchEvent(new Event("load"));
       scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
     });
-    const offsetBeforeSwitch = host.querySelector<HTMLElement>('[data-message-id="m215"]')!.offsetTop - scroller().scrollTop;
+    const offsetBeforeSwitch = host.querySelector<HTMLElement>('[data-message-id="m205"]')!.offsetTop - scroller().scrollTop;
     expect(Math.abs(offsetBeforeSwitch - beforeOffset)).toBeLessThanOrEqual(2);
 
     // Tab switch away: viewport collapses and resets scrollTop to 0 as display:none does.
@@ -565,7 +565,7 @@ describe("mounted chat wiring", () => {
     viewportHeight = 720;
     await render(true);
     expect(followTail.current).toBe(false);
-    const offsetAfterSwitch = host.querySelector<HTMLElement>('[data-message-id="m215"]')!.offsetTop - scroller().scrollTop;
+    const offsetAfterSwitch = host.querySelector<HTMLElement>('[data-message-id="m205"]')!.offsetTop - scroller().scrollTop;
     expect(Math.abs(offsetAfterSwitch - offsetBeforeSwitch)).toBeLessThanOrEqual(2);
   });
 });

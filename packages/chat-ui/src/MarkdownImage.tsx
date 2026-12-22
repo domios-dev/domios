@@ -68,7 +68,7 @@ export function MarkdownImage({ onLoad, onError, className, style, ...props }: I
     const cached = rememberedImageSizes.get(source);
     if (cached && style?.width == null && style?.aspectRatio == null) {
       img.dataset.chatImgPending = "cached";
-      img.style.width = `min(${cached.width}px, 100%)`;
+      img.style.width = `${cached.width}px`;
       img.style.aspectRatio = `${cached.width} / ${cached.height}`;
       return;
     }

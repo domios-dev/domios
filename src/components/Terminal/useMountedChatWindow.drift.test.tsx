@@ -802,10 +802,10 @@ describe("useMountedChatWindow spacer drift", () => {
 
     followTailRef.current = false;
     const row211 = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!;
-    await scrollTo(contentTop(row211) - 40);
+    await scrollTo(contentTop(row211) + 20);
     expect(row210.getBoundingClientRect().bottom).toBeLessThan(0);
     const beforeTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-211"]')!.getBoundingClientRect().top;
-    expect(beforeTop).toBeCloseTo(40, 1);
+    expect(beforeTop).toBeCloseTo(-20, 1);
 
     // Direct DOM img.src mutation (no React re-render) must lock current height via MutationObserver.
     Object.defineProperties(img210, {

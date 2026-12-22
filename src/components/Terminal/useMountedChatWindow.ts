@@ -345,7 +345,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const hasScrollAdjustment = next.scrollBy !== 0 || nativeTop !== scrollTop;
     if (effectiveIntent) {
       target = Math.max(0, Math.min(naturalMaximum, target));
-    } else if (hasScrollAdjustment && target > naturalMaximum) {
+    } else if (target > naturalMaximum && (hasScrollAdjustment || target - naturalMaximum > 1)) {
       target = Math.max(0, Math.min(naturalMaximum, target));
     } else if (!hasScrollAdjustment) {
       target = scrollTop;

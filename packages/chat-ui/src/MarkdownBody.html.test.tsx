@@ -697,7 +697,7 @@ test("markdown images hold zero height until load and reserve cached dimensions 
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
     assert(img.dataset.chatImgPending === "cached", "remounted image reuses original cached dimensions");
-    assert(img.style.width === "min(2200px, 100%)" && img.style.aspectRatio === "2200 / 1200", "remount reserves bounded aspect ratio");
+    assert(img.style.width === "2200px" && img.style.aspectRatio === "2200 / 1200", "remount reserves aspect ratio");
     await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
     assert(img.dataset.chatImgPending === undefined && img.style.width === "" && img.style.aspectRatio === "", "error clears reservation");
   } finally {
