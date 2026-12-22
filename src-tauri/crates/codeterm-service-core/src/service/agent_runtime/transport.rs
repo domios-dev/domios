@@ -552,17 +552,25 @@ pub(crate) async fn submit_loaded(
             }
             let opened_turn = if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
-                if current.epoch == context.epoch
-                    && session.completions.lock().permits_receipt(
+                if current.epoch == context.epoch {
+                    let completions = session.completions.lock();
+                    if completions.permits_receipt(
                         &thread,
                         &turn,
                         current.active_turn_id.as_deref(),
                         submitted_turn.as_deref(),
                         before_completion,
-                    )
-                {
-                    current.active_turn_id = Some(turn.clone());
-                    (!joins_turn).then_some(turn)
+                    ) {
+                        current.active_turn_id = Some(turn.clone());
+                        (!joins_turn).then_some(turn)
+                    } else if !joins_turn
+                        && completions.sequence() > before_completion
+                        && completions.contains(&thread, &turn)
+                    {
+                        Some(turn)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }

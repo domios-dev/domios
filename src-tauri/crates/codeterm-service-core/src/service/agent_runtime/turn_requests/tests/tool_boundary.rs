@@ -6,6 +6,7 @@ use super::*;
 
 mod edges;
 mod review_bounce;
+mod review_bounce_r2;
 use crate::service::{
     chat_send_transaction::{
         ChatSendState, RPC_AWAITS_READ, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ, RPC_QUEUED_IN_TURN,

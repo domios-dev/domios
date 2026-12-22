@@ -378,7 +378,12 @@ async fn operate_with_source(
         compaction.note_request_typed(context.epoch, request.typed);
     }
     if async_compaction {
-        super::subscriber::compaction::begin_compacting(svc, &session, context.epoch);
+        super::subscriber::compaction::begin_compacting(
+            svc,
+            &session,
+            context.epoch,
+            context.active_turn_id.clone(),
+        );
     }
     log::debug!("[runtime-compact] tab={tab} request_admitted=true");
     let (result, _) = engine::run_submit_with_origin(

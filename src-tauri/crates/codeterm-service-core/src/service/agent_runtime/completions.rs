@@ -4,6 +4,7 @@ use std::collections::{HashSet, VecDeque};
 pub(super) struct Completions {
     sequence: u64,
     turns: VecDeque<(String, String)>,
+    natural_turns: VecDeque<(String, String)>,
     transcript_turns: Option<(String, HashSet<String>)>,
 }
 impl Completions {
@@ -17,6 +18,11 @@ impl Completions {
     }
     pub fn contains(&self, thread: &str, turn: &str) -> bool {
         self.turns
+            .iter()
+            .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
+    }
+    pub fn contains_natural(&self, thread: &str, turn: &str) -> bool {
+        self.natural_turns
             .iter()
             .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
     }
@@ -36,9 +42,18 @@ impl Completions {
     }
     /// Several observers report one turn end; only the first of them advances the sequence.
     pub fn record(&mut self, thread: &str, turn: &str) {
+        self.record_with_detail(thread, turn, true);
+    }
+    pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) {
         if let Some((tracked, turns)) = &mut self.transcript_turns {
             if tracked == thread && turns.len() < 128 {
                 turns.insert(turn.into());
+            }
+        }
+        if natural && !self.contains_natural(thread, turn) {
+            self.natural_turns.push_back((thread.into(), turn.into()));
+            if self.natural_turns.len() > 128 {
+                self.natural_turns.pop_front();
             }
         }
         if self.contains(thread, turn) {

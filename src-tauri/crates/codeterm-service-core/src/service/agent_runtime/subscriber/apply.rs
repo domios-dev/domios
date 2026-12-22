@@ -217,6 +217,17 @@ async fn publish_with_origin(
             RuntimeEvent::EvidenceUpdated { send_id, .. } => Some(send_id.clone()),
             _ => None,
         };
+        let evidence_for_continuation = match &runtime {
+            RuntimeEvent::EvidenceUpdated {
+                thread_id,
+                send_id,
+                turn_id,
+                ..
+            } if Some(thread_id) == context.thread_id.as_ref() => {
+                Some((thread_id.clone(), send_id.clone(), turn_id.clone()))
+            }
+            _ => None,
+        };
         let completed_turn = match &runtime {
             RuntimeEvent::TurnUpdated {
                 thread_id,
@@ -329,6 +340,16 @@ async fn publish_with_origin(
             }
         }
         apply(svc, session, epoch, at, runtime, origin, &evidence);
+        if let Some((thread, send, turn)) = evidence_for_continuation {
+            let owner = svc.clone();
+            let tab = context.tab_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::super::user_delivery::bind_turn_from_evidence(
+                    &owner, &tab, &thread, &send, &turn,
+                );
+            })
+            .await;
+        }
         if let Some((thread, turn, detail)) = idle_turn_for_continuation {
             let owner = svc.clone();
             let tab = context.tab_id.clone();
@@ -555,7 +576,9 @@ fn apply(
         } if owned(&thread_id) => {
             if !matches!(origin, PublishOrigin::HostRows) {
                 super::super::turn_requests::observe_item(svc, session, &context, &item);
-                super::compaction::observe_error_item(svc, session, epoch, &item);
+                if !matches!(session.state.lock().phase, RuntimePhase::Loading) {
+                    super::compaction::observe_error_item(svc, session, epoch, &item);
+                }
             }
             if item.tool_name.as_deref() == Some("update_plan") {
                 let owner = svc.clone();
@@ -832,7 +855,14 @@ fn apply(
                             }
                         }
                     }
-                    engine::record_completed_turn(session, &thread_id, turn_id.as_deref());
+                    if let Some(turn) = turn_id.as_deref() {
+                        session.completions.lock().record_with_detail(
+                            &thread_id,
+                            turn,
+                            detail.is_none(),
+                        );
+                        session.control_changes.send_replace(());
+                    }
                     session.state.lock().completed(at, completed_at);
                 }
                 RuntimeTurnState::NeedsInput => {}

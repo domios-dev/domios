@@ -16,6 +16,8 @@ use std::{
 };
 
 const PRE_START_INTERRUPT_WAIT: Duration = Duration::from_secs(15);
+/// Wait bound for turnless async compaction when Stop has no active turn to interrupt
+/// (gate-owned and active-turn compactions use the existing 30 s wait).
 const COMPACTION_STOP_WAIT: Duration = Duration::from_secs(3);
 
 #[cfg(test)]
@@ -778,17 +780,24 @@ fn interrupt_pressed(
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
             if had_compaction {
+                if session.compaction.lock().end_compacting(target.epoch) {
+                    session.control_changes.send_replace(());
+                }
                 if compaction_unconfirmed {
                     session.compaction.lock().mark_outcome_unknown(target.epoch);
+                    let still_held_by_turn =
+                        super::super::turn_requests::holds_submit(&session, "");
+                    let notice = if still_held_by_turn {
+                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown and the compaction request was not repeated. Queued messages are still waiting for the running turn; press Stop to interrupt the turn and send them."
+                    } else {
+                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown. Queued messages were released without repeating the compaction request."
+                    };
                     super::super::subscriber::tell(
                         svc,
                         &session,
                         &format!("compaction-stop-unconfirmed-{}", target.epoch),
-                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown. Queued messages were released without repeating the compaction request.",
+                        notice,
                     );
-                }
-                if session.compaction.lock().end_compacting(target.epoch) {
-                    session.control_changes.send_replace(());
                 }
             }
             mark_stop_batch(&session, &context, press.as_ref());

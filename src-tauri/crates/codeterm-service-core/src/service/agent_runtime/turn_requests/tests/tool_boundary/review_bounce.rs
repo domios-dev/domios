@@ -410,16 +410,25 @@ fn stop_continuation_releases_parked_envelopes_on_natural_end_across_daemon_rest
         assert_eq!(persisted_cont.thread_id.as_deref(), Some("own-thread"));
         assert_eq!(persisted_cont.turn_id.as_deref(), Some(cont_turn_id.as_str()));
 
-        // Simulate a fresh restarted daemon resuming the thread while idle (continuation finished offline):
-        // reconcile_idle_after_restart releases the parked envelope!
+        // Simulate a fresh restarted daemon resuming the thread while idle:
+        // Without restored completion proof of `cont_turn_id`, parked envelopes MUST stay parked;
+        // once natural completion of that exact turn is verified on restore, they release.
         {
             let mut ctx = session.context.lock();
             ctx.active_turn_id = None;
             ctx.binding_nonce = uuid::Uuid::new_v4().to_string();
         }
         assert!(
+            !user_delivery_mod::reconcile_idle_after_restart(svc, &tab, &session),
+            "restarting idle without verified completion of the continuation turn must NOT release"
+        );
+        session
+            .completions
+            .lock()
+            .record_with_detail("own-thread", &cont_turn_id, true);
+        assert!(
             user_delivery_mod::reconcile_idle_after_restart(svc, &tab, &session),
-            "restarting idle after submitted continuation must release parked envelopes"
+            "restarting idle with verified natural completion of the continuation turn must release parked envelopes"
         );
         let after = svc.pending_delivery_payloads.user_sends.queued(&tab).unwrap();
         assert_eq!(after.len(), 1);
@@ -724,6 +733,7 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_code
             svc,
             &session,
             ctx.epoch,
+            None,
             Duration::from_millis(30),
         );
         let _m1 = admit_person(svc, &tab, "DEADLINE_CMP_1");

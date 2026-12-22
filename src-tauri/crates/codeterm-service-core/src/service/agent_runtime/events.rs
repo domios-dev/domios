@@ -429,6 +429,24 @@ impl RuntimeMaps {
             })
             .flatten()
     }
+
+    pub(in crate::service::agent_runtime) fn turn_opened_by(
+        &self,
+        epoch: u64,
+        thread: &str,
+        send_id: &str,
+    ) -> Option<String> {
+        (self.epoch == epoch)
+            .then(|| {
+                self.turn_openers
+                    .iter()
+                    .find(|((known_thread, _), opener)| {
+                        known_thread == thread && opener.as_str() == send_id
+                    })
+                    .map(|((_, turn), _)| turn.clone())
+            })
+            .flatten()
+    }
 }
 
 pub fn translate_with_items(

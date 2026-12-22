@@ -110,8 +110,12 @@ enum CompletionFlush {
     Idle,
     /// Last foreground tool completed; drain captures the eligible snapshot ceiling on entry.
     Armed,
-    /// Flushing the captured snapshot: owner batch first, then agent envelopes, then idle.
-    Draining { through: u64, owner_done: bool },
+    /// Flushing the captured snapshot: tracks owner and envelope passes separately until both finish.
+    Draining {
+        through: u64,
+        owners_done: bool,
+        envelopes_done: bool,
+    },
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -120,6 +124,8 @@ pub(in crate::service::agent_runtime) struct ToolBoundaryState {
     turn_id: Option<String>,
     open_tools: HashSet<String>,
     completion_flush: CompletionFlush,
+    /// Highest acceptance sequence of an older queued envelope already passed by one owner batch.
+    envelope_priority_through: Option<u64>,
 }
 
 impl ToolBoundaryState {
@@ -128,6 +134,9 @@ impl ToolBoundaryState {
         epoch: u64,
         active_turn_id: Option<&str>,
     ) {
+        if self.epoch != epoch {
+            self.envelope_priority_through = None;
+        }
         if self.epoch != epoch || self.turn_id.as_deref() != active_turn_id {
             self.epoch = epoch;
             self.turn_id = active_turn_id.map(str::to_owned);
@@ -140,6 +149,34 @@ impl ToolBoundaryState {
         self.turn_id = None;
         self.open_tools.clear();
         self.completion_flush = CompletionFlush::Idle;
+        self.envelope_priority_through = None;
+    }
+
+    pub(in crate::service::agent_runtime) fn envelope_priority_through(&self, epoch: u64) -> Option<u64> {
+        (self.epoch == epoch)
+            .then_some(self.envelope_priority_through)
+            .flatten()
+    }
+
+    pub(in crate::service::agent_runtime) fn note_passed_envelopes(&mut self, epoch: u64, through: u64) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.turn_id = None;
+            self.open_tools.clear();
+            self.completion_flush = CompletionFlush::Idle;
+            self.envelope_priority_through = Some(through);
+        } else {
+            self.envelope_priority_through = Some(
+                self.envelope_priority_through
+                    .map_or(through, |current| current.max(through)),
+            );
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn clear_envelope_priority(&mut self, epoch: u64) {
+        if self.epoch == epoch {
+            self.envelope_priority_through = None;
+        }
     }
 
     /// Observes a normalized `ChatMsg` on the active turn.
@@ -217,7 +254,7 @@ impl ToolBoundaryState {
         epoch: u64,
         active_turn_id: Option<&str>,
         max_sequence: u64,
-    ) -> Option<(u64, bool)> {
+    ) -> Option<(u64, bool, bool)> {
         if active_turn_id.is_none()
             || self.epoch != epoch
             || self.turn_id.as_deref() != active_turn_id
@@ -230,20 +267,28 @@ impl ToolBoundaryState {
             CompletionFlush::Armed => {
                 self.completion_flush = CompletionFlush::Draining {
                     through: max_sequence,
-                    owner_done: false,
+                    owners_done: false,
+                    envelopes_done: false,
                 };
-                Some((max_sequence, false))
+                Some((max_sequence, false, false))
             }
             CompletionFlush::Draining {
                 through,
-                owner_done,
-            } => Some((through, owner_done)),
+                owners_done,
+                envelopes_done,
+            } => Some((through, owners_done, envelopes_done)),
         }
     }
 
     pub(in crate::service::agent_runtime) fn mark_completion_owner_done(&mut self) {
-        if let CompletionFlush::Draining { owner_done, .. } = &mut self.completion_flush {
-            *owner_done = true;
+        if let CompletionFlush::Draining { owners_done, .. } = &mut self.completion_flush {
+            *owners_done = true;
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn mark_completion_envelope_done(&mut self) {
+        if let CompletionFlush::Draining { envelopes_done, .. } = &mut self.completion_flush {
+            *envelopes_done = true;
         }
     }
 
@@ -298,7 +343,14 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
     match state {
         RuntimeTurnState::Working => {
             if detail == Some(RuntimeTurnDetail::Compacting) {
-                super::super::subscriber::compaction::begin_compacting(svc, session, context.epoch);
+                super::super::subscriber::compaction::begin_compacting(
+                    svc,
+                    session,
+                    context.epoch,
+                    turn_id
+                        .map(str::to_owned)
+                        .or_else(|| context.active_turn_id.clone()),
+                );
             } else if session.compaction.lock().end_compacting(context.epoch) {
                 session.control_changes.send_replace(());
                 svc.wake_user_owner_on_state_change(&context.tab_id);
