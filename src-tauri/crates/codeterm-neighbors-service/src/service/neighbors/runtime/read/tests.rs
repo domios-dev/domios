@@ -61,3 +61,24 @@ async fn ack_commit_persists_proof_and_keeps_pending_visibility_while_neighbors_
     assert!(!saved.reserve_read_through(&message, false, false));
     assert!(saved.reserve_read_through(&message, true, false));
 }
+
+#[tokio::test]
+async fn queue_neighbor_read_skips_when_account_is_uninitialized() {
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::test_support::fixture(mux);
+    let friendship = "a".repeat(64);
+    let message = "b".repeat(32);
+    let generation = fixture.service.neighbor_history_generation();
+    fixture
+        .service
+        .queue_neighbor_read(&friendship, message, generation);
+    assert!(fixture
+        .service
+        .ext::<crate::service::account::AccountCell>()
+        .0
+        .get()
+        .is_none());
+    assert!(fixture.service.neighbor_cell().owner.lock().is_none());
+    assert!(!fixture.temp.path().join(".secrets").exists());
+    assert!(!fixture.temp.path().join(".secrets.lock").exists());
+}
