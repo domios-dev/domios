@@ -10,14 +10,13 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const DIRECT_RPC_SOURCE: &str = r#"
 module.exports = {
   runtimePlan(ctx, op) {
-    const turn = op.activeTurnId || op.sendId;
     return {
       action: {
         kind: 'request',
         call: {
           method: op.activeTurnId ? 'fixture/steer' : 'fixture/start',
           params: { threadId: op.threadId, sendId: op.sendId, text: op.input.text },
-          target: { threadId: op.threadId, turnId: turn },
+          ...(op.activeTurnId ? { target: { threadId: op.threadId, turnId: op.activeTurnId } } : {}),
         },
       },
       state: null,
@@ -39,7 +38,7 @@ module.exports = {
 "#;
 
 const OWNER_A: &str = "Owner A: first queued message";
-const OWNER_B: &str = r#"Owner B: second queued message [image: C:\opaque\sample.png]"#;
+const OWNER_B: &str = r#"Owner B: second queued message <domios type="attachment" kind="image" path="/images/sample.png" />"#;
 const OWNER_C: &str = "Owner C: quoted literal frame below:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">quoted example</domios>";
 
 #[derive(Clone, Copy)]
