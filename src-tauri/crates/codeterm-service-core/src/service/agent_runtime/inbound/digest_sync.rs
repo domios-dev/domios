@@ -81,19 +81,20 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                 return;
             };
             let active_turn = session.context.lock().active_turn_id.clone();
-            let members = session.maps.lock().take_digest(head);
-            for member in members {
+            let members = session.maps.lock().digest_members(head);
+            let mut confirmed = Vec::with_capacity(members.len());
+            for member in &members {
                 if let Some(turn) = active_turn.as_deref() {
                     svc.chat_send_ledger.trace_rpc_turn(
                         &context.tab_id,
                         thread,
                         &context.binding_nonce,
-                        &member,
+                        member,
                         turn,
                         &session.provider,
                     );
                 }
-                let written_id = events::RuntimeMaps::written_input_id(thread, &member);
+                let written_id = events::RuntimeMaps::written_input_id(thread, member);
                 let has_row = session
                     .cache
                     .lock()
@@ -103,7 +104,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                     &context.tab_id,
                     thread,
                     &context.binding_nonce,
-                    &member,
+                    member,
                     has_row.then_some(written_id.as_str()),
                 ) {
                     emit_status(svc, status);
@@ -111,13 +112,18 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                         "[delivery-stage] tab={} head={head} send_id={member} stage=delivered channel=digest",
                         context.tab_id
                     );
+                    confirmed.push(member.clone());
                 }
+            }
+            if !members.is_empty() {
+                session.maps.lock().take_digest(head);
+            }
+            for member in confirmed {
                 let owner = svc.clone();
                 let tab = context.tab_id.clone();
-                let send = member.clone();
                 if let Err(reason) = tokio::task::spawn_blocking(move || {
-                    retire_kept_record(&owner, &tab, &send);
-                    persist_outcome(&owner, &send);
+                    retire_kept_record(&owner, &tab, &member);
+                    persist_outcome(&owner, &member);
                 })
                 .await
                 {
