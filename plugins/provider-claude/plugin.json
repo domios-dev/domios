@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.8",
+  "version": "1.15.9",
   "minCodeterm": "1.25.0",
   "hostApi": 2,
   "accounts": {

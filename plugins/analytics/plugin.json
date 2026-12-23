@@ -1,7 +1,7 @@
 {
   "id": "analytics",
-  "version": "1.10.58",
-  "minCodeterm": "1.24.1",
+  "version": "1.10.59",
+  "minCodeterm": "1.25.0",
   "hostApi": 2,
   "displayName": "Analytics",
   "description": "Machine-wide token totals, time series and tab counts, plus a read-only cell-compare report over recorded attempts.",
@@ -9,7 +9,9 @@
   "settingsSchema": "settings.schema.json",
   "capabilities": {
     "view": true,
-    "viewHostActions": ["focusMainTab"]
+    "viewHostActions": [
+      "focusMainTab"
+    ]
   },
   "permissions": {
     "analytics": true,

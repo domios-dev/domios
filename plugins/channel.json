@@ -7,19 +7,19 @@
     {
       "id": "claude",
       "path": "provider-claude",
-      "version": "1.15.8",
+      "version": "1.15.9",
       "minCodeterm": "1.25.0"
     },
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.94",
+      "version": "1.14.95",
       "minCodeterm": "1.25.0"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.52",
+      "version": "1.14.53",
       "minCodeterm": "1.25.0"
     },
     {
@@ -37,8 +37,8 @@
     {
       "id": "analytics",
       "path": "analytics",
-      "version": "1.10.58",
-      "minCodeterm": "1.24.1"
+      "version": "1.10.59",
+      "minCodeterm": "1.25.0"
     },
     {
       "id": "browser",
@@ -49,8 +49,8 @@
     {
       "id": "acp",
       "path": "provider-acp",
-      "version": "0.1.20",
-      "minCodeterm": "1.24.8"
+      "version": "0.1.21",
+      "minCodeterm": "1.25.0"
     }
   ],
   "retired": [
