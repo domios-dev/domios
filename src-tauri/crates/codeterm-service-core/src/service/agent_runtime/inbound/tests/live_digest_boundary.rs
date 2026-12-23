@@ -14,7 +14,7 @@ module.exports = {
       action: {
         kind: 'request',
         call: {
-          method: op.activeTurnId ? 'fixture/steer' : 'fixture/start',
+          method: op.activeTurnId ? 'fixture/steer' : 'fixture/submit',
           params: { threadId: op.threadId, sendId: op.sendId, text: op.input.text },
           ...(op.activeTurnId ? { target: { threadId: op.threadId, turnId: op.activeTurnId } } : {}),
         },
@@ -439,9 +439,30 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
         json!([{ "type": "text", "text": OWNER_C }])
     );
 
-    assert_eq!(state(svc, &a), ChatSendState::Sent);
-    assert_eq!(state(svc, &b), ChatSendState::Sent);
-    assert_eq!(state(svc, &c), ChatSendState::Sent);
+    assert_eq!(
+        state(svc, &a),
+        ChatSendState::Sent,
+        "a={:?} b={:?} c={:?}",
+        svc.chat_send_ledger.status(&a.send_id),
+        svc.chat_send_ledger.status(&b.send_id),
+        svc.chat_send_ledger.status(&c.send_id),
+    );
+    assert_eq!(
+        state(svc, &b),
+        ChatSendState::Sent,
+        "a={:?} b={:?} c={:?}",
+        svc.chat_send_ledger.status(&a.send_id),
+        svc.chat_send_ledger.status(&b.send_id),
+        svc.chat_send_ledger.status(&c.send_id),
+    );
+    assert_eq!(
+        state(svc, &c),
+        ChatSendState::Sent,
+        "a={:?} b={:?} c={:?}",
+        svc.chat_send_ledger.status(&a.send_id),
+        svc.chat_send_ledger.status(&b.send_id),
+        svc.chat_send_ledger.status(&c.send_id),
+    );
 }
 
 #[test]
