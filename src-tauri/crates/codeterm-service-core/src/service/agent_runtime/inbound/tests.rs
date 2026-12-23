@@ -12,6 +12,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexS
 
 mod drain;
 mod joined_input;
+mod live_digest_boundary;
 mod mock_turn;
 use mock_turn::MockTurn;
 

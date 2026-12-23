@@ -175,6 +175,7 @@ pub struct RuntimeMaps {
     refused_claims: HashMap<String, RefusedClaim>,
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, routed::RoutedInput>,
+    owner_digests: VecDeque<routed::OwnerDigestHead>,
     digest_members: HashMap<String, Vec<String>>,
     stop_batch: Option<(RestoreBinding, StopAdmissions)>,
     digest_fallback: HashSet<String>,
@@ -302,6 +303,10 @@ impl RuntimeMaps {
             for stored in &mut self.items {
                 stored.terminal_output = None;
             }
+            self.owner_digests.clear();
+        } else {
+            self.owner_digests
+                .retain(|digest| digest.survives_sync(context));
         }
         self.routed_inputs.retain(|send, input| {
             input.staged_for(context)
@@ -380,6 +385,7 @@ impl RuntimeMaps {
         for send in &expired {
             self.refused_claims.remove(send);
             self.routed_inputs.remove(send);
+            self.owner_digests.retain(|digest| digest.send_id() != send);
             self.evidence.remove(send);
         }
         expired
@@ -394,6 +400,8 @@ impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn forget_input_claim(&mut self, send_id: &str) {
         self.take_evidence(send_id);
         self.routed_inputs.remove(send_id);
+        self.owner_digests
+            .retain(|digest| digest.send_id() != send_id);
     }
 
     pub(in crate::service::agent_runtime) fn remember_turn_opener(

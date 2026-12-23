@@ -3,7 +3,14 @@ use crate::service::messenger::FramedDelivery;
 use crate::service::pending_delivery_payloads::user_sends::{UserSendRecord, UserSendState};
 use codeterm_plugin::agent_runtime::{RuntimeContext, MAX_RUNTIME_BATCH};
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+
+const MAX_DIGEST_SOURCE_IDS: usize = 16;
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
 
 #[derive(Clone, Debug)]
 pub(in crate::service::agent_runtime) struct StopAdmissions {
@@ -43,6 +50,53 @@ pub(super) struct RoutedInput {
     staged_binding: Option<RestoreBinding>,
 }
 
+pub(super) struct OwnerDigestHead {
+    send_id: String,
+    thread: String,
+    row: ChatMsg,
+    wire_sha256: [u8; 32],
+    body_sha256: [u8; 32],
+    source_item_ids: Vec<String>,
+    staged_binding: Option<RestoreBinding>,
+}
+
+impl OwnerDigestHead {
+    pub(super) fn send_id(&self) -> &str {
+        &self.send_id
+    }
+
+    pub(super) fn survives_sync(&self, context: &RuntimeContext) -> bool {
+        self.staged_binding
+            .as_ref()
+            .is_none_or(|binding| binding.matches(context))
+    }
+
+    fn remember_source(&mut self, item_id: &str) {
+        if !item_id.is_empty()
+            && !self.source_item_ids.iter().any(|id| id == item_id)
+            && self.source_item_ids.len() < MAX_DIGEST_SOURCE_IDS
+        {
+            self.source_item_ids.push(item_id.to_owned());
+        }
+    }
+
+    fn matches_item(&self, thread_id: &str, item: &ChatMsg) -> bool {
+        if self.thread != thread_id || item.kind != "user" {
+            return false;
+        }
+        if self.source_item_ids.iter().any(|id| id == &item.id) {
+            return true;
+        }
+        let hash = sha256_bytes(item.content.as_bytes());
+        if hash == self.wire_sha256 {
+            return true;
+        }
+        item.inbound_kind.as_deref() == Some("system")
+            && item.from_context.as_deref() == Some("inbound-digest")
+            && hash == self.body_sha256
+    }
+}
+
 impl RoutedInput {
     pub(super) fn staged_for(&self, context: &RuntimeContext) -> bool {
         self.staged_binding
@@ -57,13 +111,13 @@ impl RuntimeMaps {
     }
 
     pub(in crate::service::agent_runtime) fn project_written_item(
-        &self,
+        &mut self,
         event: &RuntimeEvent,
         evidence: &std::collections::HashSet<(String, Option<String>)>,
     ) -> Option<RuntimeEvent> {
         match event {
             RuntimeEvent::ItemUpdated { thread_id, item } if item.kind == "user" => {
-                let source = self
+                if let Some(source) = self
                     .items
                     .iter()
                     .find(|stored| {
@@ -85,14 +139,53 @@ impl RuntimeMaps {
                                     && stored.item.kind == "user"
                             })
                         })
-                    })?;
-                let mut projected = source.item.clone();
+                    })
+                {
+                    let mut projected = source.item.clone();
+                    projected.timestamp = item.timestamp.clone().or(projected.timestamp);
+                    projected.runtime_source_item_id = source
+                        .item
+                        .runtime_source_item_id
+                        .clone()
+                        .or(Some(item.id.clone()));
+                    if let Some(digest) = self.owner_digests.iter_mut().find(|digest| {
+                        digest.thread == *thread_id
+                            && Self::written_input_id(thread_id, &digest.send_id) == projected.id
+                    }) {
+                        digest.remember_source(&item.id);
+                    }
+                    return Some(RuntimeEvent::ItemUpdated {
+                        thread_id: thread_id.clone(),
+                        item: projected,
+                    });
+                }
+                let digest = self.owner_digests.iter_mut().find(|digest| {
+                    digest.matches_item(thread_id, item)
+                        || (digest.thread == *thread_id
+                            && evidence.iter().any(|(send, id)| {
+                                send == &digest.send_id && id.as_deref() == Some(item.id.as_str())
+                            }))
+                })?;
+                digest.remember_source(&item.id);
+                let own = Self::written_input_id(thread_id, &digest.send_id);
+                let fallback_row = digest.row.clone();
+                let mut projected = self
+                    .items
+                    .iter()
+                    .find(|stored| {
+                        stored.thread_id == *thread_id
+                            && stored.item.id == own
+                            && stored.item.kind == "user"
+                    })
+                    .map(|stored| stored.item.clone())
+                    .unwrap_or(fallback_row);
+                projected.id = own;
                 projected.timestamp = item.timestamp.clone().or(projected.timestamp);
-                projected.runtime_source_item_id = source
-                    .item
+                projected.runtime_source_item_id = projected
                     .runtime_source_item_id
                     .clone()
-                    .or(Some(item.id.clone()));
+                    .or_else(|| Some(item.id.clone()));
+                super::super::model::omit_user_image_data(&mut projected);
                 Some(RuntimeEvent::ItemUpdated {
                     thread_id: thread_id.clone(),
                     item: projected,
@@ -105,13 +198,26 @@ impl RuntimeMaps {
                 item_id: Some(item_id),
             } => {
                 let own = Self::written_input_id(thread_id, send_id);
-                self.items.iter().find(|stored| {
+                let matched_item = self.items.iter().any(|stored| {
                     stored.thread_id == *thread_id
                         && stored.item.id == own
                         && stored.item.kind == "user"
                         && (stored.item.runtime_source_item_id.as_ref() == Some(item_id)
                             || evidence.contains(&(send_id.clone(), Some(item_id.clone()))))
-                })?;
+                });
+                let matched_digest = if let Some(digest) = self
+                    .owner_digests
+                    .iter_mut()
+                    .find(|digest| digest.thread == *thread_id && digest.send_id == *send_id)
+                {
+                    digest.remember_source(item_id);
+                    true
+                } else {
+                    false
+                };
+                if !matched_item && !matched_digest {
+                    return None;
+                }
                 Some(RuntimeEvent::EvidenceUpdated {
                     thread_id: thread_id.clone(),
                     send_id: send_id.clone(),
@@ -121,6 +227,22 @@ impl RuntimeMaps {
             }
             _ => None,
         }
+    }
+
+    pub(in crate::service::agent_runtime) fn owner_digest_row(
+        &self,
+        send: &str,
+        thread: &str,
+    ) -> Option<ChatMsg> {
+        self.owner_digests
+            .iter()
+            .find(|digest| digest.send_id == send && digest.thread == thread)
+            .map(|digest| {
+                let mut row = digest.row.clone();
+                row.id = Self::written_input_id(thread, send);
+                super::super::model::omit_user_image_data(&mut row);
+                row
+            })
     }
 
     pub(in crate::service::agent_runtime) fn routed_input(
@@ -200,9 +322,50 @@ impl RuntimeMaps {
         thread: &str,
         row: ChatMsg,
     ) -> Result<(), String> {
+        self.stage_digest_head_with_wire(context, send, thread, row, None)
+    }
+
+    pub(in crate::service::agent_runtime) fn stage_owner_digest_head(
+        &mut self,
+        context: &RuntimeContext,
+        send: &str,
+        thread: &str,
+        row: ChatMsg,
+        wire: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        self.stage_digest_head_with_wire(context, send, thread, row, Some((wire, body)))
+    }
+
+    fn stage_digest_head_with_wire(
+        &mut self,
+        context: &RuntimeContext,
+        send: &str,
+        thread: &str,
+        row: ChatMsg,
+        owner_digest_wire: Option<(&str, &str)>,
+    ) -> Result<(), String> {
         self.ensure_epoch(context.epoch);
         if !self.routed_inputs.contains_key(send) && self.routed_inputs.len() >= MAX_RUNTIME_BATCH {
             return Err("Runtime routed input capacity exhausted".into());
+        }
+        if let Some((wire, body)) = owner_digest_wire {
+            let mut own_row = row.clone();
+            own_row.id = Self::written_input_id(thread, send);
+            super::super::model::omit_user_image_data(&mut own_row);
+            self.owner_digests.retain(|digest| digest.send_id != send);
+            while self.owner_digests.len() >= MAX_RUNTIME_BATCH {
+                self.owner_digests.pop_front();
+            }
+            self.owner_digests.push_back(OwnerDigestHead {
+                send_id: send.into(),
+                thread: thread.into(),
+                row: own_row,
+                wire_sha256: sha256_bytes(wire.as_bytes()),
+                body_sha256: sha256_bytes(body.as_bytes()),
+                source_item_ids: Vec::new(),
+                staged_binding: Some(RestoreBinding::from_context(context)),
+            });
         }
         self.routed_inputs.insert(
             send.into(),
@@ -228,6 +391,13 @@ impl RuntimeMaps {
             return false;
         }
         input.staged_binding = None;
+        if let Some(digest) = self
+            .owner_digests
+            .iter_mut()
+            .find(|digest| digest.send_id == send)
+        {
+            digest.staged_binding = None;
+        }
         true
     }
 
@@ -302,6 +472,12 @@ impl RuntimeMaps {
                 .runtime_source_item_id
                 .clone()
                 .or(Some(item.id.clone()));
+            *item = projected;
+            return;
+        }
+        if let Some(mut projected) = self.owner_digest_row(send, thread) {
+            projected.timestamp = item.timestamp.clone().or(projected.timestamp);
+            projected.runtime_source_item_id = Some(item.id.clone());
             *item = projected;
             return;
         }

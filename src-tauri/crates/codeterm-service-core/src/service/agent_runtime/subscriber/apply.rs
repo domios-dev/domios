@@ -126,7 +126,7 @@ async fn publish_with_origin(
         };
         let written = project_bootstrap
             .then(|| {
-                let maps = session.maps.lock();
+                let mut maps = session.maps.lock();
                 maps.project_written_item(&runtime, &evidence)
                     .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
@@ -134,18 +134,19 @@ async fn publish_with_origin(
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }
-        if !append {
-            events::fold(&mut session.maps.lock(), epoch, &runtime);
-        }
-        if project_bootstrap {
-            session
-                .maps
-                .lock()
-                .project_routed_item(&mut runtime, &evidence);
-        }
         if let Some(written) = written {
             runtime = written;
             events::fold(&mut session.maps.lock(), epoch, &runtime);
+        } else {
+            if !append {
+                events::fold(&mut session.maps.lock(), epoch, &runtime);
+            }
+            if project_bootstrap {
+                session
+                    .maps
+                    .lock()
+                    .project_routed_item(&mut runtime, &evidence);
+            }
         }
         if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
             if project_bootstrap {

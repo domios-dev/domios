@@ -427,3 +427,114 @@ test("expanded owner digest rows reload as individual delivered owner bubbles wi
   assert.equal(genuinePeerEntry.origin?.kind, "tab");
   assert.equal(genuinePeerEntry.origin?.kind === "tab" ? genuinePeerEntry.origin.title : undefined, "Peer");
 });
+
+test("optimistic owner A adopts projected owner-batch server sequences across all echo/evidence orderings", () => {
+  const authority = { sourceSessionId: "session-batch", sessionBindingNonce: "launch-batch" };
+  const at = 1_800_000_010_000;
+  const textA = "Owner message A";
+  const textB = "Owner message B";
+  const textC = 'Owner message C\n<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
+  const rowA = (timestamp: string): NormalizedChatMessage => ({
+    id: "send-A",
+    type: "user",
+    content: textA,
+    timestamp,
+    segments: [{ type: "text", text: textA }],
+    segmentsVersion: 6,
+  });
+  const rowB: NormalizedChatMessage = {
+    id: "send-B",
+    type: "user",
+    content: textB,
+    timestamp: String(at + 100),
+    segments: [{ type: "text", text: textB }],
+    segmentsVersion: 6,
+  };
+  const rowC: NormalizedChatMessage = {
+    id: "send-C",
+    type: "user",
+    content: textC,
+    timestamp: String(at + 200),
+    segments: [{ type: "text", text: textC }],
+    segmentsVersion: 6,
+  };
+  const makePending = (optId: string, sendId: string, content: string, sentAtMs: number): DeliverySend => ({
+    id: optId,
+    correlationId: optId,
+    content,
+    sentAtMs,
+    status: {
+      tab_id: "tab-batch",
+      send_id: sendId,
+      correlationId: optId,
+      state: "written",
+      ledger_id: "ledger",
+      sequence: 1,
+      retained_from: 1,
+      error: null,
+    },
+  });
+  const confirm = (send: DeliverySend, itemId?: string): DeliverySend => applyDeliveryStatus(send, {
+    ...send.status!,
+    state: "delivered",
+    sequence: 2,
+    ...(itemId
+      ? { matched_row: { source: { source_session_id: "session-batch", record: { kind: "structured", thread_id: "session-batch", item_id: itemId } }, ordinal: 1 } }
+      : {}),
+  });
+
+  const orderings: Array<{
+    name: string;
+    steps: (a: DeliverySend, b: DeliverySend, c: DeliverySend) => Array<{ rows: NormalizedChatMessage[]; sends: DeliverySend[] }>;
+  }> = [
+    {
+      name: "echo_before_evidence",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [a, b, c] },
+        { rows: [rowA(String(at + 10))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "evidence_before_echo",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 20))], sends: [confirm(a), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "echo_repeated_at_completion",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 30))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "echo_with_different_id",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 40))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+  ];
+
+  for (const ordering of orderings) {
+    const memory = createDeliveryProjectionMemory("session-batch");
+    let transcript = createTranscriptState();
+    const a = makePending("opt-A", "send-A", textA, at);
+    const b = makePending("opt-B", "send-B", textB, at + 100);
+    const c = makePending("opt-C", "send-C", textC, at + 200);
+    for (const step of ordering.steps(a, b, c)) {
+      transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: step.rows }).state;
+      const sends = deliveryProjectionSends(step.sends);
+      const projected = projectTranscript(transcript, sends);
+      const entries = stableDeliveryEntries(conversationEntries(projected.rows), sends, projected.echoes, memory, projected.outside);
+      const userEntries = entries.filter((entry) => entry.msg.type === "user");
+      assert.deepEqual(
+        userEntries.map((entry) => [entry.msg.content, entry.origin]),
+        [[textA, undefined], [textB, undefined], [textC, undefined]],
+        `${ordering.name}: optimistic A must never turn into System · inbound-digest`,
+      );
+      assert.equal(userEntries[0].msg.id, "opt-A", `${ordering.name}: optimistic A keeps stable key`);
+    }
+  }
+});
