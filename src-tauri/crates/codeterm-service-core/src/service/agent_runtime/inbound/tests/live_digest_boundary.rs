@@ -38,8 +38,14 @@ module.exports = {
 "#;
 
 const OWNER_A: &str = "Owner A: first queued message";
-const OWNER_B: &str = r#"Owner B: second queued message <domios type="attachment" kind="image" path="/images/sample.png" />"#;
 const OWNER_C: &str = "Owner C: quoted literal frame below:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">quoted example</domios>";
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xB5, 0x1C, 0x0C,
+    0x02, 0x00, 0x00, 0x00, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xFC, 0xFF, 0x1F, 0x00,
+    0x03, 0x03, 0x02, 0x00, 0xEE, 0xBA, 0x4D, 0xAB, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+    0xAE, 0x42, 0x60, 0x82,
+];
 
 #[derive(Clone, Copy)]
 enum FlushTrigger {
@@ -169,8 +175,14 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
     ))
     .unwrap();
 
+    let image_path = fixture.temp.path().join("sample.png");
+    std::fs::write(&image_path, PNG_1X1).unwrap();
+    let owner_b = format!(
+        r#"Owner B: second queued message <domios type="attachment" kind="image" path="{}" />"#,
+        image_path.to_string_lossy().replace('\\', "/")
+    );
     let a = admit_owner(svc, &tab, OWNER_A);
-    let b = admit_owner(svc, &tab, OWNER_B);
+    let b = admit_owner(svc, &tab, &owner_b);
     let c = admit_owner(svc, &tab, OWNER_C);
     assert!(matches!(
         user_delivery::drain(svc, &tab).unwrap(),
@@ -287,7 +299,7 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
     assert_eq!(req["params"]["sendId"], a.send_id);
     let wire = req["params"]["text"].as_str().unwrap().to_owned();
     assert!(wire.contains("inbound-digest"));
-    assert!(wire.contains(OWNER_A) && wire.contains(OWNER_B) && wire.contains(OWNER_C));
+    assert!(wire.contains(OWNER_A) && wire.contains(&owner_b) && wire.contains(OWNER_C));
     let wire_attachments = session
         .context
         .lock()
@@ -415,7 +427,7 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
     assert_eq!(row_a.segments_version, Some(ENVELOPE_GRAMMAR_VERSION));
 
     let row_b = cached_rows.iter().find(|row| row.id == b.send_id).unwrap();
-    assert_eq!(row_b.content, OWNER_B);
+    assert_eq!(row_b.content, owner_b);
     assert!(row_b.inbound_kind.is_none());
     assert_eq!(row_b.attachments.as_ref().map(Vec::len), Some(1));
 
