@@ -130,3 +130,93 @@ it("does not clone checkpoints or persist selection on unrelated renders", async
     clone.mockRestore(); writes.mockRestore();
   }
 });
+
+it("keeps a post-reload web user selection made at generation 0.5 and saves it at once", async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  saveClientPageSelection({ workspaceId: "page", tabId: "old-tab" });
+  const selectWorkspace = vi.fn();
+  const selectTab = vi.fn();
+  const workspaces = [{ id: "page", tabs: ["old-tab", "chosen-tab"], active_tab_id: "old-tab" }];
+  let generation = 0.5;
+  let tabId = "old-tab";
+  let userNavigated = false;
+  let ready = false;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  function App() {
+    ready = useFrontendApp({
+      generation,
+      workspaceId: "page",
+      tabId,
+      userNavigated,
+      pageSnapshot: { active_workspace_id: "page", workspaces, tabs: { "old-tab": {}, "chosen-tab": {} } },
+      hasWorkspace: () => true,
+      hasTab: () => true,
+      selectWorkspace,
+      selectTab,
+    });
+    return <main />;
+  }
+  rootRendered.mockClear().mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<App />));
+    expect(ready).toBe(false);
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "page", tabId: "old-tab" });
+
+    tabId = "chosen-tab";
+    userNavigated = true;
+    await act(async () => root.render(<App />));
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "page", tabId: "chosen-tab" });
+    expect(frontendSignals.checkpointView().activeTabId).toBe("chosen-tab");
+
+    generation = 1;
+    await act(async () => root.render(<App />));
+    expect(ready).toBe(true);
+    expect(selectWorkspace).not.toHaveBeenCalled();
+    expect(selectTab).not.toHaveBeenCalled();
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "page", tabId: "chosen-tab" });
+    expect(rootRendered).toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+  }
+});
+
+it("keeps a post-reload desktop user selection over a saved update checkpoint", async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  frontendSignals.hydrate({ activeWorkspaceId: "saved", activeTabId: "old-chat", drafts: {}, scroll: {} });
+  const selectWorkspace = vi.fn();
+  const selectTab = vi.fn();
+  let ready = false;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  function App() {
+    ready = useFrontendApp({
+      generation: 1,
+      workspaceId: "chosen",
+      tabId: "new-chat",
+      userNavigated: true,
+      hasWorkspace: () => true,
+      hasTab: () => true,
+      selectWorkspace,
+      selectTab,
+    });
+    return <main />;
+  }
+  rootRendered.mockClear().mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<App />));
+    expect(ready).toBe(true);
+    expect(selectWorkspace).not.toHaveBeenCalled();
+    expect(selectTab).not.toHaveBeenCalled();
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "chosen", tabId: "new-chat" });
+    expect(frontendSignals.checkpointView().activeWorkspaceId).toBe("chosen");
+    expect(frontendSignals.checkpointView().activeTabId).toBe("new-chat");
+    expect(rootRendered).toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+  }
+});
