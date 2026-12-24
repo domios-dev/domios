@@ -415,6 +415,7 @@ function AppInner() {
     generation: state.generation,
     workspaceId: state.active_workspace_id,
     tabId: state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? null : null,
+    userNavigated: state.selectionNavigated === true,
     hasWorkspace: id => state.workspaces.some(ws => ws.id === id),
     hasTab: id => !!state.tabs[id],
     selectWorkspace: setActiveWorkspace,
