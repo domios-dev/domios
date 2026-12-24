@@ -501,6 +501,10 @@ fn cause_driven_wake_ignores_unrelated_tabs_and_reconciles_plan_owner_and_team()
         tab
     };
 
+    // Settle initial cron creation before starting the event loop so bootstrap does not emit a
+    // self-triggered plan-changed follow-up reconcile while we check unrelated tab silence.
+    assert!(service.control_loop_show(&id).unwrap().cron_id.is_some());
+
     let count = Arc::new(AtomicUsize::new(0));
     let (tx, rx) = mpsc::channel();
     let count_clone = Arc::clone(&count);

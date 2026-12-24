@@ -597,7 +597,7 @@ impl CuratorSchedulingExt for ServiceContext {
                         || !job.enabled
                         || team_workspace
                             .as_deref()
-                            .is_some_and(|workspace| job.workspace_id != workspace)
+                            .is_none_or(|workspace| job.workspace_id != workspace)
                         || job.cwd.as_deref() != Some(plan.project_path.as_str())
                 })
             {
@@ -667,7 +667,17 @@ impl CuratorSchedulingExt for ServiceContext {
                     Err(cause) => {
                         let cause: String = cause.chars().take(MAX_MIRROR_CAUSE_CHARS).collect();
                         log::warn!("[curator] schedule create failed plan={}: {cause}", plan.id);
-                        if existing.is_none() {
+                        if let Some(mut job) = existing {
+                            if job.enabled {
+                                job.enabled = false;
+                                job.next_run = None;
+                                job.next_occurrence_at = None;
+                                let _ = commit(cron, |_| {
+                                    Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
+                                });
+                                self.wake_curator_schedule();
+                            }
+                        } else {
                             loop_state.cron_id = None;
                         }
                         loop_state.fallback_reason = Some(CuratorFailure::ScheduleCreateFailed);
