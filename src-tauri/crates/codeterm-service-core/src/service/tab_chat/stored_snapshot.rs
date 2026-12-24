@@ -28,18 +28,15 @@ pub(super) fn read(
             return Err(error);
         }
     }
-    let (backing, provider, session, cwd) = {
-        let mux = svc.mux.read();
-        let tab = mux.get_tab(tab_id).ok_or("Tab not found")?;
-        (
-            tab.backing.clone(),
-            tab.agent_type.clone(),
-            tab.agent_session_id.clone(),
-            tab.cwd.clone().unwrap_or_default(),
-        )
-    };
-    let runtime = crate::service::agent_runtime::requested_for_tab(svc, tab_id);
-    match backing {
+    let tab = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .cloned()
+        .ok_or("Tab not found")?;
+    let runtime = super::snapshot_source::runtime_backing_provider(svc, &tab).is_some();
+    let cwd = tab.cwd.clone().unwrap_or_default();
+    match tab.backing {
         crate::multiplexer::types::TabBacking::Surface(_) => Ok((Vec::new(), 0)),
         crate::multiplexer::types::TabBacking::ChatBackend {
             plugin_id,
@@ -67,10 +64,47 @@ pub(super) fn read(
                     plugin_id,
                     session_id,
                 } => (Some(plugin_id), Some(session_id)),
-                _ => (provider, session),
+                _ => (tab.agent_type.clone(), tab.agent_session_id.clone()),
             };
             match (provider, session.filter(|id| !id.is_empty())) {
                 (Some(provider), Some(session)) => {
+                    if runtime {
+                        if let Some(capability) = svc
+                            .agent_registry
+                            .with_provider(&provider, |p| p.agent_runtime())
+                            .flatten()
+                        {
+                            if let Some(rows) =
+                                crate::service::agent_runtime::engine::retained_transcript(
+                                    &provider,
+                                    &session,
+                                    &capability,
+                                )
+                                .map_err(|error| {
+                                    super::runtime_stored::StoredHistoryFailure::Unavailable
+                                        .error(error)
+                                })?
+                            {
+                                let count = rows.len();
+                                return Ok((rows.into_iter().skip(since).collect(), count));
+                            }
+                            if let Some(rows) =
+                                crate::service::agent_runtime::transcript::fallback_rows(
+                                    &provider, &session,
+                                )
+                                .map_err(|error| {
+                                    super::runtime_stored::StoredHistoryFailure::Unavailable
+                                        .error(error)
+                                })?
+                            {
+                                let count = rows.len();
+                                return Ok((rows.into_iter().skip(since).collect(), count));
+                            }
+                            if tab.agent_booting || tab.agent_type.is_none() {
+                                return Ok((Vec::new(), 0));
+                            }
+                        }
+                    }
                     super::fork_history::messages(svc, tab_id, &provider, &cwd, &session, since)
                 }
                 _ => Ok((Vec::new(), 0)),
