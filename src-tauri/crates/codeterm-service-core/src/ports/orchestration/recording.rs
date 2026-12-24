@@ -65,6 +65,15 @@ impl OrchestrationPort for RecordingOrchestration {
             .push("curator_suspended_reason_for_fields");
         None
     }
+    fn curator_status_projection(&self, input: &CuratorStatusInput<'_>) -> CuratorStatusProjection {
+        self.calls.lock().push("curator_status_projection");
+        CuratorStatusProjection {
+            suspended_reason: None,
+            fallback_reason: input.fallback_reason,
+            status_reason: None,
+            next_at: input.next_at,
+        }
+    }
     fn heartbeat_body_for_popup(
         &self,
         plan: &ReminderCompositionRead,

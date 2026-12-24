@@ -893,7 +893,12 @@ fn model_command_hold_is_queued_until_written_and_exact_turn_delivered() {
             start_offset: 100,
             offset: 200,
             incarnation: Some(crate::service::tab_chat::registry::SourceIncarnation {
-                id: "incarnation-1".into(),
+                boot_id: crate::service::tab_chat::registry::BootIncarnationId::new_for_test(
+                    "incarnation-1",
+                ),
+                durable_id: crate::service::tab_chat::registry::DurableFileId::new_for_test(
+                    "incarnation-1",
+                ),
                 absence_witness: None,
             }),
         },

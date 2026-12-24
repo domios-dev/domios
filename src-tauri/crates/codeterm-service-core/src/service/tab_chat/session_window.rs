@@ -76,7 +76,7 @@ pub fn resume_window_with_cap(
     let total = std::fs::metadata(path).ok()?.len();
     let incarnation =
         super::resume::capture_incarnation(source, epoch, path, known.end_offset, None)?;
-    let kind = attach_kind(known, epoch, &incarnation.id, total);
+    let kind = attach_kind(known, epoch, incarnation.boot_id.as_str(), total);
     if kind == ChatStartKind::Snapshot || !super::resume::boundary(path, known.end_offset).ok()? {
         return None;
     }

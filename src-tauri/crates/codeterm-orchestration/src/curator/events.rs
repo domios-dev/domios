@@ -74,6 +74,7 @@ async fn run_curator_event_loop(
                 clock_wake.manual =
                     clock.subscribe_advance(std::sync::Arc::downgrade(&clock_wake.listener));
                 clock_wake.subscribed = true;
+                pending.extend(plans.iter().cloned());
             }
         }
         if !pending.is_empty() {
@@ -229,17 +230,24 @@ async fn run_curator_event_loop(
                 SystemEvent::Generic { event_type, data }
                     if event_type == "plan-changed" || event_type == "curator-reconcile" =>
                 {
-                    if let Some(id) = data["plan_id"].as_str() {
+                    if data["all"].as_bool() == Some(true) {
+                        let bootstrap = service.clone();
+                        if let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
+                            curator_bootstrap_ids(&bootstrap.plan_store)
+                        })
+                        .await
+                        {
+                            plans.extend(current);
+                        }
+                        pending.extend(plans.iter().cloned());
+                    } else if let Some(id) = data["plan_id"].as_str() {
                         plans.insert(id.to_string());
                         pending.insert(id.to_string());
                     }
                 }
-                SystemEvent::MuxStateChanged
-                | SystemEvent::TabClosed { .. }
-                | SystemEvent::AgentStarted { .. }
-                | SystemEvent::AgentIdle { .. }
-                | SystemEvent::ConfigChanged { .. }
-                | SystemEvent::ContributionsChanged { .. } => pending.extend(plans.iter().cloned()),
+                SystemEvent::MuxStateChanged | SystemEvent::ContributionsChanged { .. } => {
+                    pending.extend(plans.iter().cloned())
+                }
                 SystemEvent::Generic { event_type, .. }
                     if event_type.starts_with("notification")
                         || event_type == "cron-run-finished" =>
@@ -335,6 +343,7 @@ impl CuratorEventsExt for ServiceContext {
         let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() else {
             return Ok(());
         };
+        self.clear_curator_reconcile_prepare(id);
         self.remove_orphan_curator_crons(Some(id))
             .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
         let read = match self.plan_store.curator_schedule_projection(id) {

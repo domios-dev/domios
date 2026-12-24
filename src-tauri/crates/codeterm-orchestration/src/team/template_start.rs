@@ -194,6 +194,7 @@ pub(crate) async fn register(
     let (svc, team) = (svc.clone(), team_id.to_string());
     blocking::run(move || {
         stamp_team_role_labels(&svc, &team);
+        svc.request_curator_reconcile_for_team(&team);
         Ok(())
     })
     .await?;

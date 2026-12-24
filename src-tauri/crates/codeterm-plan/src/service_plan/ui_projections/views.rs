@@ -1,7 +1,7 @@
 use crate::plan::{
-    AttachmentRef, ElementCanvas, MilestoneKind, OrchestratorRef, PlanCanvas, PlanMode, PlanStatus,
-    PlannerRef, QaState, ReviewStage, SpecLink, TagFacet, TaskGroup, TaskLaneMetadata,
-    TaskPriority, TaskStatus,
+    AttachmentRef, ControlLoopMode, CuratorFailure, CuratorSuspension, ElementCanvas,
+    MilestoneKind, OrchestratorRef, PlanCanvas, PlanMode, PlanStatus, PlannerRef, QaState,
+    ReviewStage, SpecLink, TagFacet, TaskGroup, TaskLaneMetadata, TaskPriority, TaskStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -130,6 +130,21 @@ pub struct PlanListCursor {
     pub task_id: String,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, ts_rs::TS)]
+pub struct PlanSummaryControlLoop {
+    pub mode: ControlLoopMode,
+    pub next_at: Option<u64>,
+    pub running: Option<super::board::PlanBoardCuratorRun>,
+    pub suspended_reason: Option<CuratorSuspension>,
+    pub fallback_reason: Option<CuratorFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schedule_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status_reason: Option<String>,
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct PlanSummaryView {
     #[serde(flatten)]
@@ -140,6 +155,9 @@ pub struct PlanSummaryView {
     #[ts(optional)]
     pub task_window: Option<ListWindowView>,
     pub task_counts: crate::service_plan::state::TaskCounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub control_loop: Option<PlanSummaryControlLoop>,
     pub revision: String,
 }
 

@@ -18,6 +18,7 @@ const DEADLINE: Duration = Duration::from_secs(3);
 
 mod restart_recovery;
 mod scheduler_recovery;
+mod status_and_wake;
 
 #[test]
 fn session_owned_access_loss_ends_visible_round_and_rearms_its_cron() {
@@ -252,7 +253,13 @@ fn restored_orchestrator_recovers_unbound_fallback_only_while_runtime_is_live() 
         stored.counts_7d,
         codeterm_service_core::plan::CuratorCounts::default()
     );
+    assert_eq!(stored.status_reason, None);
+    assert_eq!(
+        lost.status_reason.as_deref(),
+        Some("Orchestrator is not connected")
+    );
     stored.counts_7d = lost.counts_7d.clone();
+    stored.status_reason = lost.status_reason.clone();
     assert_eq!(stored, lost);
 }
 

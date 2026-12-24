@@ -139,10 +139,13 @@ export {
 export { timestampMs } from "./time";
 export { orderTimelineItems, type TimelineOrderItem } from "./timelineOrder";
 export {
+  assignArchivedPendingSends,
   captureSendEchoBoundary,
   matchesMatchedRow,
   outsideClaimedRecordSpace,
   reconcileArchivedSends,
+  type ArchivedPendingPlacement,
+  type ArchivedPendingSlice,
   type ChatSend,
   type MatchedRow,
   type MatchedRowRecord,

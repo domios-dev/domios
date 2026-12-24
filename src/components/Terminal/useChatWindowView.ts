@@ -1,4 +1,4 @@
-import { isDeferredHistoryGap, useChatHistoryGaps } from "./useChatHistoryGaps";
+import { isDeferredHistoryGap, useChatHistoryGaps, type ArchivedGapSlice } from "./useChatHistoryGaps";
 import { mergeAccountNoticeRows } from "./accountNoticeRows";
 import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
@@ -6,13 +6,16 @@ import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
 import {
+  assignArchivedPendingSends,
   lastSessionResetIndex,
   captureSendEchoBoundary,
   keepShownRowIds,
+  pendingSendPosition,
   projectContextEpochs,
   projectTranscript,
   reconcileArchivedSends,
   reduceToolEvents,
+  sendRow,
   stabilizeTimelineItems,
   timestampMs,
   SOURCE_END,
@@ -213,25 +216,15 @@ export function useChatWindowView({
   useEffect(() => {
     if (hydration === "ready") requestChatSendDismissalMarkers(tabId, projection.rows);
   }, [hydration, projection.rows, tabId]);
-  const detachedUnresolvedIds = projection.detachedUnresolved;
-  const timelineOutside = useMemo(() => {
-    if (detachedUnresolvedIds.size === 0) return projection.outside;
-    const merged = new Set(projection.outside);
-    for (const id of detachedUnresolvedIds) merged.add(id);
-    return merged;
-  }, [detachedUnresolvedIds, projection.outside]);
   const allMessages = useMemo(() => {
     const visible = hydration === "ready"
       ? visibleDeliveryRows(projection.rows, sends, projection.echoes)
       : projection.rows;
-    const inTimeline = detachedUnresolvedIds.size > 0
-      ? visible.filter((row) => !detachedUnresolvedIds.has(row.id))
-      : visible;
     const rows=projectContextEpochs(projectCompactionRows(hydration === "ready"
-      ? hideCompactedDismissals(inTimeline, sends, projection.echoes, compactDismissals)
-      : inTimeline, compaction.history));
+      ? hideCompactedDismissals(visible, sends, projection.echoes, compactDismissals)
+      : visible, compaction.history));
     return hostRows?.length ? mergeAccountNoticeRows(rows,hostRows):rows;
-  }, [compactDismissals, detachedUnresolvedIds, hydration, projection, sends, compaction.history,hostRows]);
+  }, [compactDismissals, hydration, projection, sends, compaction.history,hostRows]);
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
   // memo keeps skipping untouched bubbles on every streamed chunk.
@@ -274,17 +267,65 @@ export function useChatWindowView({
     if (hydration !== "ready") return;
     recordChatSendEchoes(tabId, allEchoes);
   }, [allEchoes, hydration, tabId]);
-  const detachedUnresolvedEntries = useMemo(() => {
-    if (detachedUnresolvedIds.size === 0) return EMPTY_ENTRIES;
-    const rows = projection.rows.filter((row) => detachedUnresolvedIds.has(row.id) && !allEchoes.has(row.id));
-    if (rows.length === 0) return EMPTY_ENTRIES;
-    const visible = hydration === "ready" ? visibleDeliveryRows(rows, sends, allEchoes) : rows;
-    if (visible.length === 0) return EMPTY_ENTRIES;
-    const filtered = hydration === "ready"
-      ? hideCompactedDismissals(visible, sends, allEchoes, compactDismissals)
-      : visible;
-    return filtered.length > 0 ? conversationEntries(filtered, undefined, cwd) : EMPTY_ENTRIES;
-  }, [allEchoes, compactDismissals, cwd, detachedUnresolvedIds, hydration, projection.rows, sends]);
+  const placeArchivedPending = useMemo(() => {
+    if (projection.outside.size === 0 || liveSends.length === 0) return undefined;
+    const unresolved = liveSends.filter((send) =>
+      projection.outside.has(send.id) && !allEchoes.has(send.id) && !send.dismissed
+      && (send.delivered !== true || send.unconfirmed === true),
+    );
+    if (unresolved.length === 0) return undefined;
+    return (slices: readonly ArchivedGapSlice[], baseEntries: readonly ReturnType<typeof conversationEntries>[number][]) => {
+      const placedByGap = new Map<string, ReturnType<typeof conversationEntries>>();
+      const sliceInputs = slices.map((slice) => ({
+        key: slice.key,
+        rows: slice.entries.map((item) => item.msg),
+      }));
+      const assignments = assignArchivedPendingSends(
+        unresolved,
+        sliceInputs,
+        projection.outside,
+        allEchoes,
+        baseEntries.map((item) => item.msg),
+      );
+      if (assignments.size === 0) return placedByGap;
+      for (const slice of slices) {
+        const slicePlacements = assignments.get(slice.key);
+        if (!slicePlacements?.length) continue;
+        const sendEntries = conversationEntries(slicePlacements.map((p) => sendRow(p.send)), undefined, cwd);
+        const entryById = new Map(sendEntries.map((entry) => [entry.msg.id, entry]));
+        const byVisit = new Map<string, { start: number; end: number; sends: typeof slicePlacements }>();
+        for (const placement of slicePlacements) {
+          if (!entryById.has(placement.send.id)) continue;
+          const vKey = `${placement.visitStart}:${placement.visitEnd}`;
+          const group = byVisit.get(vKey) ?? { start: placement.visitStart, end: placement.visitEnd, sends: [] };
+          group.sends.push(placement);
+          byVisit.set(vKey, group);
+        }
+        const visits = [...byVisit.values()].sort((a, b) => a.start - b.start);
+        const result: ReturnType<typeof conversationEntries> = [];
+        let cursor = 0;
+        for (const visit of visits) {
+          if (visit.start > cursor) result.push(...slice.entries.slice(cursor, visit.start));
+          const visitEntries = slice.entries.slice(visit.start, visit.end);
+          const visitRows = visitEntries.map((item) => item.msg);
+          const ordered = visit.sends
+            .map((p) => p.send)
+            .sort((a, b) => (a.flowAtMs ?? a.sentAtMs) - (b.flowAtMs ?? b.sentAtMs));
+          for (const send of ordered) {
+            const entry = entryById.get(send.id)!;
+            const pos = pendingSendPosition(visitRows, send);
+            visitRows.splice(pos, 0, entry.msg);
+            visitEntries.splice(pos, 0, entry);
+          }
+          result.push(...visitEntries);
+          cursor = visit.end;
+        }
+        if (cursor < slice.entries.length) result.push(...slice.entries.slice(cursor));
+        placedByGap.set(slice.key, result);
+      }
+      return placedByGap;
+    };
+  }, [allEchoes, cwd, liveSends, projection.outside]);
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;
@@ -368,7 +409,7 @@ export function useChatWindowView({
           liveSends,
           allEchoes,
           deliveryMemory.current,
-          timelineOutside,
+          projection.outside,
         );
         const base = stableDeliveryEntries(
           chatWindowRows(enrichment.entries),
@@ -377,7 +418,7 @@ export function useChatWindowView({
           deliveryMemory.current,
           sliceOutside,
         );
-        const withGaps = gaps.project(base, hiddenArchivedIds);
+        const withGaps = gaps.project(base, hiddenArchivedIds, placeArchivedPending);
         const gap = includesLeadingGap && withGaps[0]?.msg.timelineMarker?.kind === "history_gap"
           ? withGaps[0].msg
           : null;
@@ -406,9 +447,10 @@ export function useChatWindowView({
     historyEnrichRevision,
     liveSends,
     allEchoes,
-    timelineOutside,
+    projection.outside,
     gaps.project,
     hiddenArchivedIds,
+    placeArchivedPending,
     windowKey,
   ]);
   useLayoutEffect(() => {
@@ -875,7 +917,6 @@ export function useChatWindowView({
     canBackfillOlder,
     committedRows,
     enrichedMessages,
-    detachedUnresolvedEntries,
     hiddenMessageCount,
     hasHiddenOlder,
     evictedOlder: transcript.evictedOlder,
@@ -906,7 +947,6 @@ export function useOlderRowsReveal({ olderRowsRead, revealReadRows }:
 
 const EMPTY_DISMISSALS: readonly ChatSendDismissalMarker[] = [];
 const EMPTY_ECHOES: ReadonlyMap<string, SendEcho> = new Map();
-const EMPTY_ENTRIES: ReturnType<typeof conversationEntries> = [];
 
 function hideCompactedDismissals(
   rows: NormalizedChatMessage[],

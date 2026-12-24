@@ -251,7 +251,8 @@ fn sourced_jsonl_send_state(
         else {
             panic!("truncate and regrow must invalidate the prior source incarnation");
         };
-        assert_ne!(first.id, second.id);
+        assert_ne!(first.boot_id, second.boot_id);
+        assert_ne!(first.durable_id, second.durable_id);
         assert_eq!(second.absence_witness, None);
     }
 

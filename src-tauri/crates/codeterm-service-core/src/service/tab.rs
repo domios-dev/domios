@@ -397,7 +397,7 @@ impl ServiceContext {
         ) -> Result<(), String>,
         cleanup: TabCloseCleanup,
     ) -> Result<(), String> {
-        let (pre_focus, reservation, provider_id, canonical_tab_id, session_id) = {
+        let (pre_focus, reservation, provider_id, canonical_tab_id, session_id, curator_meta) = {
             let mut mux = self.mux.write();
             let canonical_tab_id = tab_id.to_string();
             self.remote_teams
@@ -405,6 +405,7 @@ impl ServiceContext {
             let tab = mux.get_tab(&canonical_tab_id);
             let provider_id = tab.and_then(|tab| tab.agent_type.clone());
             let session_id = tab.and_then(|tab| tab.agent_session_id.clone());
+            let curator_meta = Self::closed_tab_curator_meta(tab);
             let cron_owner = tab
                 .filter(|tab| {
                     cleanup != TabCloseCleanup::KeepPad
@@ -429,6 +430,7 @@ impl ServiceContext {
                 provider_id,
                 canonical_tab_id,
                 session_id,
+                curator_meta,
             )
         };
         // Hookless providers can still be appending usage when the tab goes away.
@@ -515,6 +517,7 @@ impl ServiceContext {
         self.release_bridge_threads(&canonical_tab_id);
         session_persist::persist_session_after_close(self);
         self.emit_state_changed(MuxEmitCause::TabLifecycle);
+        self.request_curator_reconcile_for_closed_tab(&canonical_tab_id, curator_meta);
         if pre_focus != post_focus {
             if let Some(new) = post_focus {
                 self.emit_tab_focus_changed(&new);

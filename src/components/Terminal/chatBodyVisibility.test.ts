@@ -369,7 +369,7 @@ describe("chatRowVisible", () => {
     expect(chatRowVisible(sendRow({ ...undeliveredSend, flowAtMs: 2_000 }), facts)).toBe(true);
   });
 
-  it("keeps restored sending rows out while a stopped or exited chat is attaching", () => {
+  it("keeps restored non-queued rows out while a stopped or exited chat is attaching, keeping really queued sends visible", () => {
     const sending = { ...priorAttemptSend, restored: true };
     const failed = { ...undeliveredSend, restored: true, requestFailed: true };
     const queued = { ...failed, id: "restored-queue", correlationId: "queue-token", requestFailed: false, status: {
@@ -384,42 +384,120 @@ describe("chatRowVisible", () => {
       for (const setupView of [stopped, exited]) {
         const facts = { ...pendingView, setupView, attachmentState, preSnapshotSends };
         expect(chatRowVisible(sendRow(sending), facts)).toBe(false);
-        expect(chatRowVisible(sendRow(failed), facts)).toBe(true);
+        expect(chatRowVisible(sendRow(failed), facts)).toBe(false);
         expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
       }
     }
     expect(preSnapshotDeliverySends({ ...attaching, attachmentState: "awaiting_store", undelivered })).toBe(undelivered);
-    const actionableOnly = [failed, queued];
-    expect(preSnapshotDeliverySends({ ...attaching, undelivered: actionableOnly })).toBe(actionableOnly);
+    const queuedOnly = [queued];
+    expect(preSnapshotDeliverySends({ ...attaching, undelivered: queuedOnly })).toBe(queuedOnly);
   });
 
-  it("shows restored failures with Retry and Delete when attach settles or stops", () => {
-    const failed = { ...undeliveredSend, restored: true, requestFailed: true };
+  it("hides old restored failures on failed snapshot while keeping fresh failed and really queued sends visible", () => {
+    const oldFailed = { ...undeliveredSend, id: "old-failed", correlationId: "old-failed-tok", restored: true, requestFailed: true };
+    const freshFailed = { ...undeliveredSend, id: "fresh-failed", correlationId: "fresh-failed-tok", requestFailed: true };
+    const queued = { ...undeliveredSend, id: "live-queued", correlationId: "live-queued-tok", restored: true, status: {
+      state: "held" as const, tab_id: "tab", send_id: "tx-held", correlationId: "live-queued-tok",
+      pending_reason: "held_active_turn", error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
+    } };
     const delivered = { ...priorAttemptSend, restored: true, echo: { content: priorAttemptSend.content, timestampMs: 500 } };
-    const sends = [failed, delivered];
-    const row = sendRow(failed);
-    const setupFailure: ChatBodyView = { kind: "attach_failed", reason: "Carrier lost" };
-    const unavailable: ChatBodyView = { kind: "failed", reason: "no_transcript_source" };
-    const exited: ChatBodyView = { kind: "exited" };
-    const terminal: ChatBodyView = { kind: "terminal_prompt" };
-    const launchFailure: ChatBodyView = { kind: "launch_failed", reason: null };
+    const sends = [oldFailed, freshFailed, queued, delivered];
+    const hostStatuses = new Map([["tx-held", { state: "held" as const }]]);
+
+    // When the transcript fails to load (attach_failed or unavailable), old restored failures stay hidden
+    // so only the error state plus fresh/queued sends appear.
     for (const [setupView, state] of [
-      [setupFailure, { attachmentState: "failed" }],
-      [unavailable, {}],
-      [exited, {}],
-      [terminal, {}],
-      [launchFailure, {}],
-      [none, { attachmentState: "awaiting_store" }],
-      [none, { attachmentState: "awaiting_session" }],
-      [none, { attachmentPaused: true }],
+      [{ kind: "attach_failed", reason: "Carrier lost" }, { attachmentState: "failed", unavailable: null }],
+      [{ kind: "failed", reason: "no_transcript_source" }, { attachmentState: "awaiting_store", unavailable: "no_transcript_source" }],
     ] as const) {
-      const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, ...state, undelivered: undeliveredSends(sends) });
+      const preSnapshotSends = preSnapshotDeliverySends({
+        ...attaching, ...state, hostStatuses, undelivered: undeliveredSends(sends),
+      });
       const facts = { ...pendingView, setupView, preSnapshotSends };
-      expect(chatRowVisible(row, facts)).toBe(true);
+      expect(chatRowVisible(sendRow(oldFailed), facts)).toBe(false);
       expect(chatRowVisible(sendRow(delivered), facts)).toBe(false);
-      const actionSend = sendForRow(preSnapshotSends, row);
+      expect(chatRowVisible(sendRow(freshFailed), facts)).toBe(true);
+      expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
+      const actionSend = sendForRow(preSnapshotSends, sendRow(freshFailed));
       expect(actionSend != null && canRetryChatSend(actionSend) && canDeleteChatSend(actionSend)).toBe(true);
     }
+
+    // When a brand-new tab has no store/session yet or remote attachment is paused, restored failures stay actionable.
+    for (const state of [
+      { hasBoundSession: false, attachmentState: "attaching" as const },
+      { attachmentState: "awaiting_store" as const },
+      { attachmentState: "awaiting_session" as const },
+      { attachmentPaused: true },
+    ]) {
+      const preSnapshotSends = preSnapshotDeliverySends({ ...attaching, ...state, undelivered: undeliveredSends([oldFailed, delivered]) });
+      const facts = { ...pendingView, setupView: none, preSnapshotSends };
+      expect(chatRowVisible(sendRow(oldFailed), facts)).toBe(true);
+      expect(chatRowVisible(sendRow(delivered), facts)).toBe(false);
+    }
+  });
+
+  it("hides 38 old restored unresolved sends on failed snapshot while preserving a fresh send and 3 really queued sends", () => {
+    const oldAgents = Array.from({ length: 30 }, (_, index) => ({
+      id: `old-agent-${index}`,
+      correlationId: `old-agent-${index}`,
+      content: `<domios from="tab" label="Agent${index}">old note ${index}</domios>`,
+      sentAtMs: 1_700_000_000_000 - (index + 1) * 86_400_000,
+      restored: true,
+      status: {
+        tab_id: "tab", send_id: `tx-agent-${index}`, correlationId: `old-agent-${index}`,
+        state: "submit_unconfirmed" as const, error: null, ledger_id: "old-ledger", sequence: index + 1, retained_from: 1,
+        system_send: { content: `<domios from="tab" label="Agent${index}">old note ${index}</domios>`, sent_at_ms: 1_700_000_000_000 - (index + 1) * 86_400_000 },
+      },
+    }));
+    const oldOwners = Array.from({ length: 8 }, (_, index) => ({
+      id: `old-owner-${index}`,
+      correlationId: `old-owner-${index}`,
+      content: `weeks-old owner prompt ${index}`,
+      sentAtMs: 1_700_000_000_000 - (index + 2) * 86_400_000,
+      restored: true,
+      ...(index % 2 === 0 ? { requestFailed: true, requestError: "launch_ended_before_write" } : { requestUncertain: true }),
+    }));
+    const freshNow = {
+      id: "fresh-now",
+      correlationId: "fresh-now",
+      content: "message sent just now",
+      sentAtMs: 1_796_000_000_000,
+    };
+    const queuedNow = Array.from({ length: 3 }, (_, index) => ({
+      id: `queued-now-${index}`,
+      correlationId: `queued-now-${index}`,
+      content: `queued now ${index}`,
+      sentAtMs: 1_796_000_000_000 + index * 100,
+      restored: true,
+      status: {
+        tab_id: "tab", send_id: `tx-queued-${index}`, correlationId: `queued-now-${index}`,
+        state: "held" as const, pending_reason: "held_active_turn", error: null, ledger_id: "live-ledger", sequence: index + 1, retained_from: 1,
+      },
+    }));
+    const hostStatuses = new Map(queuedNow.map(send => [send.status.send_id, { state: "held" as const }]));
+    const attachFailed: ChatBodyView = { kind: "attach_failed", reason: "Session read failed" };
+
+    // With only the 38 old unresolved sends: preSnapshotSends is empty and ZERO old rows are visible.
+    const oldOnly = preSnapshotDeliverySends({
+      ...attaching, attachmentState: "failed", unavailable: null, hostStatuses,
+      undelivered: undeliveredSends([...oldAgents, ...oldOwners]),
+    });
+    expect(oldOnly.length).toBe(0);
+    const oldOnlyFacts = { ...pendingView, setupView: attachFailed, attachmentState: "failed" as const, preSnapshotSends: oldOnly };
+    for (const oldSend of [...oldAgents, ...oldOwners]) {
+      expect(chatRowVisible(sendRow(oldSend), oldOnlyFacts)).toBe(false);
+    }
+
+    // With 1 fresh send + 3 really queued sends alongside the 38 old ones: only those 4 stay visible.
+    const withFreshAndQueued = preSnapshotDeliverySends({
+      ...attaching, attachmentState: "failed", unavailable: null, hostStatuses,
+      undelivered: undeliveredSends([...oldAgents, ...oldOwners, freshNow, ...queuedNow]),
+    });
+    expect(withFreshAndQueued.map(s => s.id)).toEqual(["fresh-now", "queued-now-0", "queued-now-1", "queued-now-2"]);
+    const mixedFacts = { ...pendingView, setupView: attachFailed, attachmentState: "failed" as const, preSnapshotSends: withFreshAndQueued };
+    expect(chatRowVisible(sendRow(freshNow), mixedFacts)).toBe(true);
+    for (const q of queuedNow) expect(chatRowVisible(sendRow(q), mixedFacts)).toBe(true);
+    for (const oldSend of [...oldAgents, ...oldOwners]) expect(chatRowVisible(sendRow(oldSend), mixedFacts)).toBe(false);
   });
 
   it("restores the lazy first send after reload while its session is unbound or awaiting the store", () => {

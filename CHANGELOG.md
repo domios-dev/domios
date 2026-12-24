@@ -30,6 +30,11 @@ lives in `git log` with no aggregated narrative.
 - **Settings > Secrets** shows per-key agent access for the built-in vault. Ordinary Bitwarden entries follow the unlocked vault's access rules, and reserved system keys stay protected.
 - Workspace Apps follow their Tab, Team, or General scope, and reverting a fork preserves the app's data. On macOS, **Cmd+Z** reaches the active app. Dragging into a detached app window uses the correct drop position.
 
+- Chats that switched providers load after a restart.
+- Old failed messages no longer cover the newest messages in a chat.
+- On Windows, the command-line tool updates with the app.
+- The Curator recovers after a restart.
+
 ## [1.24.8]
 
 ### Highlights

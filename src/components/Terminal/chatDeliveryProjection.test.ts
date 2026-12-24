@@ -721,7 +721,9 @@ test("phone resuming a day later does not pin yesterday's queued/delivered send 
   const wokePaged = render([deliveredYesterday, failedYesterday], todayRows, { start: 500_000, end: 520_000 }, today + 5_000);
   assert.equal(wokePaged.queued.has("y-send"), false, "yesterday's send must leave memory.queued once its boundary left the loaded window");
   assert.equal(wokePaged.ids.includes("y-send"), false, "delivered send from yesterday's unloaded page must not appear at today's tail");
-  assert.deepEqual(wokePaged.ids, ["y-failed", "t-user", "t-reply", "t-running"], "truly unsent send stays visible at its time, never below today's running tool");
+  assert.deepEqual(wokePaged.ids, ["t-user", "t-reply", "t-running"], "yesterday's unloaded failed send stays outside today's page until yesterday loads");
+  const wokeFull = render([deliveredYesterday, failedYesterday], [yesterdayRow, ...todayRows], { start: 0, end: 520_000 }, today + 5_000);
+  assert.deepEqual(wokeFull.ids, ["y-assistant", "y-send", "y-failed", "t-user", "t-reply", "t-running"], "when yesterday's page loads, failed send renders at its own slot");
 
   // Also when windowStart is null (e.g. unranged/compacted without byte cursor): released at its own send time yesterday, never stamped with today's deliveredAt or pinned below t-running.
   const phoneMemory2 = memory();

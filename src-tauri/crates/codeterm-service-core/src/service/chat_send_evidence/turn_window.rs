@@ -134,7 +134,7 @@ pub(super) fn window_evidence_turns(
                                 &anchor.session_id,
                                 incarnation
                                     .as_ref()
-                                    .map(|incarnation| incarnation.id.as_ref()),
+                                    .map(|incarnation| &incarnation.durable_id),
                                 rich,
                             )
                         })
@@ -150,13 +150,13 @@ pub(super) fn window_evidence_turns(
 
 pub(super) fn jsonl_evidence_turns(
     session: &str,
-    incarnation: Option<&str>,
+    file_id: Option<&crate::service::tab_chat::registry::DurableFileId>,
     rich: &crate::agent::chat_types::RichMessage,
 ) -> Vec<StructuredUserTurn> {
-    let source_row = incarnation.and_then(|incarnation| {
+    let source_row = file_id.and_then(|file_id| {
         crate::service::chat_send_transaction::jsonl_source_row(
             session,
-            incarnation,
+            file_id,
             crate::service::chat_send_transaction::TurnPosition {
                 record_start: rich.record_start,
                 record_row: rich.record_row,
