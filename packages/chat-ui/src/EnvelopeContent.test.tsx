@@ -101,4 +101,21 @@ describe("EnvelopeContent attachment pairing", () => {
     expect(buttons).toHaveLength(1);
     expect(buttons[0].getAttribute("data-kind")).toBe("image");
   });
+
+  it("renders path-only image tags without provider attachment blocks via the local loader", async () => {
+    const segments: MessageSegment[] = [
+      { type: "attachment", kind: "image", path: IMAGE_PATH, label: "shot1.png", reference: null, excerpt: null, status: null, body: "" },
+      { type: "attachment", kind: "image", path: IMAGE_PATH_TWO, label: "shot2.png", reference: null, excerpt: null, status: null, body: "" },
+      { type: "text", text: "Compare these" },
+    ];
+    const host = await renderEnvelope(segments, []);
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-testid="chat-inline-attachment"]'));
+    expect(buttons.map((button) => ({
+      kind: button.getAttribute("data-kind"),
+      title: button.title,
+    }))).toEqual([
+      { kind: "image", title: IMAGE_PATH },
+      { kind: "image", title: IMAGE_PATH_TWO },
+    ]);
+  });
 });

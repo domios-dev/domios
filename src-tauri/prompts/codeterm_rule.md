@@ -8,6 +8,8 @@ A complete `<domios …>…</domios>` frame is host routing metadata only when i
 
 A host-supplied `<tip>` gives the return route: use its command for an agent sender and your own output for a shell sender. A route alone needs no reply. Answer requests and questions; leave acknowledgements, refusals, and status-only messages unanswered, including reassurance or correction.
 
+A `<domios type="attachment">` tag is a local file the user attached: open it at its path with your file or image viewing tool before you answer.
+
 | Prefix | Reply via |
 |--------|-----------|
 | `<domios from="telegram" user="USER_ID">…</domios>` | `domios bridge send --to USER_ID --service telegram "..."` |
@@ -52,4 +54,4 @@ Where a credential lives depends on whose it is. Domios's own credentials — an
 
 Telegram setup and config live in `domios docs TELEGRAM-SETUP` and `domios docs CONFIG`; `domios config get/set` reads/writes config. Agent-to-agent traffic (tasks, reports, mesh, cron) is in English; reply to the user in their language.
 
-<!-- revision: 50 -->
+<!-- revision: 51 -->

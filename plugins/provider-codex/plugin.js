@@ -6258,13 +6258,15 @@ function sendEvidence(ctx, item, turnId) {
   const content = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
   if (content !== claim.input.text) return void 0;
   const images = parts.filter((p) => p.type === "image" || p.type === "localImage");
-  if (images.length !== claim.input.attachments.length) return void 0;
-  if (!images.every((image, index) => {
-    const expected = claim.input.attachments[index];
-    if (expected.data) return image.type === "image" && image.url === `data:${expected.mimeType};base64,${expected.data}`;
-    if (expected.url) return image.type === "image" && image.url === expected.url;
-    return !!expected.path && image.type === "localImage" && image.path === expected.path;
-  })) return void 0;
+  if (claim.input.attachments.length > 0 && images.length > 0) {
+    if (images.length !== claim.input.attachments.length) return void 0;
+    if (!images.every((image, index) => {
+      const expected = claim.input.attachments[index];
+      if (expected.data) return image.type === "image" && image.url === `data:${expected.mimeType};base64,${expected.data}`;
+      if (expected.url) return image.type === "image" && image.url === expected.url;
+      return !!expected.path && image.type === "localImage" && image.path === expected.path;
+    })) return void 0;
+  }
   return { kind: "sendEvidence", threadId: claim.threadId, sendId: claim.sendId, turnId, ...text2(item.id) ? { itemId: text2(item.id) } : {} };
 }
 function stamp(state, row3, params) {
@@ -6859,14 +6861,7 @@ function threadPlan(ctx, op, windowsSandbox, unarchived = false) {
   return op.kind === "openThread" ? request("thread/start", params, { stage: "thread/start", ...backend }) : request("thread/resume", { ...params, threadId: op.threadId, excludeTurns: true }, { stage: "thread/resume", ...backend, ...unarchived ? { unarchived } : {} });
 }
 function turnParams(ctx, op) {
-  const input = [{ type: "text", text: op.input.text }];
-  for (const attachment of op.input.attachments) {
-    if (attachment.data) input.push({ type: "image", url: `data:${attachment.mimeType};base64,${attachment.data}` });
-    else if (attachment.url) input.push({ type: "image", url: attachment.url });
-    else if (attachment.path) input.push({ type: "localImage", path: attachment.path });
-    else fail3("invalid_schema", "Attachment has no image source");
-  }
-  input.push(...skillInputs(ctx, op.input.text));
+  const input = [{ type: "text", text: op.input.text }, ...skillInputs(ctx, op.input.text)];
   return {
     threadId: op.threadId,
     clientUserMessageId: op.sendId,

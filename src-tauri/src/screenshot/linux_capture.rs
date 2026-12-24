@@ -4,9 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use codeterm_client_shell::app_runtime::AppHandle;
-use codeterm_util::attachments::{
-    save_with_prefixed_name, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES,
-};
+use codeterm_util::attachments::{save_with_prefixed_name, CHAT_ATTACHMENT_EVICTION};
 use gtk::gdk::prelude::*;
 use gtk::gio;
 use gtk::glib;
@@ -157,7 +155,7 @@ pub(crate) async fn capture_wayland_portal(
                 "chat",
                 &format!("screenshot-{ts}.png"),
                 &bytes,
-                EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
+                CHAT_ATTACHMENT_EVICTION,
             )?;
             Ok((dest.to_string_lossy().into_owned(), bytes))
         })

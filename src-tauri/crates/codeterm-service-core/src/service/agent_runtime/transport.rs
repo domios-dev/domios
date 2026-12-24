@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 pub(in crate::service) mod image_input;
-use image_input::prepare_image_input;
+use image_input::prepare_turn_input;
 
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 
@@ -185,66 +185,21 @@ fn send_inner(
 }
 
 fn turn_input(text: &str) -> TurnInput {
-    use codeterm_types::agent::chat_types::ChatAttachment;
-    use codeterm_wire::envelope::{parse_envelope, MessageSegment};
-
-    fn collect(segments: Vec<MessageSegment>, attachments: &mut Vec<ChatAttachment>) {
-        for segment in segments {
-            match segment {
-                MessageSegment::Attachment { kind, path, .. }
-                    if (kind == "image" || kind == "voice") && !path.is_empty() =>
-                {
-                    if attachments
-                        .iter()
-                        .any(|item| item.path.as_ref() == Some(&path))
-                    {
-                        continue;
-                    }
-                    let mime_type =
-                        crate::service::tab_transport_chat::attachments::attachment_mime_type(
-                            &kind, &path,
-                        );
-                    attachments.push(ChatAttachment {
-                        id: format!("attachment:{path}"),
-                        mime_type: mime_type.into(),
-                        path: Some(path),
-                        ..Default::default()
-                    });
-                }
-                MessageSegment::Frame { segments, .. } => collect(segments, attachments),
-                _ => {}
-            }
-        }
-    }
-
-    let mut attachments = Vec::new();
-    collect(parse_envelope(text), &mut attachments);
     TurnInput {
         text: text.into(),
-        attachments,
+        attachments: Vec::new(),
     }
 }
 
 pub(in crate::service) fn runtime_input(
     classified: &crate::service::messenger::AgentInput,
 ) -> Result<TurnInput, RuntimeFailure> {
-    use crate::service::messenger::{AgentInput, InputProvenance};
-    let rendered = classified.text();
+    use crate::service::messenger::AgentInput;
     match classified {
-        AgentInput::Launch(_) => Ok(TurnInput {
-            text: rendered.into_owned(),
-            attachments: Vec::new(),
-        }),
-        AgentInput::Framed(frame) if frame.provenance() == InputProvenance::Neighbor => {
-            Ok(TurnInput {
-                text: rendered.into_owned(),
-                attachments: Vec::new(),
-            })
-        }
         AgentInput::Shell(_) => Err(RuntimeFailure::Refused(
             "shell input cannot target a runtime agent".into(),
         )),
-        _ => Ok(turn_input(&rendered)),
+        _ => Ok(turn_input(&classified.text())),
     }
 }
 
@@ -368,38 +323,14 @@ pub(crate) async fn submit_loaded(
     let input = if input.attachments.is_empty() {
         input
     } else {
-        let local_paths = session
-            .adapter
-            .lock()
-            .as_ref()
-            .and_then(|adapter| adapter.agent_runtime())
-            .is_some_and(|capability| capability.local_image_paths);
-        let svc_clone = svc.clone();
-        let tab_id = tab.to_string();
-        let submit_context = context.clone();
-        let thread = thread.clone();
-        let send_id = pending.send_id.clone();
-        crate::async_runtime::spawn_blocking(move || {
-            let pad_inbox = svc_clone
-                .ensure_agent_pad(&tab_id)
-                .ok()
-                .and_then(|pad| pad.inbox_directory().ok());
-            prepare_image_input(
-                input,
-                local_paths,
-                submit_context,
-                &thread,
-                &send_id,
-                pad_inbox.as_deref(),
-            )
-        })
-        .await
-        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
-        .and_then(|result| result)
-        .map_err(|reason| DeliveryError::TabBusyRefused {
-            tab: tab.into(),
-            detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
-        })?
+        crate::async_runtime::spawn_blocking(move || prepare_turn_input(input))
+            .await
+            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
+            .and_then(|result| result)
+            .map_err(|reason| DeliveryError::TabBusyRefused {
+                tab: tab.into(),
+                detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
+            })?
     };
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
     super::capture::validate_if_present(svc, tab, send_id)

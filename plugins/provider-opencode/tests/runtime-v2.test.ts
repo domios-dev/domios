@@ -891,7 +891,7 @@ check("context occupancy and compaction threshold come from model limits, drop o
   plan=continued(response(ctx,initOp,plan,fixture.health));
   plan=continued(response(ctx,initOp,plan,fixture.providers));
   plan=continued(response(ctx,initOp,plan,fixture.integrations));
-  assert.deepEqual(call(plan).params,{query:{"location[directory]":ctx.cwd},responseFields:{data:["id","providerID","/capabilities/input","limit"]}});
+  assert.deepEqual(call(plan).params,{query:{"location[directory]":ctx.cwd},responseFields:{data:["id","providerID","limit"]}});
   assert.equal(response(ctx,initOp,plan,{data:[
     {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:131_072,output:16_384}},
     {id:"nolimit",providerID:"local",capabilities:{input:["text"]}},

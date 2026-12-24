@@ -36,12 +36,9 @@ contexts and expected outcomes are adapter assertions, not wire fields.
 The root scenario roster is declared in `tests/runtime-manifest.json`; native
 and JS replay require the exact discovered set.
 
-`prompt-images` sends two base64 image blocks when promptCapabilities.image is true.
-`prompt-images-echo` carries the same attachments on the authenticated user-row
-evidence so the host can merge it into the early user row instead of duplicating it.
-The refusal scenarios cover false/absent image support, missing bytes and unsupported
-resource attachments, with no outbound prompt. File and folder attachments are refused
-by the composer; audio and embedded resources are not offered by this adapter.
+`prompt-path-attachments` sends a `<domios type="attachment" ... path="..." />`
+tag as a single text block with no inline media or resource links, and confirms
+authenticated user-row delivery evidence on echo.
 Client permission requests use the host approval queue. Filesystem and terminal
 requests are delegated to native handlers. Own-session updates use the same stream reducer for live and loaded history.
 

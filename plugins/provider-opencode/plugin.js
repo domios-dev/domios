@@ -92,13 +92,6 @@ function messageIdentity(sendId, now, counter) {
   const prefix = (BigInt(now) * 0x1000n + BigInt(counter) & 0xffffffffffffn).toString(16).padStart(12, "0");
   return `msg_${prefix}${sendId.replace(/-/g, "_")}`;
 }
-function attachmentUrl(attachment) {
-  if (attachment.data) return `data:${attachment.mimeType};base64,${attachment.data}`;
-  if (attachment.url) return attachment.url;
-  if (!attachment.path) fail("invalid_schema", "Attachment has no runtime source");
-  const normalized = attachment.path.replace(/\\/g, "/");
-  return `file://${normalized.startsWith("/") ? "" : "/"}${normalized.split("/").map((segment) => encodeURIComponent(segment).replace(/%3A/gi, ":")).join("/")}`;
-}
 function utf8Length(value) {
   let bytes2 = 0;
   for (const character of value) {
@@ -2982,27 +2975,25 @@ function parseModelLimit(raw) {
 }
 function capabilitiesPlan(ctx, version, events) {
   const protocol = binding(ctx).protocol;
-  delete binding(ctx).imageSupport;
   delete binding(ctx).modelLimits;
   const selected2 = modelParts(ctx.settings.model);
   const modelKey = selected2?.modelID.replace(/~/g, "~0").replace(/\//g, "~1");
   return next(
     protocol === "v2" ? "v2.model.list" : "provider.list",
-    protocol === "v2" ? { query: { "location[directory]": ctx.cwd }, responseFields: { data: ["id", "providerID", "/capabilities/input", "limit"] } } : { responseFields: { all: ["id", ...modelKey ? [`/models/${modelKey}/capabilities/input/image`, `/models/${modelKey}/limit`] : []] } },
+    protocol === "v2" ? { query: { "location[directory]": ctx.cwd }, responseFields: { data: ["id", "providerID", "limit"] } } : { responseFields: { all: ["id", ...modelKey ? [`/models/${modelKey}/limit`] : []] } },
     { stage: "modelCapabilities", version, events }
   );
 }
 function capabilitiesResponse(ctx, state, reply) {
-  selectedImageSupport(ctx, reply.kind === "success" ? object2(reply.value).body : void 0, binding(ctx).protocol);
+  loadModelLimits(ctx, reply.kind === "success" ? object2(reply.value).body : void 0, binding(ctx).protocol);
   return {
     kind: "complete",
     result: { kind: "initialized", binaryVersion: String(state.version), agentName: "OpenCode", midTurnInput: binding(ctx).protocol === "v2", sessionCapabilities: { compact: true } },
     events: state.events
   };
 }
-function selectedImageSupport(ctx, body, protocol) {
+function loadModelLimits(ctx, body, protocol) {
   const state = binding(ctx), selected2 = modelParts(ctx.settings.model);
-  state.imageSupport = { model: ctx.settings.model };
   const limits = /* @__PURE__ */ Object.create(null);
   if (protocol === "v2") {
     const models2 = list(object2(body).data);
@@ -3038,33 +3029,6 @@ function selectedImageSupport(ctx, body, protocol) {
     }
   }
   if (Object.keys(limits).length) state.modelLimits = limits;
-  if (!selected2) return;
-  const entries = protocol === "v1" ? list(object2(body).all).map(object2).filter((provider) => provider.id === selected2.providerID).map((provider) => object2(object2(provider.models)[selected2.modelID])) : list(object2(body).data).map(object2).filter((model) => model.providerID === selected2.providerID && model.id === selected2.modelID);
-  if (entries.length !== 1) return;
-  const input = object2(entries[0].capabilities).input;
-  const image = protocol === "v1" ? object2(input).image : Array.isArray(input) && input.every((modality) => typeof modality === "string") ? input.includes("image") : void 0;
-  if (typeof image === "boolean") state.imageSupport.image = image;
-}
-function attachmentIndexes(ctx, model, attachments) {
-  const support = binding(ctx).imageSupport;
-  const omit = support !== void 0 && support.model === model && support.image === false;
-  return attachments.flatMap((attachment, index) => omit && attachment.mimeType.toLowerCase().startsWith("image/") ? [] : [index]);
-}
-function imageOnlyRefusal(indexes, attachments, text2) {
-  if (indexes.length === 0 && attachments.length > 0 && !text2.trim())
-    return { action: { kind: "refused", reason: "Image not sent: the selected model does not support image input. Add text or select a model with image support." }, state: null };
-}
-function transmittedAttachments(claim, attachments) {
-  return claim.attachmentIndexes.map((index) => attachments[index]);
-}
-function omissionNotice(ctx, claim, attachments, seq) {
-  if (claim.attachmentIndexes.length === attachments.length) return [];
-  return [{ kind: "chatItem", threadId: ctx.threadId, item: {
-    id: `${claim.messageId}:attachments`,
-    seq,
-    type: "system",
-    content: "Image attachment not sent: the selected model does not support image input. The original attachment remains visible in your message."
-  } }];
 }
 
 // plugins/provider-opencode/src/runtimeV2.ts
@@ -3073,8 +3037,8 @@ function v2Model(settings) {
   const variant = settings.effort && settings.effort !== "default" ? settings.effort : void 0;
   return model ? { providerID: model.providerID, id: model.modelID, ...variant ? { variant } : {} } : void 0;
 }
-function prompt(op, id, indexes) {
-  const plan = request("v2.session.prompt", { path: { sessionID: op.threadId }, body: { id, text: op.input.text, files: indexes.map((index) => ({ uri: attachmentUrl(op.input.attachments[index]) })), ...op.activeTurnId ? { delivery: "steer" } : {} } }, { stage: "prompt", id });
+function prompt(op, id) {
+  const plan = request("v2.session.prompt", { path: { sessionID: op.threadId }, body: { id, text: op.input.text, files: [], ...op.activeTurnId ? { delivery: "steer" } : {} } }, { stage: "prompt", id });
   if (plan.action.kind === "request") plan.action.call.target = { threadId: op.threadId, turnId: op.activeTurnId ?? id };
   return plan;
 }
@@ -3098,12 +3062,9 @@ function v2Plan(ctx, op) {
       own(ctx, state.sessionId);
       if (op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail("binding_mismatch", "OpenCode steering requires the exact running turn");
       if (JSON.stringify(v2Model(op.settings)) !== JSON.stringify(v2Model(state.settings))) return { action: { kind: "refused", reason: "OpenCode model changes require restarting the same session" }, state: null };
-      const indexes = attachmentIndexes(ctx, op.settings.model, op.input.attachments);
-      const refusal = imageOnlyRefusal(indexes, op.input.attachments, op.input.text);
-      if (refusal) return refusal;
       const id = messageIdentity(op.sendId, Date.now(), ++state.counter);
-      claimed(ctx, { sendId: op.sendId, messageId: id, turnId: op.activeTurnId ?? id, attachmentIndexes: indexes, ...op.activeTurnId ? { joinedTurnId: op.activeTurnId } : {} });
-      return prompt(op, id, indexes);
+      claimed(ctx, { sendId: op.sendId, messageId: id, turnId: op.activeTurnId ?? id, ...op.activeTurnId ? { joinedTurnId: op.activeTurnId } : {} });
+      return prompt(op, id);
     }
     case "answer":
       return v2Answer(ctx, op);
@@ -3205,9 +3166,6 @@ function v2Response(ctx, op, state, reply) {
       if (!planned) return refused("Prompt response has no exact runtime handoff");
       if (planned.joinedTurnId && data.delivery !== "steer") return refused("OpenCode did not acknowledge the native steer delivery mode");
       if (data.id !== planned.messageId || data.sessionID !== op.threadId || data.type !== "user" || object2(data.payload).text !== op.input.text) return refused("OpenCode did not acknowledge the exact prompt inbox entry");
-      const files = list(object2(data.payload).files).map(object2);
-      const attachments = transmittedAttachments(planned, op.input.attachments);
-      if (files.length !== attachments.length || files.some((file, index) => file.uri !== attachmentUrl(attachments[index]))) return refused("OpenCode did not acknowledge the exact prompt files");
       return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId, turnId: planned.turnId } };
     }
     case "readHistory": {
@@ -3433,17 +3391,14 @@ function inputWitness(ctx, sequence, sendId) {
 }
 function exactInput(ctx, planned, payload) {
   const claim = ctx.claimedSends.find((claim2) => claim2.sendId === planned.sendId && claim2.threadId === ctx.threadId);
-  if (!claim || payload.text !== claim.input.text) return false;
-  const files = list(payload.files).map(object2), attachments = transmittedAttachments(planned, claim.input.attachments);
-  return files.length === attachments.length && files.every((file, index) => file.uri === attachmentUrl(attachments[index]));
+  return !!claim && payload.text === claim.input.text;
 }
 function inputEvents(ctx, planned, turn, nextSeq, created) {
   const claim = ctx.claimedSends.find((claim2) => claim2.sendId === planned.sendId && claim2.threadId === ctx.threadId);
   if (!claim) return [];
   return [
-    { kind: "chatItem", threadId: ctx.threadId, item: { id: planned.messageId, seq: nextSeq(), type: "user", content: claim.input.text, ...created !== void 0 ? { timestamp: new Date(created).toISOString() } : {}, attachments: claim.input.attachments.map((attachment) => ({ id: attachment.id, mimeType: attachment.mimeType, url: attachmentUrl(attachment) })) } },
-    { kind: "sendEvidence", threadId: ctx.threadId, sendId: planned.sendId, turnId: turn, itemId: planned.messageId },
-    ...planned.attachmentIndexes.length !== claim.input.attachments.length ? omissionNotice(ctx, planned, claim.input.attachments, nextSeq()) : []
+    { kind: "chatItem", threadId: ctx.threadId, item: { id: planned.messageId, seq: nextSeq(), type: "user", content: claim.input.text, ...created !== void 0 ? { timestamp: new Date(created).toISOString() } : {} } },
+    { kind: "sendEvidence", threadId: ctx.threadId, sendId: planned.sendId, turnId: turn, itemId: planned.messageId }
   ];
 }
 function joinedInput(ctx, state, event, sequence) {
@@ -3917,9 +3872,9 @@ function childStep(state, owner, part) {
 function stateFor(ctx, raw) {
   const previous = object2(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
-    return { epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, messages: /* @__PURE__ */ Object.create(null), parts: /* @__PURE__ */ Object.create(null), echoes: /* @__PURE__ */ Object.create(null), evidenced: [], completed: [], usage: [], errors: [] };
+    return { epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, messages: /* @__PURE__ */ Object.create(null), parts: /* @__PURE__ */ Object.create(null), evidenced: [], completed: [], usage: [], errors: [] };
   const state = previous;
-  return { ...state, ...copyAgents(state), messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), echoes: Object.fromEntries(Object.entries(state.echoes).map(([id, echo]) => [id, { ...echo, files: echo.files.map((file) => ({ ...file })) }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage], errors: [...state.errors ?? []] };
+  return { ...state, ...copyAgents(state), messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage], errors: [...state.errors ?? []] };
 }
 function bounded2(map, limit) {
   const keys = Object.keys(map);
@@ -3966,29 +3921,13 @@ function evidence(ctx, state, part, sequence, events) {
   const claim = ctx.claimedSends.find((claim2) => claim2.sendId === planned.sendId && claim2.threadId === ctx.threadId);
   const witness = ctx.streamWindow?.turnRequests?.find((request2) => request2.sendId === planned.sendId);
   if (!claim || !witness || !witness.written && witness.handedOff !== true || witness.afterSequence === void 0 || sequence === void 0 || sequence <= witness.afterSequence) return;
-  const echo = state.echoes[planned.sendId] ?? { text: false, files: [] };
-  const attachments = transmittedAttachments(planned, claim.input.attachments);
-  const partId = text(part.id);
-  if (!partId) return;
-  echo.files = echo.files.filter((file) => file.id !== partId);
-  if (part.type === "text" && part.text === claim.input.text && part.synthetic !== true) {
-    echo.text = true;
-    echo.itemId = String(part.id);
-  }
-  if (part.type === "file") {
-    const index = attachments.findIndex((attachment, index2) => !echo.files.some((file) => file.index === index2) && attachment.mimeType === part.mime && attachmentUrl(attachment) === part.url);
-    if (index >= 0) echo.files.push({ id: partId, index });
-  }
-  state.echoes[planned.sendId] = echo;
-  if (!echo.text || echo.files.length !== attachments.length) return;
+  if (!text(part.id) || part.type !== "text" || part.text !== claim.input.text || part.synthetic === true) return;
   state.evidenced.push(planned.sendId);
   state.evidenced = state.evidenced.slice(-256);
-  delete state.echoes[planned.sendId];
   events.push(
-    { kind: "chatItem", threadId: ctx.threadId, item: { id: planned.messageId, seq: ++state.seq, type: "user", content: claim.input.text, attachments: claim.input.attachments.map((attachment) => ({ id: attachment.id, mimeType: attachment.mimeType, url: attachmentUrl(attachment) })) } },
+    { kind: "chatItem", threadId: ctx.threadId, item: { id: planned.messageId, seq: ++state.seq, type: "user", content: claim.input.text } },
     { kind: "sendEvidence", threadId: ctx.threadId, sendId: planned.sendId, turnId: witness.turnId, itemId: planned.messageId }
   );
-  if (attachments.length !== claim.input.attachments.length) events.push(...omissionNotice(ctx, planned, claim.input.attachments, ++state.seq));
 }
 function runtimeReduce(ctx, raw, frames) {
   const protocol = binding(ctx).protocol;
@@ -4128,7 +4067,6 @@ function runtimeReduce(ctx, raw, frames) {
       failTurn(ctx, state, turn, error, "OpenCode reported a session error", events);
     }
   }
-  bounded2(state.echoes, 32);
   if (utf8Length(JSON.stringify(state)) > 192 * 1024) {
     delete state.agents;
     delete state.children;
@@ -4179,14 +4117,11 @@ function runtimePlan(ctx, op) {
       if (op.activeTurnId) fail("provider_refused", "OpenCode does not accept concurrent prompt turns");
       if (state.sends.some((send) => send.sendId === op.sendId)) fail("provider_refused", "Prompt handoff already planned; replay refused");
       if (op.settings.model !== state.settings.model) return { action: { kind: "refused", reason: "OpenCode model changes require restarting the same session" }, state: null };
-      const indexes = attachmentIndexes(ctx, op.settings.model, op.input.attachments);
-      const refusal = imageOnlyRefusal(indexes, op.input.attachments, op.input.text);
-      if (refusal) return refusal;
       const messageId = messageIdentity(op.sendId, Date.now(), ++state.counter), model = modelParts(op.settings.model);
-      claimed(ctx, { sendId: op.sendId, messageId, turnId: messageId, attachmentIndexes: indexes });
+      claimed(ctx, { sendId: op.sendId, messageId, turnId: messageId });
       const plan = request("session.prompt", { path: { sessionID: op.threadId }, body: {
         messageID: messageId,
-        parts: [{ type: "text", text: op.input.text }, ...indexes.map((index) => op.input.attachments[index]).map((attachment) => ({ type: "file", mime: attachment.mimeType, url: attachmentUrl(attachment) }))],
+        parts: [{ type: "text", text: op.input.text }],
         ...model ? { model } : {},
         ...op.settings.effort ? { variant: op.settings.effort } : {},
         ...state.instructions ? { system: state.instructions } : {},

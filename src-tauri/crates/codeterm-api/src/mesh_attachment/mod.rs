@@ -297,12 +297,40 @@ fn existing_path_at(
         .map(str::to_string)
 }
 
-/// An existing file under a host attachment root means the text still points at this host.
+fn find_source_attachment_tag(
+    segments: &[codeterm_wire::envelope::MessageSegment],
+    is_file: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    use codeterm_wire::envelope::MessageSegment;
+    for segment in segments {
+        match segment {
+            MessageSegment::Attachment { kind, path, .. }
+                if kind != "folder" && !path.is_empty() && is_file(path) =>
+            {
+                return Some(path.clone());
+            }
+            MessageSegment::Frame { segments, .. } => {
+                if let Some(found) = find_source_attachment_tag(segments, is_file) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// An existing file under a host attachment root or inside an attachment tag means the text still points at this host.
 pub fn find_source_attachment_path(
     text: &str,
     roots: &[String],
     is_file: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
+    if let Some(found) =
+        find_source_attachment_tag(&codeterm_wire::envelope::parse_envelope(text), is_file)
+    {
+        return Some(found);
+    }
     let decoded = decode_marker_escapes(text);
     for candidate_text in [text, decoded.as_str()] {
         let haystack = normalize_for_match(candidate_text);

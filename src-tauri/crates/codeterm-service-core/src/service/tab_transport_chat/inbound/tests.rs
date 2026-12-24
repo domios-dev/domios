@@ -812,7 +812,7 @@ fn refused_queue_append_preserves_the_deliverable_original() {
 }
 
 #[test]
-fn image_capable_chat_backend_stages_and_delivers_image_attachment() {
+fn image_capable_chat_backend_delivers_paths_in_text_without_copying_or_inlining() {
     use codeterm_plugin::provider::AttachmentCapabilities;
     use codeterm_wire::envelope::{parse_envelope, MessageSegment};
 
@@ -831,29 +831,6 @@ fn image_capable_chat_backend_stages_and_delivers_image_attachment() {
     std::fs::write(&external_png, png_bytes).unwrap();
     let workspace_png = workspace_dir.path().join("diagram.png");
     std::fs::write(&workspace_png, png_bytes).unwrap();
-
-    let missing_png = external_dir.path().join("missing.png");
-    let missing_reservation = fixture
-        .service
-        .reserve_user_send(&tab, Some("missing-img".into()))
-        .unwrap();
-    let missing_err = fixture
-        .service
-        .prepare_and_admit_user_send(
-            missing_reservation,
-            HumanInput::composer(format!(
-                r#"<domios type="attachment" kind="image" path="{}" /> check"#,
-                missing_png.display()
-            )),
-            false,
-        )
-        .err()
-        .expect("missing image must fail before admission");
-    assert!(
-        missing_err.starts_with("Image was not sent:"),
-        "expected image staging error, got {missing_err}"
-    );
-    assert_eq!(backend.state.lock().invocations, 0);
 
     let reservation = fixture
         .service
@@ -890,6 +867,10 @@ fn image_capable_chat_backend_stages_and_delivers_image_attachment() {
     assert_eq!(consumed.len(), 1);
     let delivered_text = &consumed[0].claims[0].text;
     assert!(delivered_text.contains("describe both"));
+    assert!(
+        consumed[0].claims[0].attachments.is_empty(),
+        "path-backed images travel as tags in text with no separate attachment payload"
+    );
     let paths: Vec<String> = parse_envelope(delivered_text)
         .into_iter()
         .filter_map(|segment| match segment {
@@ -898,58 +879,25 @@ fn image_capable_chat_backend_stages_and_delivers_image_attachment() {
         })
         .collect();
     assert_eq!(paths.len(), 2);
-
-    let inbox = std::fs::canonicalize(
-        fixture
-            .temp
-            .path()
-            .join("runtime")
-            .join("agent-pads")
-            .join(&tab)
-            .join("inbox"),
-    )
-    .unwrap();
-    let staged_external = std::fs::canonicalize(&paths[0]).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&paths[0]).unwrap(),
+        std::fs::canonicalize(&external_png).unwrap(),
+        "external image keeps its path without copying into agent pad inbox"
+    );
+    assert_eq!(
+        std::fs::canonicalize(&paths[1]).unwrap(),
+        std::fs::canonicalize(&workspace_png).unwrap()
+    );
+    let inbox = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("agent-pads")
+        .join(&tab)
+        .join("inbox");
     assert!(
-        staged_external.starts_with(&inbox),
-        "external image should be staged into tab pad inbox: {}",
-        paths[0]
-    );
-    assert_eq!(std::fs::read(&staged_external).unwrap(), png_bytes);
-
-    let delivered_workspace = std::fs::canonicalize(&paths[1]).unwrap();
-    assert_eq!(
-        delivered_workspace,
-        std::fs::canonicalize(&workspace_png).unwrap(),
-        "workspace image should keep its workspace path"
-    );
-    assert_eq!(
-        std::fs::read_dir(&inbox).unwrap().count(),
-        1,
-        "only external image should be copied into inbox"
-    );
-
-    use base64::{prelude::BASE64_STANDARD, Engine};
-    let expected_b64 = BASE64_STANDARD.encode(png_bytes);
-    let delivered_attachments = &consumed[0].claims[0].attachments;
-    assert_eq!(delivered_attachments.len(), 2);
-    assert_eq!(delivered_attachments[0].mime_type, "image/png");
-    assert_eq!(
-        delivered_attachments[0].path.as_deref(),
-        Some(paths[0].as_str())
-    );
-    assert_eq!(
-        delivered_attachments[0].data.as_deref(),
-        Some(expected_b64.as_str())
-    );
-    assert_eq!(delivered_attachments[1].mime_type, "image/png");
-    assert_eq!(
-        delivered_attachments[1].path.as_deref(),
-        Some(paths[1].as_str())
-    );
-    assert_eq!(
-        delivered_attachments[1].data.as_deref(),
-        Some(expected_b64.as_str())
+        !inbox.exists(),
+        "chatBackend must not copy attachments into agent pad inbox"
     );
 }
 
@@ -1002,7 +950,7 @@ fn file_path_only_chat_backend_delivers_image_as_saved_file_path_without_inline_
     assert_eq!(consumed.len(), 1);
     assert!(
         consumed[0].claims[0].attachments.is_empty(),
-        "without imagePaths capability, host delivers saved file path in text without inline image bytes"
+        "host delivers saved file path in text without inline image bytes"
     );
     let paths: Vec<String> = parse_envelope(&consumed[0].claims[0].text)
         .into_iter()
@@ -1016,7 +964,36 @@ fn file_path_only_chat_backend_delivers_image_as_saved_file_path_without_inline_
 }
 
 #[test]
-fn nested_frame_missing_attachment_warns_without_failing_and_inbox_copy_enforces_limit() {
+fn plain_text_only_chat_backend_rejects_image_attachment_before_admission() {
+    let (fixture, tab, _session, backend) = fixture_with_attachments(Default::default());
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("shot.png");
+    std::fs::write(&img, b"\x89PNG").unwrap();
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("plain-only-1".into()))
+        .unwrap();
+    let err = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            HumanInput::composer(format!(
+                r#"<domios type="attachment" kind="image" path="{}" /> check"#,
+                img.display()
+            )),
+            false,
+        )
+        .err()
+        .expect("chat backend without attachment capabilities must refuse image attachment");
+    assert_eq!(
+        err,
+        "chat_backend_inbound_plain_text_required_before_admission"
+    );
+    assert_eq!(backend.state.lock().invocations, 0);
+}
+
+#[test]
+fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_files_stay_tolerant() {
     use codeterm_plugin::provider::AttachmentCapabilities;
 
     let (fixture, tab, session, backend) = fixture_with_attachments(AttachmentCapabilities {
@@ -1025,20 +1002,65 @@ fn nested_frame_missing_attachment_warns_without_failing_and_inbox_copy_enforces
         image_paths: true,
     });
     let dir = tempfile::tempdir().unwrap();
+
+    // 1. Top-level missing file is refused before admission.
+    let missing_top = dir.path().join("missing-top.png");
+    let res_missing = fixture
+        .service
+        .reserve_user_send(&tab, Some("top-missing-1".into()))
+        .unwrap();
+    let err = fixture
+        .service
+        .prepare_and_admit_user_send(
+            res_missing,
+            HumanInput::composer(format!(
+                r#"<domios type="attachment" kind="image" path="{}" /> describe"#,
+                missing_top.display()
+            )),
+            false,
+        )
+        .err()
+        .expect("missing top-level attachment must be refused at admission");
+    assert!(err.contains("missing or unreadable"), "{err}");
+    assert_eq!(backend.state.lock().invocations, 0);
+
+    // 2. Nested missing attachment inside a forwarded/quoted frame stays tolerant.
     let missing_nested = dir.path().join("deleted-quoted.png");
     let nested_input = format!(
         r#"<domios from="tab" tab="other">quoted <domios type="attachment" kind="image" path="{}" /></domios> follow up"#,
         missing_nested.display()
     );
-    let reservation = fixture
+    let res_nested = fixture
         .service
         .reserve_user_send(&tab, Some("nested-missing-1".into()))
         .unwrap();
-    let send_id = reservation.send_id.clone();
+    let nested_send_id = res_nested.send_id.clone();
     fixture
         .service
-        .prepare_and_admit_user_send(reservation, HumanInput::composer(nested_input), false)
+        .prepare_and_admit_user_send(res_nested, HumanInput::composer(nested_input), false)
         .unwrap();
+
+    // 3. File that exists at admission but disappears while queued must not block or drop the batch.
+    let transient = dir.path().join("vanishes-in-queue.png");
+    std::fs::write(&transient, b"\x89PNG").unwrap();
+    let res_vanished = fixture
+        .service
+        .reserve_user_send(&tab, Some("vanished-queued-1".into()))
+        .unwrap();
+    let vanished_send_id = res_vanished.send_id.clone();
+    fixture
+        .service
+        .prepare_and_admit_user_send(
+            res_vanished,
+            HumanInput::composer(format!(
+                r#"<domios type="attachment" kind="image" path="{}" /> queued"#,
+                transient.display()
+            )),
+            false,
+        )
+        .unwrap();
+    std::fs::remove_file(&transient).unwrap();
+
     await_owner_idle(&fixture, &tab);
     {
         let mut state = backend.state.lock();
@@ -1046,28 +1068,25 @@ fn nested_frame_missing_attachment_warns_without_failing_and_inbox_copy_enforces
         state.boundary = Some(idle(&session, "boundary-nonce", 2));
     }
     poll(&fixture, &tab, &session);
-    assert_eq!(
-        fixture
-            .service
-            .chat_send_ledger
-            .status(&send_id)
-            .unwrap()
-            .state,
-        ChatSendState::Sent
-    );
+
+    for send_id in [&nested_send_id, &vanished_send_id] {
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Sent
+        );
+    }
     let consumed = backend.state.lock().consumed.clone();
     assert_eq!(consumed.len(), 1);
+    assert_eq!(consumed[0].claims.len(), 2);
     assert!(consumed[0].claims[0]
         .text
         .contains(&missing_nested.display().to_string()));
-
-    let inbox = dir.path().join("inbox");
-    let oversized = dir.path().join("oversized.png");
-    std::fs::write(&oversized, [0u8; 32]).unwrap();
-    let err = crate::service::agent_runtime::transport::image_input::stage_file_into_inbox(
-        &oversized, &inbox, "image", 8,
-    )
-    .unwrap_err();
-    assert!(err.contains("8 byte limit"), "{err}");
-    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
+    assert!(consumed[0].claims[1]
+        .text
+        .contains(&transient.display().to_string()));
 }
