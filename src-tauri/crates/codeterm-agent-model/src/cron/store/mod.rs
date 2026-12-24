@@ -302,6 +302,10 @@ impl CronStore {
         self.clock.now_ms()
     }
 
+    pub fn clock(&self) -> SharedClock {
+        self.clock.clone()
+    }
+
     /// Legacy JSON save; a Storage-backed store refuses it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&self) -> Result<(), String> {

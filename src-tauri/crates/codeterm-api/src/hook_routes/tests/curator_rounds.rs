@@ -13,7 +13,20 @@ const PROVIDER: &str = "curator-hook-fixture";
 const SESSION: &str = "curator-own-session";
 const NONCE: &str = "curator-own-nonce";
 
-async fn journey(finish: bool, deadline: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JourneyMode {
+    Finish,
+    ClosedTab,
+    ManualDeadline,
+    AutonomousDeadline,
+}
+
+async fn journey(mode: JourneyMode) {
+    let finish = mode == JourneyMode::Finish;
+    let deadline = matches!(
+        mode,
+        JourneyMode::ManualDeadline | JourneyMode::AutonomousDeadline
+    );
     let (mut mux, tab_id) = MultiplexerState::new();
     let workspace = mux.list_workspaces()[0].id.clone();
     let tab = mux.get_tab_mut(&tab_id).unwrap();
@@ -262,7 +275,23 @@ async fn journey(finish: bool, deadline: bool) {
         }
     });
     let deadline_at = now + codeterm_service_core::plan::CURATOR_TIMEOUT_MS;
-    if deadline {
+    if mode == JourneyMode::AutonomousDeadline {
+        storage
+            .clock
+            .advance_ms(codeterm_service_core::plan::CURATOR_TIMEOUT_MS - 1);
+        assert!(
+            fixture
+                .service
+                .plan_store
+                .get(&plan.id)
+                .unwrap()
+                .control_loop
+                .running
+                .is_some(),
+            "round must not settle before its exact deadline"
+        );
+        storage.clock.advance_ms(1);
+    } else if mode == JourneyMode::ManualDeadline {
         fixture
             .service
             .reconcile_curator_for_test(&plan.id, deadline_at);
@@ -287,10 +316,35 @@ async fn journey(finish: bool, deadline: bool) {
         .unwrap()
         .expect("Cron finalizer closed the original tab");
     fixture.ui.unlisten(listener);
-    if deadline {
+    if mode == JourneyMode::ManualDeadline {
         fixture
             .service
             .reconcile_curator_for_test(&plan.id, deadline_at);
+    } else if mode == JourneyMode::AutonomousDeadline {
+        let cron = state.cron.clone();
+        let wake = state.cron_wake.clone();
+        let job_id = job.id.clone();
+        tokio::task::spawn_blocking(move || {
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let observed = wake.observe();
+                let armed = cron
+                    .lock()
+                    .get(&job_id)
+                    .is_some_and(|job| job.enabled && job.next_run.is_some());
+                if armed {
+                    break;
+                }
+                let remaining = until.saturating_duration_since(std::time::Instant::now());
+                assert!(
+                    !remaining.is_zero(),
+                    "deadline settlement must re-arm the curator cron without an explicit read"
+                );
+                wake.wait_after(observed, remaining);
+            }
+        })
+        .await
+        .unwrap();
     }
     assert!(fixture.service.mux.read().get_tab(&tab_id).is_none());
     let closed = fixture.service.plan_store.get(&plan.id).unwrap();
@@ -351,15 +405,20 @@ async fn journey(finish: bool, deadline: bool) {
 
 #[tokio::test]
 async fn curator_hook_journey_binds_claim_and_finishes_without_session_env() {
-    journey(true, false).await;
+    journey(JourneyMode::Finish).await;
 }
 
 #[tokio::test]
 async fn curator_hook_journey_settles_closed_tab_after_refused_finish() {
-    journey(false, false).await;
+    journey(JourneyMode::ClosedTab).await;
 }
 
 #[tokio::test]
 async fn curator_hook_journey_deadline_settles_partial_closes_and_rearms() {
-    journey(false, true).await;
+    journey(JourneyMode::ManualDeadline).await;
+}
+
+#[tokio::test]
+async fn curator_hook_journey_deadline_settles_autonomously_without_event() {
+    journey(JourneyMode::AutonomousDeadline).await;
 }

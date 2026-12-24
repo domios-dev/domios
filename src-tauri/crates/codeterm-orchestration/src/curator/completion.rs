@@ -58,6 +58,23 @@ impl CuratorCompletionExt for ServiceContext {
             let run_id = run_id
                 .as_deref()
                 .ok_or("Curator closed without a run identity")?;
+            if let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() {
+                let cron_ended = {
+                    let store = cron.lock();
+                    store.find_run_by_id(run_id).is_some_and(|(_, run)| {
+                        !matches!(
+                            run.status,
+                            CronRunStatus::Running | CronRunStatus::AwaitingOwnerPrompt
+                        )
+                    })
+                };
+                if cron_ended {
+                    index.0.write().remove(tab);
+                    self.events
+                        .publish_internal("curator-reconcile", json!({"plan_id": plan_id}));
+                    return Ok(());
+                }
+            }
             self.settle_curator_run_end(
                 &plan_id,
                 tab,

@@ -16,6 +16,7 @@ use std::time::Duration;
 const NOW: u64 = 1_700_000_000_000;
 const DEADLINE: Duration = Duration::from_secs(3);
 
+mod restart_recovery;
 mod scheduler_recovery;
 
 #[test]

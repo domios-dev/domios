@@ -57,6 +57,11 @@ mod read_failure_tests;
 mod user_send;
 
 pub fn automatic_restore_refusal(tab: &Tab) -> Option<&'static str> {
+    if tab.restored_from_snapshot
+        && crate::service::role_policy::resolve(tab.role_profile.as_deref()).is_some()
+    {
+        return Some("restored_ephemeral_role_tab: round ended on restart");
+    }
     let agent_launch = tab.role.is_some()
         || tab.agent_type.is_some()
         || tab.restorable_launch.failed_provider.is_some();
@@ -127,6 +132,8 @@ fn degraded_retryable_runtime(tab: &Tab) -> bool {
 
 pub(crate) fn wake_eligible(tab: &Tab, explicit: bool) -> bool {
     if matches!(tab.backing, TabBacking::Surface(_))
+        || (tab.restored_from_snapshot
+            && crate::service::role_policy::resolve(tab.role_profile.as_deref()).is_some())
         || tab
             .close_restore
             .as_ref()
