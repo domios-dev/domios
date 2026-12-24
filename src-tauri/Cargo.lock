@@ -2461,7 +2461,7 @@ dependencies = [
  "codeterm-types",
  "codeterm-util",
  "cron",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "libc",
  "log",
  "parking_lot 0.12.5",
