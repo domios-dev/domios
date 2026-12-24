@@ -56,6 +56,7 @@ mod liveness;
 use handoff::{PayloadEnqueued, UserWrite};
 mod owner_wake;
 use owner_wake::OwnerWakeBoundary;
+mod restore_claims;
 mod switch_hold;
 pub use switch_hold::ProviderSwitchSendHold;
 

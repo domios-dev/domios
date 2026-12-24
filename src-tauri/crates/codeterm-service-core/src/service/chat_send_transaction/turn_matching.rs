@@ -41,7 +41,7 @@ pub(crate) fn written_payload_match_end(
         .map(|start| offset + start + payload.len())
 }
 
-pub(super) fn matching_turn_send_ids(
+pub(crate) fn matching_turn_send_ids(
     turn_text: &str,
     candidates: &[(
         String,

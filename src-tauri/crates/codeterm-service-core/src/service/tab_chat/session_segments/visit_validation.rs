@@ -1,13 +1,7 @@
 use crate::multiplexer::types::ContextEpochArchive;
+use crate::service::tab_chat::registry::is_sha256_hex;
 use crate::service::ServiceContext;
 use codeterm_types::agent::delivery::SourceRecord;
-
-fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn verify_jsonl_digest(
     svc: &ServiceContext,
@@ -104,29 +98,35 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
             return Err("History visit transcript identity changed".into());
         }
         verify_jsonl_digest(svc, archive, end_record, visit.end_digest.as_ref())?;
-        match visit.start_after.as_ref() {
-            Some(
-                start_record @ SourceRecord::Jsonl {
-                    incarnation: start_inc,
-                    record_start,
-                    record_row,
-                },
+        // None means offset 0 (no recorded start); a recorded start always requires its matching digest.
+        match (visit.start_after.as_ref(), visit.start_digest.as_ref()) {
+            (
+                Some(
+                    start_record @ SourceRecord::Jsonl {
+                        incarnation: start_inc,
+                        record_start,
+                        record_row,
+                    },
+                ),
+                Some(start_digest),
             ) => {
                 if !is_sha256_hex(start_inc)
                     || (*record_start, *record_row) > (*end_start, *end_row)
                 {
                     return Err("History visit transcript identity changed".into());
                 }
-                verify_jsonl_digest(svc, archive, start_record, visit.start_digest.as_ref())?;
+                verify_jsonl_digest(svc, archive, start_record, Some(start_digest))?;
             }
-            Some(SourceRecord::Structured { .. }) => {
+            (Some(SourceRecord::Jsonl { .. }), None) => {
+                return Err("History visit record fingerprint is unavailable".into());
+            }
+            (Some(SourceRecord::Structured { .. }), _) => {
                 return Err("History visit session identity changed".into());
             }
-            None => {
-                if visit.start_digest.is_some() {
-                    return Err("History visit transcript identity changed".into());
-                }
+            (None, Some(_)) => {
+                return Err("History visit transcript identity changed".into());
             }
+            (None, None) => {}
         }
     }
     let mut validated = archive.clone();

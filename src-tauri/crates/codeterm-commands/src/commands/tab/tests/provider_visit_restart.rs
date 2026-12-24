@@ -934,3 +934,163 @@ fn chat_start_and_backfill_keep_durable_source_record_while_invalidating_cursor_
         svc.chat_registry.shutdown_tab(&tab_id);
     });
 }
+
+#[test]
+fn salted_visit_requires_explicit_start_absence_and_end_digest() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().to_string_lossy().into_owned();
+    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
+    let offsets = write_jsonl_rows(&claude_path, "claude", 8, 32);
+
+    let salted = registry::boot_incarnation_for_test(&claude_path, "1.25.0-boot")
+        .unwrap()
+        .into_string();
+
+    registry::with_boot_salt_for_test("upgraded-boot", || {
+        let (_fx_probe, probe_svc, _) =
+            make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
+        let d_start = digest_at(&probe_svc, "claude-fixture", &cwd, "claude-s1", offsets[1]);
+        let d_end = digest_at(&probe_svc, "claude-fixture", &cwd, "claude-s1", offsets[4]);
+
+        // 1. start_after = None AND start_digest = None, with end_at + matching end_digest -> accepted.
+        let valid_from_offset_zero = make_visit(
+            "claude-fixture",
+            &cwd,
+            "claude-s1",
+            "visit-start-none-valid",
+            "",
+            salted.clone(),
+            None,
+            None,
+            Some(SourceRecord::Jsonl {
+                incarnation: salted.clone(),
+                record_start: offsets[4],
+                record_row: 0,
+            }),
+            Some(d_end.clone()),
+        );
+        let (_fx_ok, svc_ok, ok_tab) = make_service(
+            &cwd,
+            "claude-fixture",
+            "claude-s1",
+            vec![valid_from_offset_zero],
+        );
+        let (ok_rows, _) = tab_chat_snapshot(&svc_ok, &ok_tab, 0).unwrap();
+        let ok_segments: Vec<Vec<String>> = ok_rows
+            .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
+            .map(conversation_texts)
+            .collect();
+        assert!(ok_rows
+            .iter()
+            .all(|row| row.system_subtype.as_deref() != Some("archived_session_unavailable")));
+        assert_eq!(ok_segments.len(), 2);
+        assert_eq!(
+            ok_segments[0],
+            [
+                "claude-0000",
+                "claude-0001",
+                "claude-0002",
+                "claude-0003",
+                "claude-0004"
+            ]
+        );
+        assert_eq!(
+            ok_segments[1],
+            ["claude-0005", "claude-0006", "claude-0007"]
+        );
+
+        // 2. Recorded start_after without start_digest (and stray start_digest without start_after) -> rejected.
+        let start_without_digest = make_visit(
+            "claude-fixture",
+            &cwd,
+            "claude-s1",
+            "visit-start-no-digest",
+            "",
+            salted.clone(),
+            Some(SourceRecord::Jsonl {
+                incarnation: salted.clone(),
+                record_start: offsets[1],
+                record_row: 0,
+            }),
+            None,
+            Some(SourceRecord::Jsonl {
+                incarnation: salted.clone(),
+                record_start: offsets[4],
+                record_row: 0,
+            }),
+            Some(d_end.clone()),
+        );
+        let stray_start_digest = make_visit(
+            "claude-fixture",
+            &cwd,
+            "claude-s1",
+            "visit-stray-start-digest",
+            "",
+            salted.clone(),
+            None,
+            Some(d_start),
+            Some(SourceRecord::Jsonl {
+                incarnation: salted.clone(),
+                record_start: offsets[4],
+                record_row: 0,
+            }),
+            Some(d_end),
+        );
+
+        // 3. Missing end_at OR end_at without end_digest -> rejected.
+        let missing_end_at = make_visit(
+            "claude-fixture",
+            &cwd,
+            "claude-s1",
+            "visit-no-end-at",
+            "",
+            salted.clone(),
+            None,
+            None,
+            None,
+            None,
+        );
+        let end_without_digest = make_visit(
+            "claude-fixture",
+            &cwd,
+            "claude-s1",
+            "visit-end-no-digest",
+            "",
+            salted.clone(),
+            None,
+            None,
+            Some(SourceRecord::Jsonl {
+                incarnation: salted,
+                record_start: offsets[4],
+                record_row: 0,
+            }),
+            None,
+        );
+
+        for (label, bad_visit) in [
+            ("start_after without start_digest", start_without_digest),
+            ("start_digest without start_after", stray_start_digest),
+            ("missing end_at", missing_end_at),
+            ("end_at without end_digest", end_without_digest),
+        ] {
+            let (_fx_bad, svc_bad, bad_tab) =
+                make_service(&cwd, "claude-fixture", "claude-s1", vec![bad_visit]);
+            let (rows, _) = tab_chat_snapshot(&svc_bad, &bad_tab, 0).unwrap();
+            let segments: Vec<&[ChatMsg]> = rows
+                .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
+                .collect();
+            assert_eq!(segments.len(), 2, "{label}");
+            assert_eq!(segments[0].len(), 1, "{label}");
+            assert_eq!(
+                segments[0][0].system_subtype.as_deref(),
+                Some("archived_session_unavailable"),
+                "{label} must degrade to one unavailable row"
+            );
+            assert_eq!(
+                conversation_texts(segments[1]).len(),
+                8,
+                "{label}: current session must still load"
+            );
+        }
+    });
+}
