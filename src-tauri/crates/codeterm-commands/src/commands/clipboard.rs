@@ -5,7 +5,7 @@ pub fn save_clipboard_image_core(bytes: Vec<u8>, ext: String) -> Result<String, 
         "images",
         &ext,
         &bytes,
-        codeterm_service_core::attachments::EvictionPolicy::MaxCount(20),
+        codeterm_service_core::attachments::EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
     )?;
     Ok(path.to_string_lossy().to_string())
 }

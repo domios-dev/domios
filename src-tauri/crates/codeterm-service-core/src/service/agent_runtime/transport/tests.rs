@@ -3,18 +3,8 @@ use codeterm_plugin::agent_runtime::{
     validate_runtime_size, ClaimedSend, RuntimeContext, RuntimeOperation, TurnInput,
 };
 
-fn prepare_image_input(
-    input: TurnInput,
-    local_paths: bool,
-) -> Result<TurnInput, super::RuntimeFailure> {
-    super::prepare_image_input(
-        input,
-        local_paths,
-        RuntimeContext::default(),
-        "thread",
-        "send",
-        None,
-    )
+fn prepare_turn_input(input: TurnInput) -> Result<TurnInput, super::RuntimeFailure> {
+    super::prepare_turn_input(input)
 }
 
 #[test]
@@ -191,163 +181,142 @@ fn acceptance_is_written_and_never_fabricates_delivery() {
 }
 
 #[test]
-fn runtime_turn_input_carries_images_once_and_preserves_marker_text() {
-    let text =
-        "describe <domios type=\"attachment\" kind=\"image\" path=\"C:/images/a&amp;b.jpg\" />";
-    let message =
-        format!("<domios from=tab>Example <domios type=tab>opening</domios>owner: {text}\n{text}");
-    let input = super::turn_input(&message);
+fn runtime_turn_input_leaves_all_attachment_paths_in_text_without_payload_entries() {
+    let message = concat!(
+        "<domios from=tab>owner: ",
+        "describe <domios type=\"attachment\" kind=\"image\" path=\"C:/images/a&amp;b.jpg\" /> ",
+        "listen <domios type=\"attachment\" kind=\"voice\" path=\"C:/audio/note.ogg\" /> ",
+        "read <domios type=\"attachment\" kind=\"file\" path=\"/work/spec.pdf\" />",
+        "</domios>"
+    );
+    let input = super::turn_input(message);
     assert_eq!(input.text, message);
-    assert_eq!(input.attachments.len(), 1);
-    assert_eq!(
-        input.attachments[0].path.as_deref(),
-        Some("C:/images/a&b.jpg")
-    );
-    assert_eq!(input.attachments[0].mime_type, "image/jpeg");
-    assert_eq!(input.attachments[0].id, "attachment:C:/images/a&b.jpg");
-    for text in [
-        "plain input",
-        "<domios type=\"attachment\" kind=\"file\" path=\"/work/file.txt\" />",
-        "`<domios type=\"attachment\" kind=\"image\" path=\"/example.png\" />`",
-    ] {
-        let input = super::turn_input(text);
-        assert_eq!(input.text, text);
-        assert!(input.attachments.is_empty());
-    }
+    assert!(input.attachments.is_empty());
+
+    let prepared = prepare_turn_input(input).unwrap();
+    assert_eq!(prepared.text, message);
+    assert!(prepared.attachments.is_empty());
 }
 
 #[test]
-fn runtime_image_bytes_are_complete_bounded_and_missing_files_refuse() {
-    use base64::Engine;
+fn three_nine_megabyte_screenshots_travel_as_paths_only_with_no_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("image.png");
-    let bytes = [137, 80, 78, 71, 0, 255];
-    std::fs::write(&path, bytes).unwrap();
-    let text = format!(
-        "inspect <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
-        path.to_string_lossy()
-    );
-    let loaded = prepare_image_input(super::turn_input(&text), false).unwrap();
-    assert_eq!(loaded.text, text);
-    assert_eq!(
-        loaded.attachments[0].data.as_deref(),
-        Some(base64::prelude::BASE64_STANDARD.encode(bytes).as_str())
-    );
-    std::fs::remove_file(&path).unwrap();
-    for local_paths in [false, true] {
-        let error = prepare_image_input(super::turn_input(&text), local_paths).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("Image was not sent: Cannot open attachment"));
+    let mut text = String::from("inspect");
+    let mut expected_paths = Vec::new();
+    for index in 0..3 {
+        let path = dir.path().join(format!("Screenshot {index} 1739x1639.png"));
+        std::fs::write(&path, vec![0x89u8; 9 * 1024 * 1024]).unwrap();
+        let display = path.to_string_lossy().into_owned();
+        text.push_str(&format!(
+            " <domios type=\"attachment\" kind=\"image\" path=\"{display}\" label=\"image{}\" />",
+            index + 1
+        ));
+        expected_paths.push(display);
     }
-    std::fs::write(&path, vec![1; super::MAX_RUNTIME_VALUE_BYTES]).unwrap();
-    let large = prepare_image_input(super::turn_input(&text), false).unwrap();
-    assert!(large.attachments[0].data.is_none());
-    assert_eq!(large.attachments[0].path.as_deref(), path.to_str());
-    std::fs::write(&path, []).unwrap();
-    for local_paths in [false, true] {
-        let error = prepare_image_input(super::turn_input(&text), local_paths).unwrap_err();
-        assert!(error.to_string().contains("Image was not sent: Empty file"));
-    }
-}
 
-#[test]
-fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
-    let dir = tempfile::tempdir().unwrap();
-    for count in [1, 2] {
-        let bytes = if count == 1 { 3_500_000 } else { 1_600_000 };
-        let mut text = String::from("inspect");
-        for index in 0..count {
-            let path = dir
-                .path()
-                .join(format!("Снимок экрана {index}\u{202f}PM.png"));
-            std::fs::write(&path, vec![1; bytes]).unwrap();
-            text.push_str(&format!(
-                " <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
-                path.display()
-            ));
-        }
-        let input = prepare_image_input(super::turn_input(&text), true).unwrap();
-        assert_eq!(input.attachments.len(), count);
-        assert!(input
-            .attachments
-            .iter()
-            .all(|image| image.data.is_none() && image.path.is_some()));
-        for active_turn_id in [None, Some("active".to_string())] {
-            let context = RuntimeContext {
-                thread_id: Some("own".into()),
-                active_turn_id: active_turn_id.clone(),
-                claimed_sends: vec![ClaimedSend {
-                    send_id: "send".into(),
-                    thread_id: "own".into(),
-                    input: input.clone(),
-                }],
-                ..Default::default()
-            };
-            let operation = RuntimeOperation::SubmitTurn {
-                thread_id: "own".into(),
-                active_turn_id,
+    let input = prepare_turn_input(super::turn_input(&text)).unwrap();
+    assert_eq!(input.text, text);
+    assert!(input.attachments.is_empty());
+    for expected in &expected_paths {
+        assert!(input.text.contains(expected));
+    }
+
+    for active_turn_id in [None, Some("active".to_string())] {
+        let context = RuntimeContext {
+            thread_id: Some("own".into()),
+            active_turn_id: active_turn_id.clone(),
+            claimed_sends: vec![ClaimedSend {
                 send_id: "send".into(),
+                thread_id: "own".into(),
                 input: input.clone(),
-                settings: Default::default(),
-            };
-            validate_runtime_size(
-                &serde_json::json!([context, operation]),
-                super::MAX_RUNTIME_VALUE_BYTES,
-            )
-            .unwrap();
-        }
-        let path_fallback = prepare_image_input(super::turn_input(&text), false).unwrap();
-        assert_eq!(path_fallback.attachments.len(), count);
-        assert!(path_fallback
-            .attachments
-            .iter()
-            .all(|image| image.data.is_none() && image.path.is_some()));
+            }],
+            ..Default::default()
+        };
+        let operation = RuntimeOperation::SubmitTurn {
+            thread_id: "own".into(),
+            active_turn_id,
+            send_id: "send".into(),
+            input: input.clone(),
+            settings: Default::default(),
+        };
+        let wire = serde_json::to_vec(&(&context, &operation)).unwrap();
+        assert!(
+            wire.len() < 8 * 1024,
+            "path-only payload with three 9 MB screenshots should be tiny, got {} bytes",
+            wire.len()
+        );
+        validate_runtime_size(
+            &serde_json::json!([context, operation]),
+            super::MAX_RUNTIME_VALUE_BYTES,
+        )
+        .unwrap();
     }
 }
 
 #[test]
-fn inline_audio_keeps_its_original_bytes_and_mime_type() {
-    use base64::Engine;
-    let dir = tempfile::tempdir().unwrap();
-    let small_path = dir.path().join("small-audio.wav");
-    std::fs::write(&small_path, vec![1; 128 * 1024]).unwrap();
-    let small_text = format!(
-        "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
-        small_path.display()
-    );
-    let input = prepare_image_input(super::turn_input(&small_text), false).unwrap();
-    let attachment = &input.attachments[0];
-    assert_eq!(attachment.mime_type, "audio/wav");
-    assert_eq!(attachment.path.as_deref(), small_path.to_str());
-    assert_eq!(
-        base64::prelude::BASE64_STANDARD
-            .decode(attachment.data.as_ref().unwrap())
-            .unwrap(),
-        std::fs::read(&small_path).unwrap()
-    );
+fn data_only_attachment_stages_to_chat_bucket_and_becomes_path_tag() {
+    use base64::{prelude::BASE64_STANDARD, Engine};
+    use codeterm_types::agent::chat_types::ChatAttachment;
+    use codeterm_wire::envelope::{parse_envelope, MessageSegment};
 
-    let large_path = dir.path().join("large-audio.wav");
-    std::fs::write(&large_path, vec![2; 1_600_000]).unwrap();
-    let large_text = format!(
-        "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
-        large_path.display()
-    );
-    let large_input = prepare_image_input(super::turn_input(&large_text), false).unwrap();
-    assert_eq!(large_input.attachments[0].mime_type, "audio/wav");
-    assert!(large_input.attachments[0].data.is_none());
-    assert_eq!(
-        large_input.attachments[0].path.as_deref(),
-        large_path.to_str()
-    );
+    let raw_png = b"\x89PNG\r\n\x1a\npaste-bytes";
+    let encoded = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(raw_png));
+    let prepared = prepare_turn_input(TurnInput {
+        text: "from phone".into(),
+        attachments: vec![ChatAttachment {
+            id: "paste-1".into(),
+            mime_type: "image/png".into(),
+            data: Some(encoded),
+            url: None,
+            path: None,
+        }],
+    })
+    .unwrap();
 
-    let local_audio = prepare_image_input(super::turn_input(&large_text), true).unwrap();
-    assert_eq!(local_audio.attachments[0].mime_type, "audio/wav");
-    assert!(local_audio.attachments[0].data.is_none());
-    assert_eq!(
-        local_audio.attachments[0].path.as_deref(),
-        large_path.to_str()
-    );
+    assert!(prepared.attachments.is_empty());
+    let staged_paths: Vec<(String, String)> = parse_envelope(&prepared.text)
+        .into_iter()
+        .filter_map(|segment| match segment {
+            MessageSegment::Attachment { kind, path, .. } => Some((kind, path)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(staged_paths.len(), 1);
+    assert_eq!(staged_paths[0].0, "image");
+    let staged = std::path::PathBuf::from(&staged_paths[0].1);
+    assert!(staged.starts_with(crate::attachments::bucket_dir("chat")));
+    assert_eq!(staged.extension().and_then(|e| e.to_str()), Some("png"));
+    assert_eq!(std::fs::read(&staged).unwrap(), raw_png);
+    let _ = std::fs::remove_file(&staged);
+
+    // A path-backed attachment carrying redundant bytes drops the bytes and keeps only its path tag.
+    let path_only = prepare_turn_input(TurnInput {
+        text: "inspect".into(),
+        attachments: vec![ChatAttachment {
+            id: "pdf-1".into(),
+            mime_type: "application/pdf".into(),
+            data: Some(BASE64_STANDARD.encode(b"%PDF-1.7")),
+            url: None,
+            path: Some("/work/report.pdf".into()),
+        }],
+    })
+    .unwrap();
+    assert!(path_only.attachments.is_empty());
+    assert!(path_only
+        .text
+        .contains(r#"<domios type="attachment" kind="file" path="/work/report.pdf" />"#));
+
+    let bad = prepare_turn_input(TurnInput {
+        text: "bad".into(),
+        attachments: vec![ChatAttachment {
+            id: "empty".into(),
+            mime_type: "image/png".into(),
+            data: None,
+            url: None,
+            path: None,
+        }],
+    });
+    assert!(bad.is_err());
 }
 
 mod inline_images;

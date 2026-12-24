@@ -429,7 +429,17 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
     let row_b = cached_rows.iter().find(|row| row.id == b.send_id).unwrap();
     assert_eq!(row_b.content, owner_b);
     assert!(row_b.inbound_kind.is_none());
-    assert_eq!(row_b.attachments.as_ref().map(Vec::len), Some(1));
+    assert!(row_b.attachments.as_ref().is_none_or(Vec::is_empty));
+    assert!(row_b
+        .segments
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .any(|segment| matches!(
+            segment,
+            codeterm_wire::envelope::MessageSegment::Attachment { kind, path, .. }
+                if kind == "image" && path == &image_path.to_string_lossy().replace('\\', "/")
+        )));
 
     let row_c = cached_rows.iter().find(|row| row.id == c.send_id).unwrap();
     assert_eq!(row_c.content, OWNER_C);

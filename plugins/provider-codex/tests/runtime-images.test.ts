@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import type { AgentRuntime, Operation, RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentRuntime, Operation, RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
 
 const sandbox = vm.createContext({ module: { exports: {} }, exports: {}, host: new Proxy({}, {
   get: () => { throw new Error("Image planning accessed host"); },
@@ -10,16 +10,18 @@ sandbox.exports = sandbox.module.exports;
 vm.runInContext(fs.readFileSync(new URL("../plugin.js", import.meta.url), "utf8"), sandbox);
 const hooks = sandbox.module.exports.default as AgentRuntime;
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-const context: RuntimeContext = { tabId: "images", cwd: "/work", hostVersion: "1.19.2", epoch: 1,
+const context: RuntimeContext = { tabId: "images", cwd: "/work", hostVersion: "1.25.0", epoch: 1,
   bindingNonce: "nonce", threadId: "thread", settings: {}, providerSettings: {}, claimedSends: [], activeTurns: [], threadParents: [] };
 let checks = 0;
-for (const count of [1, 2]) {
-  for (const inline of [false, true]) {
-    const attachments = Array.from({ length: count }, (_, index) => ({ id: `image-${index}`, mimeType: "image/png",
-      path: `/var/folders/temp/Снимок экрана ${index}\u202fPM.png`, ...(inline ? { data: "cGl4ZWxz" } : {}) }));
-    const input = { text: "inspect", attachments };
-    const expected = [{ type: "text", text: input.text }, ...attachments.map(image => inline
-      ? { type: "image", url: "data:image/png;base64,cGl4ZWxz" } : { type: "localImage", path: image.path })];
+for (const count of [1, 3]) {
+  for (const legacyAttachments of [false, true]) {
+    const paths = Array.from({ length: count }, (_, index) => `/var/folders/temp/Screenshot ${index}.png`);
+    const text = `inspect ${paths.map((p, i) => `<domios type="attachment" kind="image" path="${p}" label="image${i + 1}" />`).join(" ")}`;
+    const attachments = legacyAttachments
+      ? paths.map((p, index) => ({ id: `image-${index}`, mimeType: "image/png", path: p, data: "cGl4ZWxz" }))
+      : [];
+    const input = { text, attachments };
+    const expected = [{ type: "text", text }];
     for (const busy of [false, true]) {
       const ctx = { ...context, ...(busy ? { activeTurnId: "active" } : {}) };
       const op: Operation = { kind: "submitTurn", threadId: "thread", sendId: "send", input, settings: {},
@@ -42,4 +44,30 @@ for (const count of [1, 2]) {
     }
   }
 }
-console.log(`runtime image start/steer/fallback: ${checks} checks passed`);
+
+// Delivery evidence matches for path-only echoes AND for pre-update turns echoing localImage/image blocks.
+const tagText = 'inspect <domios type="attachment" kind="image" path="C:/images/shot.png" />';
+for (const [label, claimAttachments, echoParts] of [
+  ["path-only send and path-only echo", [], [{ type: "text", text: tagText }]],
+  ["pre-update echo with localImage against path-only claim", [], [{ type: "text", text: tagText }, { type: "localImage", path: "C:/images/shot.png" }]],
+  ["pre-update claim with attachment against path-only echo", [{ id: "att-1", mimeType: "image/png", path: "C:/images/shot.png" }], [{ type: "text", text: tagText }]],
+] as const) {
+  const ctx: RuntimeContext = {
+    ...context,
+    claimedSends: [{ sendId: "send-ev", threadId: "thread", input: { text: tagText, attachments: [...claimAttachments] } }],
+  };
+  const frame: RuntimeFrame = {
+    kind: "notification",
+    method: "item/completed",
+    params: {
+      threadId: "thread",
+      turnId: "turn-1",
+      item: { id: "item-1", type: "userMessage", clientId: "send-ev", content: [...echoParts] },
+    },
+  };
+  const reduced = plain(hooks.runtimeReduce(ctx, null, [frame]));
+  const evidence = reduced.events.find(event => event.kind === "sendEvidence");
+  assert.ok(evidence, `expected sendEvidence for ${label}`);
+  checks++;
+}
+console.log(`runtime image start/steer/fallback/evidence: ${checks} checks passed`);

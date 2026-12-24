@@ -1,29 +1,11 @@
-import fs from "node:fs";
-import path from "node:path";
-import { RPC_ERROR, redactText } from "./protocol.mjs";
+import { redactText } from "./protocol.mjs";
 import { storedNotice, toolResultOutcome } from "./cliNotices.mjs";
 import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
 import { splitMergedUserBlocks } from "./transcriptRecords.mjs";
 
-const ALLOWED_IMAGE_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-]);
-
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
-const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_TOOL_RESULT_CHARS = 32_768;
 const COMPACTION_BUFFER_TOKENS = 33_000;
 const IMAGE_DISPLAY_METADATA_RE = /^\[Image:\s*original\s+\d+x\d+,\s*displayed\s+at\s+\d+x\d+\.(?:\s*Multiply\s+coordinates\s+by\s+[0-9.]+\s+to\s+map\s+to\s+original\s+image\.)?\]$/;
-
-function fail(code, message) {
-  const err = new Error(message);
-  err.rpcCode = code;
-  throw err;
-}
 
 export function isImageDisplayMetadata(text) {
   return typeof text === "string" && IMAGE_DISPLAY_METADATA_RE.test(text.trim());
@@ -49,104 +31,8 @@ export function sanitizeUserAttachmentsForHistory(attachments) {
   return out;
 }
 
-function readAttachmentBytes(attachment, fsPort, maxBytes) {
-  if (typeof attachment.data === "string" && attachment.data.length > 0) {
-    const raw = attachment.data.replace(/^data:[^;]+;base64,/i, "");
-    const buf = Buffer.from(raw, "base64");
-    if (buf.length > maxBytes) {
-      fail(RPC_ERROR.INVALID_PARAMS, `Attachment '${attachment.id || "file"}' exceeds byte limit`);
-    }
-    return { base64: buf.toString("base64"), bytes: buf.length };
-  }
-  if (typeof attachment.path === "string" && attachment.path.trim()) {
-    const filePath = attachment.path.trim();
-    let stat;
-    try {
-      stat = fsPort.statSync(filePath);
-    } catch {
-      fail(RPC_ERROR.INVALID_PARAMS, `Attachment file is unreadable: ${path.basename(filePath)}`);
-    }
-    if (!stat.isFile()) {
-      fail(RPC_ERROR.INVALID_PARAMS, `Attachment path is not a regular file: ${path.basename(filePath)}`);
-    }
-    if (stat.size > maxBytes) {
-      fail(RPC_ERROR.INVALID_PARAMS, `Attachment '${path.basename(filePath)}' exceeds byte limit`);
-    }
-    const buf = fsPort.readFileSync(filePath);
-    return { base64: buf.toString("base64"), bytes: buf.length };
-  }
-  return null;
-}
-
-export function buildTurnUserMessage(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs } = {}) {
+export function buildTurnUserMessage(text, _attachments = [], { sessionId = "", uuid = "" } = {}) {
   const promptText = typeof text === "string" ? text : "";
-  const list = Array.isArray(attachments) ? attachments : [];
-
-  const content = [];
-  const fileRefs = [];
-  let totalBytes = 0;
-
-  for (const attachment of list) {
-    if (!attachment || typeof attachment !== "object") {
-      fail(RPC_ERROR.INVALID_PARAMS, "Invalid attachment descriptor");
-    }
-    const mime = typeof attachment.mimeType === "string" ? attachment.mimeType.trim().toLowerCase() : "";
-    if (mime.startsWith("image/")) {
-      if (!ALLOWED_IMAGE_MIMES.has(mime)) {
-        fail(RPC_ERROR.INVALID_PARAMS, `Unsupported image MIME type: ${mime}`);
-      }
-      const loaded = readAttachmentBytes(attachment, fsPort, MAX_IMAGE_BYTES);
-      if (!loaded) {
-        fail(RPC_ERROR.INVALID_PARAMS, "Image attachment has neither data nor readable local path");
-      }
-      totalBytes += loaded.bytes;
-      if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
-        fail(RPC_ERROR.INVALID_PARAMS, "Total attachment payload exceeds size budget");
-      }
-      content.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: mime,
-          data: loaded.base64,
-        },
-      });
-    } else if (mime === "application/pdf") {
-      const loaded = readAttachmentBytes(attachment, fsPort, MAX_DOCUMENT_BYTES);
-      if (loaded && totalBytes + loaded.bytes <= MAX_TOTAL_ATTACHMENT_BYTES) {
-        totalBytes += loaded.bytes;
-        content.push({
-          type: "document",
-          source: {
-            type: "base64",
-            media_type: "application/pdf",
-            data: loaded.base64,
-          },
-        });
-      } else if (typeof attachment.path === "string" && attachment.path.trim()) {
-        fileRefs.push(attachment.path.trim());
-      } else {
-        fail(RPC_ERROR.INVALID_PARAMS, "PDF attachment exceeds budget or lacks local path");
-      }
-    } else if (typeof attachment.path === "string" && attachment.path.trim()) {
-      fileRefs.push(attachment.path.trim());
-    } else if (typeof attachment.url === "string" && attachment.url.trim()) {
-      fileRefs.push(attachment.url.trim());
-    } else {
-      fail(RPC_ERROR.INVALID_PARAMS, `Unsupported attachment kind: ${mime || "unknown"}`);
-    }
-  }
-
-  const finalText = [
-    promptText,
-    ...fileRefs.map((ref) => `Attached file: ${ref}`),
-  ].filter(Boolean).join("\n");
-
-  // Images/documents precede the text block so skill/command expansion sees them cleanly.
-  if (finalText || content.length === 0) {
-    content.push({ type: "text", text: finalText });
-  }
-
   return {
     type: "user",
     session_id: sessionId || "",
@@ -154,7 +40,7 @@ export function buildTurnUserMessage(text, attachments = [], { sessionId = "", u
     ...(uuid ? { uuid } : {}),
     message: {
       role: "user",
-      content,
+      content: [{ type: "text", text: promptText }],
     },
   };
 }
@@ -234,8 +120,8 @@ export function createStderrTail() {
   };
 }
 
-export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
-  const userMessage = buildTurnUserMessage(text, attachments, { sessionId, uuid, fsPort });
+export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", signal = null } = {}) {
+  const userMessage = buildTurnUserMessage(text, attachments, { sessionId, uuid });
   const channel = createTurnPromptChannel({ signal });
   channel.push(userMessage);
   return { prompt: channel.prompt, userMessage, release: channel.close };

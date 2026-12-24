@@ -637,141 +637,69 @@ for (const [name, reason] of [
 }
 console.log("✓ ACP honest model refusal reasons and zero outbound frames");
 
-for (const [name, reason] of [
-  ["prompt-images-refused", "did not declare image support"],
-  ["prompt-images-undeclared", "did not declare image support"],
-  ["prompt-image-bytes-missing", "bytes are unavailable"],
-  ["prompt-resource-refused", "attachment kind"],
-] as const) {
-  const fixture:Fixture=JSON.parse(fs.readFileSync(new URL(`${name}.json`,root),"utf8"));
-  const entry=fixture.operations[2];
-  const plan=hooks.runtimePlan(entry.context ?? fixture.context,entry.operation);
-  assertPlanRefusal(plan);
-  assert.ok(plan.action.kind === "refused" && plan.action.reason.includes(reason));
-  assert.equal(fixture.rpc.some(frame=>frame.direction === "outbound" && frame.operation === 2),false);
-}
-console.log("✓ ACP unsupported attachments refuse with actionable reasons before any prompt");
-
 {
   for (const [label, capabilities] of [
-    ["image=true", {promptCapabilities:{image:true}}],
-    ["image=false", {promptCapabilities:{image:false}}],
-    ["image=undeclared", {}],
+    ["all-true", {promptCapabilities:{image:true,audio:true,embeddedContext:true}}],
+    ["all-false", {promptCapabilities:{image:false,audio:false,embeddedContext:false}}],
+    ["undeclared", {}],
   ] as const) {
     const instance=loadHooks();
-    const imgCtx={...fixture.context,tabId:`path-link-${label}`};
+    const imgCtx={...fixture.context,tabId:`path-only-${label}`};
     const initPlan=instance.runtimePlan(imgCtx,init);
     instance.runtimeResponse(imgCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
     const openPlan=instance.runtimePlan(imgCtx,open);
     instance.runtimeResponse(imgCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
     const imgBound={...imgCtx,threadId:"own"};
-    const text='Check <domios type="attachment" kind="image" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/work/notes.md" />';
+    const text='Check <domios type="attachment" kind="image" path="/pad/inbox/large.png" /> '
+      + '<domios type="attachment" kind="voice" path="/pad/inbox/large.wav" /> '
+      + '<domios type="attachment" kind="file" path="/work/notes.pdf" />';
     const plan=instance.runtimePlan(imgBound,{
       kind:"submitTurn",
       threadId:"own",
-      sendId:"path-link-send",
+      sendId:"path-only-send",
       input:{
         text,
         attachments:[
           {id:"small",mimeType:"image/png",data:"iVBORw0KGgo=",path:"/opaque/small.png"},
-          {id:"large",mimeType:"image/png",path:"/pad/inbox/large.png"},
-          {id:"remote",mimeType:"image/webp",url:"https://example.invalid/pic.webp"},
+          {id:"audio",mimeType:"audio/webm",data:"T2dn",path:"/opaque/small.webm"},
+          {id:"pdf",mimeType:"application/pdf",data:"JVBERi0=",path:"/work/notes.pdf"},
         ],
       },
       settings:{},
     });
-    assert.equal(plan.action.kind,"request",`path-backed images succeed for ${label}`);
+    assert.equal(plan.action.kind,"request",`path-tagged prompt succeeds for ${label}`);
     if (plan.action.kind === "request") {
       const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
-      const expectedFirst=label === "image=true"
-        ? {type:"image",data:"iVBORw0KGgo=",mimeType:"image/png"}
-        : {type:"resource_link",uri:"file:///opaque/small.png",name:"small.png",mimeType:"image/png"};
       assert.deepEqual(plain(prompt),[
         {type:"text",text:"Startup instructions"},
         {type:"text",text},
-        expectedFirst,
-        {type:"resource_link",uri:"file:///pad/inbox/large.png",name:"large.png",mimeType:"image/png"},
-        {type:"resource_link",uri:"https://example.invalid/pic.webp",name:"remote",mimeType:"image/webp"},
-        {type:"resource_link",uri:"file:///work/notes.md",name:"notes.md"},
-      ],`blocks and seenPaths dedup match for ${label}`);
+      ],`prompt carries only text blocks with no inline media or resource links for ${label}`);
     }
   }
 }
-console.log("✓ ACP path-backed images emit resource_link across image capability modes without duplicating seenPaths");
+console.log("✓ ACP sends attachment path tags as text only across all capability modes");
 
 {
-  for (const [label, capabilities] of [
-    ["audio=true", {promptCapabilities:{audio:true}}],
-    ["audio=false", {promptCapabilities:{audio:false}}],
-    ["audio=undeclared", {}],
-  ] as const) {
-    const instance=loadHooks();
-    const audioCtx={...fixture.context,tabId:`audio-link-${label}`};
-    const initPlan=instance.runtimePlan(audioCtx,init);
-    instance.runtimeResponse(audioCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
-    const openPlan=instance.runtimePlan(audioCtx,open);
-    instance.runtimeResponse(audioCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
-    const audioBound={...audioCtx,threadId:"own"};
-    const text='Listen <domios type="attachment" kind="voice" path="/pad/inbox/large.wav" /> and read '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/notes.txt" /> '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/bundle.zip" /> '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/config.json" /> '
-      + '<domios type="attachment" kind="text" path="/pad/inbox/snippet.txt" /> '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
-      + '<domios type="attachment" kind="file" path="/pad/inbox/large.wav" />';
-    const plan=instance.runtimePlan(audioBound,{
-      kind:"submitTurn",
+  const {reduceStream}=await import("../src/runtimeReduce");
+  const preUpdateCtx={
+    ...bound,
+    tabId:"pre-update-echo",
+    claimedSends:[{
+      sendId:"send-pre-update",
       threadId:"own",
-      sendId:"audio-link-send",
       input:{
-        text,
-        attachments:[
-          {id:"small-voice",mimeType:"audio/webm",data:"T2dn",path:"/opaque/small.webm"},
-          {id:"large-voice",mimeType:"audio/wav",path:"/pad/inbox/large.wav"},
-          {id:"remote-voice",mimeType:"audio/mpeg",url:"https://example.invalid/note.mp3"},
-        ],
+        text:"Queued before update",
+        attachments:[{id:"old-img",mimeType:"image/png",data:"iVBORw0KGgo=",path:"/opaque/old.png"}],
       },
-      settings:{},
-    });
-    assert.equal(plan.action.kind,"request",`path-backed audio succeeds for ${label}`);
-    if (plan.action.kind === "request") {
-      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
-      const expectedFirst=label === "audio=true"
-        ? {type:"audio",data:"T2dn",mimeType:"audio/webm"}
-        : {type:"resource_link",uri:"file:///opaque/small.webm",name:"small.webm",mimeType:"audio/webm"};
-      assert.deepEqual(plain(prompt),[
-        {type:"text",text:"Startup instructions"},
-        {type:"text",text},
-        expectedFirst,
-        {type:"resource_link",uri:"file:///pad/inbox/large.wav",name:"large.wav",mimeType:"audio/wav"},
-        {type:"resource_link",uri:"https://example.invalid/note.mp3",name:"remote-voice",mimeType:"audio/mpeg"},
-        {type:"resource_link",uri:"file:///pad/inbox/report.pdf",name:"report.pdf"},
-        {type:"resource_link",uri:"file:///pad/inbox/notes.txt",name:"notes.txt"},
-        {type:"resource_link",uri:"file:///pad/inbox/bundle.zip",name:"bundle.zip"},
-        {type:"resource_link",uri:"file:///pad/inbox/config.json",name:"config.json"},
-        {type:"resource_link",uri:"file:///pad/inbox/snippet.txt",name:"snippet.txt"},
-      ],`audio and non-media resource_link blocks match for ${label}`);
-    }
-
-    const refusalInput=label === "audio=true"
-      ? {text:"Listen",attachments:[{id:"missing-bytes",mimeType:"audio/webm"}]}
-      : {text:"Listen",attachments:[{id:"no-path-audio",mimeType:"audio/webm",data:"T2dn"}]};
-    const expectedRefusal=label === "audio=true"
-      ? "Audio attachment bytes are unavailable. The message was not sent."
-      : "This ACP agent did not declare audio support. Remove audio attachments before sending.";
-    const refused=instance.runtimePlan(audioBound,{
-      kind:"submitTurn",
-      threadId:"own",
-      sendId:"audio-refuse-send",
-      input:refusalInput,
-      settings:{},
-    });
-    assertPlanRefusal(refused);
-    assert.equal(refused.action.kind === "refused" ? refused.action.reason : "", expectedRefusal);
-  }
+    }],
+  };
+  const reduced=reduceStream(preUpdateCtx,null,[
+    {kind:"notification",method:"session/update",params:{sessionId:"own",update:{sessionUpdate:"user_message_chunk",content:{type:"text",text:"Queued before update"}}}},
+    {kind:"notification",method:"session/update",params:{sessionId:"own",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"ok"}}}},
+  ],{replay:0,prompt:1,loading:false});
+  assert.ok(reduced.events.some(event=>event.kind === "sendEvidence" && event.sendId === "send-pre-update"));
 }
-console.log("✓ ACP path-backed audio and non-media files emit resource_link without duplicating seenPaths, and path-less audio refuses cleanly");
+console.log("✓ ACP user_message_chunk confirms pre-update claimed sends carrying attachments");
 
 for (const offered of [false,true]) {
   const instance=loadHooks();

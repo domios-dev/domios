@@ -72,14 +72,7 @@ function threadPlan(ctx: RuntimeContext, op: Extract<Operation,{kind:"openThread
     : request("thread/resume",{...params,threadId:op.threadId,excludeTurns:true},{stage:"thread/resume",...backend,...(unarchived ? {unarchived} : {})});
 }
 function turnParams(ctx: RuntimeContext, op: Extract<Operation,{kind:"submitTurn"}>): Record<string,unknown> {
-  const input: unknown[] = [{type:"text",text:op.input.text}];
-  for (const attachment of op.input.attachments) {
-    if (attachment.data) input.push({type:"image",url:`data:${attachment.mimeType};base64,${attachment.data}`});
-    else if (attachment.url) input.push({type:"image",url:attachment.url});
-    else if (attachment.path) input.push({type:"localImage",path:attachment.path});
-    else fail("invalid_schema","Attachment has no image source");
-  }
-  input.push(...skillInputs(ctx,op.input.text));
+  const input: unknown[] = [{type:"text",text:op.input.text}, ...skillInputs(ctx,op.input.text)];
   return {threadId:op.threadId,clientUserMessageId:op.sendId,input,cwd:ctx.cwd,
     ...codexRuntimePolicy(op.settings),...codexServiceTier(op.settings),model:op.settings.model,effort:op.settings.effort};
 }

@@ -115,13 +115,15 @@ function sendEvidence(ctx: RuntimeContext, item: Record<string,unknown>, turnId:
   const content = parts.filter(p => p.type === "text").map(p => p.text).join("\n");
   if (content !== claim.input.text) return undefined;
   const images = parts.filter(p => p.type === "image" || p.type === "localImage");
-  if (images.length !== claim.input.attachments.length) return undefined;
-  if (!images.every((image,index) => {
-    const expected = claim.input.attachments[index];
-    if (expected.data) return image.type === "image" && image.url === `data:${expected.mimeType};base64,${expected.data}`;
-    if (expected.url) return image.type === "image" && image.url === expected.url;
-    return !!expected.path && image.type === "localImage" && image.path === expected.path;
-  })) return undefined;
+  if (claim.input.attachments.length > 0 && images.length > 0) {
+    if (images.length !== claim.input.attachments.length) return undefined;
+    if (!images.every((image,index) => {
+      const expected = claim.input.attachments[index];
+      if (expected.data) return image.type === "image" && image.url === `data:${expected.mimeType};base64,${expected.data}`;
+      if (expected.url) return image.type === "image" && image.url === expected.url;
+      return !!expected.path && image.type === "localImage" && image.path === expected.path;
+    })) return undefined;
+  }
   return {kind:"sendEvidence",threadId:claim.threadId,sendId:claim.sendId,turnId,...(text(item.id) ? {itemId:text(item.id)!} : {})};
 }
 function stamp(state: ReduceState, row: RuntimeItem, params: Record<string,unknown>): RuntimeItem {

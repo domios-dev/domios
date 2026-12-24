@@ -542,12 +542,7 @@ fn written_send_echo(image: bool) {
     assert_eq!(early.len(), 1);
     assert_eq!(early[0].content, text);
     assert_eq!(early[0].id, pending.send_id);
-    if image {
-        let attachments = early[0].attachments.as_ref().unwrap();
-        assert_eq!(attachments.len(), 1);
-        assert!(attachments[0].data.is_none());
-        assert_eq!(attachments[0].path.as_deref(), path.to_str());
-    }
+    assert!(early[0].attachments.as_ref().is_none_or(Vec::is_empty));
     let original_id = early[0].id.clone();
     let context = session.context.lock().clone();
     let echoed_attachments = context
@@ -558,9 +553,7 @@ fn written_send_echo(image: bool) {
         .input
         .attachments
         .clone();
-    if image {
-        assert!(echoed_attachments[0].data.is_some());
-    }
+    assert!(echoed_attachments.is_empty());
     crate::async_runtime::block_on(subscriber::publish_events(
         &fixture.service,
         &session,
@@ -623,7 +616,8 @@ fn written_send_echo(image: bool) {
     assert_eq!(users.iter().filter(|row| row.kind == "user").count(), 1);
     if image {
         let row = users.iter().find(|row| row.kind == "user").unwrap();
-        assert!(row.attachments.as_ref().unwrap()[0].data.is_none());
+        assert!(row.attachments.as_ref().is_none_or(Vec::is_empty));
+        assert!(row.content.contains(&path.to_string_lossy().to_string()));
         assert_eq!(row.runtime_source_item_id.as_deref(), Some("late-user"));
     }
     assert_eq!(

@@ -1016,12 +1016,7 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
     assert_eq!(digest.members[0].0.send_id, member.send_id);
     let input = super::super::transport::runtime_input(&digest.input).unwrap();
     assert!(input.text.find(first).unwrap() < input.text.find(next).unwrap());
-    let paths = input
-        .attachments
-        .iter()
-        .map(|attachment| attachment.path.as_deref().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(paths, ["/images/a.png", "/audio/b.wav"]);
+    assert!(input.attachments.is_empty());
     let displayed_head = session.maps.lock().written_input_row(
         &head.send_id,
         thread,
@@ -1029,7 +1024,7 @@ fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_or
         &input.attachments,
     );
     assert_eq!(displayed_head.content, first);
-    assert_eq!(displayed_head.attachments.unwrap(), input.attachments[..1]);
+    assert!(displayed_head.attachments.is_none());
     assert_eq!(queued(svc, &tab), [later.send_id]);
 }
 

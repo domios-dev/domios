@@ -318,7 +318,7 @@ function closeChunk(ctx:RuntimeContext, state:StreamState, events:AgentEvent[]):
   const chunk=state.chunk;
   if (chunk?.kind === "user_message_chunk" && !state.loading) {
     const claim=ctx.claimedSends.find(claim=>claim.sendId === chunk.echo && claim.threadId === ctx.threadId
-      && !state.evidenced.includes(claim.sendId) && claim.input.attachments.length === 0 && claim.input.text.length === chunk.chars);
+      && !state.evidenced.includes(claim.sendId) && claim.input.text.length === chunk.chars);
     if (claim) {
       if (!events.some(event=>event.kind === "chatItem" && event.item.id === chunk.id))
         events.push({kind:"chatItem",threadId:state.sessionId,item:{...state.items[chunk.id],content:claim.input.text}});
@@ -575,7 +575,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         }
         if (kind === "user_message_chunk" && !state.loading) {
           const claim=ctx.claimedSends.find(claim=>claim.threadId === ctx.threadId && !state.evidenced.includes(claim.sendId)
-            && claim.input.attachments.length === 0 && (chunk.chars === 0 || claim.sendId === chunk.echo)
+            && (chunk.chars === 0 || claim.sendId === chunk.echo)
             && claim.input.text.slice(chunk.chars,chunk.chars+chunkText.length) === chunkText);
           if (claim) chunk.echo=claim.sendId;
           else delete chunk.echo;
