@@ -149,11 +149,26 @@ for (const options of [
       assert.equal((await pending).behavior, "deny");
     }
 
-    // Traversal with '..' and outside paths must prompt.
-    for (const escaping of [path.join(chatDir, "..", "outside", "secret.txt"), secret, chatDir]) {
+    // Traversal with '..' (both slash styles), missing file, relative path, outside path,
+    // other drive, UNC path, and the directory itself must prompt.
+    const otherDrive = process.platform === "win32"
+      ? `${chatDir[0].toUpperCase() === "Z" ? "Y" : "Z"}:\\codeterm-chat\\shot.png`
+      : "Z:\\codeterm-chat\\shot.png";
+    for (const escaping of [
+      `${chatDir}/../outside/secret.txt`,
+      `${chatDir}\\..\\outside\\secret.txt`,
+      path.join(chatDir, "link", "..", "secret.txt"),
+      path.join(chatDir, "missing.png"),
+      "codeterm-chat/shot.png",
+      "\\\\server\\share\\codeterm-chat\\shot.png",
+      "//server/share/codeterm-chat/shot.png",
+      otherDrive,
+      secret,
+      chatDir,
+    ]) {
       const { canUseTool, pendingControls, controller } = makeHandler();
       const pending = canUseTool("Read", { file_path: escaping }, { toolUseID: "e1" });
-      assert.equal(pendingControls.size, 1, `Read escaping staging folder (${escaping}) must prompt`);
+      assert.equal(pendingControls.size, 1, `Read escaping/invalid path (${escaping}) must prompt`);
       controller.abort();
       assert.equal((await pending).behavior, "deny");
     }

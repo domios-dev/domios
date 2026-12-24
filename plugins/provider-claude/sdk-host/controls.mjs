@@ -87,41 +87,33 @@ export function attachmentStagingReadDirs() {
 
 function realpathSafe(target) {
   try {
-    return typeof fs.realpathSync.native === "function"
+    const resolved = typeof fs.realpathSync.native === "function"
       ? fs.realpathSync.native(target)
       : fs.realpathSync(target);
+    return process.platform === "win32" ? resolved.replace(/^\\\\\?\\/, "") : resolved;
   } catch {
     return null;
-  }
-}
-
-function canonicalForContainment(rawPath) {
-  let current = path.resolve(rawPath);
-  const tail = [];
-  for (;;) {
-    const real = realpathSafe(current);
-    if (real !== null) {
-      let resolved = tail.length ? path.join(real, ...tail.reverse()) : real;
-      if (process.platform === "win32") resolved = resolved.replace(/^\\\\\?\\/, "");
-      return resolved;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      return process.platform === "win32" ? current.replace(/^\\\\\?\\/, "") : current;
-    }
-    tail.push(path.basename(current));
-    current = parent;
   }
 }
 
 function isPathInsideDir(candidate, dir) {
   if (typeof candidate !== "string" || !candidate.trim() || candidate.includes("\0")) return false;
   if (typeof dir !== "string" || !dir.trim()) return false;
-  const resolvedCandidate = canonicalForContainment(candidate.trim());
-  const resolvedDir = canonicalForContainment(dir);
-  const rel = process.platform === "win32"
-    ? path.win32.relative(resolvedDir.toLowerCase(), resolvedCandidate.toLowerCase())
-    : path.relative(resolvedDir, resolvedCandidate);
+  const trimmed = candidate.trim();
+  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed)) return false;
+  if (!path.isAbsolute(trimmed)) return false;
+  const realFile = realpathSafe(trimmed);
+  const realDir = realpathSafe(dir);
+  if (realFile === null || realDir === null) return false;
+  if (process.platform === "win32") {
+    const fileLower = realFile.toLowerCase();
+    const dirLower = realDir.toLowerCase();
+    if (path.win32.parse(fileLower).root !== path.win32.parse(dirLower).root) return false;
+    const rel = path.win32.relative(dirLower, fileLower);
+    return rel !== "" && !rel.startsWith("..") && !path.win32.isAbsolute(rel);
+  }
+  const rel = path.relative(realDir, realFile);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
