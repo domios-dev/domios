@@ -103,6 +103,12 @@ const DEFAULT_CLOCK: TimeoutClock = {
 
 let currentInitEpoch = 0;
 let detectedSystemLanguages: readonly string[] | null = null;
+let attemptedLocale: UiLocale | null = null;
+
+export function resetI18nStartupStateForTest(): void {
+  detectedSystemLanguages = null;
+  attemptedLocale = null;
+}
 
 function raceWithTimeout<T>(
   work: Promise<T>,
@@ -223,10 +229,12 @@ export async function initI18n(
   }
 
   if (target === DEFAULT_LOCALE) {
+    attemptedLocale = DEFAULT_LOCALE;
     setLocaleRuntime(DEFAULT_LOCALE, null);
     if (typeof document !== "undefined") document.documentElement.lang = DEFAULT_LOCALE;
     return DEFAULT_LOCALE;
   }
+  attemptedLocale = target;
   const dictTimeoutMs = options.dictTimeoutMs ?? LOCALE_DICT_TIMEOUT_MS;
   const dict = await raceWithTimeout(
     Promise.resolve().then(() => loader(target)),
@@ -280,8 +288,10 @@ export async function syncLocaleFromConfig(
     target = preference;
   }
 
-  const running = options?.currentLocale ?? getLocale();
-  if (target === running) return false;
+  // Compare against the locale this load attempted to start (not getLocale()), so a failed/timed-out
+  // dictionary load falls back to English without triggering an endless reload loop when config arrives.
+  const baseline = options?.currentLocale ?? attemptedLocale ?? getLocale();
+  if (target === baseline) return false;
 
   // Guard against reload loops when localStorage is blocked or read-only.
   if (readRawCachedLocale(options?.storage) !== preference) return false;

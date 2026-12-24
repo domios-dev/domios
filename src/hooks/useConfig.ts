@@ -234,14 +234,12 @@ export function useConfigLoader(enabled = true) {
       if (!current()) return;
       if (!config) throw new Error("Config is unavailable");
       readyGeneration.current = generation;
-      void syncLocaleFromConfig(localeFromConfig(config));
       setSnapshot({ generation, config, loading: false, ready: true });
     }).catch(() => {
       if (current()) setSnapshot({ generation, config: defaultConfig(), loading: false, ready: false });
     });
     void listen<AppConfig>("config-changed", (event) => {
       if (!current() || readyGeneration.current !== generation) return;
-      void syncLocaleFromConfig(localeFromConfig(event.payload));
       setSnapshot((previous) => {
         if (previous.generation !== generation || !previous.ready) return previous;
         const config = mergeConfigEvent(previous.config, event.payload);
@@ -258,6 +256,11 @@ export function useConfigLoader(enabled = true) {
       unlisten?.();
     };
   }, [generation, enabled]);
+
+  useEffect(() => {
+    if (!enabled || !snapshot.ready || snapshot.generation !== generation) return;
+    void syncLocaleFromConfig(localeFromConfig(snapshot.config));
+  }, [enabled, generation, snapshot.ready, snapshot.generation, snapshot.config.ui?.language]);
 
   const updateConfig = useCallback(async (newConfig: AppConfig) => {
     assertWebRequestContext(generation);

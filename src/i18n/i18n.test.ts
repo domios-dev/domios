@@ -23,6 +23,7 @@ import {
   readUrlLocaleOverride,
   resolveLocale,
   resolveSystemLocale,
+  resetI18nStartupStateForTest,
   setLocaleRuntime,
   syncLocaleFromConfig,
   t,
@@ -39,6 +40,7 @@ const ruDict = JSON.parse(readFileSync(RU_JSON_PATH, "utf8")) as LocaleDictionar
 afterEach(() => {
   setLocaleRuntime(DEFAULT_LOCALE, null);
   resetLocaleReloadGuardForTest();
+  resetI18nStartupStateForTest();
 });
 
 function createManualClock(): { clock: TimeoutClock; advanceBy: (ms: number) => void } {
@@ -480,6 +482,75 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(fastLoader).toHaveBeenCalledTimes(1);
     expect(getLocale()).toBe("ru");
     expect(t("Settings")).toBe("Настройки");
+  });
+
+  it("does not reload in a loop when Russian dictionary times out and config arrives with ru or system", async () => {
+    const makeMemoryStorage = (initial?: string) => {
+      const map = new Map<string, string>(initial ? [[LOCALE_STORAGE_KEY, initial]] : []);
+      return {
+        storage: {
+          getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+          setItem: (k: string, v: string) => { map.set(k, v); },
+        },
+      };
+    };
+
+    // Case 1: explicit "ru" preference times out at 3s -> starts in English; config arrives with "ru" -> NO reload.
+    {
+      const manual = createManualClock();
+      const { storage } = makeMemoryStorage("ru");
+      const neverLoader = vi.fn(() => new Promise<LocaleDictionary>(() => {}));
+      const pending = initI18n({ storage, loader: neverLoader, clock: manual.clock });
+      await Promise.resolve();
+      manual.advanceBy(LOCALE_DICT_TIMEOUT_MS);
+      expect(await pending).toBe("en");
+      expect(getLocale()).toBe("en");
+
+      const flushDrafts = vi.fn(async () => {});
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("ru", {
+        storage,
+        search: "",
+        flushDrafts,
+        reload,
+      });
+      expect(reloaded).toBe(false);
+      expect(flushDrafts).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    }
+
+    // Case 2: "system" on a Russian device times out at 3s -> starts in English; config arrives with "system" -> NO reload.
+    resetLocaleReloadGuardForTest();
+    resetI18nStartupStateForTest();
+    {
+      const manual = createManualClock();
+      const { storage } = makeMemoryStorage("system");
+      const neverLoader = vi.fn(() => new Promise<LocaleDictionary>(() => {}));
+      const pending = initI18n({
+        storage,
+        loader: neverLoader,
+        detectSystemLanguages: () => ["ru-RU"],
+        clock: manual.clock,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      manual.advanceBy(LOCALE_DICT_TIMEOUT_MS);
+      expect(await pending).toBe("en");
+      expect(getLocale()).toBe("en");
+
+      const flushDrafts = vi.fn(async () => {});
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("system", {
+        storage,
+        search: "",
+        detectSystemLanguages: () => ["ru-RU"],
+        flushDrafts,
+        reload,
+      });
+      expect(reloaded).toBe(false);
+      expect(flushDrafts).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    }
   });
 
   it("localizes relative times and number formatting in Russian and guards non-finite timestamps", () => {

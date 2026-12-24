@@ -1,6 +1,6 @@
 import { curatorPresentation } from "./missionControlEventPresentation";
 import { formatDuration } from "../../../lib/timeLabels";
-import { getLocale, t, tp } from "../../../i18n";
+import { getLocale, t, tp } from "@codeterm/chat-core";
 // Pure reading of the stored Mission Control projection. Nothing here opens a
 // session log, parses note prose, or invents a figure the contract does not carry.
 

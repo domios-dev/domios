@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { t } from "../../../i18n";
+import { t } from "@codeterm/chat-core";
 import { formatCount } from "./missionControlBoardModel";
 
 /** Reveals a capped list; absent when everything already fits. */
