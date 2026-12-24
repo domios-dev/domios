@@ -155,7 +155,7 @@ test("settled and unresolved sends from unloaded pages/epochs stay outside until
   const allEchoes = new Map([...afterBackfill.echoes, ...archivedEchoes]);
   const codexAssigned = assignArchivedPendingSends(
     sends,
-    [{ key: "codex-gap", rows: codexArchivedPage, hasOlder: false }],
+    [{ key: "codex-gap", rows: codexArchivedPage }],
     afterBackfill.outside,
     allEchoes,
   );
@@ -584,7 +584,6 @@ test("38 old unresolved sends (30 agent + 8 owner) stay outside the tail while f
       content: `old owner message ${index}`,
       sentAtMs,
       flowAtMs: sentAtMs,
-      restored: true,
       ...(kind === 0 ? { echoEligible: false } : kind === 1 ? { uncertain: true } : { unconfirmed: true }),
       echoBoundary: { sourceSessionId: session, sessionBindingNonce: `old-launch-${index}`, lastRowId: `old-owner-prev-${index}`, endOffset: 10_000 * (index + 1) },
     };
@@ -597,7 +596,6 @@ test("38 old unresolved sends (30 agent + 8 owner) stay outside the tail while f
     content: "just failed now",
     sentAtMs: today + 10_000,
     flowAtMs: today + 10_000,
-    ownedLocally: true,
     echoEligible: false,
     echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: "live-a2", endOffset: 900_000 },
   };
@@ -628,10 +626,10 @@ test("38 old unresolved sends (30 agent + 8 owner) stay outside the tail while f
   );
 });
 
-test("client clock 10 minutes behind with a short window and fresh failed send with null lastRowId never vanish into outside", () => {
+test("client clock 10 minutes behind with a short window (including after reload/cache eviction) stays visible, while a 3-week-old time-only send is hidden", () => {
   const hostNow = BASE_MS;
   const clientBehind = hostNow - 10 * 60 * 1000;
-  // Short window after Compact / resume: only recent host-timed rows are loaded (start offset > 0).
+  // Short window after Compact / resume / reload: only recent host-timed rows are loaded (start offset > 0).
   const shortWindow = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
     authority: currentAuthority,
@@ -659,40 +657,53 @@ test("client clock 10 minutes behind with a short window and fresh failed send w
     uncertain: true,
     echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: "folded-row" },
   };
-  // 2. Fresh send made in this running client that survived a launch nonce change (resume/restart) with client clock behind.
-  const freshAfterRestart: ChatSend = {
-    id: "fresh-after-restart",
-    correlationId: "fresh-after-restart",
-    content: "sent right before restart",
+  // 2. Failed seconds before a reload / cache eviction / second browser window: prior launch nonce, no boundary row or offset, clock 10 min behind.
+  const failedBeforeReload: ChatSend = {
+    id: "failed-before-reload",
+    correlationId: "failed-before-reload",
+    content: "failed seconds before reload",
     sentAtMs: clientBehind,
     flowAtMs: clientBehind,
-    ownedLocally: true,
-    uncertain: true,
-    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: "prior-launch-same-client", lastRowId: "folded-row" },
-  };
-  // 3. Fresh failed send with boundary lastRowId null (and client clock 10 min behind).
-  const freshFailedNullBoundary: ChatSend = {
-    id: "fresh-failed-null-boundary",
-    correlationId: "fresh-failed-null-boundary",
-    content: "failed with null boundary",
-    sentAtMs: clientBehind,
-    flowAtMs: clientBehind,
-    ownedLocally: true,
     echoEligible: false,
-    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: null },
+    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: "prior-launch-before-reload", lastRowId: null },
+  };
+  // 3. Fresh failed send with no boundary at all (and client clock 10 min behind).
+  const failedNoBoundary: ChatSend = {
+    id: "failed-no-boundary",
+    correlationId: "failed-no-boundary",
+    content: "failed with no boundary",
+    sentAtMs: clientBehind,
+    flowAtMs: clientBehind,
+    echoEligible: false,
+  };
+  // 4. Three-week-old send with client time only (no boundary, no session, no offset, no hostTimed): exceeds 24h clock-skew bound -> hidden!
+  const threeWeeksOldTimeOnly: ChatSend = {
+    id: "three-weeks-old-time-only",
+    correlationId: "three-weeks-old-time-only",
+    content: "ancient failed send",
+    sentAtMs: hostNow - 21 * DAY_MS,
+    flowAtMs: hostNow - 21 * DAY_MS,
+    echoEligible: false,
   };
 
-  for (const state of [shortWindow, untimedShortWindow]) {
-    const result = projectTranscript(state, [freshUncertain, freshAfterRestart, freshFailedNullBoundary]);
-    assert.deepEqual([...result.outside], [], "sends without positive unloaded proof must never go to outside");
-    assert.deepEqual(
-      result.pending.map((s) => s.id),
-      ["fresh-uncertain-skewed", "fresh-after-restart", "fresh-failed-null-boundary"],
-    );
-    for (const id of ["fresh-uncertain-skewed", "fresh-after-restart", "fresh-failed-null-boundary"]) {
-      assert.equal(result.rows.some((r) => r.id === id), true, `${id} must stay visible`);
-    }
+  const timedResult = projectTranscript(shortWindow, [freshUncertain, failedBeforeReload, failedNoBoundary, threeWeeksOldTimeOnly]);
+  assert.deepEqual([...timedResult.outside], ["three-weeks-old-time-only"], "only the >24h old send is proven outside by client time");
+  assert.deepEqual(
+    timedResult.pending.map((s) => s.id),
+    ["fresh-uncertain-skewed", "failed-before-reload", "failed-no-boundary"],
+  );
+  for (const id of ["fresh-uncertain-skewed", "failed-before-reload", "failed-no-boundary"]) {
+    assert.equal(timedResult.rows.some((r) => r.id === id), true, `${id} must stay visible`);
   }
+  assert.equal(timedResult.rows.some((r) => r.id === "three-weeks-old-time-only"), false);
+
+  // On an untimed partial window, unresolved sends without offset/foreign-session proof never vanish.
+  const untimedResult = projectTranscript(untimedShortWindow, [freshUncertain, failedBeforeReload, failedNoBoundary]);
+  assert.deepEqual([...untimedResult.outside], []);
+  assert.deepEqual(
+    untimedResult.pending.map((s) => s.id),
+    ["fresh-uncertain-skewed", "failed-before-reload", "failed-no-boundary"],
+  );
 });
 
 test("two loaded visits of one session place an unresolved send once in the owning visit, also after eviction and reload", () => {
@@ -715,7 +726,6 @@ test("two loaded visits of one session place an unresolved send once in the owni
     content: "failed during visit 1",
     sentAtMs: day1 + 5_000,
     flowAtMs: day1 + 5_000,
-    restored: true,
     echoEligible: false,
     echoBoundary: { sourceSessionId: "revisited-session", sessionBindingNonce: "launch-v1", lastRowId: "v1-a0" },
   };
@@ -725,7 +735,6 @@ test("two loaded visits of one session place an unresolved send once in the owni
     content: "failed during visit 2",
     sentAtMs: day2 + 5_000,
     flowAtMs: day2 + 5_000,
-    restored: true,
     echoEligible: false,
     echoBoundary: { sourceSessionId: "revisited-session", sessionBindingNonce: "launch-v2", lastRowId: "v2-a0" },
   };
@@ -733,17 +742,17 @@ test("two loaded visits of one session place an unresolved send once in the owni
   const emptyEchoes = new Map();
 
   // 1. Only visit 1 loaded: failed-v2 MUST NOT appear in visit 1 (upper bound enforced!).
-  const onlyV1 = assignArchivedPendingSends([failedInVisit1, failedInVisit2], [{ key: "g1", rows: visit1Rows, hasOlder: false }], outside, emptyEchoes);
+  const onlyV1 = assignArchivedPendingSends([failedInVisit1, failedInVisit2], [{ key: "g1", rows: visit1Rows }], outside, emptyEchoes);
   assert.deepEqual((onlyV1.get("g1") ?? []).map((p) => p.send.id), ["failed-v1"]);
 
   // 2. Only visit 2 loaded: failed-v1 MUST NOT appear in visit 2 (lower bound enforced!).
-  const onlyV2 = assignArchivedPendingSends([failedInVisit1, failedInVisit2], [{ key: "g2", rows: visit2Rows, hasOlder: false }], outside, emptyEchoes);
+  const onlyV2 = assignArchivedPendingSends([failedInVisit1, failedInVisit2], [{ key: "g2", rows: visit2Rows }], outside, emptyEchoes);
   assert.deepEqual((onlyV2.get("g2") ?? []).map((p) => p.send.id), ["failed-v2"]);
 
   // 3. Both visits loaded in two separate slices: each send appears ONCE in its owning slice, never duplicated!
   const twoSlices = assignArchivedPendingSends(
     [failedInVisit1, failedInVisit2],
-    [{ key: "g1", rows: visit1Rows, hasOlder: false }, { key: "g2", rows: visit2Rows, hasOlder: false }],
+    [{ key: "g1", rows: visit1Rows }, { key: "g2", rows: visit2Rows }],
     outside,
     emptyEchoes,
   );
@@ -753,7 +762,7 @@ test("two loaded visits of one session place an unresolved send once in the owni
   // 4. Both visits loaded inside one concatenated slice: each send targets strictly its own visit range [visitStart, visitEnd).
   const oneSlice = assignArchivedPendingSends(
     [failedInVisit1, failedInVisit2],
-    [{ key: "combined", rows: [...visit1Rows, ...visit2Rows], hasOlder: false }],
+    [{ key: "combined", rows: [...visit1Rows, ...visit2Rows] }],
     outside,
     emptyEchoes,
   );
@@ -762,12 +771,12 @@ test("two loaded visits of one session place an unresolved send once in the owni
     [{ id: "failed-v1", start: 0, end: 3 }, { id: "failed-v2", start: 3, end: 6 }],
   );
 
-  // 5. After eviction and reload (lastRowId evicted, restored from storage): interval still puts each send ONCE in its own visit!
+  // 5. After eviction and reload (lastRowId evicted): interval still puts each send ONCE in its own visit!
   const evictedV1: ChatSend = { ...failedInVisit1, echoBoundary: { sourceSessionId: "revisited-session", sessionBindingNonce: "launch-v1", lastRowId: "evicted-v1-row" } };
   const evictedV2: ChatSend = { ...failedInVisit2, echoBoundary: { sourceSessionId: "revisited-session", sessionBindingNonce: "launch-v2", lastRowId: "evicted-v2-row" } };
   const afterReloadTwoSlices = assignArchivedPendingSends(
     [evictedV1, evictedV2],
-    [{ key: "g1", rows: visit1Rows, hasOlder: false }, { key: "g2", rows: visit2Rows, hasOlder: false }],
+    [{ key: "g1", rows: visit1Rows }, { key: "g2", rows: visit2Rows }],
     outside,
     emptyEchoes,
   );
@@ -775,7 +784,7 @@ test("two loaded visits of one session place an unresolved send once in the owni
   assert.deepEqual((afterReloadTwoSlices.get("g2") ?? []).map((p) => p.send.id), ["failed-v2"]);
   const afterReloadOnlyV1 = assignArchivedPendingSends(
     [evictedV1, evictedV2],
-    [{ key: "g1", rows: visit1Rows, hasOlder: false }],
+    [{ key: "g1", rows: visit1Rows }],
     outside,
     emptyEchoes,
   );

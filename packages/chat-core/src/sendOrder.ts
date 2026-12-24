@@ -60,10 +60,6 @@ export interface ChatSend {
   afterTurn?: AfterTurnPlacement;
   /** Host row ids of failed attempts retired by retry or withdrawal; never echoes or turn starts. */
   retiredSendIds?: readonly string[];
-  /** True only in memory on the window that originated or retried this send; never hidden by time. */
-  ownedLocally?: boolean;
-  /** Loaded from storage, not made in this running client. */
-  restored?: boolean;
   /** True when the send's timestamp comes from the host clock (e.g. routed system_send). */
   hostTimed?: boolean;
   segments?: MessageSegment[];
@@ -325,16 +321,22 @@ export interface UnloadedHistoryWindow {
   untimed?: boolean;
 }
 
-/** True only when comparing the send's timestamp against the host window start is sound:
- *  never for a send made in this running client, and only when both times share the host clock
- *  or the send was not made in this running client (restored, prior launch, or already settled). */
-function canCompareSendTime(send: ChatSend, authority: TranscriptAuthority | null): boolean {
-  if (send.ownedLocally === true) return false;
-  if (send.echo?.timestampMs != null || send.hostTimed === true) return true;
-  if (send.restored === true) return true;
-  if (send.echoBoundary?.sessionBindingNonce != null && authority?.sessionBindingNonce != null
-    && send.echoBoundary.sessionBindingNonce !== authority.sessionBindingNonce) return true;
+/** Upper bound on client-vs-host clock error: a client-timed send without structural position proof
+ *  is treated as older than the loaded host window only when it predates it by more than this bound. */
+const CLIENT_HOST_CLOCK_SKEW_BOUND_MS = 24 * 60 * 60 * 1000;
+
+function isHostTimed(send: ChatSend): boolean {
+  return send.echo?.timestampMs != null || send.hostTimed === true;
+}
+
+function isSettledRecord(send: ChatSend): boolean {
   return (send.delivered === true || send.matchedRow != null) && !send.unconfirmed;
+}
+
+function timePrecedesHostWindow(send: ChatSend, hostWindowStartMs: number): boolean {
+  const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
+  if (isHostTimed(send) || isSettledRecord(send)) return at < hostWindowStartMs;
+  return at + CLIENT_HOST_CLOCK_SKEW_BOUND_MS < hostWindowStartMs;
 }
 
 /** An exact claim admitted before the loaded window of its own session names a record in
@@ -353,7 +355,7 @@ function claimPrecedesWindow(
     return record.record_start < window.byteStart;
   }
   const boundary = send.echoBoundary?.sourceSessionId === authority.sourceSessionId ? send.echoBoundary : undefined;
-  return sendPrecedesWindow(send, boundary, rows, window, boundaryIndex, authority);
+  return sendPrecedesWindow(send, boundary, rows, window, boundaryIndex);
 }
 
 function sendPrecedesWindow(
@@ -362,7 +364,6 @@ function sendPrecedesWindow(
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow,
   boundaryIndex?: BoundaryIndex,
-  authority: TranscriptAuthority | null = null,
 ): boolean {
   const hasBoundaryRow = boundary?.lastRowId != null
     && (boundaryIndex
@@ -372,17 +373,17 @@ function sendPrecedesWindow(
   if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null) {
     return boundary.endOffset < window.byteStart;
   }
-  if (!canCompareSendTime(send, authority)) return false;
-  const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
-  if (typeof window === "number") return at < window;
-  if (window.startMs != null) return at < window.startMs;
-  return window.untimed === true
+  const startMs = typeof window === "number" ? window : window.startMs;
+  if (startMs != null) return timePrecedesHostWindow(send, startMs);
+  return typeof window !== "number" && window.untimed === true
+    && isSettledRecord(send)
     && (boundary?.lastRowId == null || !hasBoundaryRow);
 }
 
 /** Positive proof that a send's place in history lies outside the loaded transcript window.
- *  Without positive proof (unloaded foreign session, byte offset/record before window, or
- *  a sound host-clock / non-local time comparison), returns false so the send stays visible. */
+ *  Without positive proof (unloaded foreign session, byte offset/record before window, host-clock
+ *  precedence, or client time older than the window by more than `CLIENT_HOST_CLOCK_SKEW_BOUND_MS`),
+ *  returns false so the send stays visible. */
 export function sendIsPositivelyOutside(
   send: ChatSend,
   authority: TranscriptAuthority | null,
@@ -409,10 +410,10 @@ export function sendIsPositivelyOutside(
   const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
   if (windowStart != null) {
     if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, context?.boundaryIndex)) return true;
-    if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, context?.boundaryIndex, authority)) return true;
+    if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, context?.boundaryIndex)) return true;
     return false;
   }
-  if (ownBoundary == null && send.matchedRow == null && canCompareSendTime(send, authority)) {
+  if (ownBoundary == null && send.matchedRow == null) {
     let hasGap = context?.hasHistoryGap;
     let oldest = context?.oldestOwnRowMs;
     if (hasGap === undefined || oldest === undefined) {
@@ -427,10 +428,7 @@ export function sendIsPositivelyOutside(
         }
       }
     }
-    if (hasGap && oldest != null) {
-      const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
-      if (at < oldest) return true;
-    }
+    if (hasGap && oldest != null && timePrecedesHostWindow(send, oldest)) return true;
   }
   return false;
 }
@@ -491,15 +489,13 @@ export function reconcileSends(
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
     const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
       && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false
-      && !send.restored && !send.hostTimed;
+      && !send.hostTimed;
     if (send.held || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;
-      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex, authority)) return true;
-    } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null
-      && canCompareSendTime(send, authority)) {
-      const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
-      if (at < oldestOwnRowMs) return true;
+      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex)) return true;
+    } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null) {
+      if (timePrecedesHostWindow(send, oldestOwnRowMs)) return true;
     }
     return false;
   };
@@ -888,7 +884,6 @@ export function reconcileArchivedSends(
 export interface ArchivedPendingSlice {
   key: string;
   rows: readonly NormalizedChatMessage[];
-  hasOlder: boolean;
 }
 
 export interface ArchivedPendingPlacement {

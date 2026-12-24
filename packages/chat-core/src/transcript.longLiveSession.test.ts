@@ -130,9 +130,9 @@ test("hiding a row keeps its delivery, an unplaced live row of an own unresolved
   assert.equal(ownUnplaced.rows.filter(row => row.id === `send-${hidden}`).length, 1);
   assert.equal(ownUnplaced.outside.has(`local-${hidden}`), false);
 
-  // When positively proven outside (restored old send or host-timed routed send from unloaded page): hidden without confirming!
+  // When positively proven outside (>24h old client-timed send or host-timed routed send from unloaded page): hidden without confirming!
   for (const provenOutside of [
-    send(false, { restored: true }),
+    send(false, { sentAtMs: Date.parse(at(start)) - 25 * 60 * 60 * 1000 }),
     send(false, { routed: true, hostTimed: true }),
   ]) {
     const unloaded = projectTranscript(state, [provenOutside], "source");

@@ -7,7 +7,6 @@ import type { EnrichedChatEntry } from "./chatEnrichment";
 export interface ArchivedGapSlice {
   key: string;
   entries: EnrichedChatEntry[];
-  hasOlder: boolean;
 }
 
 interface GapPage {
@@ -119,7 +118,7 @@ export function useChatHistoryGaps(windowKey: string,
       const visible = page.entries.slice(-page.revealed);
       const filtered = hiddenIds?.size ? visible.filter(item => !hiddenIds.has(item.msg.id)) : visible;
       filteredByGap.set(entry.msg.id, { entries: filtered, hasOlder });
-      if (filtered.length > 0) slices.push({ key: entry.msg.id, entries: filtered, hasOlder });
+      if (filtered.length > 0) slices.push({ key: entry.msg.id, entries: filtered });
     }
     if (filteredByGap.size === 0) return entries;
     const placedByGap = placePending && slices.length > 0 ? placePending(slices, baseEntries) : undefined;

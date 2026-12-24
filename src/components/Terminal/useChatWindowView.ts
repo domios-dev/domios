@@ -279,7 +279,6 @@ export function useChatWindowView({
       const sliceInputs = slices.map((slice) => ({
         key: slice.key,
         rows: slice.entries.map((item) => item.msg),
-        hasOlder: slice.hasOlder,
       }));
       const assignments = assignArchivedPendingSends(
         unresolved,

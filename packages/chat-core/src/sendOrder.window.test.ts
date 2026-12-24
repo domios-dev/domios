@@ -30,7 +30,7 @@ test("delivered claims recorded before a partial window stay settled in unloaded
   assert.deepEqual([...projection.outside], ["send-early", "send-later"]);
 });
 
-test("legacy delivered and unresolved sends before a partial window stay outside after a same-session restart or epoch switch", () => {
+test("legacy delivered and >24h unresolved sends before a partial window stay outside, while recent client-timed unconfirmed sends stay visible", () => {
   const early: ChatSend = { id: "early", content: "opaque early", sentAtMs: at + 1_000, delivered: true };
   const restarted: ChatSend = {
     ...early, id: "restarted",
@@ -39,12 +39,16 @@ test("legacy delivered and unresolved sends before a partial window stay outside
   const foreign: ChatSend = {
     ...restarted, id: "foreign", echoBoundary: { ...restarted.echoBoundary!, sourceSessionId: "session-b" },
   };
-  const undelivered = { ...restarted, id: "unconfirmed", delivered: false };
-  const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, undelivered]);
+  const recentUnconfirmed: ChatSend = { ...restarted, id: "recent-unconfirmed", delivered: false };
+  const oldUnconfirmed: ChatSend = {
+    ...restarted, id: "old-unconfirmed", delivered: false, sentAtMs: at - 2 * 24 * 60 * 60 * 1000,
+  };
+  const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, recentUnconfirmed, oldUnconfirmed]);
 
-  assert.deepEqual([...projection.outside], ["early", "restarted", "foreign", "unconfirmed"]);
-  assert.deepEqual(projection.pending, []);
-  assert.ok(projection.rows.every(entry => entry.id !== early.id && entry.id !== restarted.id && entry.id !== foreign.id && entry.id !== undelivered.id));
+  assert.deepEqual([...projection.outside], ["early", "restarted", "foreign", "old-unconfirmed"]);
+  assert.deepEqual(projection.pending.map(send => send.id), ["recent-unconfirmed"]);
+  assert.ok(projection.rows.every(entry => entry.id !== early.id && entry.id !== restarted.id && entry.id !== foreign.id && entry.id !== oldUnconfirmed.id));
+  assert.equal(projection.rows.some(entry => entry.id === recentUnconfirmed.id), true);
 });
 
 test("loaded own rows reconcile legacy delivery by item ID or token across a nonce change", () => {

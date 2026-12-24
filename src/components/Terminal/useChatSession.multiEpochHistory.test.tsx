@@ -819,7 +819,17 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         });
       }
     }
-    // Persist the 38 old sends and reload so they hydrate as restored, then add 1 fresh failed owner send at the tail.
+    // Also a send that failed seconds before reload / cache eviction (client clock 10 min behind, no boundary row or offset):
+    // must stay visible with Retry alongside the live tail after reload, while all 38 old sends stay hidden!
+    addChatSend(tabId, {
+      id: "failed-before-reload-skewed",
+      correlationId: "failed-before-reload-skewed",
+      content: "failed right before reload",
+      sentAtMs: today - 10 * 60 * 1000,
+      echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: "prior-launch", lastRowId: null },
+    });
+    failChatSendRequest(tabId, "failed-before-reload-skewed", new Error("pty_unavailable"));
+    // Persist the 38 old sends + the just-failed send and evict/reload the tab cache (clears ownedLocally, sets restored: true).
     await Promise.resolve();
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
@@ -867,8 +877,9 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { await Promise.resolve(); });
 
     const shownIds = latest.enrichedMessages.map(({ msg }) => msg.id);
-    // All 24 newest tail rows + the 1 fresh failed owner send = 25 rows; ZERO of the 38 old unresolved sends!
-    expect(shownIds).toEqual([...tailRows.map((r) => r.id), "fresh-failed-now"]);
+    // All 24 newest tail rows + the skewed just-before-reload failed send + the 1 fresh failed owner send; ZERO of the 38 old unresolved sends!
+    expect(shownIds).toEqual(["failed-before-reload-skewed", ...tailRows.map((r) => r.id), "fresh-failed-now"]);
+    expect(canRetryChatSend(readChatSends(tabId).find((item) => item.id === "failed-before-reload-skewed")!)).toBe(true);
     expect(host.querySelector('[data-testid="chat-unresolved-sends"]')).toBeNull();
     expect(host.textContent).not.toContain("Earlier messages needing attention");
 
