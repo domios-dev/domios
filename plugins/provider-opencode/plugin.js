@@ -904,6 +904,9 @@ var QUOTED_FRAGMENT = `(?:'(?:[^']|'')*'|"[^"$\`]*")`;
 var REPLACE = new RegExp(`^\\$([A-Za-z_]\\w*)\\.Replace\\(\\s*(${QUOTED_FRAGMENT})\\s*,\\s*(${QUOTED_FRAGMENT})\\s*\\)$`, "i");
 var READ = new RegExp(`^Get-Content\\s+((?:-LiteralPath|-Path)\\s+)?(${QUOTED_FRAGMENT}|\\$[A-Za-z_]\\w*|[^\\s'"$;()]+)\\s+-Raw$`, "i");
 
+// packages/chat-core/src/sendOrder.ts
+var CLIENT_HOST_CLOCK_SKEW_BOUND_MS = 24 * 60 * 60 * 1e3;
+
 // packages/chat-core/src/transcript.ts
 var SOURCE_END = Number.MAX_SAFE_INTEGER;
 
